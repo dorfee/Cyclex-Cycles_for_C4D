@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef VPCINECYCLES_H__
+#define VPCINECYCLES_H__
+enum
+{
+	CC_GROUP_SAMPLING = 1000,
+	CC_FINAL_SAMPLES = 1001,
+	CC_PREVIEW_SAMPLES = 1002,
+	CC_PREVIEW_SCALE = 1003,
+	CC_MAX_BOUNCES = 1004,
+	CC_STATUS = 1005
+};
+#endif

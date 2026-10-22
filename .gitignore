@@ -1,0 +1,25 @@
+# Build products
+/build/
+/out/
+/cmake-build-*/
+
+# IDE and CMake user state
+/.vs/
+/.idea/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# Temporary files and logs
+*.tmp
+*.log
+*.dmp
+
+# Local SDK/developer configuration
+.env
+.env.*
+!.env.example
+# Local SDK and user-specific CMake path configuration
+CMakeUserPaths.txt
+

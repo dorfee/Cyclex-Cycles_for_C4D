@@ -1,0 +1,10 @@
+STRINGTABLE vpcinecycles
+{
+	vpcinecycles "Cinecycles (Prototype)";
+	CC_GROUP_SAMPLING "Cycles settings";
+	CC_STATUS "Prototype: Cycles worker unavailable.";
+	CC_FINAL_SAMPLES "Final samples";
+	CC_PREVIEW_SAMPLES "Preview samples";
+	CC_PREVIEW_SCALE "Preview scale (%)";
+	CC_MAX_BOUNCES "Maximum bounces";
+}
