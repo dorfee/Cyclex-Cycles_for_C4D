@@ -24,7 +24,6 @@ constexpr Int32 kRender = 2000;
 constexpr Int32 kStop = 2001;
 constexpr Int32 kDevice = 2002;
 constexpr Int32 kSamples = 2003;
-constexpr Int32 kWidth = 2004;
 constexpr Int32 kImage = 2005;
 constexpr Int32 kStatus = 2006;
 constexpr Int32 kWorker = 2007;
@@ -95,7 +94,7 @@ class PreviewDialog final : public GeDialog
 	Bool _clay = false;
 	Bool _live = false, _restart = false;
 	BaseDocument *_sourceDocument = nullptr; // Identity comparison only; never retained for worker access.
-	UInt32 _sourceStamp = 0, _changedAt = 0;
+	UInt32 _sourceStamp = 0, _changedAt = 0, _firstChangeAt = 0;
 	BaseTime _sourceTime;
 	static UInt32 Stamp(BaseDocument *doc)
 	{
@@ -149,7 +148,6 @@ class PreviewDialog final : public GeDialog
 		busy = busy || _live || _restart;
 		Enable(kDevice, !busy);
 		Enable(kSamples, !busy);
-		Enable(kWidth, !busy);
 		Enable(kScale, !busy || _sourceDocument != nullptr);
 		Enable(kClay, !busy || _sourceDocument != nullptr);
 		Enable(kWorker, !busy);
@@ -173,7 +171,9 @@ class PreviewDialog final : public GeDialog
 		if (!_displayActive)
 		{
 			// Only the ownership exchange is locked. Convert a bounded number of rows per tick.
-			AcquireSRWLockExclusive(&_pixelLock);
+			// Blender draw path uses try_lock: defer this tick instead of waiting.
+			if (!TryAcquireSRWLockExclusive(&_pixelLock))
+				return true;
 			const Bool ready = InterlockedExchange(&_frameReady, 0) != 0;
 			if (ready)
 				maxon::Swap(_pixels, _displayPixels);
@@ -276,25 +276,24 @@ class PreviewDialog final : public GeDialog
 		}
 		Int32 samples = 32, device = 0, divisor = 1;
 		GetInt32(kScale, divisor);
-		GetInt32(kWidth, _width);
 		GetInt32(kSamples, samples);
 		GetInt32(kDevice, device);
-		if (_width < 64 || _width > 2048 || samples < 1 || samples > 4096 || device < 0 || device > 1)
+		if (samples < 1 || samples > 4096 || device < 0 || device > 1)
 			return false;
 		if (divisor != 1 && divisor != 2 && divisor != 4 && divisor != 8)
 			return false;
-		_width = Max(1, _width / divisor);
 		RenderData *renderData = active->GetActiveRenderData();
 		if (!renderData)
 			return false;
 		const Float xres = lux::Real(*renderData, RDATA_XRES, 640),
 								yres = lux::Real(*renderData, RDATA_YRES, 360);
-		if (xres <= 0 || yres <= 0)
+		if (!(xres > 0 && xres <= 1000000 && yres > 0 && yres <= 1000000))
 			return false;
-		_height = Max(1, Int32(_width * yres / xres + 0.5));
-		if (_height > 2048)
+		_width = Max(1, Int32(xres / divisor + 0.5));
+		_height = Max(1, Int32(yres / divisor + 0.5));
+		if (Int64(_width) * _height > 16777216)
 		{
-			SetString(kStatus, "Preview height exceeds 2048 pixels."_s);
+			SetString(kStatus, "Preview exceeds 16 megapixels. Lower Preview scale or Render Settings resolution."_s);
 			return false;
 		}
 		// Clone in the main-thread command. Hierarchy builds evaluated geometry only on this clone.
@@ -417,8 +416,6 @@ public:
 		AddCheckbox(kLive, BFH_LEFT, 0, 0, "Live IPR"_s);
 		AddStaticText(102, BFH_LEFT, 0, 0, "Samples"_s, 0);
 		AddEditNumberArrows(kSamples, BFH_LEFT, 70, 0);
-		AddStaticText(103, BFH_LEFT, 0, 0, "Width"_s, 0);
-		AddEditNumberArrows(kWidth, BFH_LEFT, 70, 0);
 		AddStaticText(106, BFH_LEFT, 0, 0, "Preview scale"_s, 0);
 		AddComboBox(kScale, BFH_LEFT, 70, 0);
 		AddChild(kScale, 1, "Full"_s);
@@ -456,7 +453,6 @@ public:
 		SetBool(kLive, true);
 		SetInt32(kDevice, 0);
 		SetInt32(kSamples, 32, 1, 4096);
-		SetInt32(kWidth, 640, 64, 2048);
 		SetInt32(kScale, 1);
 		SetString(kClay, _clay ? "Clay render: ON"_s : "Clay render: OFF"_s);
 		SetBool(CC_FUTURE_PREVIEW_DENOISE, false);
@@ -497,8 +493,10 @@ public:
 		{
 			// Read the new scale/material override only after the old worker has joined.
 			// Repeated selections overwrite the pending request rather than queueing renders.
-			_restart = true;
 			_changedAt = UInt32(GeGetTimer());
+			if (!_restart)
+				_firstChangeAt = _changedAt;
+			_restart = true;
 			if (_pending)
 				if (_thread)
 					_thread.Cancel();
@@ -564,6 +562,8 @@ public:
 					_sourceStamp = stamp;
 					_sourceTime = active->GetTime();
 					_changedAt = UInt32(GeGetTimer());
+					if (!_restart)
+						_firstChangeAt = _changedAt;
 					_restart = true;
 					if (_pending)
 						if (_thread)
@@ -650,7 +650,10 @@ public:
 			_payload.Reset();
 			Controls(false);
 		}
-		if (!_pending && _restart && UInt32(UInt32(GeGetTimer()) - _changedAt) >= 350)
+		// Coalesce edits, but never require an indefinitely long quiet interval.
+		if (!_pending && _restart &&
+			(UInt32(UInt32(GeGetTimer()) - _changedAt) >= 80 ||
+			 UInt32(UInt32(GeGetTimer()) - _firstChangeAt) >= 150))
 		{
 			if (!Begin())
 			{

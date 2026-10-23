@@ -85,10 +85,10 @@ STRINGTABLE vpcinecycles
  CC_FUTURE_WORLD_VISIBILITY "[X] Environment ray visibility";
  CC_FUTURE_WORLD_VOLUME "[X] World volume shader";
  CC_FUTURE_GROUP_MATERIALS "Material / shader support roadmap";
- CC_FUTURE_PHONG_SUPPORT "[X] Phong / NormalTag export";
- CC_FUTURE_MATERIAL_SLOTS "[X] Per-face material slots and emission";
- CC_FUTURE_PRINCIPLED "[X] Principled BSDF: roughness / metallic / IOR";
- CC_FUTURE_PRINCIPLED_EXTRA "[X] Transmission / coat / sheen / subsurface";
+ CC_FUTURE_PHONG_SUPPORT "Phong / NormalTag export";
+ CC_FUTURE_MATERIAL_SLOTS "Uniform per-face material slots and emission";
+ CC_FUTURE_PRINCIPLED "Cinecycles Principled: create via Cinecycles > Materials";
+ CC_FUTURE_PRINCIPLED_EXTRA "[X] Coat / sheen / subsurface";
  CC_FUTURE_TEXTURES_UV "[X] Textures / UV / Asset Browser paths";
  CC_FUTURE_NORMAL_BUMP "[X] Normal / bump mapping";
  CC_FUTURE_DISPLACEMENT "[X] Bump / true displacement";

@@ -3,15 +3,15 @@ STRINGTABLE tcclight
  tcclight "Cinecycles Light";
  CC_TAG_ENABLED "Enable Cycles overrides";
  CC_LIGHT_MULTIPLIER "Cycles energy multiplier";
- CC_LIGHT_RADIUS "Cycles source radius";
+ CC_LIGHT_RADIUS "Cycles Omni radius";
+ CC_LIGHT_SPREAD "Cycles area spread";
 
  CC_FUTURE_GROUP_LIGHT "Cycles light settings roadmap";
- CC_FUTURE_NATIVE_LIGHT_TYPES "[X] Native Area / Spot / Sun translation";
+ CC_FUTURE_NATIVE_LIGHT_TYPES "Area: Rectangle / Disc; [X] Spot / Sun / other Area shapes";
  CC_FUTURE_LIGHT_CAST_SHADOW "[X] Cast shadow override";
  CC_FUTURE_LIGHT_MIS "[X] Multiple importance sampling";
  CC_FUTURE_LIGHT_BOUNCES "[X] Light maximum bounces";
  CC_FUTURE_LIGHT_CAUSTICS "[X] Shadow caustics";
  CC_FUTURE_LIGHT_PORTAL "[X] Area portal";
- CC_FUTURE_LIGHT_SPREAD "[X] Area spread";
  CC_FUTURE_LIGHT_NODES "[X] Light shader / IES / textures";
 }

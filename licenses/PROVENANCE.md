@@ -75,3 +75,64 @@ Source changes only; not compiled, installed or host-verified at user's explicit
 ## Cycles capability catalogue / disabled placeholders (2026-10-23)
 
 docs/CYCLES_ROADMAP.md, docs/CYCLES_FEATURE_CATALOG.json and future UI resource entries use https://docs.blender.org/manual/en/latest/render/cycles/index.html and linked render/object/camera/light/material/world/GPU/baking pages as a factual feature checklist (reviewed latest title Blender5.2LTS). Documentation prose/images not copied. Own grouping, phase/status classification, parameter IDs and disabled UI guards are Cinecycles GPL-3.0-or-later. These placeholders do not implement Cycles features or change SDK/upstream files. All previous LuxC4D resource/TagData/renderer notices retained.
+
+## Phong correctness and Clay preview — 2026-10-23, build2026.10.23.02
+
+Existing LuxC4D `CreatePhongNormals`/corner permutation adaptation remains in use (SHA
+7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164, GPL-3.0-or-later, Marcus Spranger).
+SDK2026.3 public `CalcFaceNormal` in c4d_baseobject.h and inverse-transpose API
+are used to match native normal orientation to the emitted triangle winding,
+including baked mirror parity, while retaining authored corner variation. No
+SDK implementation or upstream repository is modified.
+
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0,
+`src/scene/mesh.cpp::pack_shaders`, `src/util/types_normal.h` and
+`src/kernel/geom/triangle.h` were consulted read-only: corner normals override
+flat/smooth flags and a packed zero is not a usable missing-normal sentinel.
+The existing Blender corner-attribute adapter now fills flat corners with
+Cycles `cross`/`safe_normalize` geometric normals before `packed_normal`.
+No custom normal generator, integrator or BSDF is introduced.
+
+Clay ExportOptions, toggle button, schema-preserving override, reuse of the
+existing Scale cancellation/restart controller and focused regression test
+are Cinecycles GPL-3.0-or-later glue. Scene materials are not rewritten.
+
+## Own Cinecycles material node space — 2026-10-23, build2026.10.23.03
+
+`plugin/source/material_nodes.cpp`, `material_nodes_components.h` and the JSON
+resource layout in `plugin/res/nodes` adapt official Maxon C++ examples at
+55bd2ff16df7e4ade24c5aed9aba8433dbfb5432:
+https://github.com/Maxon-Computer/Cinema-4D-Cpp-API-Examples/tree/55bd2ff16df7e4ade24c5aed9aba8433dbfb5432/plugins/example.nodes .
+Relevant blocks: source/space/{customnode-customnodespace.cpp,nodespace_impl.cpp,
+nodesystemclass_impl.h,previewimageprovider_impl.cpp,nodespaceviewportmaterial_impl.cpp},
+source/command/create_node_material.cpp and the end-node/node-space resource
+descriptions. Copyright MAXON Computer GmbH, including 2022 command notice.
+The repository LICENSE is Apache-2.0, preserved verbatim in
+licenses/Maxon-Examples-Apache-2.0.txt. This applies to the public examples;
+the proprietary SDK frameworks retain their separate SDK conditions.
+
+Adaptations: own IDs/assets and only nine uniform Principled inputs, native
+creation/Undo, resource registration and unload lifetime, viewport exchange and
+fast base-color swatches. Toy demo workloads/random colors/gradient nodes and
+the demo's import/export/observer subsystems are not copied. Swatches do not
+pretend to be Cycles sphere previews. No Qt or Redshift plugin/nodes/assets/code.
+
+`worker/scene_builder.h` calls the existing pinned Cycles PrincipledBsdfNode
+public setters; Cycles SHA a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0.
+Blender shader.cpp at3894a0daa57f61a2c73c20156ef50817c1808170 remains the shader
+graph reference. No BSDF implementation or renderer core is copied/reimplemented.
+MaterialValues, schema5/feature128, validation, material deduplication, transport
+glue and new regression cases are Cinecycles GPL-3.0-or-later. Existing LuxC4D
+assignment/Hierarchy/Phong and Maxon color handling notices remain in force.
+
+## 2026-10-23 .05: geometry limits and transport
+
+No new third-party code imported. Reused own frame mapping/handle ownership pattern for scene transport; new glue GPL-3.0-or-later. Inspected pinned SDK2026.3 c4d_baseobject.h CreatePhongNormals/CalcFaceNormal and pinned Blender intern/cycles/blender/mesh.cpp triangle/corner-normal adapter. Existing LuxC4D/Blender notices remain. c4d_shader_introspect reviewed as a shader/port reference; no geometry fix taken from it.
+
+## 2026-10-23 .06 viewport fallback
+
+Adapted error-handler pattern from pinned Maxon example.nodes/source/space/nodespaceviewportmaterial_impl.cpp, NodeSpaceViewportMaterialExample::GetMaterialParameters. Existing Apache-2.0 notice covers this source; omitted demo DbgStop. Connected constants use documented SDK GraphNode::GetEffectivePortValue; no third-party node evaluator copied.
+
+## 2026-10-23 .07 prepared Area Light adapter
+
+AreaLight setter sequence adapted from pinned Blender intern/cycles/blender/light.cpp (2011-2022 Blender Foundation, Apache-2.0); existing Blender attribution in worker/scene_builder.h retained. SDK native LIGHT_AREADETAILS fields and LuxC4D disc/rectangle dimensions inspected. IPR uses Blender session.cpp nonblocking draw principle, not copied Blender host event code. No vendor sources changed.

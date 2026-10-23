@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Corner-normal adapter derived from Blender intern/cycles/blender/mesh.cpp.
+/* Corner-normal and area-light adapters derived from Blender
+ * intern/cycles/blender/mesh.cpp and light.cpp.
  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0
  * Shader graph and scene glue: Cinecycles, GPL-3.0-or-later.
@@ -34,6 +35,16 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
   const auto& materials=s.materials.empty()?legacy:s.materials;
   for(const auto& source:materials) {
     auto graph=ccl::make_unique<ccl::ShaderGraph>();
+    if(source.model==1) {
+      auto* bsdf=graph->create_node<ccl::PrincipledBsdfNode>();
+      bsdf->set_base_color(Vector(source.color));
+      bsdf->set_roughness(source.roughness); bsdf->set_metallic(source.metallic);
+      bsdf->set_ior(source.ior); bsdf->set_specular_ior_level(source.specular);
+      bsdf->set_transmission_weight(source.transmission); bsdf->set_alpha(source.alpha);
+      bsdf->set_emission_color(Vector(source.emission)); bsdf->set_emission_strength(1);
+      graph->connect(bsdf->output("BSDF"),graph->output()->input("Surface"));
+    }
+    else {
     auto* diffuse=graph->create_node<ccl::DiffuseBsdfNode>();
     diffuse->set_color(Vector(source.color));
     if(source.emission[0]>0 || source.emission[1]>0 || source.emission[2]>0) {
@@ -45,6 +56,7 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
       graph->connect(add->output("Closure"),graph->output()->input("Surface"));
     }
     else graph->connect(diffuse->output("BSDF"),graph->output()->input("Surface"));
+    }
     auto* material=scene.create_node<ccl::Shader>();
     material->set_graph(std::move(graph)); material->tag_update(&scene);
     shaders.push_back_slow(material);
@@ -82,7 +94,16 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
   object->set_geometry(mesh); object->set_tfm(Matrix(s.transform));
   object->name=ccl::ustring(std::to_string(s.object_id));
   for(const auto& source:s.lights) {
-  auto* light=scene.create_node<ccl::PointLight>();
+  // Blender sync_light's native AreaLight configuration; no emitter mesh approximation.
+  ccl::Light* light=nullptr;
+  if(source.type!=0) {
+    auto* area=scene.create_node<ccl::AreaLight>();
+    area->set_sizeu(source.size_u);area->set_sizev(source.size_v);
+    area->set_ellipse(source.type==2);area->set_spread(source.spread);
+    light=area;
+  } else {
+    auto* point=scene.create_node<ccl::PointLight>();point->set_radius(source.radius);light=point;
+  }
   auto emission_graph=ccl::make_unique<ccl::ShaderGraph>();
   auto* emission=emission_graph->create_node<ccl::EmissionNode>();
   emission->set_color(ccl::make_float3(1,1,1)); emission->set_strength(1);
@@ -92,11 +113,15 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
   ccl::array<ccl::Node*> light_shaders; light_shaders.push_back_slow(light_shader);
   light->set_used_shaders(light_shaders);
   light->set_strength(Vector(source.strength));
-  light->set_radius(source.radius);
   auto* lamp=scene.create_node<ccl::Object>();
   lamp->set_geometry(light);
-  lamp->set_tfm(ccl::transform_translate(Vector(source.position)));
-  lamp->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+  if(source.type!=0) {
+    // Native C4D light points along +Z; Cycles AreaLight emits along local -Z.
+    const auto& u=source.u;const auto& v=source.v;const auto& n=source.normal;const auto& p=source.position;
+    lamp->set_tfm(ccl::make_transform(u[0],v[0],-n[0],p[0],u[1],v[1],-n[1],p[1],u[2],v[2],-n[2],p[2]));
+  } else lamp->set_tfm(ccl::transform_translate(Vector(source.position)));
+  lamp->set_visibility(source.visible ? ccl::PATH_RAY_VISIBILITY_ALL :
+    ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
   }
 }
 }

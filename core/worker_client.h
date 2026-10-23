@@ -9,7 +9,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <wchar.h>
+#include <stdio.h>
 #include <windows.h>
+#include "../shared/scene_limits.h"
 
 namespace cinecycles::client
 {
@@ -145,7 +147,7 @@ inline Result
 Run(const Options& o)
 {
 	if (!o.executable || !o.resources || !o.payload || o.payload_size < 24 ||
-			o.payload_size > 16u * 1024u * 1024u || !o.width || !o.height ||
+			o.payload_size > scene_limits::kMaxSnapshotBytes + 24u || !o.width || !o.height ||
 			static_cast<unsigned long long>(o.width) * o.height > 16777216 || !o.frame)
 		return Result::ProtocolFailed;
 	const DWORD attributes = GetFileAttributesW(o.executable);
@@ -277,6 +279,16 @@ Run(const Options& o)
 	const bool shading = o.payload_size >= 28 && Get32(o.payload + 24) == 4;
 	if (shading)
 		handshake[4] |= 64;
+	const bool principled = o.payload_size >= 28 && (Get32(o.payload + 24) == 5 || Get32(o.payload + 24) == 6);
+	if (principled)
+		handshake[4] |= 128;
+	const bool area_light = o.payload_size >= 28 && Get32(o.payload + 24) == 6;
+	if (area_light) Put32(handshake + 4, Get32(handshake + 4) | 512u);
+	// Negotiate before sending the descriptor: an old worker must refuse cleanly.
+	const bool mapped_scene = o.payload_size > scene_limits::kInlinePayloadBytes ||
+		(o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
+	if (mapped_scene)
+		Put32(handshake + 4, Get32(handshake + 4) | scene_limits::kFeatureMappedScene);
 	if (!Send(pipe.h, 1, 1, handshake, 8, o, deadline) || !Receive(2, 1, size) || size != 8 ||
 			response[0] != 1 || response[1] || response[2] != 1 || response[3] || (Get32(response + 4) & 4) == 0)
 		return Cancel(o) ? Result::Cancelled
@@ -287,8 +299,56 @@ Run(const Options& o)
 		return Result::UnsupportedFeature;
 	if (shading && (Get32(response + 4) & 64) == 0)
 		return Result::UnsupportedFeature;
+	if (principled && (Get32(response + 4) & 128) == 0)
+		return Result::UnsupportedFeature;
+	if (area_light && (Get32(response + 4) & 512u) == 0)
+		return Result::UnsupportedFeature;
+	if (mapped_scene && (Get32(response + 4) & scene_limits::kFeatureMappedScene) == 0)
+		return Result::UnsupportedFeature;
 	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
-	if (!Send(pipe.h, 3, 2, const_cast<unsigned char *>(o.payload), o.payload_size, o, deadline))
+	// Reuse the frame transport's Windows mapping + scoped handle ownership.
+	// Write once; worker maps read-only. Keep the handle alive until Run returns.
+	Handle scene_mapping;
+	unsigned char descriptor[256]{};
+	const unsigned char *start_data = o.payload;
+	unsigned start_size = o.payload_size;
+	if (mapped_scene)
+	{
+		char name[128];
+		if (sprintf_s(name, "Local\\cinecycles-scene-%lu-%llu-%ld",
+			GetCurrentProcessId(), GetTickCount64(), InterlockedIncrement(&sequence)) < 0)
+			return Result::TransportFailed;
+		const unsigned scene_size = o.payload_size - 24;
+		scene_mapping.h = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, scene_size, name);
+		if (!scene_mapping.h || GetLastError() == ERROR_ALREADY_EXISTS)
+			return Result::TransportFailed;
+		struct View
+		{
+			void *data;
+			~View() { if (data) UnmapViewOfFile(data); }
+		} view{ MapViewOfFile(scene_mapping.h, FILE_MAP_WRITE, 0, 0, scene_size) };
+		if (!view.data)
+			return Result::TransportFailed;
+		for (unsigned offset = 0; offset < scene_size;)
+		{
+			if (Cancel(o)) return Result::Cancelled;
+			if (GetTickCount64() >= deadline) return Result::Timeout;
+			const unsigned count = scene_size - offset < 4u * 1024u * 1024u
+				? scene_size - offset : 4u * 1024u * 1024u;
+			CopyMemory(static_cast<unsigned char *>(view.data) + offset, o.payload + 24 + offset, count);
+			offset += count;
+		}
+		unsigned name_size = 0;
+		while (name[name_size]) ++name_size;
+		CopyMemory(descriptor, o.payload, 24);
+		Put32(descriptor + 24, scene_limits::kMappedSchema);
+		Put32(descriptor + 28, scene_size);
+		Put32(descriptor + 32, name_size);
+		CopyMemory(descriptor + 36, name, name_size);
+		start_data = descriptor;
+		start_size = 36 + name_size;
+	}
+	if (!Send(pipe.h, 3, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
 		return Cancel(o) ? Result::Cancelled
 										 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
 	cleanup.started = true;

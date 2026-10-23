@@ -6,6 +6,7 @@
  * any later version; without any warranty. See LICENSE and PROVENANCE.md.
  */
 #include "c4d.h"
+#include "olight.h"
 #include "c4d_resource.h"
 #include "plugin_ids.h"
 #include "../res/description/cc_future_ids.h"
@@ -52,6 +53,7 @@ public:
 		{
 			data.SetFloat(CC_LIGHT_MULTIPLIER, 1.0);
 			data.SetFloat(CC_LIGHT_RADIUS, 10.0);
+			data.SetFloat(CC_LIGHT_SPREAD, 3.141592653589793);
 		}
 		if (tag->GetType() == kCinecyclesObjectTagId)
 			data.SetBool(CC_OBJECT_EXCLUDE, false);
@@ -77,6 +79,14 @@ public:
 		const auto *tag = static_cast<const BaseTag *>(node);
 		if (!Suitable(tag->GetObject(), tag->GetType()))
 			return false;
+		if (tag->GetType() == kCinecyclesLightTagId && (id[0].id == CC_LIGHT_RADIUS || id[0].id == CC_LIGHT_SPREAD))
+		{
+			const Int32 type = tag->GetObject()->GetDataInstanceRef().GetInt32(LIGHT_TYPE);
+			if (id[0].id == CC_LIGHT_RADIUS && type != LIGHT_TYPE_OMNI)
+				return false;
+			if (id[0].id == CC_LIGHT_SPREAD && type != LIGHT_TYPE_AREA)
+				return false;
+		}
 		return id[0].id == CC_TAG_ENABLED || tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED);
 	}
 };
@@ -231,7 +241,7 @@ RegisterTags()
 															 "Cinecycles Light"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
-															 "Add Cycles properties to selected Omni lights"_s,
+															 "Add Cycles properties to selected native lights"_s,
 															 NewObjClear(CreateTagCommand, kCinecyclesLightTagId)) &&
 				 RegisterCommandPlugin(kCinecyclesObjectCommandId,
 															 "Cinecycles Object"_s,
@@ -254,7 +264,36 @@ BuildMenus()
 		menu.InsData(MENURESOURCE_COMMAND,
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, TagMenu("Tags"_s));
+		BaseContainer materials;
+		materials.InsData(MENURESOURCE_SUBTITLE, "Materials"_s);
+		materials.InsData(MENURESOURCE_COMMAND,
+											String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
+		menu.InsData(MENURESOURCE_SUBMENU, materials);
 		main->InsData(MENURESOURCE_SUBMENU, menu);
+	}
+	// Reuse the same creation command in Material Manager > Create.
+	// Resource/subtitle read from the running C4D 2027, independent of UI language.
+	if (BaseContainer *materials = GetMenuResource("M_MATERIAL_MANAGER"_s))
+	{
+		for (Int32 i = 0; materials->GetIndexId(i) != NOTOK; ++i)
+		{
+			const GeData *item = materials->GetIndexData(i);
+			if (!item || item->GetType() != DA_CONTAINER)
+				continue;
+			BaseContainer create = *item->GetContainer();
+			if (create.GetString(MENURESOURCE_SUBTITLE) != "IDS_MATERIAL_MANAGER_FILE"_s)
+				continue;
+			if (!HasTitle(create, "Cinecycles"_s))
+			{
+				BaseContainer menu;
+				menu.InsData(MENURESOURCE_SUBTITLE, "Cinecycles"_s);
+				menu.InsData(MENURESOURCE_COMMAND,
+					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
+				create.InsData(MENURESOURCE_SUBMENU, menu);
+				materials->SetIndexData(i, GeData(create));
+			}
+			break;
+		}
 	}
 	// These exact resource identifiers were read from the running C4D 2027 menu.
 	BaseContainer *manager = GetMenuResource("M_OBJECT_MANAGER"_s);

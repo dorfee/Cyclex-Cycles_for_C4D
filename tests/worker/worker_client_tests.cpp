@@ -31,7 +31,7 @@ bool Frame(void* data,const float* pixels,unsigned width,unsigned height) {
   return c.streaming || energy>.01;
 }
 int wmain(int argc,wchar_t** argv) {
-  if(argc<3 || argc>5) { std::cerr<<"Expected worker folder and output folder\n"; return 2; }
+  if(argc<3 || argc>6) { std::cerr<<"Expected worker folder and output folder\n"; return 2; }
   const std::filesystem::path folder=argv[1], output=argv[2];
   if(std::filesystem::exists(output/"result.json") || std::filesystem::exists(output/"native-cpu.rgba32f")) {
     std::cerr<<"Refusing stale test output\n"; return 2;
@@ -73,6 +73,48 @@ int wmain(int argc,wchar_t** argv) {
       std::cerr<<"Handle leak after "<<name<<": "<<baseline<<" -> "<<handles<<'\n'; std::exit(1);
     }
   };
+  // Bounded real-transport regression for an externally generated large scene.
+  if(argc==6 && std::wstring(argv[4]).starts_with(L"--snapshot")) {
+    const std::wstring mode=argv[4];
+    const bool unsupported=mode==L"--snapshot-unsupported", cancel=mode==L"--snapshot-cancel";
+    if(!unsupported && !cancel && mode!=L"--snapshot") return 2;
+    std::ifstream file(std::filesystem::path(argv[5]),std::ios::binary|std::ios::ate);
+    if(!file || file.tellg()<156 || file.tellg()>cinecycles::scene_limits::kMaxSnapshotBytes) return 2;
+    const auto count=static_cast<size_t>(file.tellg());file.seekg(0);
+    packet.resize(24+count);file.read(reinterpret_cast<char*>(packet.data()+24),static_cast<std::streamsize>(count));
+    if(!file) return 2;
+    p::WriteU32LE(cancel?1048576:4,packet,16);
+    options.payload=reinterpret_cast<const unsigned char*>(packet.data());
+    options.payload_size=static_cast<unsigned>(packet.size());
+    options.progressive=cancel;context.streaming=cancel;context.cancel_after_frame=cancel;
+    const auto expected=unsupported?client::Result::UnsupportedFeature:(cancel?client::Result::Cancelled:client::Result::Ok);
+    require(client::Run(options),expected,"native-large-snapshot");
+    if(unsupported ? context.frames!=0 : context.frames<1) return 1;
+    std::ofstream report(output/"result.json");
+    report<<"{\"status\":\"PASS\",\"scope\":\"native_large_snapshot\",\"snapshot_bytes\":"<<count<<",\"frames\":"<<context.frames<<",\"c4d_verified\":false}\n";
+    return 0;
+  }
+  // Focused mode checks the exact native client/schema5 negotiation used by C4D.
+  // Other modes and the broad lifecycle suite remain opt-in and unchanged.
+  if(argc==6 && (std::wstring(argv[4])==L"--principled" || std::wstring(argv[4])==L"--principled-unsupported")) {
+    const bool unsupported=std::wstring(argv[4])==L"--principled-unsupported";
+    std::ifstream file(std::filesystem::path(argv[5]),std::ios::binary|std::ios::ate);
+    if(!file || file.tellg()<156 || file.tellg()>16*1024*1024-24) return 2;
+    const auto count=static_cast<size_t>(file.tellg());file.seekg(0);
+    packet.resize(24+count);
+    file.read(reinterpret_cast<char*>(packet.data()+24),static_cast<std::streamsize>(count));
+    if(!file || p::ReadU32LE(packet,24)!=5) return 2;
+    p::WriteU32LE(64,packet,16);
+    options.payload=reinterpret_cast<const unsigned char*>(packet.data());
+    options.payload_size=static_cast<unsigned>(packet.size());
+    options.progressive=true;context.streaming=true;
+    require(client::Run(options),unsupported?client::Result::UnsupportedFeature:client::Result::Ok,unsupported?"native-principled-refuse-old-worker":"native-principled-progressive-cpu");
+    double energy=0;for(size_t i=0;i<context.pixels.size();i+=4) energy+=context.pixels[i];
+    if(unsupported ? context.frames!=0 : (context.frames<2 || energy<=1)) return 1;
+    std::ofstream report(output/"result.json");
+    report<<"{\"status\":\"PASS\",\"scope\":\"native_cpp_principled_client\",\"tests\":1,\"c4d_verified\":false}\n";
+    return 0;
+  }
   require(client::Run(options),client::Result::Ok,"native-cpu-frame");
   std::ofstream raw(output/"native-cpu.rgba32f",std::ios::binary);
   raw.write(reinterpret_cast<const char*>(context.pixels.data()),static_cast<std::streamsize>(context.pixels.size()*4)); raw.close();

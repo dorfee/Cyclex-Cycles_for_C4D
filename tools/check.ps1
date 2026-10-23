@@ -55,7 +55,8 @@ try {
             'strings_en-US/description/vpcinecycles.str', 'description/cc_tag_ids.h', 'description/cc_future_ids.h',
             'description/tcccamera.h', 'description/tcccamera.res', 'strings_en-US/description/tcccamera.str',
             'description/tcclight.h', 'description/tcclight.res', 'strings_en-US/description/tcclight.str',
-            'description/tccobject.h', 'description/tccobject.res', 'strings_en-US/description/tccobject.str')) {
+            'description/tccobject.h', 'description/tccobject.res', 'strings_en-US/description/tccobject.str', 'nodes/org.cinecycles.nodes.module.db.json',
+            'nodes/org.cinecycles.nodes.module.db.en-US.json', 'nodes/org.cinecycles.nodes.module.db.ru-RU.json')) {
             if (!(Test-Path -LiteralPath (Join-Path $repo "plugin/res/$resource") -PathType Leaf)) {
                 throw "Missing required plugin resource: $resource"
             }

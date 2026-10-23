@@ -283,3 +283,99 @@ LuxC4D — hierarchy/material assignment/normal export; Blender/Cycles — sync,
 ## Сделано этим срезом
 
 Добавлены113 плановых полей в17групп и3 заглушки Preview; три прежних несвязанных поля Render Settings тоже отключены и помечены [X]. Добавлены guards в GetDEnabling и Controls, обновлён план. Сборка/установка/рендер-тесты не запускались. Статические проверки ресурсов не подтверждают их загрузку в C4D.
+
+## Update2026.10.23.02 — P1 Phong/Clay candidate
+
+Built, not installed: corner-normal fallback for flat triangles in mixed meshes;
+native-normal orientation matched to output winding; Preview Clay ON/OFF (default
+OFF, export-only neutral diffuse, no emission, no material graph evaluation).
+Focused native CPU/OptiX mixed-normal checks PASS; C4D exporter/UI tests pending.
+Next P1: common PBR data -> Cycles Principled and bounded modern Redshift Standard
+Material reader, retaining existing native uniform support. Then UV/images and a
+separate OpenPBR reader; full RS graph parity is not promised. See REUSE_MAP for
+the additional pinned material references. P0 persistent session remains pending.
+
+## Build2026.10.23.03 — own Principled material candidate, not installed
+
+User confirmed installed .02 Phong and Clay working in C4D; this overrides the
+earlier pending-host note for those reported behaviors (not a complete SDK matrix).
+User clarified that authoring must not require buying or installing Redshift.
+Own native Cinecycles Node Space now takes priority; RS/OpenPBR conversion optional
+later. See ADR0007 for exact scope/contract.
+
+Implemented Cinecycles > Materials > Cinecycles Principled, ordinary C4D node
+material, own registered JSON descriptions, native Node Editor/AM data and Undo.
+Nine real inputs; native viewport approximation and fast color swatches (sphere
+previews not implemented). Uniform parameter export to ready Cycles Principled
+node through schema5/feature128. Preserves native uniform Standard/Clay/material
+slots/Phong. Rejects unsupported linked inputs and other node spaces explicitly.
+No RS API/asset/license/render calls; no conversion or edits of existing materials.
+
+SDK2026.3 plugin built warning-free after correcting version/API differences from
+the public Maxon example; matching worker built. Shared unit3/3 PASS. Small real
+worker checks6 PASS (CPU dielectric/metal/roughness/emission, OptiX, feature refusal).
+Exact C++ client progressive schema5 PASS; old .02 worker refusal PASS. No full
+legacy suite or live Cinema requests. Node Space/UI/Save/Undo and host2026/2027
+behavior remain UNVERIFIED. Installed .02 binaries unchanged, hashes checked.
+
+Candidate .03 staged with matching worker, full res/nodes, original Apache notices,
+manifest and package. Cinema was running PID101460; no install, launch, kill or
+prefs/installation changes. User must close Cinema before scoped update. Temporary
+development plugin command IDs still require official allocation before publishing.
+
+Next: short user check of menu/material creation, Node Editor/AM, assignment and
+live scalar changes, save/reopen/Undo and Clay; then UV/image texture graph using
+ready Cycles nodes and Maxon examples. Add optional RS/OpenPBR converter after own
+authoring works independently. P0 persistent session/geometry deltas still pending.
+
+## 2026-10-23 .05: large scenes
+
+Mapped snapshot transfer implemented and standalone validated above the old 1M/16MiB limits; current scene byte budget 256MiB. Invalid Phong corner fallback and degenerate-triangle skip included. Host installation/render check pending. Geometry instancing/deltas and persistent session remain open. ADR0008.
+
+## 2026.10.23.07 SOURCE ONLY — native Area, Render Settings dimensions, IPR scheduling
+
+User requested Area Light using native C4D controls, removal of Preview Width,
+Blender-based responsiveness improvements, and reported material color range error.
+Source changes prepared; NOT built, NOT tested, NOT installed. Explicit user
+permission is required before any new build/testing; installed .06 remains intact.
+
+Native Olight Area Rectangle/Disc maps to existing Cycles AreaLight, using C4D
+color/brightness, native dimensions, transform and Show in Render. Disc uses native
+Size X as diameter (LuxC4D reference); object X/Y scale can make an ellipse. Existing
+Cycles multiplier applies; new native tag angle CC_LIGHT_SPREAD is area-only,
+default pi. Omni radius is Omni-only. Other volumetric/object/line area shapes,
+Spot/Sun and full native lighting equivalence remain unsupported. Photometric
+energy calibration and direction must be checked in host; current numeric energy
+convention follows existing Omni bridge. No custom light object or emitter mesh.
+
+Schema6 extends light stride 28->84 bytes: legacy pos/strength/radius at 0..27,
+type u32 at28, unit basis u/v/normal float3 at32/44/56, sizeU/V/spread float at68/72/76,
+visible u32 at80. Schema5 material stride52 and corner normals retained. HELLO flag
+1<<9 required in addition to Principled support, old worker refused before send.
+Mapped scenes from .05 remain supported. Decoder checks lengths/types/finite unit
+basis/sizes/spread/visibility; reference-based area adapter uses ready Cycles class.
+
+Width widget removed. Preview reads both RDATA_XRES/YRES divided by Preview scale;
+shared 16-megapixel frame bound retained with actionable message. Native non-square
+pixel aspect remains unsupported by scene bridge.
+
+IPR Publish uses TryAcquireSRWLockExclusive, deferring a busy frame (Blender draw
+try_lock principle). Replaced indefinitely renewed 350ms quiet debounce with 80ms
+quiet interval or 150ms since first pending edit, after current worker joins.
+This cannot prove live updates inside a C4D modal mouse drag: native dialog timers
+may be delayed. Full clone/export and worker startup remain and can dominate.
+Blender's decisive path uses persistent Session, sync_recalc, ready_to_reset,
+scene mutex try_lock, Session::reset/start and set_navigating. Persistent worker,
+transform/camera delta messages and a safe host update hook remain next work.
+No viewport/document API calls are moved into a worker thread.
+
+Material export now validates finite bounded values before limiting linear
+reflectance to [0,1] and negative emission channels to zero; HDR emission retained.
+This handles out-of-gamut OCIO channels/overbright reflectance without aborting,
+but the screenshot's exact source material was not inspected and cause is not
+confirmed. Clipping alters out-of-range colors; NaN/Inf still fail with material name.
+
+References read locally: SDK olight.h, LuxC4D area shape export, pinned Blender
+intern/cycles/blender/light.cpp and session.cpp, pinned Cycles scene/light.h/.cpp.
+Prepared focused schema6 unit cases and worker Rectangle/Disc/refusal harness; none
+executed. Build number in source .07 is a candidate, not an installed binary.

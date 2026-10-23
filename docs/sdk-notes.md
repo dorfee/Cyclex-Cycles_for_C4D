@@ -66,3 +66,11 @@ Local reference: official extended SDK `E:\VIBECODE\Cinema_4D_CPP_SDK_2026_3_0`.
 - Pinned Cycles RenderScheduler::work_need_update_display explicitly returns false for headless mode. For the streaming worker only, background=true/headless=false enables OutputDriver intermediate updates while terminating at the sample limit. No DisplayDriver is installed; no OpenGL window/context is requested by this adapter. CPU and OptiX have been tested, but broader driver compatibility is not implied.
 - PassBuffer update/snapshot/mutex from existing CCSycles adaptation is linked into the actual worker. The client confirms consumption only after UnmapViewOfFile and mapping handle close. One immutable mapping in flight is enforced/tested; frame queue growth is avoided by dropping stale unpublished intermediate snapshots.
 - Host color conversion and UI remain on main thread under a private pixel read lock; IPC callback does not touch the document/UI. The new progressive panel is compiled, not host-verified. User screenshot verifies only the prior final-frame OptiX path in C4D 2027.
+
+## 2026-10-23: material creation menu and degenerate Phong data
+
+Read from live C4D2027: GetMenuResource("M_MATERIAL_MANAGER"), Create submenu subtitle IDS_MATERIAL_MANAGER_FILE. Reuse C4DPL_BUILDMENU/InsData and guard repeated insertion. CreatePhongNormals can return zero corners for zero-area imported triangles with distinct vertex indices; a zero corner must not abort the whole scene. Current Monstera contains 2201 such triangles. Skip zero-area triangles before reading corners; preserve valid authored normals, use emitted geometric Ng for invalid surviving corners.
+
+## 2026-10-23: connected constant nodes and viewport fallback
+
+GraphNode::GetEffectivePortValue returns a constant computed through incoming nodes/connections; do not blanket-reject connections first. Live C4D2027 ColorA-to-Color conversion verified at Cinecycles base_color. Official example.nodes NodeSpaceViewportMaterialExample::GetMaterialParameters catches errors and returns LoadMaterialDefaults; adopted without DbgStop to isolate unsupported/transient graphs. Dynamic textures still require a separate renderer adapter.

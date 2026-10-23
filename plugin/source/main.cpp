@@ -5,6 +5,7 @@
 #include "c4d_resource.h"
 #include "c4d.h"
 #include "plugin_ids.h"
+#include "material_nodes.h"
 
 cinema::Bool
 RegisterCinecyclesRenderer();
@@ -24,7 +25,8 @@ BuildMenus();
 cinema::Bool
 cinema::PluginStart()
 {
-	return RegisterCinecyclesRenderer() && cinecycles::RegisterPreview() && cinecycles::RegisterTags();
+	return RegisterCinecyclesRenderer() && cinecycles::RegisterPreview() && cinecycles::RegisterTags() &&
+				 cinecycles::RegisterMaterialCommands();
 }
 
 void

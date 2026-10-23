@@ -82,6 +82,69 @@ int main() {
   bad=shaded;protocol::WriteU32LE(0,bad,surface+16);reject(bad);
   bad=shaded;protocol::WriteU32LE(4097,bad,richEnd);reject(bad);
   Require(decoded.materials.size()==2 && decoded.shading[0].smooth);
+  // Principled schema5: independently validate typed material records/ranges.
+  std::vector<std::byte> principled(shaded.begin(),shaded.begin()+richEnd+4);
+  protocol::WriteU32LE(5,principled,0);
+  principled.resize(richEnd+4+2*52+44);
+  for(size_t i=0;i<2;++i) {
+    const size_t at=richEnd+4+i*52;
+    protocol::WriteU32LE(1,principled,at);
+    for(size_t j=0;j<24;++j) principled[at+4+j]=shaded[richEnd+4+i*24+j];
+    const float params[6]={.25f,.8f,1.45f,.5f,.2f,.9f};
+    for(size_t j=0;j<6;++j) protocol::WriteU32LE(std::bit_cast<std::uint32_t>(params[j]),principled,at+28+j*4);
+  }
+  for(size_t j=0;j<44;++j) principled[richEnd+4+104+j]=shaded[surface+j];
+  Require(scene::Decode(principled,decoded));
+  Require(decoded.materials[1].model==1 && decoded.materials[1].roughness==.25f);
+  Require(decoded.materials[1].metallic==.8f && decoded.materials[1].ior==1.45f);
+  Require(decoded.materials[1].emission[0]==2.f && decoded.shading[0].material==1);
+  bad=principled;bad.pop_back();reject(bad);
+  bad=principled;protocol::WriteU32LE(2,bad,richEnd+4);reject(bad);
+  for(size_t j=0;j<6;++j) for(float value:{-1.f,std::numeric_limits<float>::quiet_NaN(),101.f}) {
+    bad=principled;protocol::WriteU32LE(std::bit_cast<std::uint32_t>(value),bad,richEnd+4+28+j*4);reject(bad);
+  }
+  bad=principled;protocol::WriteU32LE(std::bit_cast<std::uint32_t>(.5f),bad,richEnd+4+36);reject(bad);
+  Require(decoded.materials[1].model==1 && decoded.materials[1].ior==1.45f);
+  // Schema6 area records retain schema5 materials/corner normals.
+  {
+    const size_t geometryEnd=valid.size();
+    std::vector<std::byte> area(principled.begin(),principled.begin()+geometryEnd+4);
+    protocol::WriteU32LE(6,area,0);
+    area.resize(geometryEnd+4+84+4);
+    const size_t at=geometryEnd+4;
+    for(size_t j=0;j<28;++j) area[at+j]=rich[at+j];
+    protocol::WriteU32LE(1,area,at+28);
+    auto f=[&](float v,size_t off){protocol::WriteU32LE(std::bit_cast<std::uint32_t>(v),area,off);};
+    f(1,at+32);f(1,at+48);f(1,at+64);f(2,at+68);f(3,at+72);f(3.14159265f,at+76);
+    area.insert(area.end(),principled.begin()+richEnd,principled.end());
+    Require(scene::Decode(area,decoded));Require(decoded.lights[0].type==1);
+    Require(decoded.lights[0].size_u==2 && decoded.lights[0].size_v==3);
+    Require(decoded.materials[1].model==1 && decoded.shading[0].smooth);
+    protocol::WriteU32LE(2,area,at+28);Require(scene::Decode(area,decoded));
+    bad=area;protocol::WriteU32LE(3,bad,at+28);reject(bad);
+    bad=area;protocol::WriteU32LE(0,bad,at+68);reject(bad);
+    bad=area;protocol::WriteU32LE(std::bit_cast<std::uint32_t>(4.f),bad,at+76);reject(bad);
+    bad=area;protocol::WriteU32LE(2,bad,at+80);reject(bad);
+    bad=area;protocol::WriteU32LE(0,bad,at+32);reject(bad);
+    bad=area;bad.pop_back();reject(bad);
+  }
+  // Counts formerly rejected by the prototype. Validate their actual byte extent,
+  // not just advertised counts, and retain the previous output on truncated input.
+  {
+    auto large=valid;
+    constexpr unsigned count=1000001;
+    large.resize(156ull+count*12ull+12);
+    protocol::WriteU32LE(count,large,148);
+    for(size_t i=0;i<3;++i) protocol::WriteU32LE(static_cast<unsigned>(i),large,156ull+count*12ull+i*4);
+    Require(scene::Decode(large,decoded));Require(decoded.vertices.size()==count);
+    large.pop_back();reject(large);
+    large=valid;large.resize(156+36+count*12ull);
+    protocol::WriteU32LE(count,large,152);
+    for(size_t t=0;t<count;++t) for(size_t i=0;i<3;++i)
+      protocol::WriteU32LE(static_cast<unsigned>(i),large,192+t*12+i*4);
+    Require(scene::Decode(large,decoded));Require(decoded.triangles.size()==count);
+    large.pop_back();reject(large);
+  }
   std::uint32_t state=123456;
   for(int i=0;i<10000;++i) {
     state=state*1664525u+1013904223u;

@@ -63,3 +63,36 @@ https://github.com/hayhamLT/PrevizRender , просмотренная ревиз
 Условия: GitHub распознаёт `THIRD_PARTY_LICENSES.md` как Other/NOASSERTION. Это перечень лицензий зависимостей; в нём отдельно указано, что собственный код приложения принадлежит Toy Robot Media и не становится GPL из-за FFmpeg. Явного разрешения свободно копировать собственный код в просмотренной ревизии не найдено. Пока использовать архитектурные идеи и публичные API; прямое включение их кода отложить до выяснения разрешения. MIT/LGPL/GPL зависимостей не распространять автоматически на всё приложение.
 
 Приоритет дальнейшей работы с отзывчивостью: сначала измерить текущие блокировки UI и полный restart, затем выбирать подходящий готовый блок. Эти проекты не доказывают устранение тормозов и совместимость с C4D2027.
+
+## Material references reviewed for the next stage — 2026-10-23
+
+- c4d_shader_introspect, d589458112282ec1565a222e58097948949331c4 (MIT):
+  https://github.com/475519905/c4d_shader_introspect . Use verified RS StandardMaterial
+  IDs/ports and runtime introspection as references. Dispatch on node space before
+  treating Mmaterial as legacy Standard. Do not copy semantic tables blindly:
+  native parameter1135 is diffuse-channel roughness, not reflection roughness.
+- ShaderBridge-MAYA-TO-C4D, 2691e4a4440d4335cf44bb7077a329cd38470c74 (MIT):
+  https://github.com/zhaozun123/ShaderBridge-MAYA-TO-C4D . Useful RS port constants
+  and separation of material data from graph building; it converts RS-to-RS,
+  not RS-to-Cycles. OpenPBR mapping is not established by the inspected modules.
+- CyclesForMaya, b6b86fb605d941185420203b570faf934cb595f1 (MIT):
+  https://github.com/rjmercier1/CyclesForMaya . Older DCC integration reference,
+  README requires a 2018 Cycles patch. Do not replace our pinned modern core.
+- MayaToCycles, 841c0a946f21a1b8c3614f44becbcb53c4864291:
+  https://github.com/ShaderManager/MayaToCycles . Inspected render_cmd.cpp assigns
+  default_surface; no ready modern material translator found there. Bridge license
+  not established in the inspected root, so no code copied.
+
+Next shader slice: shared PBR descriptor -> ready Cycles PrincipledBsdfNode,
+bounded modern Redshift StandardMaterial constants first; existing native uniform
+color/emission retained. UV/image textures next; OpenPBR and other node spaces
+need separate readers. These new references have not been vendored or copied.
+
+## Own material foundation supersedes RS-first authoring — 2026-10-23
+
+Use official Maxon example.nodes, SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432,
+Apache-2.0, for native Node Space/descriptions/creation/viewport/swatch lifetime.
+Use existing Cycles PrincipledBsdfNode for shading, not a new BSDF. No RS runtime
+or assets required by our own space. Previously reviewed renderEngine/introspection/
+ShaderBridge references remain useful for future optional converters and textures.
+Do not vendor legacy patched renderer cores merely to reuse their DCC wrappers.

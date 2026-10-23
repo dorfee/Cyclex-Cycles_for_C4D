@@ -41,6 +41,8 @@
 #include "olight.h"
 #include "ostage.h"
 #include "scene_bridge.h"
+#include "../../shared/scene_limits.h"
+#include "material_nodes.h"
 #include "lux_parameter_access.h"
 #include "ttexture.h"
 #include "plugin_ids.h"
@@ -58,10 +60,7 @@ struct Triangle
 {
 	UInt32 a, b, c;
 };
-struct Material
-{
-	Vector color = Vector(0.8), emission = Vector(0);
-};
+using Material = MaterialValues;
 struct TriangleShading
 {
 	UInt32 material = 0;
@@ -72,6 +71,10 @@ struct PointLight
 {
 	Vector position, strength;
 	Float radius = 0.1;
+	UInt32 type = 0;
+	Vector u = Vector(1, 0, 0), v = Vector(0, 1, 0), normal = Vector(0, 0, 1);
+	Float sizeU = 1, sizeV = 1, spread = 3.141592653589793;
+	Bool visible = false;
 };
 struct Inherited
 {
@@ -174,29 +177,59 @@ public:
 		Material value;
 		if (source && !clay)
 		{
-			if (!source->IsInstanceOf(Mmaterial) || source->GetFirstShader())
+			const Bool ownMaterial = ReadCinecyclesMaterial(source, value, error) iferr_return;
+			if (ownMaterial)
 			{
-				Fail(
-					"Only uniform Standard color/luminance materials are translated; texture/node graphs need the next adapter."_s);
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+				value.color = Linear(value.color);
+				value.emission = Linear(value.emission) * value.emissionStrength;
 			}
-			value.color =
-				lux::Integer(*source, MATERIAL_USE_COLOR) != 0
-					? Linear(lux::Vector(*source, MATERIAL_COLOR_COLOR)) * lux::Real(*source, MATERIAL_COLOR_BRIGHTNESS)
-					: Vector(0);
-			if (lux::Integer(*source, MATERIAL_USE_LUMINANCE) != 0)
-				value.emission = Linear(lux::Vector(*source, MATERIAL_LUMINANCE_COLOR)) *
-												 lux::Real(*source, MATERIAL_LUMINANCE_BRIGHTNESS);
+			else
+			{
+				if (source->IsNodeBased() || !source->IsInstanceOf(Mmaterial) || source->GetFirstShader())
+				{
+					Fail(
+						"Use Cinecycles Principled or a uniform Standard color/luminance material. Other node spaces and textures need a later adapter."_s);
+					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+				}
+				value.color = lux::Integer(*source, MATERIAL_USE_COLOR) != 0
+												? Linear(lux::Vector(*source, MATERIAL_COLOR_COLOR)) *
+														lux::Real(*source, MATERIAL_COLOR_BRIGHTNESS)
+												: Vector(0);
+				if (lux::Integer(*source, MATERIAL_USE_LUMINANCE) != 0)
+					value.emission = Linear(lux::Vector(*source, MATERIAL_LUMINANCE_COLOR)) *
+													 lux::Real(*source, MATERIAL_LUMINANCE_BRIGHTNESS);
+			}
 		}
 		auto valid = [](const Vector& v, Float maximum) -> Bool
 		{ return v.x >= 0 && v.y >= 0 && v.z >= 0 && v.x <= maximum && v.y <= maximum && v.z <= maximum; };
+		auto finiteColor = [](const Vector& v) -> Bool
+		{ return v.x >= -1.0e9 && v.x <= 1.0e9 && v.y >= -1.0e9 && v.y <= 1.0e9 && v.z >= -1.0e9 && v.z <= 1.0e9; };
+		if (!finiteColor(value.color) || !finiteColor(value.emission))
+		{
+			Fail(String("Non-finite or excessive material value: ") + (source ? source->GetName() : String("default")));
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+		}
+		// Scene-linear reflectance is bounded; preserve HDR emission while removing
+		// negative out-of-gamut channels introduced by the working-space conversion.
+		value.color = Vector(Min(1.0, Max(0.0, value.color.x)), Min(1.0, Max(0.0, value.color.y)), Min(1.0, Max(0.0, value.color.z)));
+		value.emission = Vector(Max(0.0, value.emission.x), Max(0.0, value.emission.y), Max(0.0, value.emission.z));
 		if (!valid(value.color, 1) || !valid(value.emission, 1.0e9))
 		{
 			Fail("Material color/emission is outside supported finite linear ranges."_s);
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
+		auto unit = [](Float v) -> Bool { return v >= 0 && v <= 1; };
+		if (!unit(value.roughness) || !unit(value.metallic) || !unit(value.specular) ||
+				!unit(value.transmission) || !unit(value.alpha) || !(value.ior >= 1 && value.ior <= 100))
+		{
+			Fail("Invalid Cinecycles Principled parameter range."_s);
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+		}
 		for (Int i = 0; i < materials.GetCount(); ++i)
-			if ((materials[i].color - value.color).GetLength() < 0.000001 &&
+			if (materials[i].principled == value.principled && materials[i].roughness == value.roughness &&
+					materials[i].metallic == value.metallic && materials[i].ior == value.ior &&
+					materials[i].specular == value.specular && materials[i].transmission == value.transmission &&
+					materials[i].alpha == value.alpha && (materials[i].color - value.color).GetLength() < 0.000001 &&
 					(materials[i].emission - value.emission).GetLength() < 0.000001)
 				return UInt32(i);
 		if (materials.GetCount() >= 4096)
@@ -247,15 +280,33 @@ public:
 		{
 			if (!object->GetDeformMode() || lux::Integer(*object, LIGHT_NOLIGHTRADIATION) != 0)
 				return true;
-			if (lux::Integer(*object, LIGHT_TYPE) != LIGHT_TYPE_OMNI)
-				return Fail(
-					"This bridge currently translates Omni lights; other light types are not yet supported."_s);
+			const Int32 lightType = lux::Integer(*object, LIGHT_TYPE);
+			if (lightType != LIGHT_TYPE_OMNI && lightType != LIGHT_TYPE_AREA)
+				return Fail("Use native Omni or Area Rectangle/Disc lights; Spot/Sun are not connected yet."_s);
 			if (lights.GetCount() >= 4096)
-				return Fail("Scene exceeds 4096 Omni lights."_s);
+				return Fail("Scene exceeds 4096 lights."_s);
 			PointLight light;
 			light.position = mg.off * kScale;
 			light.strength =
 				Linear(lux::Vector(*object, LIGHT_COLOR)) * lux::Real(*object, LIGHT_BRIGHTNESS) * 100.0;
+			if (lightType == LIGHT_TYPE_AREA)
+			{
+				const Int32 shape = lux::Integer(*object, LIGHT_AREADETAILS_SHAPE);
+				if (shape != LIGHT_AREADETAILS_SHAPE_RECTANGLE && shape != LIGHT_AREADETAILS_SHAPE_DISC)
+					return Fail(String("Unsupported Area shape on '") + object->GetName() + String("'. Use Rectangle or Disc."));
+				light.type = shape == LIGHT_AREADETAILS_SHAPE_DISC ? 2 : 1;
+				const Float sx = mg.sqmat.v1.GetLength(), sy = mg.sqmat.v2.GetLength();
+				const Float sz = mg.sqmat.v3.GetLength();
+				if (!(sx > 1.0e-12 && sy > 1.0e-12 && sz > 1.0e-12))
+					return Fail("Area light transform has a zero scale."_s);
+				light.u = mg.sqmat.v1 / sx; light.v = mg.sqmat.v2 / sy;
+				light.normal = mg.sqmat.v3 / sz;
+				light.sizeU = lux::Real(*object, LIGHT_AREADETAILS_SIZEX) * kScale * sx;
+				light.sizeV = (light.type == 2 ? lux::Real(*object, LIGHT_AREADETAILS_SIZEX) : lux::Real(*object, LIGHT_AREADETAILS_SIZEY)) * kScale * sy;
+				light.visible = lux::Integer(*object, LIGHT_AREADETAILS_SHOWINRENDER) != 0;
+				if (!(light.sizeU > 0 && light.sizeU <= 1.0e6 && light.sizeV > 0 && light.sizeV <= 1.0e6))
+					return Fail("Area light size is invalid."_s);
+			}
 			if (BaseTag *tag = FindRenderTag(object, kCinecyclesLightTagId))
 			{
 				const BaseContainer& data = tag->GetDataInstanceRef();
@@ -265,6 +316,9 @@ public:
 					light.radius = data.GetFloat(CC_LIGHT_RADIUS, 10.0) * kScale;
 					if (!(multiplier >= 0 && multiplier <= 1000000 && light.radius >= 0 && light.radius <= 1000000))
 						return Fail("Invalid Cycles light multiplier/radius."_s);
+					light.spread = data.GetFloat(CC_LIGHT_SPREAD, 3.141592653589793);
+					if (!(light.spread >= 0 && light.spread <= 3.141592653589793))
+						return Fail("Invalid Cycles area spread."_s);
 					light.strength *= multiplier;
 				}
 			}
@@ -284,8 +338,10 @@ public:
 		const CPolygon *polygons = mesh->GetPolygonR();
 		if (!vertices || !polygons)
 			return Fail("Evaluated polygon data is unavailable."_s);
-		if (points.GetCount() + count > 1000000 || triangles.GetCount() + static_cast<Int64>(faces) * 2 > 1000000)
-			return Fail("Scene exceeds the bounded snapshot geometry limits."_s);
+		// Bound actual serialized geometry, not a two-triangles-per-polygon guess.
+		if (156 + (points.GetCount() + Int64(count)) * 12 + triangles.GetCount() * 12 >
+			scene_limits::kMaxSnapshotBytes)
+			return Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() + String("'."));
 		// Reuse C4D's assignments and selection data, retaining TextureTag order.
 		const UInt32 inheritedSlot = MaterialSlot(state.material) iferr_return;
 		maxon::BaseArray<UInt32> faceMaterials;
@@ -361,6 +417,22 @@ public:
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 			if (a == b || b == c || a == c)
 				return maxon::OK;
+			// Different point indices can still form a zero-area triangle (imported
+			// assets and collapsed generated faces). Such faces have no surface to shade.
+			// Compute Ng from the actual emitted winding, as Cycles Triangle::compute_normal.
+			const Vector edge1 = points[base + UInt32(mirrored ? b : c)] - points[base + UInt32(a)];
+			const Vector edge2 = points[base + UInt32(mirrored ? c : b)] - points[base + UInt32(a)];
+			const Vector geometricNormal = Cross(edge1, edge2);
+			const Float area = geometricNormal.GetLength();
+			if (area == 0)
+				return maxon::OK;
+			if (!(area > 0 && area < 1.0e30))
+			{
+				Fail(String("Invalid evaluated triangle in object '") + object->GetName() +
+					String("', polygon ") + String::IntToString(face) + String("."));
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+			}
+			const Vector fallbackNormal = geometricNormal / area;
 			TriangleShading surface;
 			surface.material = faceMaterials[face];
 			surface.smooth = smooth;
@@ -387,21 +459,23 @@ public:
 				// Match the SDK normal convention to the emitted winding, including mirrors.
 				// Use the source face as reference so authored corner-normal variations survive.
 				const Vector sourceNormal = normalMatrix * CalcFaceNormal(vertices, CPolygon(a, b, c, c));
-				const Vector edge1 = points[base + UInt32(mirrored ? b : c)] - points[base + UInt32(a)];
-				const Vector edge2 = points[base + UInt32(mirrored ? c : b)] - points[base + UInt32(a)];
-				const Float orientation = Dot(sourceNormal, Cross(edge1, edge2)) < 0 ? -1.0 : 1.0;
+				const Float orientation = Dot(sourceNormal, geometricNormal) < 0 ? -1.0 : 1.0;
 				const Int32 corners[3] = { ca, mirrored ? cb : cc, mirrored ? cc : cb };
 				for (Int32 i = 0; i < 3; ++i)
 				{
 					const Vector n = normalMatrix * local[corners[i]];
 					const Float length = n.GetLength();
-					if (!(length > 1.0e-12 && length < 1.0e30))
-					{
-						Fail("Invalid evaluated surface normal."_s);
-						return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-					}
-					surface.normals[i] = (n / length) * orientation;
+					// Retain valid SDK/NormalTag corners, including authored hard edges.
+					// A missing/invalid corner gets this triangle's Ng, never a fixed axis.
+					surface.normals[i] = length > 1.0e-12 && length < 1.0e30
+						? (n / length) * orientation : fallbackNormal;
 				}
+			}
+			if (156 + points.GetCount() * 12 + (triangles.GetCount() + 1) * 12 >
+				scene_limits::kMaxSnapshotBytes)
+			{
+				Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() + String("'."));
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 			}
 			triangles.Append(Triangle{
 				base + UInt32(a), base + UInt32(mirrored ? b : c), base + UInt32(mirrored ? c : b) }) iferr_return;
@@ -516,25 +590,35 @@ ExportSnapshot(BaseDocument *document,
 	}
 	const Int extraLights = exporter.lights.GetCount() - 1;
 	const Int geometryBytes = 156 + count * 12 + faces * 12;
-	Bool richScene = cameraProjection != 0;
+	Bool areaScene = false;
+	for (const PointLight& light : exporter.lights)
+		areaScene = areaScene || light.type != 0;
+	const Int lightStride = areaScene ? 84 : 28;
+	Bool richScene = areaScene || cameraProjection != 0;
 	for (const PointLight& light : exporter.lights)
 		richScene = richScene || Abs(light.radius - 0.1) > 0.0000001;
-	Bool shadedScene = exporter.hasSmooth || exporter.materials.GetCount() > 1;
+	Bool principledScene = false;
+	for (const Material& material : exporter.materials)
+		principledScene = principledScene || material.principled;
+	const Int materialStride = (principledScene || areaScene) ? 52 : 24;
+	Bool shadedScene = areaScene || principledScene || exporter.hasSmooth || exporter.materials.GetCount() > 1;
 	for (const Material& material : exporter.materials)
 		shadedScene = shadedScene || material.emission.GetLength() > 0;
-	const Int lightEnd = geometryBytes + 8 + exporter.lights.GetCount() * 28;
-	const Int bytes = shadedScene ? lightEnd + 4 + exporter.materials.GetCount() * 24 + faces * 44
-																: geometryBytes + (richScene ? 8 + exporter.lights.GetCount() * 28
+	const Int lightEnd = geometryBytes + 8 + exporter.lights.GetCount() * lightStride;
+	const Int bytes = shadedScene ? lightEnd + 4 + exporter.materials.GetCount() * materialStride + faces * 44
+																: geometryBytes + (richScene ? 8 + exporter.lights.GetCount() * lightStride
 																														 : (extraLights ? 4 + extraLights * 24 : 0));
-	if (bytes > 16 * 1024 * 1024 - 24)
+	if (bytes > scene_limits::kMaxSnapshotBytes)
 	{
-		error = "Serialized scene exceeds the IPC payload limit."_s;
+		error = String("Scene snapshot needs ") + String::IntToString((bytes + 1048575) / 1048576) +
+			String(" MiB; current budget is 256 MiB (") + String::IntToString(count) +
+			String(" points, ") + String::IntToString(faces) + String(" triangles). Reduce subdivision or exclude objects with the Cinecycles Object tag.");
 		return false;
 	}
 	output.Resize(bytes) iferr_return;
 	ClearMem(output.GetFirst(), bytes);
 	UChar *data = output.GetFirst();
-	Put32(data, shadedScene ? 4 : (richScene ? 3 : (extraLights ? 2 : 1)));
+	Put32(data, areaScene ? 6 : (principledScene ? 5 : (shadedScene ? 4 : (richScene ? 3 : (extraLights ? 2 : 1)))));
 	Put32(data + 4, 1);
 	const Matrix cameraMatrix = camera->GetMgn();
 	PutMatrix(data + 12, cameraMatrix);
@@ -549,9 +633,18 @@ ExportSnapshot(BaseDocument *document,
 		Put32(data + geometryBytes, UInt32(exporter.lights.GetCount()));
 		for (Int i = 0; i < exporter.lights.GetCount(); ++i)
 		{
-			PutVector(data + geometryBytes + 4 + i * 28, exporter.lights[i].position);
-			PutVector(data + geometryBytes + 16 + i * 28, exporter.lights[i].strength);
-			PutFloat(data + geometryBytes + 28 + i * 28, exporter.lights[i].radius);
+			PutVector(data + geometryBytes + 4 + i * lightStride, exporter.lights[i].position);
+			PutVector(data + geometryBytes + 16 + i * lightStride, exporter.lights[i].strength);
+			PutFloat(data + geometryBytes + 28 + i * lightStride, exporter.lights[i].radius);
+			if (areaScene)
+			{
+				const PointLight& light = exporter.lights[i];
+				UChar *record = data + geometryBytes + 4 + i * lightStride;
+				Put32(record + 28, light.type);
+				PutVector(record + 32, light.u); PutVector(record + 44, light.v); PutVector(record + 56, light.normal);
+				PutFloat(record + 68, light.sizeU); PutFloat(record + 72, light.sizeV); PutFloat(record + 76, light.spread);
+				Put32(record + 80, light.visible ? 1 : 0);
+			}
 		}
 		Put32(data + lightEnd - 4, UInt32(cameraProjection));
 	}
@@ -569,10 +662,21 @@ ExportSnapshot(BaseDocument *document,
 		Put32(data + lightEnd, UInt32(exporter.materials.GetCount()));
 		for (Int i = 0; i < exporter.materials.GetCount(); ++i)
 		{
-			PutVector(data + lightEnd + 4 + i * 24, exporter.materials[i].color);
-			PutVector(data + lightEnd + 16 + i * 24, exporter.materials[i].emission);
+			const Material& material = exporter.materials[i];
+			UChar *record = data + lightEnd + 4 + i * materialStride;
+			const Int colorOffset = (principledScene || areaScene) ? 4 : 0;
+			PutVector(record + colorOffset, material.color);
+			PutVector(record + colorOffset + 12, material.emission);
+			if (principledScene || areaScene)
+			{
+				Put32(record, material.principled ? 1 : 0);
+				const Float values[6] = { material.roughness, material.metallic,		 material.ior,
+																	material.specular,	material.transmission, material.alpha };
+				for (Int32 j = 0; j < 6; ++j)
+					PutFloat(record + 28 + j * 4, values[j]);
+			}
 		}
-		const Int shadeStart = lightEnd + 4 + exporter.materials.GetCount() * 24;
+		const Int shadeStart = lightEnd + 4 + exporter.materials.GetCount() * materialStride;
 		for (Int i = 0; i < faces; ++i)
 		{
 			const TriangleShading& surface = exporter.shading[i];
@@ -596,7 +700,7 @@ ExportSnapshot(BaseDocument *document,
 		Put32(p + 8, t.c);
 	}
 	GePrint(
-		"Cinecycles: uniform diffuse/luminance material slots and C4D surface normals; reflection layers, textures and UV are not yet translated. Point-light intensity remains approximate."_s);
+		"Cinecycles: own Principled node materials and native uniform diffuse/emission; textures, connected shader graphs and native reflection layers are not translated yet. Point-light intensity remains approximate."_s);
 	return true;
 }
 }

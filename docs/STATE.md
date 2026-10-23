@@ -180,3 +180,235 @@ User now explicitly requested build and will test host themselves, superseding p
 ## Build2026.10.23.01 installed — 20261022-211419Z
 
 User confirmed Cinema closed. Process check found no Cinema/worker. Backed up only Cinecycles and own worker to `E:\VIBECODE\Cinecycles\build\backups\before-build-2026.10.23.01-20261022-211419Z`. Installed 18 files from verified manifest, including all native tag resources. Plugin SHA `ef19fbecdc90a38dce9284fcb03bfd7a55366540a5aa150cd63dba975b37a402`; worker SHA `1aa37dd578e35f77cdd9b726bdb688d4307753d00edf002621c26c559bf0d4c6`. All installed hashes verified. No Cinema installation/prefs/other plugins changed. No automatic launch/restart. New-build host verification remains pending user restart.
+
+## Build2026.10.23.02 — Phong/Clay candidate, not installed
+
+User confirmed Phong-related darkening. Fixed two source paths: SDK face-normal
+reference now aligns transformed Phong/NormalTag normals with emitted winding,
+including mirrors; worker fills flat corners with geometric normals when a mixed
+mesh has ATTR_STD_CORNER_NORMAL. Priorities and authored corner differences retained.
+
+Added Clay render ON/OFF button, default OFF. ExportOptions.clay overrides all
+geometry assignments with linear0.8 diffuse / zero emission before material and
+selection validation. No document/prefs/material edits. Existing light/camera/
+normal behavior preserved. Reuses Scale's cancel/join/coalesced restart; Stop clears
+restart and disables the button until completion. VideoPost defaults remain non-Clay.
+No IPC/schema change. Header build ID2026.10.23.02.
+
+SDK2026.3 plugin build PASS, no project warnings in output. Matching native worker
+build PASS, candidate cinecycles_worker_phong-clay.exe. Focused black-box mixed-normal
+fixture: prior installed worker FAIL relative L1=0.5000110498893544; candidate CPU
+PASS L1=0, OptiX PASS L1=1.0003473519231812e-7. Two frames per backend, existing
+test_worker IPC client reused. Initial sandbox run could not connect to the named
+pipe; actual scoped native checks ran successfully outside that restriction.
+No full suite, no live Cinema requests, no host/UI/exporter runtime PASS claimed.
+
+Cinema was running PID102440 during preparation: installed plugin and default
+worker hashes remain the build2026.10.23.01 values. Only build outputs and sources
+changed. Staged matching plugin/resources/worker plus manifest, rollback originals
+in build/backups/source-before-phong-clay-2026.10.23.02. Update both after Cinema
+is closed; never modify installation/prefs/other plugins or auto-launch Cinema.
+
+Manual next check: one scene with the same objects with/without Phong, explicit
+NormalTag/hard edge, negative and nonuniform scale; Clay on/off while active and
+Stop during pending restart. Export orientation, UI responsiveness and C4D2026/2027
+host behavior remain unverified. Then shared PBR -> Cycles Principled, bounded
+Redshift StandardMaterial adapter, UV/image textures and separate OpenPBR reader.
+
+## Build2026.10.23.02 installed — 20261023-070500Z
+
+User confirmed Cinema closed. Process check found no Cinema/worker. Backed up only Cinecycles and own worker to `E:\VIBECODE\Cinecycles\build\backups\before-build-2026.10.23.02-20261023-070500Z`. Installed 18 files from verified manifest, including all native tag resources. Plugin SHA `d11ccd935287a415771ee9284b7955cc1c9600de72310ff78b92ce78991717fe`; worker SHA `3fece66c641fa09417637fb631ca4d6dc6c94f6ca16afbdca4630c9239b58951`. All installed hashes verified. No Cinema installation/prefs/other plugins changed. No automatic launch/restart. New-build host verification remains pending user restart.
+
+## Build2026.10.23.03 — own Principled material candidate, not installed
+
+User confirmed installed .02 Phong and Clay working in C4D; this overrides the
+earlier pending-host note for those reported behaviors (not a complete SDK matrix).
+User clarified that authoring must not require buying or installing Redshift.
+Own native Cinecycles Node Space now takes priority; RS/OpenPBR conversion optional
+later. See ADR0007 for exact scope/contract.
+
+Implemented Cinecycles > Materials > Cinecycles Principled, ordinary C4D node
+material, own registered JSON descriptions, native Node Editor/AM data and Undo.
+Nine real inputs; native viewport approximation and fast color swatches (sphere
+previews not implemented). Uniform parameter export to ready Cycles Principled
+node through schema5/feature128. Preserves native uniform Standard/Clay/material
+slots/Phong. Rejects unsupported linked inputs and other node spaces explicitly.
+No RS API/asset/license/render calls; no conversion or edits of existing materials.
+
+SDK2026.3 plugin built warning-free after correcting version/API differences from
+the public Maxon example; matching worker built. Shared unit3/3 PASS. Small real
+worker checks6 PASS (CPU dielectric/metal/roughness/emission, OptiX, feature refusal).
+Exact C++ client progressive schema5 PASS; old .02 worker refusal PASS. No full
+legacy suite or live Cinema requests. Node Space/UI/Save/Undo and host2026/2027
+behavior remain UNVERIFIED. Installed .02 binaries unchanged, hashes checked.
+
+Candidate .03 staged with matching worker, full res/nodes, original Apache notices,
+manifest and package. Cinema was running PID101460; no install, launch, kill or
+prefs/installation changes. User must close Cinema before scoped update. Temporary
+development plugin command IDs still require official allocation before publishing.
+
+Next: short user check of menu/material creation, Node Editor/AM, assignment and
+live scalar changes, save/reopen/Undo and Clay; then UV/image texture graph using
+ready Cycles nodes and Maxon examples. Add optional RS/OpenPBR converter after own
+authoring works independently. P0 persistent session/geometry deltas still pending.
+
+## Build2026.10.23.03 installed — 20261023-075644Z
+
+User confirmed Cinema closed. Process check found no Cinema/worker. Backed up only Cinecycles and own worker to `E:\VIBECODE\Cinecycles\build\backups\before-build-2026.10.23.03-20261023-075644Z`. Installed 21 files from verified manifest, including all native tag resources. Plugin SHA `2cc0c97d25f3b985f4e972b3605ba97133b3ecd54f83c755a317ba290f49d407`; worker SHA `4125352cd2c8b11a925bb01ade7f103ae82e400e644d5199b448f783bf819355`. All installed hashes verified. No Cinema installation/prefs/other plugins changed. No automatic launch/restart. New-build host verification remains pending user restart.
+
+## Build 2026.10.23.04 — Material Manager creation and degenerate Phong geometry
+
+User reported Invalid evaluated surface normal and requested material creation in
+Material Manager > Create. Read-only live C4D 2027 inspection found Monstera
+Deliciosa: 11656 triangles, 2201 with zero world-space area. All 28365 corners
+of its surviving 9455 triangles had valid Phong normals. Four other evaluated
+meshes (13199 triangles) had valid areas/normals. Scene was not modified.
+
+Exporter now computes geometric Ng from the actual emitted winding before corner
+normal access, skips zero-area triangles (even with distinct point indices), and
+falls back to normalized Ng only for invalid corners on a valid surface. Existing
+SDK Phong/NormalTag values, winding/mirror correction, material indices and all
+other valid corners are retained. Non-finite area still fails with object/face
+context. No worker/schema/BSDF change. Cycles Triangle::compute_normal is the
+existing reference; normal evaluation remains SDK CreatePhongNormals/NormalTag.
+
+Reused existing Maxon menu registration and material command. Live resource IDs
+M_MATERIAL_MANAGER / IDS_MATERIAL_MANAGER_FILE identify Materials > Create;
+Cinecycles submenu inserts once, containing Cinecycles Principled. Top Cinecycles
+menu remains available. No menu layout/prefs files edited.
+
+SDK2026.3 Release build PASS, no warnings. Focused live geometry diagnosis and
+diff whitespace check PASS. No broad repeated worker tests (worker unchanged).
+New DLL staged, NOT INSTALLED; Cinema is running. User must close it before
+replacement. Host new-menu/render verification and C4D2026 check remain pending.
+
+## Build 2026.10.23.05 — large scene transport; .04 normals/menu retained
+
+Installed binary at diagnosis was still .03 (SHA 2cc0c97d25f3b985f4e972b3605ba97133b3ecd54f83c755a317ba290f49d407).
+Thus repeated Invalid evaluated surface normal was from the old exporter; .04 was
+staged only. No active document was available for a new scene census this turn.
+.05 retains .04's zero-area rejection, Ng fallback for invalid surviving corners,
+and Material Manager > Create > Cinecycles > Cinecycles Principled.
+
+Removed prototype 1,000,000 point/triangle cap and faces*2 pre-estimate. Exporter
+counts actual emitted triangles and bounds serialized data with a shared 256 MiB
+snapshot budget. Decoder validates 64-bit byte extents before allocation. New
+optional feature 1<<8 carries large scene snapshots through an immutable Windows
+mapping. Control packets remain limited to 16 MiB. Client first negotiates support;
+old worker returns UnsupportedFeature before mapping/send. Small snapshots retain
+the prior inline path. Mapping lifetime/cleanup reuse existing Win32 frame transport
+patterns. Rendering, mesh build, BSDF and core Cycles sources remain unchanged.
+
+Ready references inspected: SDK2026.3 CreatePhongNormals/CalcFaceNormal and Blender
+intern/cycles/blender/mesh.cpp corner-normal/native-triangle mapping. Existing Lux
+Hierarchy stays. c4d_shader_introspect remains a material/port data reference, not a
+geometry transport implementation. New scene envelope glue is own GPL3+ code.
+See ADR0008 for negotiated descriptor/ownership/bounds.
+
+Verification: plugin SDK2026.3 and worker builds PASS without warnings; shared unit
+3/3 PASS including >1M vertices/triangles and truncation. Exact C++ client rendered
+1,065,800 triangles / 534,361 points (66,097,380 snapshot bytes) on CPU, PASS. Large
+progressive cancellation PASS, old .03 worker refusal PASS, small inline schema5
+progressive render PASS. Seven malformed/unnegotiated/unavailable mapping cases
+PASS. First test attempt in restricted environment could not launch worker;
+approved standalone retry passed. No GUI/CLI Cinema launch, scene mutation, or
+full repeated renderer suite. Host scene/menu verification remains pending.
+
+Candidate staged, not yet installed at this entry. Next: scoped plugin+worker
+replacement with previous hashes guarded and backups, user manual check in C4D.
+Persistent Cycles session, geometry deltas/instancing and faster main-thread export
+remain future work; 256 MiB is a bounded snapshot budget, not unlimited geometry.
+
+## Build 2026.10.23.05 installed — 20261023-090409Z
+
+Process guard found no Cinema/worker. Installed and reverified 21 plugin/resource/worker files from manifest. Backup `E:\VIBECODE\Cinecycles\build\backups\before-build-2026.10.23.05-20261023-090409Z`. Plugin SHA `07e812551ad4a18407c99ba1f0bf865539dda5315b5fb8c51a8daab3730a5778`; worker SHA `4c60fd29cfd9962c66af853cd5608fa01661644fefb2ddf02bee46fa4917da4e`. Only user Cinecycles directory and own worker replaced. No installation/prefs/other-plugin changes, no Cinema launch. Installer guide update had a Python default-encoding error after successful installation; guide fixed with explicit UTF-8 and all installed hashes reverified. User scene/menu check remains pending.
+
+## Build 2026.10.23.06 — connected constants and viewport error isolation
+
+User confirmed progress with .05, but connecting Color to Base Color triggered the
+blanket connected-input rejection and reported a frozen/empty native viewport,
+including after closing/reopening the document. Read-only inspection of the live
+user graph confirmed SDK effective Base Color correctly resolved the connection:
+(0.04490261524915695, 0.005140915047377348, 0.0015098644653335214). The Color node
+output is ColorA; SDK propagated/converts to Color at the Principled input.
+
+Removed the blanket wire rejection. Reuse GraphNode::GetEffectivePortValue<T>()
+for direct values and SDK-resolvable constant node connections, per SDK graph.h
+1820-1850 and official Maxon viewport example. Missing/nonconstant values still
+produce an explicit render-export error; no fake texture evaluation or manual
+shader implementation. Worker/schema/BSDF unchanged.
+
+MaterialViewport::GetMaterialParameters previously propagated the same ReadNode
+error to Cinema's viewport exchange. Adapted the official Maxon
+NodeSpaceViewportMaterialExample::GetMaterialParameters iferr handler to return
+MaterialExchangeInterface::LoadMaterialDefaults(_type) on failure (without demo
+DbgStop). This isolates transient/unsupported graph errors from viewport material
+queries. MaterialSwatch initialization also returns a safe bounded neutral swatch
+on graph errors. Export stays strict. This is a concrete fault in the viewport
+error path; it is not yet proof that it is the sole cause of the reported persistent
+viewport freeze. User must check close/reopen and redraw after loading .06.
+
+SDK2026.3 Release build PASS without warnings; diff check PASS. Live graph read
+verified connected effective value, not new-DLL rendering. No repeated worker
+suite: transport/shading unchanged. No edits to working scene/materials, no Cinema
+launch or restart. Candidate staged; installation deferred while Cinema runs.
+Retains .05 large-scene transport, .04 normal fix and material-creation menu.
+
+## Build 2026.10.23.06 installed — 20261023-092203Z
+
+User confirmed Cinema closed; process guard passed. Installed 20 verified plugin/resource files, backup `E:\VIBECODE\Cinecycles\build\backups\before-build-2026.10.23.06-20261023-092203Z`. Plugin SHA `4e20d8140e9793443c46ae35313b92b2d8991d3c318c2e58ef93b06b716ffc46`. Worker unchanged. No rebuild, test run, Cinema launch, preferences or application installation changes. Host verification pending user.
+
+New user rule: ask permission each time before a new build for replacement/testing. This installation used the already-built .06 and user confirmation that Cinema was closed.
+
+## 2026.10.23.07 SOURCE ONLY — native Area, Render Settings dimensions, IPR scheduling
+
+User requested Area Light using native C4D controls, removal of Preview Width,
+Blender-based responsiveness improvements, and reported material color range error.
+Source changes prepared; NOT built, NOT tested, NOT installed. Explicit user
+permission is required before any new build/testing; installed .06 remains intact.
+
+Native Olight Area Rectangle/Disc maps to existing Cycles AreaLight, using C4D
+color/brightness, native dimensions, transform and Show in Render. Disc uses native
+Size X as diameter (LuxC4D reference); object X/Y scale can make an ellipse. Existing
+Cycles multiplier applies; new native tag angle CC_LIGHT_SPREAD is area-only,
+default pi. Omni radius is Omni-only. Other volumetric/object/line area shapes,
+Spot/Sun and full native lighting equivalence remain unsupported. Photometric
+energy calibration and direction must be checked in host; current numeric energy
+convention follows existing Omni bridge. No custom light object or emitter mesh.
+
+Schema6 extends light stride 28->84 bytes: legacy pos/strength/radius at 0..27,
+type u32 at28, unit basis u/v/normal float3 at32/44/56, sizeU/V/spread float at68/72/76,
+visible u32 at80. Schema5 material stride52 and corner normals retained. HELLO flag
+1<<9 required in addition to Principled support, old worker refused before send.
+Mapped scenes from .05 remain supported. Decoder checks lengths/types/finite unit
+basis/sizes/spread/visibility; reference-based area adapter uses ready Cycles class.
+
+Width widget removed. Preview reads both RDATA_XRES/YRES divided by Preview scale;
+shared 16-megapixel frame bound retained with actionable message. Native non-square
+pixel aspect remains unsupported by scene bridge.
+
+IPR Publish uses TryAcquireSRWLockExclusive, deferring a busy frame (Blender draw
+try_lock principle). Replaced indefinitely renewed 350ms quiet debounce with 80ms
+quiet interval or 150ms since first pending edit, after current worker joins.
+This cannot prove live updates inside a C4D modal mouse drag: native dialog timers
+may be delayed. Full clone/export and worker startup remain and can dominate.
+Blender's decisive path uses persistent Session, sync_recalc, ready_to_reset,
+scene mutex try_lock, Session::reset/start and set_navigating. Persistent worker,
+transform/camera delta messages and a safe host update hook remain next work.
+No viewport/document API calls are moved into a worker thread.
+
+Material export now validates finite bounded values before limiting linear
+reflectance to [0,1] and negative emission channels to zero; HDR emission retained.
+This handles out-of-gamut OCIO channels/overbright reflectance without aborting,
+but the screenshot's exact source material was not inspected and cause is not
+confirmed. Clipping alters out-of-range colors; NaN/Inf still fail with material name.
+
+References read locally: SDK olight.h, LuxC4D area shape export, pinned Blender
+intern/cycles/blender/light.cpp and session.cpp, pinned Cycles scene/light.h/.cpp.
+Prepared focused schema6 unit cases and worker Rectangle/Disc/refusal harness; none
+executed. Build number in source .07 is a candidate, not an installed binary.
+
+## Build 2026.10.23.07 installed
+
+{"version": "2026.10.23.07", "status": "installed_verified", "backup": "E:\\VIBECODE\\Cinecycles\\build\\backups\\before-build-2026.10.23.07-20261023-095506Z", "plugin_sha256": "d502c508de284e873353d261e76e5f2adca06ea0980467ea5536366df286c31c", "worker_sha256": "a341b8959bf3bc0aecee5f7f7dcfd8033cace29c3484b3ab1fe44aa6535c0337", "old_worker_sha256": "4c60fd29cfd9962c66af853cd5608fa01661644fefb2ddf02bee46fa4917da4e", "verified_files": 21, "host_verified": false}
+User permission received before build and tests. Only Cinecycles plugin/resources and own worker replaced; Cinema installation and prefs untouched. Host check pending.

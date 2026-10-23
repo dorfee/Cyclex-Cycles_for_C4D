@@ -214,7 +214,7 @@ int main(int argc, char** argv) {
     Job job;
     Mapping mapping;
     bool hello = false, started = false, notified = false;
-    bool in_flight = false, multi_light = false, render_tags = false, shading = false;
+    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
     std::uint32_t start_request = 0, width = 0, height = 0;
@@ -283,8 +283,11 @@ int main(int argc, char** argv) {
         multi_light=(handshake.payload.features&cinecycles::scene::kFeatureMultiLight)!=0;
         render_tags=(handshake.payload.features&cinecycles::scene::kFeatureRenderTags)!=0;
         shading=(handshake.payload.features&cinecycles::scene::kFeatureShading)!=0;
+        principled=(handshake.payload.features&cinecycles::scene::kFeaturePrincipled)!=0;
+        mapped_scene=(handshake.payload.features&cinecycles::scene_limits::kFeatureMappedScene)!=0;
+        area_light=(handshake.payload.features&cinecycles::scene::kFeatureAreaLight)!=0;
         p::EncodedHandshake ack; p::ProtocolError e;
-        if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
+        if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         hello = true; continue;
       }
@@ -316,17 +319,54 @@ int main(int argc, char** argv) {
       }
       std::shared_ptr<cinecycles::scene::Snapshot> snapshot;
       if (payload.size()>24) {
-        if(payload.size()>=28 && p::ReadU32LE(payload,24)==2 && !multi_light) {
+        std::span<const std::byte> scene_data=std::span<const std::byte>(payload).subspan(24);
+        Mapping scene_mapping;
+        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==cinecycles::scene_limits::kMappedSchema) {
+          if(!mapped_scene) {
+            send_error(pipe.value,session_id,h.request_id,5,"Mapped scene not negotiated"); continue;
+          }
+          if(scene_data.size()<12) {
+            send_error(pipe.value,session_id,h.request_id,4,"Truncated scene descriptor"); continue;
+          }
+          const auto size=p::ReadU32LE(scene_data,4), name_size=p::ReadU32LE(scene_data,8);
+          if(size<156 || size>cinecycles::scene_limits::kMaxSnapshotBytes || name_size<24 ||
+             name_size>127 || scene_data.size()!=12ull+name_size) {
+            send_error(pipe.value,session_id,h.request_id,4,"Invalid scene mapping bounds"); continue;
+          }
+          const std::string name(reinterpret_cast<const char*>(scene_data.data()+12),name_size);
+          if(!name.starts_with("Local\\cinecycles-scene-") ||
+             name.find_first_not_of("0123456789-",23)!=std::string::npos) {
+            send_error(pipe.value,session_id,h.request_id,4,"Invalid scene mapping name"); continue;
+          }
+          scene_mapping.handle.value=OpenFileMappingA(FILE_MAP_READ,FALSE,name.c_str());
+          if(scene_mapping.handle.value)
+            scene_mapping.view=MapViewOfFile(scene_mapping.handle.value,FILE_MAP_READ,0,0,size);
+          if(!scene_mapping.view) {
+            send_error(pipe.value,session_id,h.request_id,4,"Scene mapping unavailable or too short"); continue;
+          }
+          scene_data={static_cast<const std::byte*>(scene_mapping.view),size};
+        }
+        if(scene_data.size()>=156 && !mapped_scene &&
+           (p::ReadU32LE(scene_data,148)>1000000 || p::ReadU32LE(scene_data,152)>1000000)) {
+          send_error(pipe.value,session_id,h.request_id,5,"Expanded scene limits not negotiated"); continue;
+        }
+        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==2 && !multi_light) {
           send_error(pipe.value,session_id,h.request_id,5,"Multi-light snapshot not negotiated"); continue;
         }
-        if(payload.size()>=28 && p::ReadU32LE(payload,24)==3 && !render_tags) {
+        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==3 && !render_tags) {
           send_error(pipe.value,session_id,h.request_id,5,"Render-tag snapshot not negotiated"); continue;
         }
-        if(payload.size()>=28 && p::ReadU32LE(payload,24)==4 && !shading) {
+        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==4 && !shading) {
           send_error(pipe.value,session_id,h.request_id,5,"Shading snapshot not negotiated"); continue;
         }
+        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)>=5 && !principled) {
+          send_error(pipe.value,session_id,h.request_id,5,"Principled snapshot not negotiated"); continue;
+        }
+        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==6 && !area_light) {
+          send_error(pipe.value,session_id,h.request_id,5,"Area light snapshot not negotiated"); continue;
+        }
         snapshot=std::make_shared<cinecycles::scene::Snapshot>();
-        if (!cinecycles::scene::Decode(std::span<const std::byte>(payload).subspan(24),*snapshot)) {
+        if (!cinecycles::scene::Decode(scene_data,*snapshot)) {
           send_error(pipe.value,session_id,h.request_id,4,"Invalid scene snapshot"); continue;
         }
       }

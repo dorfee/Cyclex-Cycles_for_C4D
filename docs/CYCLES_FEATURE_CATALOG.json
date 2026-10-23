@@ -565,28 +565,28 @@
       "items": [
         {
           "symbol": "CC_FUTURE_PHONG_SUPPORT",
-          "label": "Phong / NormalTag export (source only, unverified)",
+          "label": "Phong / NormalTag export",
           "type": "stat",
-          "status": "source_only",
+          "status": "implemented_user_confirmed",
           "id": 30063
         },
         {
           "symbol": "CC_FUTURE_MATERIAL_SLOTS",
-          "label": "Per-face material slots and emission (source only, unverified)",
+          "label": "Uniform per-face material slots and emission",
           "type": "stat",
-          "status": "source_only",
+          "status": "implemented_uniform_only",
           "id": 30064
         },
         {
           "symbol": "CC_FUTURE_PRINCIPLED",
-          "label": "Principled BSDF: roughness / metallic / IOR",
+          "label": "Cinecycles Principled via Cinecycles > Materials",
           "type": "stat",
-          "status": "planned",
+          "status": "built_worker_verified_host_pending",
           "id": 30065
         },
         {
           "symbol": "CC_FUTURE_PRINCIPLED_EXTRA",
-          "label": "Transmission / coat / sheen / subsurface",
+          "label": "Coat / sheen / subsurface",
           "type": "stat",
           "status": "planned",
           "id": 30066
