@@ -15,6 +15,7 @@ namespace cinecycles::protocol
 	inline constexpr std::uint32_t kMaxErrorTextSize = 1024;
 	inline constexpr std::uint32_t kFeatureCpu = 1u << 0;
 	inline constexpr std::uint32_t kFeatureOptix = 1u << 1;
+	inline constexpr std::uint32_t kFeatureProgressive = 1u << 3;
 
 	enum class MessageType : std::uint16_t
 	{
@@ -28,6 +29,7 @@ namespace cinecycles::protocol
 		Progress = 8,
 		FrameReady = 9,
 		Error = 10,
+		FrameAck = 11,
 	};
 
 	enum class ProtocolError : std::uint8_t
@@ -117,7 +119,7 @@ namespace cinecycles::protocol
 	[[nodiscard]] constexpr bool IsKnownMessageType(const std::uint16_t value) noexcept
 	{
 		return value >= static_cast<std::uint16_t>(MessageType::Hello) &&
-			value <= static_cast<std::uint16_t>(MessageType::Error);
+			value <= static_cast<std::uint16_t>(MessageType::FrameAck);
 	}
 
 	[[nodiscard]] constexpr bool IsKnownErrorCode(const std::uint16_t value) noexcept

@@ -52,7 +52,10 @@ try {
         # Include even empty global resource files in every installed package.
         foreach ($resource in @('c4d_symbols.h', 'strings_en-US/c4d_strings.str',
             'description/vpcinecycles.h', 'description/vpcinecycles.res',
-            'strings_en-US/description/vpcinecycles.str')) {
+            'strings_en-US/description/vpcinecycles.str', 'description/cc_tag_ids.h', 'description/cc_future_ids.h',
+            'description/tcccamera.h', 'description/tcccamera.res', 'strings_en-US/description/tcccamera.str',
+            'description/tcclight.h', 'description/tcclight.res', 'strings_en-US/description/tcclight.str',
+            'description/tccobject.h', 'description/tccobject.res', 'strings_en-US/description/tccobject.str')) {
             if (!(Test-Path -LiteralPath (Join-Path $repo "plugin/res/$resource") -PathType Leaf)) {
                 throw "Missing required plugin resource: $resource"
             }
@@ -86,7 +89,7 @@ try {
         Write-Output "PASSED shared unit tests. Log: $testLog"
     }
     if ($Suite -eq 'all') { Invoke-HeadlessChecks }
-    Write-Output 'UNAVAILABLE: worker/core build targets are not implemented.'
+    Write-Output 'Worker: build separately with tools/build_worker.ps1; IPC checks: tools/test_worker.py. These are not run by this shared/plugin suite.'
     exit 0
 } catch {
     Write-Error $_ -ErrorAction Continue

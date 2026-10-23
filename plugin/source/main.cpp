@@ -6,40 +6,44 @@
 #include "c4d.h"
 #include "plugin_ids.h"
 
-cinema::Bool RegisterCinecyclesRenderer();
+cinema::Bool
+RegisterCinecyclesRenderer();
 
-namespace
+namespace cinecycles
 {
-class CinecyclesStatusCommand final : public cinema::CommandData
+cinema::Bool
+RegisterPreview();
+void
+ShutdownPreview();
+cinema::Bool
+RegisterTags();
+cinema::Bool
+BuildMenus();
+}
+
+cinema::Bool
+cinema::PluginStart()
 {
-public:
-	cinema::Bool Execute(cinema::BaseDocument*, cinema::GeDialog*) override
+	return RegisterCinecyclesRenderer() && cinecycles::RegisterPreview() && cinecycles::RegisterTags();
+}
+
+void
+cinema::PluginEnd()
+{
+	cinecycles::ShutdownPreview();
+}
+
+cinema::Bool
+cinema::PluginMessage(cinema::Int32 id, void *)
+{
+	// SDK requires threads/dialogs to stop before other plugins and thread services end.
+	if (id == C4DPL_ENDACTIVITY || id == C4DPL_SHUTDOWNTHREADS)
 	{
-		cinema::GePrint("Cinecycles: VideoPost prototype registered; Cycles worker is not implemented. Rendering is unavailable."_s);
+		cinecycles::ShutdownPreview();
 		return true;
 	}
-};
-
-cinema::Bool RegisterCinecyclesStatusCommand()
-{
-	return cinema::RegisterCommandPlugin(
-		kCinecyclesStatusCommandId, "Cinecycles Status"_s, 0, nullptr,
-		"Print Cinecycles prototype status to the Console"_s,
-		NewObjClear(CinecyclesStatusCommand));
-}
-}
-
-cinema::Bool cinema::PluginStart()
-{
-	return RegisterCinecyclesRenderer() && RegisterCinecyclesStatusCommand();
-}
-
-void cinema::PluginEnd()
-{
-}
-
-cinema::Bool cinema::PluginMessage(cinema::Int32 id, void*)
-{
+	if (id == C4DPL_BUILDMENU)
+		return cinecycles::BuildMenus();
 	if (id == C4DPL_INIT_SYS)
 		return cinema::g_resource.Init();
 	return false;

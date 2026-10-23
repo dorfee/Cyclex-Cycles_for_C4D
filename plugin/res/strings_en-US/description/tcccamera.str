@@ -1,0 +1,17 @@
+STRINGTABLE tcccamera
+{
+ tcccamera "Cinecycles Camera";
+ CC_TAG_ENABLED "Enable Cycles overrides";
+ CC_CAMERA_PROJECTION "Projection";
+ CC_CAMERA_NATIVE "Use Cinema 4D camera";
+ CC_CAMERA_PANORAMA "Cycles equirectangular panorama";
+
+ CC_FUTURE_GROUP_CAMERA "Camera translation roadmap";
+ CC_FUTURE_CAMERA_DOF "[X] Export native C4D DOF / focus / aperture";
+ CC_FUTURE_CAMERA_ORTHO "[X] Export native orthographic camera";
+ CC_FUTURE_CAMERA_SHIFT "[X] Export native film shift";
+ CC_FUTURE_CAMERA_FISHEYE "[X] Fisheye / mirror-ball / cubemap panorama";
+ CC_FUTURE_PANORAMA_LATITUDE "[X] Panorama latitude range";
+ CC_FUTURE_PANORAMA_LONGITUDE "[X] Panorama longitude range";
+ CC_FUTURE_CAMERA_STEREO "[X] Stereo panorama";
+}

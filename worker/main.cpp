@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Native worker: one render per connection, immutable final RGBA32F mapping.
+#include <windows.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <exception>
+#include <fstream>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+#include "shared/protocol_v1.h"
+#include "device/device.h"
+#include "scene/camera.h"
+#include "scene/pass.h"
+#include "scene/scene.h"
+#include "session/buffers.h"
+#include "session/output_driver.h"
+#include "session/session.h"
+#include "app/cycles_xml.h"
+#include "util/path.h"
+#include "worker/scene_builder.h"
+#include "worker/pass_buffer.h"
+
+namespace p = cinecycles::protocol;
+using Bytes = std::vector<std::byte>;
+using Clock = std::chrono::steady_clock;
+
+// Optional, explicitly enabled diagnostic capture. No files without the env var.
+static void trace_bytes(const char* kind, const Bytes& bytes) {
+  const char* directory=std::getenv("CINECYCLES_WORKER_TRACE_DIR");
+  if (!directory || !*directory) return;
+  const std::string path=std::string(directory)+"/"+kind+"-"+std::to_string(GetCurrentProcessId())+".bin";
+  std::ofstream output(path,std::ios::binary|std::ios::trunc);
+  output.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+}
+struct Handle {
+  HANDLE value = INVALID_HANDLE_VALUE;
+  explicit Handle(HANDLE h) : value(h) {}
+  ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+  Handle(const Handle&) = delete;
+  Handle& operator=(const Handle&) = delete;
+};
+struct Mapping {
+  Handle handle{nullptr};
+  void* view = nullptr;
+  ~Mapping() { if (view) UnmapViewOfFile(view); }
+  void release() {
+    if (view) { UnmapViewOfFile(view); view=nullptr; }
+    if (handle.value && handle.value != INVALID_HANDLE_VALUE) { CloseHandle(handle.value); handle.value=nullptr; }
+  }
+  void create(const std::string& name, DWORD size) {
+    handle.value = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, size, name.c_str());
+    const DWORD error = GetLastError();
+    if (!handle.value || error == ERROR_ALREADY_EXISTS) throw std::runtime_error("Mapping creation/collision");
+    view = MapViewOfFile(handle.value, FILE_MAP_WRITE, 0, 0, size);
+    if (!view) throw std::runtime_error("MapViewOfFile failed");
+  }
+};
+struct Job {
+  std::atomic<bool> cancel{false}, done{false};
+  std::thread thread;
+  Bytes pixels;
+  cinecycles::worker::PassBuffer pass;
+  std::atomic<std::uint64_t> generation{0};
+  std::atomic<unsigned> samples{0};
+  bool progressive = false;
+  unsigned total_samples = 0;
+  std::string error;
+  std::uint16_t error_code = 7;
+  ~Job() { cancel = true; if (thread.joinable()) thread.join(); }
+};
+
+// Never block the control loop on a partial client message.
+bool read_exact(HANDLE pipe, std::byte* output, DWORD size, Job& job) {
+  const auto deadline = Clock::now() + std::chrono::seconds(120);
+  DWORD received = 0;
+  while (received < size) {
+    DWORD available = 0;
+    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) { job.cancel = true; return false; }
+    if (Clock::now() >= deadline) { job.cancel = true; return false; }
+    if (!available) { Sleep(5); continue; }
+    DWORD n = 0;
+    if (!ReadFile(pipe, output + received, (std::min)(available, size - received), &n, nullptr) || !n) return false;
+    received += n;
+  }
+  return true;
+}
+void send(HANDLE pipe, p::MessageType type, std::uint64_t session,
+          std::uint32_t request, const Bytes& payload) {
+  p::EncodedHeader header;
+  p::ProtocolError error;
+  if (!p::EncodeHeader({type, static_cast<std::uint32_t>(payload.size()), session, request}, header, error))
+    throw std::runtime_error("Invalid outbound header");
+  Bytes data(header.begin(), header.end());
+  data.insert(data.end(), payload.begin(), payload.end());
+  DWORD n = 0;
+  // PIPE_NOWAIT ensures a stalled reader cannot deadlock worker shutdown.
+  if (!WriteFile(pipe, data.data(), static_cast<DWORD>(data.size()), &n, nullptr) || n != data.size())
+    throw std::runtime_error("Pipe write failed/stalled");
+}
+void send_error(HANDLE pipe, std::uint64_t session, std::uint32_t request,
+                std::uint16_t code, const std::string& text) {
+  const auto message = text.substr(0, 1024);
+  Bytes bytes(8 + message.size());
+  p::WriteU16LE(code, bytes, 0);
+  bytes[2] = std::byte{0};
+  p::WriteU32LE(static_cast<std::uint32_t>(message.size()), bytes, 4);
+  std::memcpy(bytes.data() + 8, message.data(), message.size());
+  send(pipe, p::MessageType::Error, session, request, bytes);
+}
+
+// Reuse Cycles OutputDriver update_render_tile and the attributed CCSycles PassBuffer.
+class FrameOutput final : public ccl::OutputDriver {
+  Job& job;
+  int width, height;
+  Clock::time_point last_update{};
+  bool copy(const Tile& tile, bool final) {
+    if (!final && (!job.progressive || Clock::now()-last_update < std::chrono::milliseconds(200))) return false;
+    if (tile.size.x != width || tile.size.y != height || tile.offset.x || tile.offset.y) {
+      job.error = "Expected full-frame output"; return false;
+    }
+    std::vector<float> pixels(static_cast<size_t>(width)*height*4), top(pixels.size());
+    if (!tile.get_pass_pixels("combined",4,pixels.data())) { job.error="Combined pass unavailable"; return false; }
+    const size_t stride=static_cast<size_t>(width)*4;
+    for(int y=0;y<height;++y)
+      std::memcpy(top.data()+static_cast<size_t>(y)*stride,pixels.data()+static_cast<size_t>(height-1-y)*stride,stride*sizeof(float));
+    if(job.progressive) {
+      if(!job.pass.Update(0,0,width,height,top)) { job.error="Pass buffer update failed"; return false; }
+      job.generation.fetch_add(1,std::memory_order_release);
+    } else {
+      job.pixels.resize(top.size()*sizeof(float));
+      std::memcpy(job.pixels.data(),top.data(),job.pixels.size());
+    }
+    last_update=Clock::now();
+    return true;
+  }
+public:
+  FrameOutput(Job& j,int w,int h):job(j),width(w),height(h) {}
+  void write_render_tile(const Tile& tile) override { copy(tile,true); }
+  bool update_render_tile(const Tile& tile) override { return copy(tile,false); }
+};
+
+void render(Job& job, int width, int height, int samples, bool optix, const std::string& scene,
+            std::shared_ptr<const cinecycles::scene::Snapshot> snapshot) {
+  try {
+    const auto type = optix ? ccl::DEVICE_OPTIX : ccl::DEVICE_CPU;
+    const auto devices = ccl::Device::available_devices(static_cast<ccl::DeviceTypeMask>(1 << type));
+    if (devices.empty()) { job.error_code = 6; throw std::runtime_error("Requested device unavailable; no fallback"); }
+    ccl::SessionParams params;
+    params.device = devices.front();
+    // Preserve UI/viewport CPU headroom for interactive previews. Cycles owns scheduling.
+    if (job.progressive && !optix) {
+      const unsigned available = std::thread::hardware_concurrency();
+      params.threads = static_cast<int>(available > 2 ? available - 2 : 1);
+    }
+    // Background terminates at the target sample count. Headless=false permits
+    // scheduler output updates; no DisplayDriver/OpenGL window is created.
+    params.background = true; params.headless = !job.progressive;
+    params.use_resolution_divider = false;
+    params.samples = samples; params.use_auto_tile = false;
+    ccl::SceneParams scene_params;
+    ccl::Session session(params, scene_params);
+    if (snapshot) cinecycles::worker::BuildScene(*session.scene, *snapshot);
+    else { if (scene.empty()) { job.error_code=4; throw std::runtime_error("Snapshot required without a test XML fixture"); } ccl::xml_read_file(session.scene.get(), scene.c_str()); }
+    session.scene->camera->set_full_width(width);
+    session.scene->camera->set_full_height(height);
+    session.scene->camera->compute_auto_viewplane();
+    auto* pass = session.scene->create_node<ccl::Pass>();
+    pass->set_name(ccl::ustring("combined")); pass->set_type(ccl::PASS_COMBINED);
+    session.set_output_driver(ccl::make_unique<FrameOutput>(job, width, height));
+    ccl::BufferParams buffer;
+    buffer.width = buffer.full_width = width;
+    buffer.height = buffer.full_height = height;
+    session.reset(params, buffer);
+    session.progress.set_update_callback([&] {
+      job.samples.store(static_cast<unsigned>((std::max)(0,session.progress.get_current_sample())),std::memory_order_relaxed);
+    });
+    session.progress.set_cancel_callback([&] {
+      if (job.cancel.load()) session.progress.set_cancel("Client cancelled");
+    });
+    if (!job.cancel) { session.start(); session.wait(); }
+    if (session.progress.get_error()) throw std::runtime_error(session.progress.get_error_message());
+    if (job.cancel) { job.error_code = 9; job.error = "Cancelled"; if(!job.progressive) job.pixels.clear(); }
+    else if ((job.progressive ? job.generation.load()==0 : job.pixels.empty()) && job.error.empty()) job.error = "Render produced no frame";
+  } catch (const std::exception& e) { job.error = e.what(); }
+  job.done.store(true, std::memory_order_release);
+}
+
+int main(int argc, char** argv) {
+  try {
+    if ((argc != 5 && argc != 7) || std::string(argv[1]) != "--pipe" || std::string(argv[3]) != "--resources" ||
+        (argc == 7 && std::string(argv[5]) != "--scene")) throw std::runtime_error("Usage: --pipe NAME --resources DIR --scene XML");
+    ccl::path_init(argv[4]);
+    if (argc == 7 && !ccl::path_is_file(argv[6])) throw std::runtime_error("Test scene file does not exist");
+    const std::string pipe_name = argv[2];
+    if (pipe_name.rfind("\\\\.\\pipe\\cinecycles-", 0) != 0) throw std::runtime_error("Invalid pipe namespace");
+    Handle pipe(CreateNamedPipeA(pipe_name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+      1, 65536, 65536, 0, nullptr));
+    if (pipe.value == INVALID_HANDLE_VALUE) throw std::runtime_error("CreateNamedPipe failed");
+    const auto connect_deadline = Clock::now() + std::chrono::seconds(30);
+    while (!ConnectNamedPipe(pipe.value, nullptr)) {
+      const DWORD e = GetLastError();
+      if (e == ERROR_PIPE_CONNECTED) break;
+      if (e == ERROR_NO_DATA) return 0; // Client connected and closed before acceptance.
+      if (e != ERROR_PIPE_LISTENING || Clock::now() > connect_deadline) throw std::runtime_error("Client connection timeout/error");
+      Sleep(5);
+    }
+    Job job;
+    Mapping mapping;
+    bool hello = false, started = false, notified = false;
+    bool in_flight = false, multi_light = false, render_tags = false, shading = false;
+    std::uint64_t frame_sequence = 0, sent_generation = 0;
+    std::uint64_t session_id = 0, revision = 0;
+    std::uint32_t start_request = 0, width = 0, height = 0;
+    auto publish = [&](bool final) {
+      if (job.progressive) {
+        auto snapshot=job.pass.Snapshot();
+        job.pixels.resize(snapshot.pixels.size()*sizeof(float));
+        std::memcpy(job.pixels.data(),snapshot.pixels.data(),job.pixels.size());
+      }
+      ++frame_sequence;
+      const std::string name="Local\\cinecycles-frame-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(frame_sequence);
+      trace_bytes("frame",job.pixels);
+      mapping.create(name,static_cast<DWORD>(job.pixels.size()));
+      std::memcpy(mapping.view,job.pixels.data(),job.pixels.size());
+      Bytes frame(48+name.size()+(job.progressive?12:0));
+      p::WriteU64LE(revision,frame,0); p::WriteU64LE(frame_sequence,frame,8);
+      p::WriteU32LE(width,frame,16); p::WriteU32LE(height,frame,20);
+      p::WriteU32LE(width*16,frame,24); p::WriteU32LE(1,frame,28);
+      p::WriteU64LE(job.pixels.size(),frame,32); p::WriteU32LE(1,frame,40);
+      p::WriteU32LE(static_cast<std::uint32_t>(name.size()),frame,44);
+      std::memcpy(frame.data()+48,name.data(),name.size());
+      if(job.progressive) {
+        p::WriteU32LE(final?1:0,frame,48+name.size());
+        p::WriteU32LE((std::min)(job.samples.load(),job.total_samples),frame,52+name.size());
+        p::WriteU32LE(job.total_samples,frame,56+name.size());
+      }
+      send(pipe.value,p::MessageType::FrameReady,session_id,start_request,frame);
+      in_flight=true;
+    };
+
+    auto last_activity = Clock::now();
+    for (;;) {
+      if (started && !notified) {
+        const bool done=job.done.load(std::memory_order_acquire);
+        if(done && job.thread.joinable()) job.thread.join();
+        if(done && !job.error.empty()) {
+          send_error(pipe.value,session_id,start_request,job.error_code,job.error); notified=true;
+        } else if(!in_flight && (done || (job.progressive && job.generation.load(std::memory_order_acquire)!=sent_generation))) {
+          sent_generation=job.generation.load(std::memory_order_acquire);
+          publish(done);
+          if(done) notified=true;
+        }
+      }
+      DWORD available = 0;
+      if (!PeekNamedPipe(pipe.value, nullptr, 0, nullptr, &available, nullptr)) break;
+      if (!available) {
+        if (Clock::now() - last_activity > std::chrono::seconds(120)) break;
+        Sleep(5); continue;
+      }
+      last_activity = Clock::now();
+      p::EncodedHeader header;
+      if (!read_exact(pipe.value, header.data(), static_cast<DWORD>(header.size()), job)) break;
+      const auto decoded = p::DecodeHeader(header);
+      if (!decoded) { send_error(pipe.value, 0, 0, 3, "Invalid header/version"); break; }
+      const auto& h = decoded.header;
+      Bytes payload(h.payload_size);
+      if (!read_exact(pipe.value, payload.data(), h.payload_size, job)) break;
+      if (!hello) {
+        if (h.type != p::MessageType::Hello || !h.session_id) { send_error(pipe.value,h.session_id,h.request_id,3,"HELLO required"); break; }
+        const auto handshake = p::DecodeHandshake(payload);
+        if (!handshake || handshake.payload.min_version > 1 || handshake.payload.max_version < 1) {
+          send_error(pipe.value,h.session_id,h.request_id,2,"No common protocol"); break;
+        }
+        session_id = h.session_id;
+        job.progressive=(handshake.payload.features&p::kFeatureProgressive)!=0;
+        multi_light=(handshake.payload.features&cinecycles::scene::kFeatureMultiLight)!=0;
+        render_tags=(handshake.payload.features&cinecycles::scene::kFeatureRenderTags)!=0;
+        shading=(handshake.payload.features&cinecycles::scene::kFeatureShading)!=0;
+        p::EncodedHandshake ack; p::ProtocolError e;
+        if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
+        send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
+        hello = true; continue;
+      }
+      if (h.session_id != session_id) { send_error(pipe.value,h.session_id,h.request_id,3,"Session mismatch"); continue; }
+      if(h.type==p::MessageType::FrameAck) {
+        if(!job.progressive || !in_flight || notified || payload.size()!=16 ||
+           p::ReadU64LE(payload,0)!=revision || p::ReadU64LE(payload,8)!=frame_sequence) {
+          send_error(pipe.value,session_id,h.request_id,3,"Invalid frame acknowledgement"); continue;
+        }
+        mapping.release(); in_flight=false; last_activity=Clock::now(); continue;
+      }
+      if ((h.type == p::MessageType::Stop || h.type == p::MessageType::Cancel) && payload.size() == 8) {
+        if (started && p::ReadU64LE(payload,0) != revision) {
+          send_error(pipe.value,session_id,h.request_id,3,"Revision mismatch"); continue;
+        }
+        if (h.type == p::MessageType::Stop) break;
+        if (!started || notified) { send_error(pipe.value,session_id,h.request_id,3,"No active render"); continue; }
+        job.cancel = true; continue;
+      }
+      if (h.type != p::MessageType::StartRender || started || payload.size() < 24) {
+        send_error(pipe.value,session_id,h.request_id,5,"One START_RENDER per connection; unsupported command/payload"); continue;
+      }
+      trace_bytes("start",payload);
+      revision = p::ReadU64LE(payload,0); width = p::ReadU32LE(payload,8); height = p::ReadU32LE(payload,12);
+      const auto samples = p::ReadU32LE(payload,16), device = p::ReadU32LE(payload,20);
+      if (!revision || !width || !height || static_cast<std::uint64_t>(width)*height > 16777216 ||
+          !samples || samples > 1048576 || device > 1 || job.cancel) {
+        send_error(pipe.value,session_id,h.request_id,4,"Invalid dimensions/samples/device/revision/state"); continue;
+      }
+      std::shared_ptr<cinecycles::scene::Snapshot> snapshot;
+      if (payload.size()>24) {
+        if(payload.size()>=28 && p::ReadU32LE(payload,24)==2 && !multi_light) {
+          send_error(pipe.value,session_id,h.request_id,5,"Multi-light snapshot not negotiated"); continue;
+        }
+        if(payload.size()>=28 && p::ReadU32LE(payload,24)==3 && !render_tags) {
+          send_error(pipe.value,session_id,h.request_id,5,"Render-tag snapshot not negotiated"); continue;
+        }
+        if(payload.size()>=28 && p::ReadU32LE(payload,24)==4 && !shading) {
+          send_error(pipe.value,session_id,h.request_id,5,"Shading snapshot not negotiated"); continue;
+        }
+        snapshot=std::make_shared<cinecycles::scene::Snapshot>();
+        if (!cinecycles::scene::Decode(std::span<const std::byte>(payload).subspan(24),*snapshot)) {
+          send_error(pipe.value,session_id,h.request_id,4,"Invalid scene snapshot"); continue;
+        }
+      }
+      job.total_samples=samples;
+      if(job.progressive && !job.pass.Reset(width,height,4)) {
+        send_error(pipe.value,session_id,h.request_id,8,"Pass allocation failed"); continue;
+      }
+      started = true; start_request = h.request_id;
+      job.thread = std::thread(render, std::ref(job), static_cast<int>(width), static_cast<int>(height),
+        static_cast<int>(samples), device == 1, argc == 7 ? std::string(argv[6]) : std::string(), snapshot);
+    }
+    job.cancel = true;
+    // Job destructor joins the render thread before the pipe is destroyed.
+    return 0;
+  } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

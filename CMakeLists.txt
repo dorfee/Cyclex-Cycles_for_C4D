@@ -15,7 +15,7 @@ endif()
 add_test(NAME protocol_v1 COMMAND protocol_v1_tests)
 
 # Reused CCSycles pixel accumulator, isolated from the Cinema SDK and Cycles deps.
-# This builds a worker component; the executable/session/IPC are not implemented yet.
+# This checks the pixel accumulator independently; native worker/session/IPC build via tools/build_worker.ps1.
 find_package(Threads REQUIRED)
 add_library(cinecycles_pass_buffer STATIC worker/pass_buffer.cpp)
 target_include_directories(cinecycles_pass_buffer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -32,3 +32,24 @@ foreach(check_target IN ITEMS cinecycles_pass_buffer pass_buffer_tests)
   endif()
 endforeach()
 add_test(NAME pass_buffer COMMAND pass_buffer_tests)
+
+# Independent validation of untrusted scene snapshot bytes.
+add_executable(scene_snapshot_tests tests/shared/scene_snapshot_tests.cpp)
+target_include_directories(scene_snapshot_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(scene_snapshot_tests PRIVATE cxx_std_20)
+set_target_properties(scene_snapshot_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+  target_compile_options(scene_snapshot_tests PRIVATE /W4 /WX /permissive-)
+else()
+  target_compile_options(scene_snapshot_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME scene_snapshot COMMAND scene_snapshot_tests)
+
+# The exact native transport compiled into the C4D adapter, tested without C4D.
+# GPU/process tests are invoked explicitly, outside the fast CTest unit suite.
+if(WIN32)
+  add_executable(worker_client_tests tests/worker/worker_client_tests.cpp)
+  target_include_directories(worker_client_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_features(worker_client_tests PRIVATE cxx_std_20)
+  target_compile_options(worker_client_tests PRIVATE /W4 /WX /permissive-)
+endif()

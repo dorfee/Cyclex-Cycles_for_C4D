@@ -1,0 +1,25 @@
+STRINGTABLE tccobject
+{
+ tccobject "Cinecycles Object";
+ CC_TAG_ENABLED "Enable Cycles overrides";
+ CC_OBJECT_EXCLUDE "Exclude branch from Cycles";
+
+ CC_FUTURE_GROUP_VISIBILITY "Cycles ray visibility roadmap";
+ CC_FUTURE_RAY_CAMERA "[X] Camera ray visibility";
+ CC_FUTURE_RAY_DIFFUSE "[X] Diffuse ray visibility";
+ CC_FUTURE_RAY_GLOSSY "[X] Glossy ray visibility";
+ CC_FUTURE_RAY_TRANSMISSION "[X] Transmission ray visibility";
+ CC_FUTURE_RAY_VOLUME "[X] Volume scatter ray visibility";
+ CC_FUTURE_RAY_SHADOW "[X] Shadow ray visibility";
+ CC_FUTURE_HOLDOUT "[X] Holdout";
+ CC_FUTURE_SHADOW_CATCHER "[X] Shadow catcher";
+ CC_FUTURE_GROUP_OBJECT "Cycles object shading roadmap";
+ CC_FUTURE_OBJECT_DEFORMATION "[X] Deformation motion blur";
+ CC_FUTURE_OBJECT_MOTION_STEPS "[X] Motion steps";
+ CC_FUTURE_TERMINATOR_GEOMETRY "[X] Shadow terminator geometry offset";
+ CC_FUTURE_TERMINATOR_SHADING "[X] Shadow terminator shading offset";
+ CC_FUTURE_OBJECT_CAUSTICS_CAST "[X] Cast refractive caustics";
+ CC_FUTURE_OBJECT_CAUSTICS_RECEIVE "[X] Receive refractive caustics";
+ CC_FUTURE_OBJECT_LIGHT_LINKING "[X] Light / shadow linking";
+ CC_FUTURE_OBJECT_DISPLACEMENT "[X] Adaptive subdivision / displacement override";
+}

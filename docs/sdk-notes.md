@@ -33,3 +33,36 @@ Local reference: official extended SDK `E:\VIBECODE\Cinema_4D_CPP_SDK_2026_3_0`.
 - Installed `resource/config.txt` documents `g_moduleNegatives` as a semicolon-separated list of module names without path/suffix. Its runtime override is process-local in the test runner; installed configuration is not edited.
 - Diagnostic exclusions `io_usd;io_usd.module` let c4dpy reach `Enter the license method:`. No Python completion report was produced. Startup licensing must be configured by the user before claiming a native test pass.
 - Explicit exclusions and inherited module configuration are recorded in JSON. A restricted run is never presented as full-installation compatibility.
+
+### Native scene bridge (2026-10-22, compile verified)
+
+- `c4d_basedocument.h:1867–1923`: Hierarchy callbacks and Run(BaseDocument*, Bool, Float, Bool, BUILDFLAGS, void*, BaseThread*) remain available; use EXTERNALRENDERER. The SDK builds evaluated caches. LuxC4D's traversal is adapted rather than duplicated.
+- `c4d_videopostdata.h:448–477`: callback order includes INNER/close before shader cleanup. Historical bridge selected this callback. Superseded below by the custom-renderer RENDER/open and INNER/open pattern; output remains UNVERIFIED for the new build.
+- `c4d_tools.h:2576+`: VPBuffer::GetBw/GetBh/GetBt/GetCpp, SetLine(...,32,false) provide the output path. First bridge requires RGBA with four components.
+- `c4d_shader.h:237+`, `InitRenderStruct::TransformColor`: ready SDK transforms handle OCIO rendering↔linear and classic workflow. No second display transform is applied by bridge. Visual/alpha correctness still requires host testing.
+- Windows headers must be followed by `maxon/utilities/undef_win_macros.h` before Maxon headers. Include order is intentional; formatter include sorting is disabled. New plugin sources use Maxon containers, no STL; native client uses Win32 and plain callbacks.
+- SDK 2026.3 plugin build passes without warnings; SDK 2027 and host behavior for the new DLL have not been checked. Earlier settings-only host results do not validate this bridge.
+
+### Live 2027 native parameters (2026-10-22)
+
+- Confirmed by live host: Omni public parameters LIGHT_COLOR=(1,1,1), LIGHT_BRIGHTNESS=1 while backing BaseContainer getters returned zeros. Use the already existing LuxC4D GetParameter helpers, adapted to SDK 2026.3, for built-in parameter semantics. Container access remains valid for our own persisted settings, not a universal getter for native nodes.
+- DLL loaded/settings PASS does not imply rendering PASS. First host image was black, auto-light worker frame was nonblack but the host produced GUI/null ACCESS_VIOLATION. GUI root cause is unresolved; new host tests stopped.
+
+### Custom renderer lifecycle, compile verified (2026-10-22)
+
+- Maxon SDK specialist Manuel's [custom renderer example](https://developers.maxon.net/forum/topic/11774/renderengine-showing-rendering-process/4) calls VolumeData::SkipRenderProcess at RENDER/open and fills VPBUFFER_RGBA at INNER/open. SDK 2026.3 c4d_tools.h documents SkipRenderProcess as useful for custom renderers; c4d_videopostdata.h documents both callbacks and their order. Cinecycles now follows that existing pattern.
+- The OCIO sample on [official GitHub](https://github.com/Maxon-Computer/Cinema-4D-Cpp-API-Examples/blob/55bd2ff16df7e4ade24c5aed9aba8433dbfb5432/plugins/example.image/source/examples_ocio.cpp) remains the source for color/output handling, not the custom-renderer lifecycle. No SDK files were edited.
+- This is a lifecycle correction, not a proven GUI crash fix. New DLL compiled but was not installed or executed in the host; no new host render was attempted.
+
+### Native preview panel (compile-only host integration, 2026-10-22)
+
+- User explicitly chose native C4D docking over Qt. Maxon FAQ says other GUI systems are unsupported: https://developers.maxon.net/docs/cpp/2024_4_0/page_maxonapi_faq_application.html . GeDialog async docking pattern is adapted from existing memstat.cpp/asynctest.cpp, not private window handles.
+- Main thread owns cloned document, OcioConverter use, bitmap and GeUserArea. ThreadRef owns only IPC execution and writes a private pixel array. The main thread observes Interlocked completion and calls Wait before reading arrays/result/freeing state. Closing cancels and joins before freeing any capture.
+- c4d_plugin.h explicitly requires threads/dialogs to be freed on C4DPL_ENDACTIVITY before other plugin shutdowns. Also handle C4DPL_SHUTDOWNTHREADS. PluginEnd provides idempotent cleanup.
+- New code compiles with SDK 2026.3 with no warnings. New DLL has not been installed; layout restore, camera fallback on document clones, OCIO image/monitor behavior, Stop/close/host-exit require actual host testing. No new render was started in Cinema.
+
+### Progressive output (2026-10-22)
+
+- Pinned Cycles RenderScheduler::work_need_update_display explicitly returns false for headless mode. For the streaming worker only, background=true/headless=false enables OutputDriver intermediate updates while terminating at the sample limit. No DisplayDriver is installed; no OpenGL window/context is requested by this adapter. CPU and OptiX have been tested, but broader driver compatibility is not implied.
+- PassBuffer update/snapshot/mutex from existing CCSycles adaptation is linked into the actual worker. The client confirms consumption only after UnmapViewOfFile and mapping handle close. One immutable mapping in flight is enforced/tested; frame queue growth is avoided by dropping stale unpublished intermediate snapshots.
+- Host color conversion and UI remain on main thread under a private pixel read lock; IPC callback does not touch the document/UI. The new progressive panel is compiled, not host-verified. User screenshot verifies only the prior final-frame OptiX path in C4D 2027.

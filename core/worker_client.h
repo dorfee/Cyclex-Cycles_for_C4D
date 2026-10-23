@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Windows transport shared by the SDK adapter and a host-independent test client.
+// No STL, Cinema SDK objects, renderer pointers or allocator crosses this API.
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <wchar.h>
+#include <windows.h>
+
+namespace cinecycles::client
+{
+using Cancelled = bool (*)(void *);
+using Frame = bool (*)(void *, const float *, unsigned, unsigned);
+using Progress = void (*)(void *, unsigned, unsigned);
+struct Options
+{
+	const wchar_t *executable;
+	const wchar_t *resources;
+	const unsigned char *payload;
+	unsigned payload_size;
+	unsigned width, height;
+	unsigned long long revision;
+	unsigned timeout_ms = 120000;
+	Cancelled cancelled = nullptr;
+	Frame frame = nullptr;
+	bool progressive = false;
+	Progress progress = nullptr;
+	void *context = nullptr;
+};
+enum class Result
+{
+	Ok,
+	Cancelled,
+	LaunchFailed,
+	TransportFailed,
+	ProtocolFailed,
+	WorkerFailed,
+	FrameFailed,
+	Timeout,
+	UnsupportedFeature
+};
+struct Handle
+{
+	HANDLE h = nullptr;
+	~Handle()
+	{
+		if (h && h != INVALID_HANDLE_VALUE)
+			CloseHandle(h);
+	}
+	Handle() = default;
+	Handle(const Handle&) = delete;
+	Handle& operator=(const Handle&) = delete;
+};
+inline void
+Put32(unsigned char *p, unsigned v)
+{
+	for (unsigned i = 0; i < 4; ++i)
+		p[i] = static_cast<unsigned char>(v >> (i * 8));
+}
+inline void
+Put64(unsigned char *p, unsigned long long v)
+{
+	for (unsigned i = 0; i < 8; ++i)
+		p[i] = static_cast<unsigned char>(v >> (i * 8));
+}
+inline unsigned
+Get32(const unsigned char *p)
+{
+	unsigned v = 0;
+	for (unsigned i = 0; i < 4; ++i)
+		v |= static_cast<unsigned>(p[i]) << (i * 8);
+	return v;
+}
+inline unsigned long long
+Get64(const unsigned char *p)
+{
+	return Get32(p) | (static_cast<unsigned long long>(Get32(p + 4)) << 32);
+}
+inline bool
+Cancel(const Options& o)
+{
+	return o.cancelled && o.cancelled(o.context);
+}
+
+inline bool
+Transfer(HANDLE pipe, void *buffer, unsigned size, bool write, const Options& o, ULONGLONG deadline)
+{
+	auto *bytes = static_cast<unsigned char *>(buffer);
+	unsigned offset = 0;
+	while (offset < size)
+	{
+		Handle event;
+		event.h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (!event.h)
+			return false;
+		OVERLAPPED operation{};
+		operation.hEvent = event.h;
+		DWORD count = 0;
+		const BOOL ok = write ? WriteFile(pipe, bytes + offset, size - offset, &count, &operation)
+													: ReadFile(pipe, bytes + offset, size - offset, &count, &operation);
+		if (!ok)
+		{
+			if (GetLastError() != ERROR_IO_PENDING)
+				return false;
+			while (WaitForSingleObject(event.h, 5) == WAIT_TIMEOUT)
+			{
+				if (Cancel(o) || GetTickCount64() >= deadline)
+				{
+					CancelIoEx(pipe, &operation);
+					// The OVERLAPPED/event/storage must outlive completion, even on cancellation.
+					GetOverlappedResult(pipe, &operation, &count, TRUE);
+					return false;
+				}
+			}
+			if (!GetOverlappedResult(pipe, &operation, &count, FALSE))
+				return false;
+		}
+		if (!count)
+			return false;
+		offset += count;
+	}
+	return true;
+}
+inline bool
+Send(HANDLE pipe,
+		 unsigned type,
+		 unsigned request,
+		 void *data,
+		 unsigned size,
+		 const Options& o,
+		 ULONGLONG deadline)
+{
+	unsigned char header[24] = { 'C', 'C', 'Y', '1', 1, 0, 0, 0 };
+	header[6] = static_cast<unsigned char>(type);
+	Put32(header + 8, size);
+	Put64(header + 12, 1);
+	Put32(header + 20, request);
+	return Transfer(pipe, header, 24, true, o, deadline) && Transfer(pipe, data, size, true, o, deadline);
+}
+inline Result
+Run(const Options& o)
+{
+	if (!o.executable || !o.resources || !o.payload || o.payload_size < 24 ||
+			o.payload_size > 16u * 1024u * 1024u || !o.width || !o.height ||
+			static_cast<unsigned long long>(o.width) * o.height > 16777216 || !o.frame)
+		return Result::ProtocolFailed;
+	const DWORD attributes = GetFileAttributesW(o.executable);
+	if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+		return Result::LaunchFailed;
+	wchar_t pipe_name[128];
+	static volatile LONG sequence = 0;
+	if (swprintf_s(pipe_name,
+								 L"\\\\.\\pipe\\cinecycles-host-%lu-%llu-%ld",
+								 GetCurrentProcessId(),
+								 GetTickCount64(),
+								 InterlockedIncrement(&sequence)) < 0)
+		return Result::LaunchFailed;
+	// Quote explicit arguments; quotes within filesystem paths are rejected.
+	for (const wchar_t *p = o.executable; *p; ++p)
+		if (*p == L'"')
+			return Result::LaunchFailed;
+	for (const wchar_t *p = o.resources; *p; ++p)
+		if (*p == L'"')
+			return Result::LaunchFailed;
+	wchar_t command[32768];
+	if (swprintf_s(
+				command, L"\"%s\" --pipe \"%s\" --resources \"%s\\.\"", o.executable, pipe_name, o.resources) < 0)
+		return Result::LaunchFailed;
+	Handle job;
+	job.h = CreateJobObjectW(nullptr, nullptr);
+	if (!job.h)
+		return Result::LaunchFailed;
+	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+	if (!SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+		return Result::LaunchFailed;
+	STARTUPINFOW startup{};
+	startup.cb = sizeof(startup);
+	PROCESS_INFORMATION process_info{};
+	if (!CreateProcessW(o.executable,
+											command,
+											nullptr,
+											nullptr,
+											FALSE,
+											CREATE_NO_WINDOW | CREATE_SUSPENDED,
+											nullptr,
+											o.resources,
+											&startup,
+											&process_info))
+		return Result::LaunchFailed;
+	Handle process;
+	process.h = process_info.hProcess;
+	Handle thread;
+	thread.h = process_info.hThread;
+	if (!AssignProcessToJobObject(job.h, process.h))
+	{
+		TerminateProcess(process.h, 1);
+		WaitForSingleObject(process.h, 5000);
+		return Result::LaunchFailed;
+	}
+	if (ResumeThread(thread.h) == static_cast<DWORD>(-1))
+		return Result::LaunchFailed;
+	const ULONGLONG deadline = GetTickCount64() + o.timeout_ms;
+	Handle pipe;
+	struct Cleanup
+	{
+		Handle& pipe;
+		Handle& process;
+		Handle& job;
+		const Options& options;
+		bool started = false;
+		bool finished = false;
+		~Cleanup()
+		{
+			if (finished)
+				return;
+			if (pipe.h && pipe.h != INVALID_HANDLE_VALUE)
+			{
+				if (started)
+				{
+					Options graceful = options;
+					graceful.cancelled = nullptr;
+					unsigned char cancel[8];
+					Put64(cancel, options.revision);
+					Send(pipe.h, 6, 3, cancel, 8, graceful, GetTickCount64() + 200);
+				}
+				CloseHandle(pipe.h);
+				pipe.h = nullptr;
+			}
+			if (WaitForSingleObject(process.h, 2000) != WAIT_OBJECT_0)
+			{
+				TerminateJobObject(job.h, 1);
+				WaitForSingleObject(process.h, 5000);
+			}
+		}
+	} cleanup{ pipe, process, job, o };
+	while (GetTickCount64() < deadline && !Cancel(o))
+	{
+		pipe.h = CreateFileW(
+			pipe_name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+		if (pipe.h != INVALID_HANDLE_VALUE)
+			break;
+		if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0)
+			return Result::LaunchFailed;
+		Sleep(5);
+	}
+	if (pipe.h == INVALID_HANDLE_VALUE || !pipe.h)
+		return Cancel(o) ? Result::Cancelled : Result::Timeout;
+	unsigned char handshake[8] = { 1, 0, 1, 0, 7, 0, 0, 0 };
+	unsigned char header[24]{}, response[2048]{};
+	auto Receive = [&](unsigned expected, unsigned request, unsigned& size) -> bool
+	{
+		if (!Transfer(pipe.h, header, 24, false, o, deadline))
+			return false;
+		size = Get32(header + 8);
+		if (header[0] != 'C' || header[1] != 'C' || header[2] != 'Y' || header[3] != '1' || header[4] != 1 ||
+				header[5] || header[7] || Get64(header + 12) != 1 || Get32(header + 20) != request ||
+				size > sizeof(response))
+			return false;
+		if (!Transfer(pipe.h, response, size, false, o, deadline))
+			return false;
+		return header[6] == expected;
+	};
+	unsigned size = 0;
+	if (o.progressive)
+		handshake[4] |= 8;
+	const bool multi_light = o.payload_size >= 28 && Get32(o.payload + 24) == 2;
+	if (multi_light)
+		handshake[4] |= 16;
+	const bool render_tags = o.payload_size >= 28 && Get32(o.payload + 24) == 3;
+	if (render_tags)
+		handshake[4] |= 32;
+	const bool shading = o.payload_size >= 28 && Get32(o.payload + 24) == 4;
+	if (shading)
+		handshake[4] |= 64;
+	if (!Send(pipe.h, 1, 1, handshake, 8, o, deadline) || !Receive(2, 1, size) || size != 8 ||
+			response[0] != 1 || response[1] || response[2] != 1 || response[3] || (Get32(response + 4) & 4) == 0)
+		return Cancel(o) ? Result::Cancelled
+										 : (GetTickCount64() >= deadline ? Result::Timeout : Result::ProtocolFailed);
+	if (multi_light && (Get32(response + 4) & 16) == 0)
+		return Result::UnsupportedFeature;
+	if (render_tags && (Get32(response + 4) & 32) == 0)
+		return Result::UnsupportedFeature;
+	if (shading && (Get32(response + 4) & 64) == 0)
+		return Result::UnsupportedFeature;
+	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
+	if (!Send(pipe.h, 3, 2, const_cast<unsigned char *>(o.payload), o.payload_size, o, deadline))
+		return Cancel(o) ? Result::Cancelled
+										 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
+	cleanup.started = true;
+	unsigned long long previous_sequence = 0;
+	for (;;)
+	{
+		if (!Receive(9, 2, size))
+		{
+			if (Cancel(o))
+				return Result::Cancelled;
+			if (GetTickCount64() >= deadline)
+				return Result::Timeout;
+			return header[6] == 10 ? Result::WorkerFailed : Result::ProtocolFailed;
+		}
+		const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * 16;
+		if (size < 54 || Get64(response) != o.revision || Get64(response + 8) != previous_sequence + 1 ||
+				Get32(response + 16) != o.width || Get32(response + 20) != o.height ||
+				Get32(response + 24) != o.width * 16 || Get32(response + 28) != 1 ||
+				Get64(response + 32) != expected || Get32(response + 40) != 1)
+			return Result::ProtocolFailed;
+		const unsigned name_size = Get32(response + 44);
+		if (name_size < 6 || name_size > 255 || size != 48 + name_size + (streaming ? 12 : 0))
+			return Result::ProtocolFailed;
+		const bool final = !streaming || Get32(response + 48 + name_size) == 1;
+		unsigned samples = 0, total = 0;
+		if (streaming)
+		{
+			samples = Get32(response + 52 + name_size);
+			total = Get32(response + 56 + name_size);
+			if (Get32(response + 48 + name_size) > 1 || total != Get32(o.payload + 16) || samples > total)
+				return Result::ProtocolFailed;
+		}
+		char name[256];
+		for (unsigned i = 0; i < name_size; ++i)
+		{
+			const unsigned char c = response[48 + i];
+			if (c < 32 || c > 126)
+				return Result::ProtocolFailed;
+			name[i] = static_cast<char>(c);
+		}
+		name[name_size] = 0;
+		if (name[0] != 'L' || name[1] != 'o' || name[2] != 'c' || name[3] != 'a' || name[4] != 'l' ||
+				name[5] != '\\')
+			return Result::ProtocolFailed;
+		{
+			Handle mapping;
+			mapping.h = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
+			if (!mapping.h)
+				return Result::FrameFailed;
+			const void *pixels = MapViewOfFile(mapping.h, FILE_MAP_READ, 0, 0, static_cast<SIZE_T>(expected));
+			if (!pixels)
+				return Result::FrameFailed;
+			if (streaming && o.progress)
+				o.progress(o.context, samples, total);
+			const bool copied = o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
+			UnmapViewOfFile(pixels);
+			if (!copied)
+				return Cancel(o) ? Result::Cancelled : Result::FrameFailed;
+		} // Client mapping/view are closed before acknowledgement permits worker reuse.
+		previous_sequence = Get64(response + 8);
+		if (final)
+			break;
+		unsigned char ack[16];
+		Put64(ack, o.revision);
+		Put64(ack + 8, previous_sequence);
+		if (!Send(pipe.h, 11, 3, ack, 16, o, deadline))
+			return Cancel(o) ? Result::Cancelled : Result::TransportFailed;
+	}
+	unsigned char stop[8];
+	Put64(stop, o.revision);
+	if (!Send(pipe.h, 7, 3, stop, 8, o, deadline))
+		return Result::TransportFailed;
+	// On every exit, the job object closes and reaps any stuck owned worker.
+	const DWORD wait = WaitForSingleObject(process.h, 5000);
+	DWORD exit_code = 1;
+	if (wait != WAIT_OBJECT_0 || !GetExitCodeProcess(process.h, &exit_code) || exit_code)
+		return Result::WorkerFailed;
+	cleanup.finished = true;
+	return Result::Ok;
+}
+}

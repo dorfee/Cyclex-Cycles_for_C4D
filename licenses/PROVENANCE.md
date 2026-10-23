@@ -12,3 +12,66 @@
 | `.backup/menu-attempt-20261021/main.cpp` (исключённый эксперимент регистрации CommandData) | `E:/VIBECODE/LuxC4D`, `7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`: `src/luxc4dexporter.cpp` (registerPlugin), `src/luxc4dinit.cpp` (PluginStart) | GPL-3.0-or-later; Marcus Spranger (abstrax) | Исходное уведомление сохранено. Экспериментальное подменю, переключение renderer/Undo и создание сцены; после GUI-сбоя убрано из основной сборки и установки. Отложенная UI-версия не проверена. Код Eto.Forms из CCSycles не копировался; это отдельное меню XML-тестера, не C4D. |
 
 Для каждой последующей строки указывать точные файлы, исходный репозиторий и commit SHA, авторов/уведомления из файла, лицензию и характер адаптации. Сохранять уведомления при распространении; учитывать совместимые условия вложенных зависимостей отдельно.
+
+## Native worker (2026-10-22)
+
+Собственные worker/main.cpp, CMake hook и IPC-клиент используют публичные Session/OutputDriver API по образцам src/app/cycles_standalone.cpp и src/app/oiio_output_driver.cpp официального Cycles SHA a456b761034dda42c32eef9f4aae0fa5a5c9f604 (Apache-2.0, Blender Foundation). src/app/cycles_xml.cpp компилируется прямо из закреплённого upstream без копирования и изменений, с исходными уведомлениями. Собственный IPC/Windows-код — GPL-3.0-or-later; Cycles и зависимости сохраняют свои лицензии. XML fixture scene_monkey.xml и objects/suzanne.xml читаются из того же upstream, не изменяются.
+
+worker/scene_builder.h использует публичные Mesh/Object/ShaderGraph/PointLight API по src/app/cycles_xml.cpp и src/scene/shader.cpp того же закреплённого Cycles. Собственная schema 1, валидатор и тесты написаны для Cinecycles; upstream не копировался и не изменялся.
+
+## C4D bridge: адаптация готовых решений (2026-10-22)
+
+| Файлы | Источник | Лицензия и адаптация |
+|---|---|---|
+| `plugin/source/scene_export.cpp` | LuxC4D `7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`, `src/luxapiconverter.cpp` (Hierarchy callbacks/Run, visibility/material inheritance, camera selection, winding), `src/luxc4dcameratag.cpp` (FOV), `src/utilities.cpp` (external-process pattern) | GPL-3.0-or-later, Marcus Spranger (abstrax); полный GPL notice сохранён. Обновлены SDK 2026.3 enum/API и Maxon allocation/containers; Lux output заменён snapshot schema 1, ограничено поддерживаемое подмножество, мир baked в один mesh. |
+| `plugin/source/worker_bridge.cpp` | Официальный Maxon SDK 2026.3, `plugins/example.image/source/examples_ocio.cpp`, OcioAwareRenderer::Execute; `frameworks/cinema.framework/source/c4d_shader.h` | Публичные API и образец SDK, условия SDK сохраняются; файлы SDK не копируются и не меняются. Использован путь VPBUFFER_RGBA/SetLine/OcioConverter и готовые InitRenderStruct/BasicTransformColor вместо собственной реализации цвета. |
+| `core/worker_client.h`, `tests/worker/worker_client_tests.cpp` | Собственный Windows adapter поверх уже проверенного Cinecycles IPC-контракта | GPL-3.0-or-later; один транспорт для SDK-плагина и native test. Его создание необходимо для отдельного worker; готового совместимого IPC в LuxC4D/CCSycles нет. Не выдавать этот новый glue за заимствованный готовый IPC. |
+
+## Native parameter fix (2026-10-22)
+
+plugin/source/lux_parameter_access.h адаптирован из E:/VIBECODE/LuxC4D/src/utilities.cpp getParameterLong/Real/Vector/String, SHA 7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164, Marcus Spranger (abstrax), GPL-3.0-or-later. Обновлены DescID.SetId(DescLevel), DESCFLAGS_GET::NONE, Int32/Float; GetParameter сохранён как обязательный путь к native параметрам. Нулевые raw-container значения C4D 2027 не принимаются за фактические light color/brightness.
+
+## Custom renderer callback adaptation (2026-10-22)
+
+renderer.cpp adapts the public SDK usage sequence in Maxon SDK specialist Manuel's [RenderEngine: Showing rendering process](https://developers.maxon.net/forum/topic/11774/renderengine-showing-rendering-process/4): RENDER/open, SkipRenderProcess, INNER/open. This is API control-flow adaptation, not a copy of the forum example's rainbow renderer, allocation or loop code. The remaining renderer/LuxC4D notices are retained. SDK 2026.3 c4d_tools.h and c4d_videopostdata.h are checked read-only. Existing pixel/color code continues to use the official [Maxon GitHub OCIO example](https://github.com/Maxon-Computer/Cinema-4D-Cpp-API-Examples/blob/55bd2ff16df7e4ade24c5aed9aba8433dbfb5432/plugins/example.image/source/examples_ocio.cpp), local revision 55bd2ff16df7e4ade24c5aed9aba8433dbfb5432. The SDK/upstream repositories are not modified or redistributed by this change.
+
+## Native preview panel (2026-10-22)
+
+`plugin/source/preview.cpp` adapts public SDK patterns from local `E:/VIBECODE/Cinema-4D-Cpp-API-Examples`, revision `55bd2ff16df7e4ade24c5aed9aba8433dbfb5432`, official upstream https://github.com/Maxon-Computer/Cinema-4D-Cpp-API-Examples:
+
+- `plugins/example.main/source/gui/memstat.cpp`: CommandData-owned asynchronous GeDialog, Open, RestoreLayout and timer pattern.
+- `plugins/example.main/source/gui/asynctest.cpp`: GeUserArea attachment and DrawBitmap pattern. Gradient/demo application code is not copied.
+- `plugins/example.image/source/examples_ocio.cpp`: OcioConverter::Init and documented rendering-to-view color conversion; no hand-written gamma/tone curve.
+- `frameworks/core.framework/source/maxon/thread.h` in SDK 2026.3: dedicated ThreadRef::Create/Start/Cancel/Wait, rather than deprecated C4DThread or a custom OS thread. `c4d_plugin.h` ENDACTIVITY/SHUTDOWNTHREADS lifecycle is followed.
+
+SDK/upstream files are read-only and not copied wholesale. Existing Maxon SDK/sample conditions are retained; the SDK license is not replaced by the Cinecycles GPL notice. New panel/controller/copy/synchronization glue is Cinecycles GPL-3.0-or-later. Actual scene translation continues to use the existing attributed LuxC4D adaptation; actual renderer/IPC continues to use the already recorded Cycles worker/core client. No AYON or Qt code is included. AYON was inspected as a Qt integration reference only.
+
+## Progressive output (2026-10-22)
+
+`worker/main.cpp` now reuses the existing attributed `worker/pass_buffer.{h,cpp}` from CCSycles (Apache-2.0, Robert McNeel and Associates, source SHA 492e2814a96ff7fbf35db3261c71321fd4926a09). It is compiled into the worker; its full original notice is retained. The ready mutex/tile-copy/snapshot buffer is used directly rather than reimplemented.
+
+`FrameOutput::update_render_tile` uses the public OutputDriver interface of pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0, Blender Foundation. Local `src/session/output_driver.h`, `src/integrator/path_trace.cpp`, `render_scheduler.cpp` and CCSycles `src/ccycles/ccsession.cpp` were consulted read-only. GitHub source: https://github.com/blender/cycles/tree/main/src/session . Session/OutputDriver are not forked, upstream files are not edited. New feature negotiation, immutable mapping/ACK loop and UI handoff are Cinecycles GPL-3.0-or-later glue. Existing Maxon panel/color provenance remains valid.
+
+## Native tags, menus, multi-light and Live IPR (2026-10-22)
+
+- `plugin/source/tags.cpp`, `plugin/res/description/tcccamera.res`, `tcclight.res`, `tccobject.res`: TagData Init/GetDDescription/registration and description structure adapted from LuxC4D SHA `7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`, `src/luxc4dcameratag.cpp`, `src/luxc4dlighttag.cpp`, `src/luxc4dportaltag.cpp`, corresponding descriptions. Marcus Spranger (abstrax), GPL-3.0-or-later; notices retained. Fields/defaults/selection commands are Cinecycles adaptations for SDK2026.3.
+- `plugin/source/scene_export.cpp::FindRenderTag`: LuxC4D same SHA, `src/utilities.cpp::findTagForParamObject`, GetTag/GetCacheParent loop, GPL-3.0-or-later. Object exclusion uses the existing attributed hierarchy inheritance mechanism.
+- Menu build uses public C4DPL_BUILDMENU/GetMenuResource/InsData API documented at https://developers.maxon.net/docs/cpp/2026_3_0/page_manual_module_functions.html and consulted in official Maxon examples `main.cpp`, local SHA `55bd2ff16df7e4ade24c5aed9aba8433dbfb5432`. Container iteration/selection commands are new Cinecycles glue. Object Manager resource names were read from the actual C4D2027 runtime; SDK/sample source remains read-only.
+- Live detection uses public GetHDirty/timer patterns consulted in official Maxon examples `plugins/example.main/source/gui/activeobject.cpp`, same SHA. Debounce/restart controller is new Cinecycles code, retaining the existing official Maxon panel/thread/color API use; no SDK implementation copied.
+- `worker/scene_builder.h`: existing direct Cycles PointLight/Object pattern extended to a loop, radius and camera panorama through public setters from pinned Cycles SHA `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, Apache-2.0, Blender Foundation (`src/scene/camera.{h,cpp}`, `src/scene/light.{h,cpp}`). No copied/reimplemented camera math or light kernels. Schema2/3 codec and capability negotiation are new Cinecycles glue. Existing CCSycles progressive buffer attribution still applies.
+
+## Preview bulk conversion / bitmap reuse (2026-10-22)
+
+preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cinecycles GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/PREVIEW_SPEED_AND_SHADING.md.
+
+## Build2026.10.22.05 source-only: normals/materials and responsive display
+
+`plugin/source/scene_export.cpp` adapts `LuxC4D/src/luxapiconverter.cpp::convertAndCacheObject`, SHA7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164, Marcus Spranger (abstrax), GPL-3.0-or-later: ready CreatePhongNormals retrieval/ownership. Original full Lux notice remains. Native NormalTag read uses public SDK2026.3 c4d_basetag.h; evaluated cache normals and assignment glue are adapted for our cloned document. Polygon selection/TextureTag use public C4D API on top of existing attributed Hierarchy inheritance.
+
+`worker/scene_builder.h` corner normals adapt Blender `intern/cycles/blender/mesh.cpp`, SHA3894a0daa57f61a2c73c20156ef50817c1808170, Copyright2011–2022 Blender Foundation, Apache-2.0 (verified SPDX header). Notice retained in the adapted file. Cycles pinned a456b761034dda42c32eef9f4aae0fa5a5c9f604 provides ready ATTR_STD_CORNER_NORMAL/packed_normal and ShaderGraph DiffuseBsdfNode/EmissionNode/AddClosureNode. No BSDF, normal generation or upstream codebase reimplemented/modified. SessionParams::threads public API used to reserve interactive CPU headroom. Single source version header, time slicing, lifecycle controller and schema4 glue are Cinecycles GPL-3.0-or-later. No PrevizRender application code included.
+
+Source changes only; not compiled, installed or host-verified at user's explicit request.
+
+## Cycles capability catalogue / disabled placeholders (2026-10-23)
+
+docs/CYCLES_ROADMAP.md, docs/CYCLES_FEATURE_CATALOG.json and future UI resource entries use https://docs.blender.org/manual/en/latest/render/cycles/index.html and linked render/object/camera/light/material/world/GPU/baking pages as a factual feature checklist (reviewed latest title Blender5.2LTS). Documentation prose/images not copied. Own grouping, phase/status classification, parameter IDs and disabled UI guards are Cinecycles GPL-3.0-or-later. These placeholders do not implement Cycles features or change SDK/upstream files. All previous LuxC4D resource/TagData/renderer notices retained.

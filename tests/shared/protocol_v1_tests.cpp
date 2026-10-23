@@ -51,7 +51,7 @@ void HeaderTests()
     bad = golden;
     bad[4] = std::byte{2};
     CHECK(p::DecodeHeader(bad).error == p::ProtocolError::UnsupportedVersion);
-    for (auto type : {0u, 11u, 65535u})
+    for (auto type : {0u, 12u, 65535u})
     {
         bad = golden;
         bad[6] = static_cast<std::byte>(type & 255u);
@@ -75,7 +75,7 @@ void HeaderTests()
     bad = golden;
     bad[8] = std::byte{1}; bad[9] = std::byte{0}; bad[10] = std::byte{0}; bad[11] = std::byte{1};
     CHECK(p::DecodeHeader(bad).error == p::ProtocolError::PayloadTooLarge);
-    for (unsigned int type = 1; type <= 10; ++type)
+    for (unsigned int type = 1; type <= 11; ++type)
     {
         header.type = static_cast<p::MessageType>(type);
         header.payload_size = 0;
