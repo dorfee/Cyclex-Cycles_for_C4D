@@ -136,3 +136,48 @@ Adapted error-handler pattern from pinned Maxon example.nodes/source/space/nodes
 ## 2026-10-23 .07 prepared Area Light adapter
 
 AreaLight setter sequence adapted from pinned Blender intern/cycles/blender/light.cpp (2011-2022 Blender Foundation, Apache-2.0); existing Blender attribution in worker/scene_builder.h retained. SDK native LIGHT_AREADETAILS fields and LuxC4D disc/rectangle dimensions inspected. IPR uses Blender session.cpp nonblocking draw principle, not copied Blender host event code. No vendor sources changed.
+
+## 2026-10-23 .08 — persistent IPR source
+
+Read pinned Blender 3894a0daa57f61a2c73c20156ef50817c1808170
+intern/cycles/blender/session.cpp (synchronize/view_draw) and mesh.cpp; adapted
+Session reuse/reset/start and dirty mesh/BVH update principles. Existing Blender
+Apache-2.0 attribution in worker/scene_builder.h retained. Worker uses the actual
+pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 Session, Progress,
+RenderScheduler, Mesh and Shader implementations; no new scheduler/BSDF copied.
+
+Public editor-move notification and thread-context guards verified in SDK2026.3
+ge_prepass.h/c4d_general.h. CoreMessage/CheckCoreMessage pattern reuses Maxon
+example.main/source/gui/asynctest.cpp (existing Maxon Apache-2.0 notice applies).
+Revision IPC, mailbox, cancellation/ACK drain, first-frame backpressure and bridge
+tests are own GPL-3.0-or-later glue. No upstream files changed or new repositories
+downloaded. PrevizRender code is not imported.
+# Host capture cache (.09, source only)
+
+`plugin/source/scene_export.cpp` reuses the existing attributed LuxC4D traversal,
+camera selection and Cinecycles material/light conversion. New cache/mapping and
+invalidation glue is GPL-3.0-or-later project code. Design reference: Blender
+`intern/cycles/blender/sync.cpp` at `3894a0daa57f61a2c73c20156ef50817c1808170`,
+separate shading/transform/geometry dirty handling; no Blender dependency graph
+implementation copied. SDK 2026.3 public dirty flags, tag info and Matrix APIs.
+No changes to pinned reference repositories or SDK.
+# .10 interaction reference review (no copied source)
+
+RhinoCycles `454a5b30fa78effff33c44e0ba0464074ff71a20`, Apache-2.0:
+`RenderEngines/ViewportRenderEngine.cs` and `Database/{ChangeDatabase,ObjectDatabase}.cs`
+informed queued change categories and render-loop update design. CyclesForMaya
+`b6b86fb605d941185420203b570faf934cb595f1`, MIT:
+`plug-ins/renderer/CyclesRenderer.py` was checked and found to be a batch XML
+export/render path, not a live IPR model. .10 C4D callback/worker-priority
+changes are original project glue; no code imported from either repository.
+
+## 2026-10-24 — .13 trace review and observation follow-up
+
+Re-read pinned Blender intern/cycles/blender/session.cpp::view_draw and
+synchronize for separate camera sync, ready_to_reset and try_lock semantics.
+No new upstream code imported. The fixed-size C4D camera observer reuses this
+project's attributed LuxC4D-derived Stage/Render View camera selection and
+existing wire matrix/FOV conversion in scene_export.cpp. Trace metadata,
+progress revision propagation and timing markers are Cinecycles GPL-3.0-or-later
+glue. SDK and reference repositories remain unchanged. Direct camera transport
+is still planned; this observation work must not be described as that feature.

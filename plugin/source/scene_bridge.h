@@ -7,9 +7,30 @@
 namespace cinecycles
 {
 using Bytes = maxon::BaseArray<cinema::UChar>;
+struct PreviewSceneCache;
+// Main-thread observation only. Reuses the exporter's Stage/Render View camera
+// selection and wire conversion. No scene evaluation, geometry or allocation.
+// Values: 12 Float32 matrix entries, Float32 fov, UInt32 Cycles projection.
+cinema::Bool
+ReadPreviewCameraState(cinema::BaseDocument *document,
+											cinema::Int32 width, cinema::Int32 height,
+											cinema::UChar (&values)[56], cinema::UInt64& identity);
+PreviewSceneCache *
+CreatePreviewSceneCache(cinema::BaseDocument *source, cinema::BaseDocument *clone);
+void
+FreePreviewSceneCache(PreviewSceneCache *& cache);
+// False means full capture is required. Never evaluates the live document hierarchy.
+cinema::Bool
+RefreshPreviewSnapshot(PreviewSceneCache *cache,
+											 cinema::BaseDocument *source,
+											 cinema::Int32 width,
+											 cinema::Int32 height,
+											 cinema::Bool clay,
+											 Bytes& output);
 struct ExportOptions
 {
 	cinema::Bool clay = false;
+	PreviewSceneCache *cache = nullptr;
 };
 cinema::Bool
 ExportSnapshot(cinema::BaseDocument *document,

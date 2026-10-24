@@ -6,6 +6,7 @@
 #include "maxon/utilities/undef_win_macros.h"
 #include "c4d.h"
 #include "c4d_shader.h"
+#include "c4d_scenehookdata.h"
 #include "ddoc.h"
 #include "drendersettings.h"
 #include "maxon/thread.h"
@@ -32,11 +33,164 @@ constexpr Int32 kLive = 2009;
 constexpr Int32 kScale = 2010;
 constexpr Int32 kClay = 2011;
 
+Bool MouseHeld()
+{
+	return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
+		(GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0 ||
+		(GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+}
+
+// Diagnostic ring. No file/console output from C4D's drawing path.
+constexpr Int32 kTraceViewDraw = 1, kTraceTimer = 2, kTracePanelDraw = 3, kTraceCoreMove = 4;
+constexpr Int32 kTraceRedrawRequest = 5, kTraceQueue = 6, kTraceTransportNext = 7;
+constexpr Int32 kTraceFrame = 8, kTraceProgress = 9;
+constexpr Int32 kTraceIpcSendStart = 10, kTraceIpcSendDone = 11;
+constexpr Int32 kTraceCameraObserved = 12, kTraceCaptureBegin = 13, kTraceSnapshotReady = 14;
+constexpr Int32 kTraceBitmapCommit = 15, kTracePublishSliceBegin = 16, kTracePublishSliceEnd = 17;
+const char *TraceName(Int32 kind)
+{
+	switch (kind)
+	{
+		case kTraceViewDraw: return "view_draw";
+		case kTraceTimer: return "dialog_timer";
+		case kTracePanelDraw: return "panel_draw";
+		case kTraceCoreMove: return "editor_move";
+		case kTraceRedrawRequest: return "panel_redraw_request";
+		case kTraceQueue: return "full_snapshot_queued";
+		case kTraceTransportNext: return "transport_next";
+		case kTraceFrame: return "host_frame_received";
+		case kTraceProgress: return "host_progress";
+		case kTraceIpcSendStart: return "start_render_send_begin";
+		case kTraceIpcSendDone: return "start_render_send_end";
+		case kTraceCameraObserved: return "camera_observed";
+		case kTraceCaptureBegin: return "capture_begin";
+		case kTraceSnapshotReady: return "snapshot_ready";
+		case kTraceBitmapCommit: return "bitmap_commit";
+		case kTracePublishSliceBegin: return "publish_slice_begin";
+		case kTracePublishSliceEnd: return "publish_slice_end";
+		default: return "unknown";
+	}
+}
+struct TraceEntry
+{
+	ULONGLONG ms = 0;
+	UInt64 view = 0;
+	UInt64 revision = 0;
+	UInt64 cameraGeneration = 0, cameraFingerprint = 0, frameSequence = 0;
+	DWORD thread = 0;
+	Int32 kind = 0, mainThread = 0, selectedView = 0, detail = 0;
+	Int32 winButtons = 0, sdkButtons = -1;
+};
+constexpr Int32 kTraceCapacity = 32768;
+struct TraceRing
+{
+	SRWLOCK lock = SRWLOCK_INIT;
+	TraceEntry entries[kTraceCapacity]{};
+	UInt64 written = 0;
+	volatile LONG enabled = 0;
+	volatile LONG64 dropped = 0;
+};
+TraceRing g_trace;
+
+Int32 WinButtons()
+{
+	return ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? 1 : 0) |
+		((GetAsyncKeyState(VK_MBUTTON) & 0x8000) ? 2 : 0) |
+		((GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? 4 : 0);
+}
+Int32 SdkButtons()
+{
+	if (!GeIsMainThread())
+		return -1;
+	const Int32 channels[3] = { BFM_INPUT_MOUSELEFT, BFM_INPUT_MOUSEMIDDLE, BFM_INPUT_MOUSERIGHT };
+	Int32 mask = 0;
+	for (Int32 i = 0; i < 3; ++i)
+	{
+		BaseContainer state;
+		if (!GetInputState(BFM_INPUT_MOUSE, channels[i] | BFM_INPUT_DONTDEQUEUE, state))
+			return -1;
+		if (state.GetInt32(BFM_INPUT_VALUE))
+			mask |= 1 << i;
+	}
+	return mask;
+}
+void Trace(Int32 kind, BaseDraw *view = nullptr, Int32 selected = 0,
+	UInt64 revision = 0, Int32 detail = 0, UInt64 cameraGeneration = 0,
+	UInt64 cameraFingerprint = 0, UInt64 frameSequence = 0)
+{
+	if (InterlockedCompareExchange(&g_trace.enabled, 0, 0) == 0)
+		return;
+	TraceEntry entry;
+	entry.ms = GetTickCount64();
+	entry.thread = GetCurrentThreadId();
+	entry.kind = kind;
+	entry.view = UInt64(reinterpret_cast<UINT_PTR>(view));
+	entry.revision = revision;
+	entry.cameraGeneration = cameraGeneration;
+	entry.cameraFingerprint = cameraFingerprint;
+	entry.frameSequence = frameSequence;
+	entry.mainThread = GeIsMainThread() ? 1 : 0;
+	entry.selectedView = selected;
+	entry.detail = detail;
+	entry.winButtons = WinButtons();
+	if (entry.mainThread && kind == kTraceViewDraw)
+		entry.sdkButtons = SdkButtons();
+	if (!TryAcquireSRWLockExclusive(&g_trace.lock))
+	{
+		InterlockedIncrement64(&g_trace.dropped);
+		return;
+	}
+	g_trace.entries[g_trace.written % kTraceCapacity] = entry;
+	++g_trace.written;
+	ReleaseSRWLockExclusive(&g_trace.lock);
+}
+void SaveTrace()
+{
+	if (InterlockedExchange(&g_trace.enabled, 0) == 0)
+		return;
+	wchar_t temp[MAX_PATH]{}, path[MAX_PATH]{};
+	const DWORD length = GetTempPathW(MAX_PATH, temp);
+	if (!length || length >= MAX_PATH ||
+		swprintf_s(path, L"%sCinecycles-IPR-%lu-%llu.csv", temp, GetCurrentProcessId(), GetTickCount64()) < 0)
+		return;
+	HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE)
+		return;
+	const char header[] = "ms,kind,thread,main,view,selected,win_buttons,sdk_buttons,revision,detail,"
+		"camera_generation,camera_fingerprint,frame_sequence,kind_name\r\n";
+	DWORD count = 0;
+	WriteFile(file, header, DWORD(sizeof(header) - 1), &count, nullptr);
+	UInt64 cursor = 0, end = 0;
+	AcquireSRWLockShared(&g_trace.lock);
+	end = g_trace.written;
+	cursor = end > kTraceCapacity ? end - kTraceCapacity : 0;
+	ReleaseSRWLockShared(&g_trace.lock);
+	for (; cursor < end; ++cursor)
+	{
+		TraceEntry entry;
+		AcquireSRWLockShared(&g_trace.lock);
+		entry = g_trace.entries[cursor % kTraceCapacity];
+		ReleaseSRWLockShared(&g_trace.lock);
+		char line[384]{};
+		const int size = sprintf_s(line, "%llu,%d,%lu,%d,%llu,%d,%d,%d,%llu,%d,%llu,%llu,%llu,%s\r\n",
+			entry.ms, entry.kind, entry.thread, entry.mainThread, entry.view,
+			entry.selectedView, entry.winButtons, entry.sdkButtons, entry.revision, entry.detail,
+			entry.cameraGeneration, entry.cameraFingerprint, entry.frameSequence, TraceName(entry.kind));
+		if (size > 0)
+			WriteFile(file, line, DWORD(size), &count, nullptr);
+	}
+	CloseHandle(file);
+	GePrint(String("Cinecycles IPR trace saved: ") +
+		String(reinterpret_cast<const maxon::Utf16Char *>(path)) +
+		String("; dropped=") + String::IntToString(InterlockedCompareExchange64(&g_trace.dropped, 0, 0)));
+}
+
 // Owned exclusively by the main thread. Only DrawMsg calls drawing APIs.
 class PreviewArea final : public GeUserArea
 {
 public:
 	AutoAlloc<BaseBitmap> bitmap;
+	UInt64 bitmapRevision = 0, bitmapSequence = 0;
 	Bool GetMinSize(Int32& w, Int32& h) override
 	{
 		w = 320;
@@ -45,6 +199,7 @@ public:
 	}
 	void DrawMsg(Int32, Int32, Int32, Int32, const BaseContainer&) override
 	{
+		Trace(kTracePanelDraw, nullptr, 0, bitmapRevision, 0, 0, 0, bitmapSequence);
 		OffScreenOn();
 		SetClippingRegion(0, 0, GetWidth() - 1, GetHeight() - 1);
 		DrawSetPen(Vector(0.025));
@@ -73,6 +228,12 @@ class PreviewDialog final : public GeDialog
 	AutoAlloc<BaseBitmap> _backBitmap;
 	maxon::ThreadRef _thread;
 	Bytes _payload;
+	Bytes _queued, _sending; // Main->transport mailbox; newest complete snapshot wins.
+	SRWLOCK _updateLock = SRWLOCK_INIT;
+	volatile LONG _updateReady = 0;
+	volatile LONG64 _wantedRevision = 0;
+	UInt64 _revision = 0;
+	Bool _inTick = false, _capturing = false;
 	maxon::BaseArray<Float32> _pixels, _displayPixels;
 	OcioConverter *_ocio = nullptr; // Owned and used only on the main thread.
 	maxon::BaseArray<Vector> _colorRow;
@@ -81,8 +242,23 @@ class PreviewDialog final : public GeDialog
 	Bool _displayActive = false, _displayFailed = false, _joined = false, _stopRequested = false;
 	Int32 _displayRow = 0;
 	ULONGLONG _lastScenePoll = 0;
+	ULONGLONG _lastEditorMove = 0;
+	ULONGLONG _lastCaptureTick = 0;
+	ULONGLONG _lastRedrawProbe = 0;
+	// Main-thread camera observation; independent of render/transport revision.
+	ULONGLONG _lastCameraObservation = 0;
+	UInt64 _cameraGeneration = 0, _cameraFingerprint = 0, _cameraIdentity = 0;
+	BaseDraw *_cameraView = nullptr; // Identity only, never dereferenced later.
+	UChar _cameraValues[56]{};
+	Bool _cameraObserved = false;
+	// Frame metadata follows the same ownership exchange as its pixel buffer.
+	UInt64 _receivedSequence = 0, _pixelRevision = 0, _pixelSequence = 0;
+	UInt64 _displayRevision = 0, _displaySequence = 0;
+	volatile LONG64 _coreMoves = 0, _timerTicks = 0;
 	ULONGLONG _cloneMs = 0, _exportMs = 0, _maxDisplayMs = 0, _firstFrameMs = 0, _renderStarted = 0;
 	BaseDocument *_scene = nullptr; // Main-thread clone, never read by the worker thread.
+	PreviewSceneCache *_sceneCache = nullptr;
+	Bool _reusedGeometry = false;
 	wchar_t _directory[16000]{};
 	wchar_t _executable[16384]{};
 	Int32 _width = 0, _height = 0;
@@ -98,31 +274,91 @@ class PreviewDialog final : public GeDialog
 	BaseTime _sourceTime;
 	static UInt32 Stamp(BaseDocument *doc)
 	{
-		return doc->GetHDirty(HDIRTYFLAGS::OBJECT | HDIRTYFLAGS::OBJECT_MATRIX | HDIRTYFLAGS::OBJECT_HIERARCHY |
-													HDIRTYFLAGS::TAG | HDIRTYFLAGS::MATERIAL | HDIRTYFLAGS::SHADER |
-													HDIRTYFLAGS::ANIMATION | HDIRTYFLAGS::RENDERSETTINGS | HDIRTYFLAGS::VP);
+		UInt32 stamp =
+			doc->GetHDirty(HDIRTYFLAGS::OBJECT | HDIRTYFLAGS::OBJECT_MATRIX | HDIRTYFLAGS::OBJECT_HIERARCHY |
+										 HDIRTYFLAGS::TAG | HDIRTYFLAGS::MATERIAL | HDIRTYFLAGS::SHADER | HDIRTYFLAGS::ANIMATION |
+										 HDIRTYFLAGS::RENDERSETTINGS | HDIRTYFLAGS::VP);
+		// Editor cameras are not necessarily part of the document's object hierarchy.
+		if (BaseDraw *view = doc->GetRenderBaseDraw())
+		{
+			BaseObject *camera = view->GetSceneCamera(doc);
+			if (!camera)
+				camera = view->GetEditorCamera();
+			if (camera)
+				stamp = stamp * 31u + camera->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::MATRIX);
+		}
+		return stamp;
 	}
 
 	static bool Cancel(void *)
 	{
 		return maxon::ThreadRef::IsCurrentThreadCancelled();
 	}
-	static void Progress(void *context, unsigned samples, unsigned total)
+	static void TransportPhase(void *, unsigned phase, unsigned long long revision)
+	{
+		Trace(phase == 1 ? kTraceIpcSendStart : kTraceIpcSendDone,
+			nullptr, 0, UInt64(revision));
+	}
+	static bool Changed(void *context)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
+		return InterlockedCompareExchange(&self._updateReady, 0, 0) != 0;
+	}
+	static bool Next(void *context, client::Options& options)
+	{
+		auto& self = *static_cast<PreviewDialog *>(context);
+		Bytes retired;
+		if (!TryAcquireSRWLockExclusive(&self._updateLock))
+			return false;
+		const Bool ready = InterlockedExchange(&self._updateReady, 0) != 0;
+		if (ready)
+		{
+			maxon::Swap(self._queued, self._sending);
+			maxon::Swap(self._queued, retired);
+		}
+		ReleaseSRWLockExclusive(&self._updateLock);
+		if (!ready)
+			return false;
+		options.payload = self._sending.GetFirst();
+		options.payload_size = unsigned(self._sending.GetCount());
+		options.revision = client::Get64(options.payload);
+		options.width = client::Get32(options.payload + 8);
+		options.height = client::Get32(options.payload + 12);
+		Trace(kTraceTransportNext, nullptr, 0, options.revision);
+		// Initial capture is no longer referenced after the first replacement.
+		// Main thread does not touch it while the transport is running.
+		self._payload.Reset();
+		return true;
+	}
+	static void Progress(void *context, unsigned samples, unsigned total, unsigned long long revision)
+	{
+		auto& self = *static_cast<PreviewDialog *>(context);
+		Trace(kTraceProgress, nullptr, 0, UInt64(revision), Int32(samples));
 		InterlockedExchange(&self._samplesDone, LONG(samples));
 		InterlockedExchange(&self._samplesTotal, LONG(total));
 	}
 	static bool Frame(void *context, const float *pixels, unsigned width, unsigned height)
+	{
+		return RevisionFrame(context, pixels, width, height, 0);
+	}
+	static bool RevisionFrame(void *context,
+														const float *pixels,
+														unsigned width,
+														unsigned height,
+														unsigned long long revision)
 	{
 		iferr_scope_handler
 		{
 			return false;
 		};
 		auto& self = *static_cast<PreviewDialog *>(context);
-		if (!pixels || width != static_cast<unsigned>(self._width) ||
-				height != static_cast<unsigned>(self._height))
+		if (!pixels)
 			return false;
+		const UInt64 sequence = ++self._receivedSequence; // Transport thread only.
+		Trace(kTraceFrame, nullptr, 0, UInt64(revision), 0, 0, 0, sequence);
+		if (revision &&
+				revision != static_cast<UInt64>(InterlockedCompareExchange64(&self._wantedRevision, 0, 0)))
+			return true; // Consume/ack a stale frame without displaying it.
 		// Copy into privately owned storage; the UI never waits for this full-frame copy.
 		maxon::BaseArray<Float32> replacement;
 		replacement.Resize(Int(width) * height * 4) iferr_return;
@@ -135,8 +371,14 @@ class PreviewDialog final : public GeDialog
 							Int(width) * 4 * sizeof(Float32));
 		}
 		AcquireSRWLockExclusive(&self._pixelLock);
-		maxon::Swap(self._pixels, replacement);
-		InterlockedExchange(&self._frameReady, 1);
+		if (!revision ||
+				revision == static_cast<UInt64>(InterlockedCompareExchange64(&self._wantedRevision, 0, 0)))
+		{
+			maxon::Swap(self._pixels, replacement);
+			self._pixelRevision = UInt64(revision);
+			self._pixelSequence = sequence;
+			InterlockedExchange(&self._frameReady, 1);
+		}
 		ReleaseSRWLockExclusive(&self._pixelLock);
 		return true;
 	}
@@ -158,6 +400,7 @@ class PreviewDialog final : public GeDialog
 	}
 	void ReleaseScene()
 	{
+		FreePreviewSceneCache(_sceneCache);
 		DeleteObj(_ocio);
 		BaseDocument::Free(_scene);
 	}
@@ -176,7 +419,11 @@ class PreviewDialog final : public GeDialog
 				return true;
 			const Bool ready = InterlockedExchange(&_frameReady, 0) != 0;
 			if (ready)
+			{
 				maxon::Swap(_pixels, _displayPixels);
+				_displayRevision = _pixelRevision;
+				_displaySequence = _pixelSequence;
+			}
 			ReleaseSRWLockExclusive(&_pixelLock);
 			if (!ready)
 				return _hasFrame;
@@ -190,6 +437,11 @@ class PreviewDialog final : public GeDialog
 			_displayRow = 0;
 			_displayActive = true;
 		}
+		Trace(kTracePublishSliceBegin, nullptr, 0, _displayRevision, _displayRow, 0, 0, _displaySequence);
+		finally
+		{
+			Trace(kTracePublishSliceEnd, nullptr, 0, _displayRevision, _displayRow, 0, 0, _displaySequence);
+		};
 		for (; _displayRow < _height;)
 		{
 			const Int32 y = _displayRow;
@@ -233,25 +485,47 @@ class PreviewDialog final : public GeDialog
 		BaseBitmap *previous = _area.bitmap.Disconnect();
 		_area.bitmap.Assign(_backBitmap.Disconnect());
 		_backBitmap.Assign(previous);
+		_area.bitmapRevision = _displayRevision;
+		_area.bitmapSequence = _displaySequence;
+		Trace(kTraceBitmapCommit, nullptr, 0, _displayRevision, 0, 0, 0, _displaySequence);
 		_area.Redraw();
 		_hasFrame = true;
 		_displayActive = false;
 		_maxDisplayMs = Max(_maxDisplayMs, GetTickCount64() - displayStarted);
 		if (!_firstFrameMs)
+		{
 			_firstFrameMs = GetTickCount64() - _renderStarted;
+			if (_live)
+				SetString(kStatus, "Live IPR active; scene edits update the current Cycles session."_s);
+		}
 		return true;
 	}
 	Bool Begin()
 	{
+		if (_capturing)
+			return false;
+		_capturing = true;
+		struct CaptureGuard
+		{
+			Bool& active;
+			~CaptureGuard()
+			{
+				active = false;
+			}
+		} captureGuard{ _capturing };
 		iferr_scope_handler
 		{
-			_thread = nullptr;
-			ReleaseScene();
-			Controls(false);
+			if (_thread)
+				_thread.Cancel();
+			_live = _restart = false;
+			if (!_pending)
+				ReleaseScene();
+			Controls(_pending);
 			SetString(kStatus, "Could not allocate or start preview."_s);
 			return false;
 		};
-		if (_pending)
+		const Bool updating = _pending && _live;
+		if (_pending && !updating)
 			return false;
 		BaseDocument *active = GetActiveDocument();
 		if (!active)
@@ -259,20 +533,23 @@ class PreviewDialog final : public GeDialog
 			SetString(kStatus, "Open a scene first."_s);
 			return false;
 		}
-		String folder;
-		GetString(kWorker, folder);
-		maxon::Utf16CharBuffer wide;
-		folder.GetUtf16(wide) iferr_return;
-		if (wide.GetCount() >= 16000)
-			return false;
-		for (Int i = 0; i < wide.GetCount(); ++i)
-			_directory[i] = wchar_t(wide[i]);
-		_directory[wide.GetCount()] = 0;
-		if (!_directory[0] || swprintf_s(_executable, L"%s\\cinecycles_worker.exe", _directory) < 0 ||
-				GetFileAttributesW(_executable) == INVALID_FILE_ATTRIBUTES)
+		if (!updating)
 		{
-			SetString(kStatus, "Select the folder containing cinecycles_worker.exe."_s);
-			return false;
+			String folder;
+			GetString(kWorker, folder);
+			maxon::Utf16CharBuffer wide;
+			folder.GetUtf16(wide) iferr_return;
+			if (wide.GetCount() >= 16000)
+				return false;
+			for (Int i = 0; i < wide.GetCount(); ++i)
+				_directory[i] = wchar_t(wide[i]);
+			_directory[wide.GetCount()] = 0;
+			if (!_directory[0] || swprintf_s(_executable, L"%s\\cinecycles_worker.exe", _directory) < 0 ||
+					GetFileAttributesW(_executable) == INVALID_FILE_ATTRIBUTES)
+			{
+				SetString(kStatus, "Select the folder containing cinecycles_worker.exe."_s);
+				return false;
+			}
 		}
 		Int32 samples = 32, device = 0, divisor = 1;
 		GetInt32(kScale, divisor);
@@ -293,37 +570,55 @@ class PreviewDialog final : public GeDialog
 		_height = Max(1, Int32(yres / divisor + 0.5));
 		if (Int64(_width) * _height > 16777216)
 		{
-			SetString(kStatus, "Preview exceeds 16 megapixels. Lower Preview scale or Render Settings resolution."_s);
+			SetString(kStatus,
+								"Preview exceeds 16 megapixels. Lower Preview scale or Render Settings resolution."_s);
 			return false;
 		}
-		// Clone in the main-thread command. Hierarchy builds evaluated geometry only on this clone.
-		_sourceDocument = active;
-		const ULONGLONG cloneStarted = GetTickCount64();
-		_scene = static_cast<BaseDocument *>(active->GetClone(COPYFLAGS::NONE, nullptr));
-		_cloneMs = GetTickCount64() - cloneStarted;
-		if (!_scene)
-			return false;
 		const ULONGLONG exportStarted = GetTickCount64();
+		Trace(kTraceCaptureBegin, nullptr, 0, _revision + 1, 0, _cameraGeneration, _cameraFingerprint);
 		Bytes snapshot;
-		String error;
-		ExportOptions exportOptions;
-		exportOptions.clay = _clay;
-		if (!ExportSnapshot(_scene, nullptr, _width, _height, snapshot, error, exportOptions))
+		_reusedGeometry =
+			updating && RefreshPreviewSnapshot(_sceneCache, active, _width, _height, _clay, snapshot);
+		_cloneMs = 0;
+		if (!_reusedGeometry)
 		{
+			// Only invalidated geometry/dependencies require a new evaluated clone.
 			ReleaseScene();
-			SetString(kStatus, error);
-			return false;
-		}
-		_exportMs = GetTickCount64() - exportStarted;
-		if (lux::Integer(*_scene, DOCUMENT_COLOR_MANAGEMENT) == DOCUMENT_COLOR_MANAGEMENT_OCIO)
-		{
-			_ocio = OcioConverter::Init(_scene) iferr_return;
-			if (!_ocio)
+			const ULONGLONG cloneStarted = GetTickCount64();
+			_scene = static_cast<BaseDocument *>(active->GetClone(COPYFLAGS::NONE, nullptr));
+			_cloneMs = GetTickCount64() - cloneStarted;
+			if (!_scene)
+				return false;
+			_sceneCache = _live ? CreatePreviewSceneCache(active, _scene) : nullptr;
+			String error;
+			ExportOptions exportOptions;
+			exportOptions.clay = _clay;
+			exportOptions.cache = _sceneCache;
+			if (!ExportSnapshot(_scene, nullptr, _width, _height, snapshot, error, exportOptions))
 			{
 				ReleaseScene();
+				SetString(kStatus, error);
 				return false;
 			}
+			if (lux::Integer(*_scene, DOCUMENT_COLOR_MANAGEMENT) == DOCUMENT_COLOR_MANAGEMENT_OCIO)
+			{
+				_ocio = OcioConverter::Init(_scene) iferr_return;
+				if (!_ocio)
+				{
+					ReleaseScene();
+					return false;
+				}
+			}
 		}
+		Trace(kTraceSnapshotReady, nullptr, 0, _revision + 1, _reusedGeometry ? 1 : 0,
+			_cameraGeneration, _cameraFingerprint);
+		_sourceDocument = active;
+		_lastCaptureTick = GetTickCount64();
+		_exportMs = GetTickCount64() - exportStarted - _cloneMs;
+		GePrint(String("Cinecycles capture: ") +
+						(_reusedGeometry ? String("cached geometry") : String("full evaluated scene")) +
+						String("; clone ms=") + String::IntToString(Int64(_cloneMs)) + String("; export ms=") +
+						String::IntToString(Int64(_exportMs)));
 		_hasFrame = false;
 		_displayActive = _displayFailed = _joined = _stopRequested = false;
 		_displayRow = 0;
@@ -333,35 +628,60 @@ class PreviewDialog final : public GeDialog
 		_sourceStamp = Stamp(active);
 		_sourceTime = active->GetTime();
 		_restart = false;
-		_payload.Resize(24 + snapshot.GetCount()) iferr_return;
-		UChar *bytes = _payload.GetFirst();
-		ClearMem(bytes, _payload.GetCount());
-		client::Put64(bytes, 1);
+		Bytes nextPayload;
+		nextPayload.Resize(24 + snapshot.GetCount()) iferr_return;
+		UChar *bytes = nextPayload.GetFirst();
+		ClearMem(bytes, nextPayload.GetCount());
+		client::Put64(bytes, ++_revision);
 		client::Put32(bytes + 8, unsigned(_width));
 		client::Put32(bytes + 12, unsigned(_height));
 		client::Put32(bytes + 16, unsigned(samples));
 		client::Put32(bytes + 20, unsigned(device));
 		CopyMem(snapshot.GetFirst(), bytes + 24, snapshot.GetCount());
+		AcquireSRWLockExclusive(&_pixelLock);
+		InterlockedExchange64(&_wantedRevision, LONG64(_revision));
+		InterlockedExchange(&_frameReady, 0);
+		ReleaseSRWLockExclusive(&_pixelLock);
+		if (updating)
+		{
+			Trace(kTraceQueue, nullptr, 0, _revision);
+			AcquireSRWLockExclusive(&_updateLock);
+			maxon::Swap(_queued, nextPayload);
+			InterlockedExchange(&_updateReady, 1);
+			ReleaseSRWLockExclusive(&_updateLock);
+			InterlockedExchange(&_samplesDone, 0);
+			SetString(kStatus,
+								_reusedGeometry ? "Updating controls; evaluated geometry reused..."_s
+																: "Updating Cycles session; full scene export..."_s);
+			return true;
+		}
+		maxon::Swap(_payload, nextPayload);
+		Trace(kTraceQueue, nullptr, 0, _revision);
 		_pixels.Reset();
 		InterlockedExchange(&_finished, 0);
 		InterlockedExchange(&_frameReady, 0);
 		InterlockedExchange(&_samplesDone, 0);
 		InterlockedExchange(&_samplesTotal, samples);
 		_thread = maxon::ThreadRef::Create(
-			[this]() -> maxon::Result<void>
+			[this, persistent = _live]() -> maxon::Result<void>
 			{
 				client::Options options{};
 				options.executable = _executable;
 				options.resources = _directory;
 				options.payload = _payload.GetFirst();
 				options.payload_size = unsigned(_payload.GetCount());
-				options.width = unsigned(_width);
-				options.height = unsigned(_height);
-				options.revision = 1;
+				options.width = client::Get32(options.payload + 8);
+				options.height = client::Get32(options.payload + 12);
+				options.revision = client::Get64(options.payload);
 				options.progressive = true;
-				options.progress = Progress;
+				options.revision_progress = Progress;
+				options.transport_trace = TransportPhase;
 				options.cancelled = Cancel;
 				options.frame = Frame;
+				options.revision_frame = RevisionFrame;
+				// Capture mode before this thread starts; controls cannot change it while running.
+				options.next = persistent ? Next : nullptr;
+				options.changed = persistent ? Changed : nullptr;
 				options.context = this;
 				_result = client::Run(options);
 				InterlockedExchange(&_finished, 1);
@@ -376,12 +696,70 @@ class PreviewDialog final : public GeDialog
 	}
 
 public:
+	void TraceViewport(BaseDocument *document, BaseDraw *view, Int32 selected)
+	{
+		// Called only on C4D's main thread. Duplicate Draw calls do not allocate,
+		// traverse geometry or turn a diagnostic generation into a render request.
+		if (selected == 1 && _pending && _live && !_capturing && document == _sourceDocument &&
+			InterlockedCompareExchange(&g_trace.enabled, 0, 0) != 0)
+		{
+			const ULONGLONG now = GetTickCount64();
+			if (now - _lastCameraObservation >= 16)
+			{
+				_lastCameraObservation = now;
+				UChar values[56]{};
+				UInt64 identity = 0;
+				if (ReadPreviewCameraState(document, _width, _height, values, identity))
+				{
+					Bool changed = !_cameraObserved || view != _cameraView || identity != _cameraIdentity;
+					UInt64 fingerprint = 14695981039346656037ull;
+					for (Int32 i = 0; i < 56; ++i)
+					{
+						changed = changed || values[i] != _cameraValues[i];
+						fingerprint = (fingerprint ^ UInt64(values[i])) * 1099511628211ull;
+					}
+					if (changed)
+					{
+						CopyMem(values, _cameraValues, 56);
+						_cameraView = view;
+						_cameraIdentity = identity;
+						_cameraFingerprint = fingerprint;
+						_cameraObserved = true;
+						++_cameraGeneration;
+						Trace(kTraceCameraObserved, view, 1, _revision, 0, _cameraGeneration, _cameraFingerprint);
+					}
+				}
+				else
+				{
+					_cameraObserved = false;
+					_cameraFingerprint = 0;
+				}
+			}
+		}
+		Trace(kTraceViewDraw, view, selected, _revision, 0,
+			selected == 1 ? _cameraGeneration : 0, selected == 1 ? _cameraFingerprint : 0);
+	}
+	void ProbePanelRedraw(BaseDocument *document, BaseDraw *view)
+	{
+		if (!_pending || !_live || !IsOpen() || document != _sourceDocument ||
+			!view || view != document->GetRenderBaseDraw() || !MouseHeld())
+			return;
+		const ULONGLONG now = GetTickCount64();
+		if (now - _lastRedrawProbe < 100)
+			return;
+		_lastRedrawProbe = now;
+		Trace(kTraceRedrawRequest, view, 1,
+			UInt64(InterlockedCompareExchange64(&_wantedRevision, 0, 0)), 0,
+			_cameraGeneration, _cameraFingerprint);
+		_area.Redraw(false); // SDK: false is valid on C4D's main thread only.
+	}
 	~PreviewDialog()
 	{
 		Shutdown();
 	}
 	void Shutdown()
 	{
+		SaveTrace();
 		_live = false;
 		_restart = false;
 		_sourceDocument = nullptr;
@@ -398,6 +776,9 @@ public:
 		ReleaseScene();
 		_pixels.Reset();
 		_payload.Reset();
+		_queued.Reset();
+		_sending.Reset();
+		InterlockedExchange(&_updateReady, 0);
 	}
 	Bool AskClose() override
 	{
@@ -476,9 +857,19 @@ public:
 		}
 		if (id == kRender)
 		{
+			_cameraObserved = false;
+			_cameraGeneration = _cameraFingerprint = _cameraIdentity = 0;
+			_cameraView = nullptr;
+			_lastCameraObservation = 0;
+			AcquireSRWLockExclusive(&g_trace.lock);
+			g_trace.written = 0;
+			ReleaseSRWLockExclusive(&g_trace.lock);
+			InterlockedExchange64(&g_trace.dropped, 0);
+			InterlockedExchange(&g_trace.enabled, 1);
 			GetBool(kLive, _live);
 			if (!Begin())
 			{
+				SaveTrace();
 				_live = false;
 				Controls(false);
 				SetTimer(0);
@@ -491,21 +882,20 @@ public:
 		}
 		if ((id == kScale || id == kClay) && (_pending || _live || _restart) && _sourceDocument)
 		{
-			// Read the new scale/material override only after the old worker has joined.
-			// Repeated selections overwrite the pending request rather than queueing renders.
+			// Repeated edits overwrite the pending request; Live IPR retains its worker.
 			_changedAt = UInt32(GeGetTimer());
 			if (!_restart)
 				_firstChangeAt = _changedAt;
 			_restart = true;
-			if (_pending)
-				if (_thread)
-					_thread.Cancel();
+			if (_pending && !_live && _thread)
+				_thread.Cancel();
 			Controls(_pending);
 			SetTimer(16);
 			SetString(kStatus, id == kClay ? "Updating Clay render..."_s : "Updating preview scale..."_s);
 		}
 		if (id == kStop)
 		{
+			SaveTrace();
 			_stopRequested = true;
 			_displayActive = false;
 			_live = false;
@@ -529,9 +919,37 @@ public:
 		}
 		return true;
 	}
+	Bool CoreMessage(Int32 id, const BaseContainer& message) override
+	{
+		// C4D may deliver this while its viewport tool owns a mouse drag. The
+		// callback must never enter Begin/Publish (clone, export or bitmap work).
+		// The regular timer checks document dirtiness when Cinema yields again.
+		if (id == EVMSG_ASYNCEDITORMOVE && CheckCoreMessage(message))
+		{
+			Trace(kTraceCoreMove);
+			_lastEditorMove = GetTickCount64();
+			InterlockedIncrement64(&_coreMoves);
+		}
+		return GeDialog::CoreMessage(id, message);
+	}
 	void Timer(const BaseContainer&) override
 	{
-		if ((_live || _restart) && GetTickCount64() - _lastScenePoll >= 100)
+		Trace(kTraceTimer);
+		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
+			return;
+		_inTick = true;
+		struct TickGuard
+		{
+			Bool& active;
+			~TickGuard()
+			{
+				active = false;
+			}
+		} guard{ _inTick };
+		InterlockedIncrement64(&_timerTicks);
+		const Bool editorMoving = MouseHeld() ||
+			(_lastEditorMove && GetTickCount64() - _lastEditorMove < 180);
+		if ((_live || _restart) && GetTickCount64() - _lastScenePoll >= 50)
 		{
 			_lastScenePoll = GetTickCount64();
 			BaseDocument *active = GetActiveDocument();
@@ -565,17 +983,29 @@ public:
 					if (!_restart)
 						_firstChangeAt = _changedAt;
 					_restart = true;
-					if (_pending)
-						if (_thread)
-							_thread.Cancel();
+					// Keep rendering the last scene while the next complete snapshot is prepared.
 				}
+			}
+		}
+		// Let each submitted revision produce/display a first frame before replacing it.
+		// Like Cycles' ready_to_reset policy, this prevents navigation from starving all samples.
+		if (_pending && _live && _restart && _hasFrame && !editorMoving &&
+				(UInt32(UInt32(GeGetTimer()) - _changedAt) >= 80 ||
+				 UInt32(UInt32(GeGetTimer()) - _firstChangeAt) >= 150))
+		{
+			if (!Begin())
+			{
+				_live = _restart = false;
+				_stopRequested = true;
+				if (_thread)
+					_thread.Cancel();
 			}
 		}
 		if (_pending)
 		{
-			if (_restart || _stopRequested)
+			if ((_restart && !_live) || _stopRequested)
 				_displayActive = false;
-			if (!_restart && !_stopRequested && !_displayFailed &&
+			if ((!_restart || _live) && !editorMoving && !_stopRequested && !_displayFailed &&
 					(_displayActive || InterlockedCompareExchange(&_frameReady, 0, 0) != 0))
 			{
 				if (!Publish())
@@ -648,12 +1078,15 @@ public:
 			_displayPixels.Reset();
 			_pixels.Reset();
 			_payload.Reset();
+			_queued.Reset();
+			_sending.Reset();
+			InterlockedExchange(&_updateReady, 0);
 			Controls(false);
 		}
 		// Coalesce edits, but never require an indefinitely long quiet interval.
-		if (!_pending && _restart &&
-			(UInt32(UInt32(GeGetTimer()) - _changedAt) >= 80 ||
-			 UInt32(UInt32(GeGetTimer()) - _firstChangeAt) >= 150))
+		if (!_pending && _restart && !editorMoving &&
+				(UInt32(UInt32(GeGetTimer()) - _changedAt) >= 80 ||
+				 UInt32(UInt32(GeGetTimer()) - _firstChangeAt) >= 150))
 		{
 			if (!Begin())
 			{
@@ -668,6 +1101,25 @@ public:
 };
 
 PreviewDialog *g_dialog = nullptr;
+class PreviewEditorProbe final : public SceneHookData
+{
+public:
+	static NodeData *Alloc() { return NewObjClear(PreviewEditorProbe); }
+	Bool Draw(BaseSceneHook *node, BaseDocument *document, BaseDraw *view,
+		BaseDrawHelp *helper, BaseThread *thread, SCENEHOOKDRAW flags) override
+	{
+		const Bool main = GeIsMainThread();
+		const Int32 selected = !main ? -1 :
+			(document && view && view == document->GetRenderBaseDraw() ? 1 : 0);
+		if (main && g_dialog)
+			g_dialog->TraceViewport(document, view, selected);
+		else
+			Trace(kTraceViewDraw, view, selected);
+		if (main && selected == 1 && g_dialog)
+			g_dialog->ProbePanelRedraw(document, view);
+		return SceneHookData::Draw(node, document, view, helper, thread, flags);
+	}
+};
 class PreviewCommand final : public CommandData
 {
 	PreviewDialog _dialog;
@@ -700,6 +1152,12 @@ RegisterPreview()
 															 nullptr,
 															 "Open Cinecycles preview"_s,
 															 NewObjClear(PreviewCommand));
+}
+Bool
+RegisterEditorProbe()
+{
+	return RegisterSceneHookPlugin(kCinecyclesEditorProbeId, "Cinecycles Editor Probe"_s,
+		PLUGINFLAG_HIDE, PreviewEditorProbe::Alloc, EXECUTIONPRIORITY_GENERATOR, 1);
 }
 void
 ShutdownPreview()

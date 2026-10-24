@@ -20,11 +20,29 @@
 #include "util/transform.h"
 
 namespace cinecycles::worker {
+// Own bridge handles, never sent across IPC. Cycles owns the pointed-to nodes.
+struct SceneState {
+  ccl::Mesh* mesh=nullptr;
+  ccl::Object* object=nullptr;
+  std::vector<ccl::Shader*> materials;
+  std::vector<ccl::Light*> lights;
+  std::vector<ccl::Object*> lamps;
+};
+inline bool SameLayout(const scene::Snapshot& a, const scene::Snapshot& b) {
+  if (a.materials.size()!=b.materials.size() || a.lights.size()!=b.lights.size()) return false;
+  for (size_t i=0;i<a.lights.size();++i) if (a.lights[i].type!=b.lights[i].type) return false;
+  return true;
+}
 inline ccl::Transform Matrix(const std::array<float,12>& m) {
   return ccl::make_transform(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11]);
 }
 inline ccl::float3 Vector(const std::array<float,3>& v) { return ccl::make_float3(v[0],v[1],v[2]); }
-inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
+struct SceneSyncStats {
+  bool geometry_changed=false;
+};
+inline void SyncScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s,
+                      const cinecycles::scene::Snapshot* previous, SceneState& state,
+                      SceneSyncStats* stats=nullptr) {
   scene.camera->set_matrix(Matrix(s.camera));
   scene.camera->set_camera_type(s.camera_projection ? ccl::CAMERA_PANORAMA : ccl::CAMERA_PERSPECTIVE);
   if(s.camera_projection) scene.camera->set_panorama_type(ccl::PANORAMA_EQUIRECTANGULAR);
@@ -33,7 +51,12 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
   ccl::array<ccl::Node*> shaders;
   const std::vector<cinecycles::scene::Material> legacy{{s.color,{0,0,0}}};
   const auto& materials=s.materials.empty()?legacy:s.materials;
+  size_t material_index=0;
   for(const auto& source:materials) {
+    const size_t index=material_index++;
+    const bool unchanged=previous && (s.materials.empty() ? s.color==previous->color :
+      source==previous->materials[index]);
+    if (unchanged) { shaders.push_back_slow(state.materials[index]); continue; }
     auto graph=ccl::make_unique<ccl::ShaderGraph>();
     if(source.model==1) {
       auto* bsdf=graph->create_node<ccl::PrincipledBsdfNode>();
@@ -57,11 +80,18 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
     }
     else graph->connect(diffuse->output("BSDF"),graph->output()->input("Surface"));
     }
-    auto* material=scene.create_node<ccl::Shader>();
+    auto* material=previous ? state.materials[index] : scene.create_node<ccl::Shader>();
+    if (!previous) state.materials.push_back(material);
     material->set_graph(std::move(graph)); material->tag_update(&scene);
     shaders.push_back_slow(material);
   }
-  auto* mesh=scene.create_node<ccl::Mesh>();
+  auto* mesh=previous ? state.mesh : scene.create_node<ccl::Mesh>();
+  state.mesh=mesh;
+  const bool geometry_changed=!previous || s.vertices!=previous->vertices ||
+    s.triangles!=previous->triangles || s.shading!=previous->shading;
+  if (stats) stats->geometry_changed=geometry_changed;
+  if (geometry_changed) {
+  if (previous) mesh->clear(true);
   mesh->resize_mesh(static_cast<int>(s.vertices.size()),static_cast<int>(s.triangles.size()));
   auto* positions=mesh->get_position_for_write();
   for (size_t i=0;i<s.vertices.size();++i) positions[i]=Vector(s.vertices[i]);
@@ -89,21 +119,31 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
         normals[i*3+j]=ccl::packed_normal(s.shading[i].smooth ? Vector(s.shading[i].normals[j]) : flat);
     }
   }
+  mesh->tag_position_modified();
+  mesh->tag_update(&scene,!previous || s.triangles!=previous->triangles || s.vertices.size()!=previous->vertices.size());
+  }
   mesh->set_used_shaders(shaders);
-  auto* object=scene.create_node<ccl::Object>();
+  auto* object=previous ? state.object : scene.create_node<ccl::Object>();
+  state.object=object;
   object->set_geometry(mesh); object->set_tfm(Matrix(s.transform));
   object->name=ccl::ustring(std::to_string(s.object_id));
+  if (geometry_changed || !previous || s.transform!=previous->transform) object->tag_update(&scene);
+  size_t light_index=0;
   for(const auto& source:s.lights) {
+  const size_t index=light_index++;
+  if (previous && source==previous->lights[index]) continue;
   // Blender sync_light's native AreaLight configuration; no emitter mesh approximation.
   ccl::Light* light=nullptr;
   if(source.type!=0) {
-    auto* area=scene.create_node<ccl::AreaLight>();
+    auto* area=previous ? static_cast<ccl::AreaLight*>(state.lights[index]) : scene.create_node<ccl::AreaLight>();
     area->set_sizeu(source.size_u);area->set_sizev(source.size_v);
     area->set_ellipse(source.type==2);area->set_spread(source.spread);
     light=area;
   } else {
-    auto* point=scene.create_node<ccl::PointLight>();point->set_radius(source.radius);light=point;
+    auto* point=previous ? static_cast<ccl::PointLight*>(state.lights[index]) : scene.create_node<ccl::PointLight>();point->set_radius(source.radius);light=point;
   }
+  if (!previous) {
+  state.lights.push_back(light);
   auto emission_graph=ccl::make_unique<ccl::ShaderGraph>();
   auto* emission=emission_graph->create_node<ccl::EmissionNode>();
   emission->set_color(ccl::make_float3(1,1,1)); emission->set_strength(1);
@@ -112,8 +152,10 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
   light_shader->set_graph(std::move(emission_graph)); light_shader->tag_update(&scene);
   ccl::array<ccl::Node*> light_shaders; light_shaders.push_back_slow(light_shader);
   light->set_used_shaders(light_shaders);
+  }
   light->set_strength(Vector(source.strength));
-  auto* lamp=scene.create_node<ccl::Object>();
+  auto* lamp=previous ? state.lamps[index] : scene.create_node<ccl::Object>();
+  if (!previous) state.lamps.push_back(lamp);
   lamp->set_geometry(light);
   if(source.type!=0) {
     // Native C4D light points along +Z; Cycles AreaLight emits along local -Z.
@@ -122,6 +164,11 @@ inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
   } else lamp->set_tfm(ccl::transform_translate(Vector(source.position)));
   lamp->set_visibility(source.visible ? ccl::PATH_RAY_VISIBILITY_ALL :
     ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+  light->tag_update(&scene); lamp->tag_update(&scene);
   }
+}
+inline void BuildScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s) {
+  SceneState state;
+  SyncScene(scene,s,nullptr,state);
 }
 }

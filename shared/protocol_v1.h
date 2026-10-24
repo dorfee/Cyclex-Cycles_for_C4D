@@ -16,6 +16,7 @@ namespace cinecycles::protocol
 	inline constexpr std::uint32_t kFeatureCpu = 1u << 0;
 	inline constexpr std::uint32_t kFeatureOptix = 1u << 1;
 	inline constexpr std::uint32_t kFeatureProgressive = 1u << 3;
+	inline constexpr std::uint32_t kFeaturePersistent = 1u << 10;
 
 	enum class MessageType : std::uint16_t
 	{

@@ -74,3 +74,30 @@ Read from live C4D2027: GetMenuResource("M_MATERIAL_MANAGER"), Create submenu su
 ## 2026-10-23: connected constant nodes and viewport fallback
 
 GraphNode::GetEffectivePortValue returns a constant computed through incoming nodes/connections; do not blanket-reject connections first. Live C4D2027 ColorA-to-Color conversion verified at Cinecycles base_color. Official example.nodes NodeSpaceViewportMaterialExample::GetMaterialParameters catches errors and returns LoadMaterialDefaults; adopted without DbgStop to isolate unsupported/transient graphs. Dynamic textures still require a separate renderer adapter.
+
+## 2026-10-23 — persistent IPR API research (source only)
+
+- SDK ge_prepass.h documents EVMSG_ASYNCEDITORMOVE for manager updates during
+  editor movement. example.main/source/gui/asynctest.cpp demonstrates
+  CoreMessage/CheckCoreMessage. Actual modal-drag delivery is UNVERIFIED in .08.
+- c4d_general.h requires GeIsMainThreadAndNoDrawThread for operations unsafe
+  during drawing. SceneHookData::Draw is a threaded/draw context; do not clone,
+  evaluate a document or invoke the dialog's export from it.
+- Pinned Cycles RenderScheduler uses background display intervals 1/2s versus
+  interactive early 0.1s. Headless suppresses display updates. Interactive Session
+  waits for more work at completion; use final OutputDriver tile as completion,
+  wake the pause condition and wait before reset. Runtime validation pending.
+- Mesh::clear(true) resets baked-transform bookkeeping and retains shader refs;
+  tag_position_modified plus tag_update(scene, rebuild) follows Blender mesh sync.
+  Shader deletion does not actually remove shaders in this Cycles revision, so
+  avoid creating orphan graphs on every IPR edit; reuse nodes or recreate Session
+  on layout changes. Background document access remains prohibited.
+## Capture cache SDK facts (.09 source, not host-verified)
+
+SDK 2026.3 `ge_prepass.h`: DIRTYFLAGS separates MATRIX, DATA, CACHE,
+SELECT and VISIBILITY; HDIRTYFLAGS has document hierarchy/tag/material/shader
+and render settings categories. `c4d_baselist.h` exposes GetInfo; `c4d_basetag.h`
+defines TAG_EXPRESSION. These support conservative cache admission, not a
+replacement dependency graph. Dirty notification timing during modal dragging
+is still UNVERIFIED. Reused scene capture must not call Hierarchy::Run on the
+live document; the existing evaluated clone remains the fallback.

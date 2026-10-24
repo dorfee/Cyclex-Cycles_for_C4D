@@ -251,3 +251,25 @@ References read locally: SDK olight.h, LuxC4D area shape export, pinned Blender
 intern/cycles/blender/light.cpp and session.cpp, pinned Cycles scene/light.h/.cpp.
 Prepared focused schema6 unit cases and worker Rectangle/Disc/refusal harness; none
 executed. Build number in source .07 is a candidate, not an installed binary.
+
+## 2026.10.23.08 — persistent IPR source candidate
+
+.07 was subsequently built/installed and the user confirmed it works. Next source
+candidate removes worker recreation for ordinary Live IPR edits and selects the
+ready Cycles viewport scheduler (early display interval ~0.1s, versus background
+1-2s; this is scheduler policy, not measured end-to-end latency). Camera/light-only
+worker updates preserve mesh; stable topology uses native BVH update. Main-thread
+capture still clones/exports the full scene. Native editor-move notifications and
+first-frame backpressure supplement timer scheduling. See
+[ADR0009](adr/0009-persistent-ipr.md) for ownership and pending tests.
+No .08 build/tests/install yet; ask the user first.
+## .09: подготовлен кеш захвата (ещё не собран)
+
+Камера, штатный свет, поддерживаемые трансформации и текущие параметры
+шейдеров могут использовать уже вычисленную геометрию без GetClone/Hierarchy.Run.
+Материалы получают стабильные слоты по исходному материалу. Нормали при
+трансформациях преобразуются обратной транспонированной матрицей.
+Условия допуска, ограничения и проверки: `adr/0010-preview-capture-cache.md`.
+Передача полного снимка пока остаётся; компактные обновления IPC — следующий
+этап. Скорость и корректность в C4D ещё не проверены. Нужны разрешение на сборку
+и показ пользователю всех визуальных результатов.

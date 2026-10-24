@@ -18,6 +18,13 @@ namespace cinecycles::client
 using Cancelled = bool (*)(void *);
 using Frame = bool (*)(void *, const float *, unsigned, unsigned);
 using Progress = void (*)(void *, unsigned, unsigned);
+using RevisionProgress = void (*)(void *, unsigned, unsigned, unsigned long long);
+using TransportTrace = void (*)(void *, unsigned, unsigned long long);
+struct Options;
+// Called only on the transport thread. Returned payload stays alive until the next call.
+using Next = bool (*)(void *, Options&);
+using Changed = bool (*)(void *);
+using RevisionFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long);
 struct Options
 {
 	const wchar_t *executable;
@@ -31,7 +38,12 @@ struct Options
 	Frame frame = nullptr;
 	bool progressive = false;
 	Progress progress = nullptr;
+	RevisionProgress revision_progress = nullptr;
+	TransportTrace transport_trace = nullptr; // Optional diagnostic; transport thread only.
 	void *context = nullptr;
+	Next next = nullptr;
+	Changed changed = nullptr;
+	RevisionFrame revision_frame = nullptr;
 };
 enum class Result
 {
@@ -144,8 +156,10 @@ Send(HANDLE pipe,
 	return Transfer(pipe, header, 24, true, o, deadline) && Transfer(pipe, data, size, true, o, deadline);
 }
 inline Result
-Run(const Options& o)
+Run(const Options& initial)
 {
+	Options o = initial;
+	const bool persistent = o.next && o.changed && o.progressive;
 	if (!o.executable || !o.resources || !o.payload || o.payload_size < 24 ||
 			o.payload_size > scene_limits::kMaxSnapshotBytes + 24u || !o.width || !o.height ||
 			static_cast<unsigned long long>(o.width) * o.height > 16777216 || !o.frame)
@@ -188,7 +202,8 @@ Run(const Options& o)
 											nullptr,
 											nullptr,
 											FALSE,
-											CREATE_NO_WINDOW | CREATE_SUSPENDED,
+											CREATE_NO_WINDOW | CREATE_SUSPENDED |
+												(o.progressive ? BELOW_NORMAL_PRIORITY_CLASS : 0),
 											nullptr,
 											o.resources,
 											&startup,
@@ -206,7 +221,7 @@ Run(const Options& o)
 	}
 	if (ResumeThread(thread.h) == static_cast<DWORD>(-1))
 		return Result::LaunchFailed;
-	const ULONGLONG deadline = GetTickCount64() + o.timeout_ms;
+	ULONGLONG deadline = GetTickCount64() + o.timeout_ms;
 	Handle pipe;
 	struct Cleanup
 	{
@@ -254,8 +269,10 @@ Run(const Options& o)
 		return Cancel(o) ? Result::Cancelled : Result::Timeout;
 	unsigned char handshake[8] = { 1, 0, 1, 0, 7, 0, 0, 0 };
 	unsigned char header[24]{}, response[2048]{};
+	bool received_packet = false;
 	auto Receive = [&](unsigned expected, unsigned request, unsigned& size) -> bool
 	{
+		received_packet = false;
 		if (!Transfer(pipe.h, header, 24, false, o, deadline))
 			return false;
 		size = Get32(header + 8);
@@ -265,9 +282,13 @@ Run(const Options& o)
 			return false;
 		if (!Transfer(pipe.h, response, size, false, o, deadline))
 			return false;
+		received_packet = true;
 		return header[6] == expected;
 	};
 	unsigned size = 0;
+	// Persistent IPR can change snapshot schema between revisions. Negotiate all current schemas.
+	if (persistent)
+		Put32(handshake + 4, 2047u);
 	if (o.progressive)
 		handshake[4] |= 8;
 	const bool multi_light = o.payload_size >= 28 && Get32(o.payload + 24) == 2;
@@ -283,9 +304,11 @@ Run(const Options& o)
 	if (principled)
 		handshake[4] |= 128;
 	const bool area_light = o.payload_size >= 28 && Get32(o.payload + 24) == 6;
-	if (area_light) Put32(handshake + 4, Get32(handshake + 4) | 512u);
+	if (area_light)
+		Put32(handshake + 4, Get32(handshake + 4) | 512u);
 	// Negotiate before sending the descriptor: an old worker must refuse cleanly.
-	const bool mapped_scene = o.payload_size > scene_limits::kInlinePayloadBytes ||
+	const bool mapped_scene =
+		o.payload_size > scene_limits::kInlinePayloadBytes ||
 		(o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
 	if (mapped_scene)
 		Put32(handshake + 4, Get32(handshake + 4) | scene_limits::kFeatureMappedScene);
@@ -306,116 +329,191 @@ Run(const Options& o)
 	if (mapped_scene && (Get32(response + 4) & scene_limits::kFeatureMappedScene) == 0)
 		return Result::UnsupportedFeature;
 	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
-	// Reuse the frame transport's Windows mapping + scoped handle ownership.
-	// Write once; worker maps read-only. Keep the handle alive until Run returns.
-	Handle scene_mapping;
-	unsigned char descriptor[256]{};
-	const unsigned char *start_data = o.payload;
-	unsigned start_size = o.payload_size;
-	if (mapped_scene)
-	{
-		char name[128];
-		if (sprintf_s(name, "Local\\cinecycles-scene-%lu-%llu-%ld",
-			GetCurrentProcessId(), GetTickCount64(), InterlockedIncrement(&sequence)) < 0)
-			return Result::TransportFailed;
-		const unsigned scene_size = o.payload_size - 24;
-		scene_mapping.h = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, scene_size, name);
-		if (!scene_mapping.h || GetLastError() == ERROR_ALREADY_EXISTS)
-			return Result::TransportFailed;
-		struct View
-		{
-			void *data;
-			~View() { if (data) UnmapViewOfFile(data); }
-		} view{ MapViewOfFile(scene_mapping.h, FILE_MAP_WRITE, 0, 0, scene_size) };
-		if (!view.data)
-			return Result::TransportFailed;
-		for (unsigned offset = 0; offset < scene_size;)
-		{
-			if (Cancel(o)) return Result::Cancelled;
-			if (GetTickCount64() >= deadline) return Result::Timeout;
-			const unsigned count = scene_size - offset < 4u * 1024u * 1024u
-				? scene_size - offset : 4u * 1024u * 1024u;
-			CopyMemory(static_cast<unsigned char *>(view.data) + offset, o.payload + 24 + offset, count);
-			offset += count;
-		}
-		unsigned name_size = 0;
-		while (name[name_size]) ++name_size;
-		CopyMemory(descriptor, o.payload, 24);
-		Put32(descriptor + 24, scene_limits::kMappedSchema);
-		Put32(descriptor + 28, scene_size);
-		Put32(descriptor + 32, name_size);
-		CopyMemory(descriptor + 36, name, name_size);
-		start_data = descriptor;
-		start_size = 36 + name_size;
-	}
-	if (!Send(pipe.h, 3, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
-		return Cancel(o) ? Result::Cancelled
-										 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
-	cleanup.started = true;
+	if (persistent && (Get32(response + 4) & 2047u) != 2047u)
+		return Result::UnsupportedFeature;
 	unsigned long long previous_sequence = 0;
-	for (;;)
+	for (;;) // Many revisions, one process/device connection. Offline callers still render once.
 	{
-		if (!Receive(9, 2, size))
+		deadline = GetTickCount64() + o.timeout_ms;
+		// Reuse the frame transport's Windows mapping + scoped handle ownership.
+		// Write once; worker maps read-only. Keep the handle alive through this revision.
+		Handle scene_mapping;
+		unsigned char descriptor[256]{};
+		const unsigned char *start_data = o.payload;
+		unsigned start_size = o.payload_size;
+		const bool map_revision =
+			o.payload_size > scene_limits::kInlinePayloadBytes ||
+			(o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
+		if (map_revision)
+		{
+			char name[128];
+			if (sprintf_s(name,
+										"Local\\cinecycles-scene-%lu-%llu-%ld",
+										GetCurrentProcessId(),
+										GetTickCount64(),
+										InterlockedIncrement(&sequence)) < 0)
+				return Result::TransportFailed;
+			const unsigned scene_size = o.payload_size - 24;
+			scene_mapping.h =
+				CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, scene_size, name);
+			if (!scene_mapping.h || GetLastError() == ERROR_ALREADY_EXISTS)
+				return Result::TransportFailed;
+			struct View
+			{
+				void *data;
+				~View()
+				{
+					if (data)
+						UnmapViewOfFile(data);
+				}
+			} view{ MapViewOfFile(scene_mapping.h, FILE_MAP_WRITE, 0, 0, scene_size) };
+			if (!view.data)
+				return Result::TransportFailed;
+			for (unsigned offset = 0; offset < scene_size;)
+			{
+				if (Cancel(o))
+					return Result::Cancelled;
+				if (GetTickCount64() >= deadline)
+					return Result::Timeout;
+				const unsigned count =
+					scene_size - offset < 4u * 1024u * 1024u ? scene_size - offset : 4u * 1024u * 1024u;
+				CopyMemory(static_cast<unsigned char *>(view.data) + offset, o.payload + 24 + offset, count);
+				offset += count;
+			}
+			unsigned name_size = 0;
+			while (name[name_size])
+				++name_size;
+			CopyMemory(descriptor, o.payload, 24);
+			Put32(descriptor + 24, scene_limits::kMappedSchema);
+			Put32(descriptor + 28, scene_size);
+			Put32(descriptor + 32, name_size);
+			CopyMemory(descriptor + 36, name, name_size);
+			start_data = descriptor;
+			start_size = 36 + name_size;
+		}
+		if (o.transport_trace)
+			o.transport_trace(o.context, 1, o.revision);
+		if (!Send(pipe.h, 3, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
+			return Cancel(o) ? Result::Cancelled
+											 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
+		if (o.transport_trace)
+			o.transport_trace(o.context, 2, o.revision);
+		cleanup.started = true;
+		bool superseded = false;
+		for (;;)
+		{
+			if (persistent)
+			{
+				// Poll only the pipe on this background thread; never call host document APIs here.
+				for (;;)
+				{
+					if (Cancel(o))
+						return Result::Cancelled;
+					DWORD available = 0;
+					if (!PeekNamedPipe(pipe.h, nullptr, 0, nullptr, &available, nullptr))
+						return Result::TransportFailed;
+					if (available)
+						break;
+					if (!superseded && o.changed(o.context))
+					{
+						unsigned char cancel[8];
+						Put64(cancel, o.revision);
+						if (!Send(pipe.h, 6, 3, cancel, 8, o, deadline))
+							return Result::TransportFailed;
+						superseded = true;
+					}
+					if (GetTickCount64() >= deadline)
+						return Result::Timeout;
+					Sleep(5);
+				}
+			}
+			if (!Receive(9, 2, size))
+			{
+				if (Cancel(o))
+					return Result::Cancelled;
+				if (GetTickCount64() >= deadline)
+					return Result::Timeout;
+				if (persistent && superseded && received_packet && header[6] == 10 && size >= 8 && response[0] == 9 &&
+						response[1] == 0 && response[2] == 0 && response[3] == 0 && Get32(response + 4) == size - 8)
+					break; // Worker has joined the old revision; its scene may now be updated.
+				return header[6] == 10 ? Result::WorkerFailed : Result::ProtocolFailed;
+			}
+			const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * 16;
+			if (size < 54 || Get64(response) != o.revision || Get64(response + 8) != previous_sequence + 1 ||
+					Get32(response + 16) != o.width || Get32(response + 20) != o.height ||
+					Get32(response + 24) != o.width * 16 || Get32(response + 28) != 1 ||
+					Get64(response + 32) != expected || Get32(response + 40) != 1)
+				return Result::ProtocolFailed;
+			const unsigned name_size = Get32(response + 44);
+			if (name_size < 6 || name_size > 255 || size != 48 + name_size + (streaming ? 12 : 0))
+				return Result::ProtocolFailed;
+			const bool final = !streaming || Get32(response + 48 + name_size) == 1;
+			unsigned samples = 0, total = 0;
+			if (streaming)
+			{
+				samples = Get32(response + 52 + name_size);
+				total = Get32(response + 56 + name_size);
+				if (Get32(response + 48 + name_size) > 1 || total != Get32(o.payload + 16) || samples > total)
+					return Result::ProtocolFailed;
+			}
+			char name[256];
+			for (unsigned i = 0; i < name_size; ++i)
+			{
+				const unsigned char c = response[48 + i];
+				if (c < 32 || c > 126)
+					return Result::ProtocolFailed;
+				name[i] = static_cast<char>(c);
+			}
+			name[name_size] = 0;
+			if (name[0] != 'L' || name[1] != 'o' || name[2] != 'c' || name[3] != 'a' || name[4] != 'l' ||
+					name[5] != '\\')
+				return Result::ProtocolFailed;
+			{
+				Handle mapping;
+				mapping.h = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
+				if (!mapping.h)
+					return Result::FrameFailed;
+				const void *pixels = MapViewOfFile(mapping.h, FILE_MAP_READ, 0, 0, static_cast<SIZE_T>(expected));
+				if (!pixels)
+					return Result::FrameFailed;
+				if (streaming && o.revision_progress)
+					o.revision_progress(o.context, samples, total, o.revision);
+				else if (streaming && o.progress)
+					o.progress(o.context, samples, total);
+				const bool copied =
+					o.revision_frame
+						? o.revision_frame(o.context, static_cast<const float *>(pixels), o.width, o.height, o.revision)
+						: o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
+				UnmapViewOfFile(pixels);
+				if (!copied)
+					return Cancel(o) ? Result::Cancelled : Result::FrameFailed;
+			} // Client mapping/view are closed before acknowledgement permits worker reuse.
+			previous_sequence = Get64(response + 8);
+			if (final && !persistent)
+				break;
+			unsigned char ack[16];
+			Put64(ack, o.revision);
+			Put64(ack + 8, previous_sequence);
+			if (!Send(pipe.h, 11, 3, ack, 16, o, deadline))
+				return Cancel(o) ? Result::Cancelled : Result::TransportFailed;
+			if (final)
+				break;
+		}
+		if (!persistent)
+			break;
+		const unsigned long long old_revision = o.revision;
+		while (!o.next(o.context, o))
 		{
 			if (Cancel(o))
 				return Result::Cancelled;
-			if (GetTickCount64() >= deadline)
-				return Result::Timeout;
-			return header[6] == 10 ? Result::WorkerFailed : Result::ProtocolFailed;
+			if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0)
+				return Result::WorkerFailed;
+			Sleep(5); // Idle IPR has no render deadline; Stop/close still interrupt it.
 		}
-		const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * 16;
-		if (size < 54 || Get64(response) != o.revision || Get64(response + 8) != previous_sequence + 1 ||
-				Get32(response + 16) != o.width || Get32(response + 20) != o.height ||
-				Get32(response + 24) != o.width * 16 || Get32(response + 28) != 1 ||
-				Get64(response + 32) != expected || Get32(response + 40) != 1)
+		if (!o.payload || o.payload_size < 24 || o.payload_size > scene_limits::kMaxSnapshotBytes + 24u ||
+				o.revision <= old_revision || Get64(o.payload) != o.revision || !o.width || !o.height ||
+				static_cast<unsigned long long>(o.width) * o.height > 16777216)
 			return Result::ProtocolFailed;
-		const unsigned name_size = Get32(response + 44);
-		if (name_size < 6 || name_size > 255 || size != 48 + name_size + (streaming ? 12 : 0))
-			return Result::ProtocolFailed;
-		const bool final = !streaming || Get32(response + 48 + name_size) == 1;
-		unsigned samples = 0, total = 0;
-		if (streaming)
-		{
-			samples = Get32(response + 52 + name_size);
-			total = Get32(response + 56 + name_size);
-			if (Get32(response + 48 + name_size) > 1 || total != Get32(o.payload + 16) || samples > total)
-				return Result::ProtocolFailed;
-		}
-		char name[256];
-		for (unsigned i = 0; i < name_size; ++i)
-		{
-			const unsigned char c = response[48 + i];
-			if (c < 32 || c > 126)
-				return Result::ProtocolFailed;
-			name[i] = static_cast<char>(c);
-		}
-		name[name_size] = 0;
-		if (name[0] != 'L' || name[1] != 'o' || name[2] != 'c' || name[3] != 'a' || name[4] != 'l' ||
-				name[5] != '\\')
-			return Result::ProtocolFailed;
-		{
-			Handle mapping;
-			mapping.h = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
-			if (!mapping.h)
-				return Result::FrameFailed;
-			const void *pixels = MapViewOfFile(mapping.h, FILE_MAP_READ, 0, 0, static_cast<SIZE_T>(expected));
-			if (!pixels)
-				return Result::FrameFailed;
-			if (streaming && o.progress)
-				o.progress(o.context, samples, total);
-			const bool copied = o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
-			UnmapViewOfFile(pixels);
-			if (!copied)
-				return Cancel(o) ? Result::Cancelled : Result::FrameFailed;
-		} // Client mapping/view are closed before acknowledgement permits worker reuse.
-		previous_sequence = Get64(response + 8);
-		if (final)
-			break;
-		unsigned char ack[16];
-		Put64(ack, o.revision);
-		Put64(ack + 8, previous_sequence);
-		if (!Send(pipe.h, 11, 3, ack, 16, o, deadline))
-			return Cancel(o) ? Result::Cancelled : Result::TransportFailed;
 	}
 	unsigned char stop[8];
 	Put64(stop, o.revision);

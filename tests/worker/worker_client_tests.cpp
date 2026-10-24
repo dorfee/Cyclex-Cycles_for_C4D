@@ -15,6 +15,9 @@ struct Context {
   bool refuse=false;
   bool streaming=false,cancel_after_frame=false;
   unsigned frames=0,samples=0,total=0;
+  std::vector<std::vector<std::byte>> revisions;
+  unsigned next_revision=1;
+  unsigned long long seen_revision=0;
 };
 bool Cancel(void* data) { const auto& c=*static_cast<Context*>(data); return c.deadline&&GetTickCount64()>=c.deadline; }
 bool Frame(void* data,const float* pixels,unsigned width,unsigned height) {
@@ -29,6 +32,27 @@ bool Frame(void* data,const float* pixels,unsigned width,unsigned height) {
     if(i%4!=3) energy+=c.pixels[i];
   }
   return c.streaming || energy>.01;
+}
+bool IprChanged(void* data) {
+  const auto& c=*static_cast<Context*>(data);
+  return c.next_revision<c.revisions.size() && c.seen_revision>=c.next_revision;
+}
+bool IprNext(void* data,client::Options& options) {
+  auto& c=*static_cast<Context*>(data);
+  if(!IprChanged(data)) return false;
+  const auto& bytes=c.revisions[c.next_revision++];
+  options.payload=reinterpret_cast<const unsigned char*>(bytes.data());
+  options.payload_size=static_cast<unsigned>(bytes.size());
+  options.revision=client::Get64(options.payload);
+  options.width=client::Get32(options.payload+8);options.height=client::Get32(options.payload+12);
+  return true;
+}
+bool IprFrame(void* data,const float* pixels,unsigned width,unsigned height,unsigned long long revision) {
+  auto& c=*static_cast<Context*>(data);
+  if(revision<c.seen_revision || revision>3) return false;
+  c.seen_revision=revision;
+  if(revision==3) c.deadline=GetTickCount64();
+  return Frame(data,pixels,width,height);
 }
 int wmain(int argc,wchar_t** argv) {
   if(argc<3 || argc>6) { std::cerr<<"Expected worker folder and output folder\n"; return 2; }
@@ -74,6 +98,25 @@ int wmain(int argc,wchar_t** argv) {
     }
   };
   // Bounded real-transport regression for an externally generated large scene.
+  if(argc==5 && (std::wstring(argv[4])==L"--persistent" || std::wstring(argv[4])==L"--persistent-unsupported")) {
+    const bool unsupported=std::wstring(argv[4])==L"--persistent-unsupported";
+    for(unsigned i=0;i<3;++i) {
+      auto copy=packet;
+      p::WriteU64LE(i+1,copy,0);
+      p::WriteU32LE(i==1?1048576:8,copy,16);
+      if(i==2) { p::WriteU32LE(128,copy,8);p::WriteU32LE(std::bit_cast<std::uint32_t>(.25f),copy,24+24); }
+      context.revisions.push_back(std::move(copy));
+    }
+    options.payload=reinterpret_cast<const unsigned char*>(context.revisions[0].data());
+    options.progressive=true;context.streaming=true;
+    options.changed=IprChanged;options.next=IprNext;options.revision_frame=IprFrame;
+    require(client::Run(options),unsupported?client::Result::UnsupportedFeature:client::Result::Cancelled,
+      unsupported?"native-persistent-refuse-old-worker":"native-persistent-update-resize-stop");
+    if(unsupported ? context.frames!=0 : (context.seen_revision!=3 || context.frames<3)) return 1;
+    std::ofstream report(output/"result.json");
+    report<<"{\"status\":\"PASS\",\"scope\":\"native_persistent_ipr\",\"c4d_verified\":false}\n";
+    return 0;
+  }
   if(argc==6 && std::wstring(argv[4]).starts_with(L"--snapshot")) {
     const std::wstring mode=argv[4];
     const bool unsupported=mode==L"--snapshot-unsupported", cancel=mode==L"--snapshot-cancel";

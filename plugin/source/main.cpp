@@ -14,6 +14,8 @@ namespace cinecycles
 {
 cinema::Bool
 RegisterPreview();
+cinema::Bool
+RegisterEditorProbe();
 void
 ShutdownPreview();
 cinema::Bool
@@ -25,7 +27,7 @@ BuildMenus();
 cinema::Bool
 cinema::PluginStart()
 {
-	return RegisterCinecyclesRenderer() && cinecycles::RegisterPreview() && cinecycles::RegisterTags() &&
+	return RegisterCinecyclesRenderer() && cinecycles::RegisterPreview() && cinecycles::RegisterEditorProbe() && cinecycles::RegisterTags() &&
 				 cinecycles::RegisterMaterialCommands();
 }
 

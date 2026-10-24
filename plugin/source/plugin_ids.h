@@ -7,6 +7,7 @@ inline constexpr cinema::Int32 kCinecyclesRendererId = 1987654322;
 inline constexpr cinema::Int32 kCinecyclesCameraTagId = 1987654330;
 inline constexpr cinema::Int32 kCinecyclesLightTagId = 1987654331;
 inline constexpr cinema::Int32 kCinecyclesObjectTagId = 1987654332;
+inline constexpr cinema::Int32 kCinecyclesEditorProbeId = 1987654333;
 inline constexpr cinema::Int32 kCinecyclesCameraCommandId = 1987654340;
 inline constexpr cinema::Int32 kCinecyclesLightCommandId = 1987654341;
 inline constexpr cinema::Int32 kCinecyclesObjectCommandId = 1987654342;

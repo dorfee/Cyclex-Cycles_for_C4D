@@ -412,3 +412,220 @@ executed. Build number in source .07 is a candidate, not an installed binary.
 
 {"version": "2026.10.23.07", "status": "installed_verified", "backup": "E:\\VIBECODE\\Cinecycles\\build\\backups\\before-build-2026.10.23.07-20261023-095506Z", "plugin_sha256": "d502c508de284e873353d261e76e5f2adca06ea0980467ea5536366df286c31c", "worker_sha256": "a341b8959bf3bc0aecee5f7f7dcfd8033cace29c3484b3ab1fe44aa6535c0337", "old_worker_sha256": "4c60fd29cfd9962c66af853cd5608fa01661644fefb2ddf02bee46fa4917da4e", "verified_files": 21, "host_verified": false}
 User permission received before build and tests. Only Cinecycles plugin/resources and own worker replaced; Cinema installation and prefs untouched. Host check pending.
+
+## 2026-10-23 — .07 user confirmation; .08 persistent IPR SOURCE ONLY
+
+User now reports .07 works and requests responsiveness like Blender. This is
+general host confirmation from the user, not an instrumented performance result.
+
+Prepared .08: persistent worker/Session, stock Cycles interactive scheduler,
+revision mailbox and stale-frame filtering, native editor-move CoreMessage path,
+first-frame backpressure, reusable camera/lights/shaders/mesh and topology-aware
+BVH update. Layout changes conservatively recreate Session. Details and remaining
+clone/export/modal-drag limitations: adr/0009-persistent-ipr.md.
+
+Source build title incremented to 2026.10.23.08. Focused worker/native-client
+regressions prepared but NOT executed. No build, test, installation, Cinema launch,
+live scene change or dependency modification was performed for .08. User requires
+permission before each build/testing candidate; request it after source review.
+Installed plugin/worker remain the confirmed .07 pair. Untracked test-2.c4d and
+test-scene.c4d are user files and were not modified.
+
+## 2026-10-23 — .08 installed for user visual review
+
+User authorized build/tests, then explicitly requested installation despite the
+unresolved visual comparison and asked to always display future visual results.
+Plugin and worker compiled; shared tests 3/3 passed. Persistent CPU harness kept
+one Session across three revisions, but edited vs fresh offline frame differed
+by max 0.011775221675634384 (threshold .001): FAIL, not resolved. No further tests
+run after user chose manual review. Earlier harness did not save its images;
+future visual tests must save and show images, including failures.
+
+Cinema/worker processes absent at replacement. Installed plugin SHA256
+2e3e4b709c6710046fe530b820e8b162b90e57f794ec353857ac1bacbbfb9626;
+worker SHA256 c5ceaa11cb6bebf680c282a3ff312df98d24c379eb9e225c31d6d80b1724b349.
+Build ID 2026.10.23.08 verified inside compiled plugin. Both installed hashes
+match candidates. At replacement worker already matched .08; origin of that
+earlier replacement unconfirmed. Verified .07 worker recovered from area-ipr
+candidate for complete backup pair. Backup:
+build/backups/before-build-2026.10.23.08-20261023-185719Z.
+Only own plugin binary and worker replaced. Resources, Cinema installation and
+preferences unchanged. Host responsiveness and visual correctness await user.
+
+## 2026-10-23 — .09 host capture cache, source only
+
+Prepared cached updates for camera, native lights, supported object transforms
+and existing shader parameters. Reuses LuxC4D/export evaluators and the existing
+Cycles Session sync. Stable material slots prevent equal-valued sources from
+sharing an editable identity. Cached transforms preserve inverse-transpose Phong
+normals, with full export on singular/parity changes. Conservative admission and
+invalidation keep unknown dependencies on full capture. Details/acceptance cases:
+adr/0010-preview-capture-cache.md.
+
+Important: full snapshot copying/IPC/worker decoding remains. This is not compact
+delta synchronization and is not measured Blender responsiveness. Per-capture
+console timings now distinguish cached and full exports. OCIO export converters
+now have scoped cleanup. Source title bumped to 2026.10.23.09; installed .08 pair
+unchanged. Prepared visual harness saves comparison images before failure; prior
+.08 pixel mismatch remains unresolved, threshold unchanged.
+
+Only source/docs inspection and formatting/whitespace review performed. No new
+build, render, tests, installation or Cinema launch. Ask user before .09 build
+and testing as requested; show every visual result. Existing user artwork/icons
+and test scenes were not modified.
+
+## 2026-10-23 — .09 built and installed for user review
+
+User explicitly requested applying the FunRay findings, building, and notification
+when to launch Cinema. Reviewed original FunRay source; see FUNRAY_REFERENCE.md.
+Source processor initially rejected one unbraced iferr_return and flagged nested
+loop indentation; fixed these. Release plugin build then succeeded without project
+warnings. Installed candidate SHA256
+f339b2ffcc7f9f34ffc0c54aa2575f24e2cd6af8d580a51400d64c9a6052b21a
+matches built plugin. Worker remains .08 SHA256
+c5ceaa11cb6bebf680c282a3ff312df98d24c379eb9e225c31d6d80b1724b349.
+Cinema/worker processes were absent at replacement. Backed up installed .08
+plugin and worker at build/backups/before-build-2026.10.23.09-20261023.
+Only own user-plugin DLL changed; Cinema installation and preferences untouched.
+No host or visual test has run on .09 yet. .08 standalone pixel mismatch remains
+unresolved. User should launch C4D 2027 and test cache controls/appearance; show
+all obtained visual results in chat.
+
+## 2026-10-23 — .10 source response to viewport drag stalls
+
+User reports Cinema viewport freezing while mouse is held and a delayed IPR
+update on release. Inspected RhinoCycles' queued change and render-loop sync,
+and CyclesForMaya's batch XML export. Found Cinecycles CoreMessage invokes the
+entire Timer synchronously in native move notifications. Prepared .10 source:
+CoreMessage only records move time; Timer defers capture/bitmap conversion until
+180 ms after the last move, and progressive worker launches below normal process
+priority. See adr/0011-viewport-interaction.md for evidence and tradeoff.
+Not built, tested or installed; .09 remains installed. Ask before build as
+requested. Host responsiveness during C4D modal dragging is unverified.
+
+## 2026-10-23 — .10 built and installed for user drag test
+
+User confirmed Cinema closed and authorized build. SDK2026.3 Release plugin
+compiled without project warnings. Shared native tests passed 3/3. No Cinema
+host or visual test was run by the agent. Installed own user-plugin DLL SHA256
+3b18a9cc5c98a66ef57ec5cdac698017590820b2d5541f97652731b39e9998b3,
+matching candidate; embedded build ID 2026.10.23.10 verified. Worker remains
+unchanged (.08 SHA256 c5ceaa11cb6bebf680c282a3ff312df98d24c379eb9e225c31d6d80b1724b349).
+Cinema/worker were absent at replacement. Saved .09 plugin and worker at
+build/backups/before-build-2026.10.23.10-20261023. Only own DLL was replaced.
+User can launch C4D 2027. Compare drag responsiveness with IPR on/off and
+capture/log any visual test result for in-chat display. The earlier .08 worker
+image difference remains unresolved; host speed and output correctness unknown.
+
+## 2026-10-24 — .11 drag-response source candidate
+
+User confirmed .10 still waits for mouse release and identified modal event and
+display-path risks. Removed the held-button/180 ms capture and publish gates;
+added hidden C4D Draw hook camera observation, 80 ms coalescing, phase timestamps
+and cached-scene updates during drag. Full clone/export is still deferred for
+dirty geometry/materials during a held drag. This source has not been built,
+installed or host-tested. Modal timer delivery and GeUserArea publication remain
+empirical limitations; do not claim Blender-like live dragging yet. Ask before
+building/testing, and show every visual result to the user.
+Subsequent pre-build review confirmed the .11 Draw hook only feeds the dialog
+timer, and object moves still rewrite one combined world-space mesh. Do not
+build .11 as a responsiveness fix. Corrective design and acceptance gates are
+recorded in adr/0012-direct-ipr-updates.md.
+
+## 2026-10-24 — .12 diagnostic IPR build
+
+User requested a minimal behavior-neutral timing build. Reinstated .10's
+held-button/180 ms capture and publication gates in the source; removed the
+unshipped .11 camera-probe restart path. Added a hidden SceneHook Draw logger,
+Timer and actual GeUserArea DrawMsg records, plus native editor-move records.
+Each row uses GetTickCount64 milliseconds, thread ID, BaseDraw identity,
+selected Render View flag and Win32 mouse-button mask. Draw calls on C4D's main
+thread also query GetInputState with BFM_INPUT_DONTDEQUEUE; other threads use
+sdk_buttons=-1. A bounded 32768-row ring is saved as CSV in the OS temp folder
+at Stop/close. No redraw or worker-synchronization behavior is added.
+
+SDK2026.3 Release plugin compiled successfully after fixing the local
+SceneHook disk-level constant and Maxon source processor's enum requirement.
+No C4D host or visual test was run by the agent. Candidate SHA256
+380196294ce43295a7782e13f767294593adff798e9e0e2957ae74e7cf06d018
+was installed to the existing user Cinecycles plugin folder after confirming
+Cinema and worker processes were absent; installed hash matches. Previous .10
+DLL was saved at build/backups/before-build-2026.10.24.12-diag-20261024.
+Worker, Cinema installation and preferences were untouched. User can launch
+C4D 2027, start Live IPR, hold a viewport drag for several seconds, then press
+Stop; the console prints the temp CSV path. No visual result exists yet.
+
+## 2026-10-24 — .12 host trace reviewed; .13 redraw probe staged
+
+Read the user's 100.047-second .12 CSV. Kind 4 is EVMSG_ASYNCEDITORMOVE. There
+were 2095 Draw calls (555 off-main), 2713 Timer callbacks, 40 actual panel
+DrawMsg calls and 334 editor-move notifications. A button-transition parser
+found 14 held segments (9.56 s total), with zero panel DrawMsg and only 12
+Timer calls inside them. This directly confirms the panel paint bottleneck;
+see adr/0012-direct-ipr-updates.md for the interpretation and caveat on segment
+grouping.
+
+Built diagnostic .13 plugin and worker, staged under
+build/staging/2026.10.24.13-redraw-probe. Main-thread Draw now requests
+GeUserArea::Redraw(false) at most every 100 ms during a held drag, and the CSV
+records request versus actual DrawMsg. Full-scene queue/transport/progress
+milestones are logged; the worker logs its actual session.reset in a separate
+temp CSV. No lightweight mailbox exists yet. Candidate SHA256 plugin
+388b79f38f11adc1a2f454d4e399b4000ede7dff121710fcfff209f874029d9f,
+worker ee24e8366a5c108b8cda9dc9b2cde58cbdd87a23a5834f2dbc6f6de00ee4f56b.
+Cinema was running during preparation, so .13 has not been installed or host
+tested; installed .12 and .08 worker remain untouched. Before replacement,
+confirm Cinema/worker are closed, back up both installed components and verify
+hashes. No new visual result exists to display.
+
+## 2026-10-24 — .13 installed for the user's drag trace
+
+After the user closed Cinema, verified no Cinema 4D or cinecycles_worker
+processes were running. Backed up the installed .12 plugin and .08 worker to
+build/backups/before-build-2026.10.24.13-redraw-probe-20261024, then replaced
+only the Cinecycles plugin DLL in the user plugin folder and the worker EXE in
+build/cycles-install. Installed SHA256 hashes match the staged .13 values
+above. Cinema installation and preferences were untouched. No C4D host or
+visual test has been run on .13 yet; the user can launch Cinema for that test.
+
+## 2026-10-24 — .13 user trace analyzed; additional trace source prepared
+
+Read the user's Cinecycles-IPR-123064-355025312.csv and matching worker trace
+Cinecycles-worker-106228.csv directly. 68/102 panel DrawMsg callbacks occurred
+with a mouse button held after the new main-thread Redraw requests. However,
+Publish is still gated by !editorMoving, so these callbacks do not prove fresh
+pixels. All 16 complete-scene queue events occurred with no button held.
+Revisions 2-16: queue-to-first-host-frame 531-859 ms (median 594); actual
+worker reset marker to first publication 46-141 ms (median 47). Kind 10/11
+are host send boundaries, not reset. Full findings/legend/next functional
+slice are in adr/0012-direct-ipr-updates.md.
+
+The ~1 s after-release delay is not a fixed one-second constant: mouse/180 ms
+editor-move exclusion, 80/150 ms coalescing, displayed-first-frame gate and
+main-thread clone/export precede kind 6. The supplied last-capture timing is
+clone=16/export=640 ms; it cannot establish every drag's capture duration.
+
+Prepared source-only observability: camera_generation/fingerprint from the
+same camera selection/wire conversion as full export, CSV kind names,
+capture boundaries, bitmap commit and actual displayed revision/sequence,
+publish slice boundaries, actual revision in progress callbacks, and worker
+receive/decode/reset/mesh-reuse milestones. No scheduling/capture policy was
+changed. No build, new render or visual test was run. Installed .13 plugin
+and worker remain the user's current pair. Ask before the next build/tests;
+these trace additions can accompany the direct camera functional slice.
+
+## 2026-10-24 — self-service build instructions and BAT launchers
+
+Added root BUILD_INSTRUCTIONS.md, BUILD_ALL.bat, BUILD_PLUGIN.bat,
+BUILD_WORKER.bat and CHECK_BUILD_SETUP.bat with tools/manual_build.ps1.
+They reuse the configured SDK2026.3 plugin and cycles-optix worker targets,
+Release/4 jobs by default, and package successful output under build/manual
+with resources, SHA256 manifest and logs. Plugin builds stamp a unique local
+build ID into source before compilation. They never install or launch C4D;
+the guide explains backup and manual replacement of the user plugin and own
+worker. Separate worker-only builds leave the plugin title unchanged.
+
+Windows PowerShell setup-only execution succeeded against the actual CMake,
+MSBuild and both caches. No compiler, renderer or installation was run.
+The user's requirement to ask before agent-run builds/tests still applies;
+these launchers allow the user to run the build independently.

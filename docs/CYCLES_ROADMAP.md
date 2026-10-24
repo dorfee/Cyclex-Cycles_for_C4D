@@ -379,3 +379,13 @@ References read locally: SDK olight.h, LuxC4D area shape export, pinned Blender
 intern/cycles/blender/light.cpp and session.cpp, pinned Cycles scene/light.h/.cpp.
 Prepared focused schema6 unit cases and worker Rectangle/Disc/refusal harness; none
 executed. Build number in source .07 is a candidate, not an installed binary.
+
+## 2026.10.23.08 — responsiveness implementation prepared
+
+.07 subsequently installed and confirmed working by user. Source candidate .08
+implements persistent worker/Session, native Cycles interactive scheduling,
+reusable scene nodes/BVH updates, revision ownership and native editor-move
+notifications. See [ADR0009](adr/0009-persistent-ipr.md). Build/tests/install await
+explicit user permission; FPS, modal-drag updates and Stop/close remain unverified.
+Next after that focused validation: avoid full C4D clone/export for camera and
+transform edits, per-object instance/delta protocol, adaptive navigation resolution.

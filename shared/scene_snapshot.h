@@ -16,16 +16,19 @@ inline constexpr std::uint32_t kFeatureShading = 1u << 6;
 inline constexpr std::uint32_t kFeaturePrincipled = 1u << 7;
 inline constexpr std::uint32_t kFeatureAreaLight = 1u << 9;
 struct Material {
+	bool operator==(const Material&) const = default;
   std::array<float,3> color{}, emission{};
   std::uint32_t model=0; // 0: legacy diffuse/emission, 1: Cycles Principled.
   float roughness=.5f, metallic=0, ior=1.5f, specular=.5f, transmission=0, alpha=1;
 };
 struct TriangleShading {
+	bool operator==(const TriangleShading&) const = default;
   std::uint32_t material=0;
   bool smooth=false;
   std::array<std::array<float,3>,3> normals{};
 };
 struct PointLight {
+	bool operator==(const PointLight&) const = default;
   std::array<float,3> position{}, strength{}; float radius=0.1f;
   std::uint32_t type=0; // 0 omni, 1 rectangle, 2 disc/ellipse.
   std::array<float,3> u{1,0,0}, v{0,1,0}, normal{0,0,1};

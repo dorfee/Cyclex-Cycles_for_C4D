@@ -60,6 +60,11 @@ struct Triangle
 {
 	UInt32 a, b, c;
 };
+struct GeometryRange
+{
+	BaseObject *owner = nullptr;
+	Int firstPoint = 0, pointCount = 0, firstTriangle = 0, triangleCount = 0;
+};
 using Material = MaterialValues;
 struct TriangleShading
 {
@@ -135,6 +140,10 @@ public:
 	maxon::BaseArray<Vector> points;
 	maxon::BaseArray<Triangle> triangles;
 	maxon::BaseArray<Material> materials;
+	maxon::BaseArray<BaseMaterial *> materialSources;
+	maxon::BaseArray<BaseObject *> lightSources;
+	maxon::BaseArray<GeometryRange> ranges;
+	Bool stableSlots = false;
 	maxon::BaseArray<TriangleShading> shading;
 	Bool hasSmooth = false;
 	Bool clay = false;
@@ -174,6 +183,10 @@ public:
 	maxon::Result<UInt32> MaterialSlot(BaseMaterial *source)
 	{
 		iferr_scope;
+		if (stableSlots)
+			for (Int i = 0; i < materialSources.GetCount(); ++i)
+				if (materialSources[i] == source)
+					return UInt32(i);
 		Material value;
 		if (source && !clay)
 		{
@@ -203,16 +216,22 @@ public:
 		auto valid = [](const Vector& v, Float maximum) -> Bool
 		{ return v.x >= 0 && v.y >= 0 && v.z >= 0 && v.x <= maximum && v.y <= maximum && v.z <= maximum; };
 		auto finiteColor = [](const Vector& v) -> Bool
-		{ return v.x >= -1.0e9 && v.x <= 1.0e9 && v.y >= -1.0e9 && v.y <= 1.0e9 && v.z >= -1.0e9 && v.z <= 1.0e9; };
+		{
+			return v.x >= -1.0e9 && v.x <= 1.0e9 && v.y >= -1.0e9 && v.y <= 1.0e9 && v.z >= -1.0e9 && v.z <= 1.0e9;
+		};
 		if (!finiteColor(value.color) || !finiteColor(value.emission))
 		{
-			Fail(String("Non-finite or excessive material value: ") + (source ? source->GetName() : String("default")));
+			Fail(String("Non-finite or excessive material value: ") +
+					 (source ? source->GetName() : String("default")));
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
 		// Scene-linear reflectance is bounded; preserve HDR emission while removing
 		// negative out-of-gamut channels introduced by the working-space conversion.
-		value.color = Vector(Min(1.0, Max(0.0, value.color.x)), Min(1.0, Max(0.0, value.color.y)), Min(1.0, Max(0.0, value.color.z)));
-		value.emission = Vector(Max(0.0, value.emission.x), Max(0.0, value.emission.y), Max(0.0, value.emission.z));
+		value.color = Vector(Min(1.0, Max(0.0, value.color.x)),
+												 Min(1.0, Max(0.0, value.color.y)),
+												 Min(1.0, Max(0.0, value.color.z)));
+		value.emission =
+			Vector(Max(0.0, value.emission.x), Max(0.0, value.emission.y), Max(0.0, value.emission.z));
 		if (!valid(value.color, 1) || !valid(value.emission, 1.0e9))
 		{
 			Fail("Material color/emission is outside supported finite linear ranges."_s);
@@ -225,7 +244,7 @@ public:
 			Fail("Invalid Cinecycles Principled parameter range."_s);
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
-		for (Int i = 0; i < materials.GetCount(); ++i)
+		for (Int i = 0; !stableSlots && i < materials.GetCount(); ++i)
 			if (materials[i].principled == value.principled && materials[i].roughness == value.roughness &&
 					materials[i].metallic == value.metallic && materials[i].ior == value.ior &&
 					materials[i].specular == value.specular && materials[i].transmission == value.transmission &&
@@ -239,6 +258,7 @@ public:
 		}
 		const UInt32 result = UInt32(materials.GetCount());
 		materials.Append(value) iferr_return;
+		materialSources.Append(source) iferr_return;
 		if (result == 0)
 			diffuse = value.color; // Keep the validated legacy prefix.
 		return result;
@@ -293,16 +313,20 @@ public:
 			{
 				const Int32 shape = lux::Integer(*object, LIGHT_AREADETAILS_SHAPE);
 				if (shape != LIGHT_AREADETAILS_SHAPE_RECTANGLE && shape != LIGHT_AREADETAILS_SHAPE_DISC)
-					return Fail(String("Unsupported Area shape on '") + object->GetName() + String("'. Use Rectangle or Disc."));
+					return Fail(String("Unsupported Area shape on '") + object->GetName() +
+											String("'. Use Rectangle or Disc."));
 				light.type = shape == LIGHT_AREADETAILS_SHAPE_DISC ? 2 : 1;
 				const Float sx = mg.sqmat.v1.GetLength(), sy = mg.sqmat.v2.GetLength();
 				const Float sz = mg.sqmat.v3.GetLength();
 				if (!(sx > 1.0e-12 && sy > 1.0e-12 && sz > 1.0e-12))
 					return Fail("Area light transform has a zero scale."_s);
-				light.u = mg.sqmat.v1 / sx; light.v = mg.sqmat.v2 / sy;
+				light.u = mg.sqmat.v1 / sx;
+				light.v = mg.sqmat.v2 / sy;
 				light.normal = mg.sqmat.v3 / sz;
 				light.sizeU = lux::Real(*object, LIGHT_AREADETAILS_SIZEX) * kScale * sx;
-				light.sizeV = (light.type == 2 ? lux::Real(*object, LIGHT_AREADETAILS_SIZEX) : lux::Real(*object, LIGHT_AREADETAILS_SIZEY)) * kScale * sy;
+				light.sizeV = (light.type == 2 ? lux::Real(*object, LIGHT_AREADETAILS_SIZEX)
+																			 : lux::Real(*object, LIGHT_AREADETAILS_SIZEY)) *
+											kScale * sy;
 				light.visible = lux::Integer(*object, LIGHT_AREADETAILS_SHOWINRENDER) != 0;
 				if (!(light.sizeU > 0 && light.sizeU <= 1.0e6 && light.sizeV > 0 && light.sizeV <= 1.0e6))
 					return Fail("Area light size is invalid."_s);
@@ -323,6 +347,7 @@ public:
 				}
 			}
 			lights.Append(light) iferr_return;
+			lightSources.Append(object) iferr_return;
 			return true;
 		}
 		if (object->IsInstanceOf(Osky) || object->IsInstanceOf(Ofloor) || object->IsInstanceOf(Oenvironment))
@@ -340,8 +365,9 @@ public:
 			return Fail("Evaluated polygon data is unavailable."_s);
 		// Bound actual serialized geometry, not a two-triangles-per-polygon guess.
 		if (156 + (points.GetCount() + Int64(count)) * 12 + triangles.GetCount() * 12 >
-			scene_limits::kMaxSnapshotBytes)
-			return Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() + String("'."));
+				scene_limits::kMaxSnapshotBytes)
+			return Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() +
+									String("'."));
 		// Reuse C4D's assignments and selection data, retaining TextureTag order.
 		const UInt32 inheritedSlot = MaterialSlot(state.material) iferr_return;
 		maxon::BaseArray<UInt32> faceMaterials;
@@ -403,6 +429,7 @@ public:
 		const auto normalMatrix = (~mg.sqmat).GetTransposed();
 		hasSmooth = hasSmooth || smooth;
 		const UInt32 base = static_cast<UInt32>(points.GetCount());
+		const Int firstTriangle = triangles.GetCount();
 		for (Int32 i = 0; i < count; ++i)
 		{
 			points.Append((mg * vertices[i]) * kScale) iferr_return;
@@ -428,8 +455,8 @@ public:
 				return maxon::OK;
 			if (!(area > 0 && area < 1.0e30))
 			{
-				Fail(String("Invalid evaluated triangle in object '") + object->GetName() +
-					String("', polygon ") + String::IntToString(face) + String("."));
+				Fail(String("Invalid evaluated triangle in object '") + object->GetName() + String("', polygon ") +
+						 String::IntToString(face) + String("."));
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 			}
 			const Vector fallbackNormal = geometricNormal / area;
@@ -467,12 +494,11 @@ public:
 					const Float length = n.GetLength();
 					// Retain valid SDK/NormalTag corners, including authored hard edges.
 					// A missing/invalid corner gets this triangle's Ng, never a fixed axis.
-					surface.normals[i] = length > 1.0e-12 && length < 1.0e30
-						? (n / length) * orientation : fallbackNormal;
+					surface.normals[i] =
+						length > 1.0e-12 && length < 1.0e30 ? (n / length) * orientation : fallbackNormal;
 				}
 			}
-			if (156 + points.GetCount() * 12 + (triangles.GetCount() + 1) * 12 >
-				scene_limits::kMaxSnapshotBytes)
+			if (156 + points.GetCount() * 12 + (triangles.GetCount() + 1) * 12 > scene_limits::kMaxSnapshotBytes)
 			{
 				Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() + String("'."));
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
@@ -491,9 +517,363 @@ public:
 				add(p.a, p.c, p.d, 0, 2, 3, i) iferr_return;
 			}
 		}
+		ranges.Append(GeometryRange{
+			object, Int(base), count, firstTriangle, triangles.GetCount() - firstTriangle }) iferr_return;
 		return true;
 	}
 };
+}
+
+// Host-side cache: the original document is only read on the main thread. Saved
+// pointers are identities, never dereferenced until matched against a fresh walk.
+struct PreviewSceneCache
+{
+	struct ObjectState
+	{
+		BaseObject *source = nullptr, *clone = nullptr;
+		UInt32 dirty = 0;
+		Matrix matrix;
+		Bool layerRender = true;
+	};
+	BaseDocument *source = nullptr;
+	BaseTime time;
+	UInt32 guard = 0, documentDirty = 0;
+	Bool clay = false, ready = false;
+	Bytes snapshot;
+	maxon::BaseArray<ObjectState> objects;
+	maxon::BaseArray<BaseMaterial *> sourceMaterials, cloneMaterials;
+	maxon::BaseArray<Int> slots, lamps;
+	maxon::BaseArray<GeometryRange> ranges;
+	maxon::BaseArray<Int> owners;
+	Int geometryBytes = 0, lightEnd = 0;
+};
+
+namespace
+{
+BaseObject *
+NextObject(BaseObject *object)
+{
+	if (object->GetDown())
+		return object->GetDown();
+	while (object && !object->GetNext())
+		object = object->GetUp();
+	return object ? object->GetNext() : nullptr;
+}
+UInt32
+CacheGuard(BaseDocument *document)
+{
+	return document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY | HDIRTYFLAGS::TAG | HDIRTYFLAGS::ANIMATION |
+														 HDIRTYFLAGS::RENDERSETTINGS | HDIRTYFLAGS::VP | HDIRTYFLAGS::FILTER |
+														 HDIRTYFLAGS::NBITS);
+}
+UInt32
+GeometryDirty(BaseObject *object)
+{
+	// Camera/light parameters are read afresh; their children still get checked.
+	const Bool control = object->IsInstanceOf(Ocamera) || object->IsInstanceOf(Olight);
+	return object->GetDirty(control ? DIRTYFLAGS::VISIBILITY
+																	: DIRTYFLAGS::DATA | DIRTYFLAGS::CACHE | DIRTYFLAGS::SELECT |
+																			DIRTYFLAGS::VISIBILITY);
+}
+Float
+ReadFloat(const UChar *p)
+{
+	const UInt32 bits = UInt32(p[0]) | (UInt32(p[1]) << 8) | (UInt32(p[2]) << 16) | (UInt32(p[3]) << 24);
+	Float32 value = 0;
+	CopyMem(&bits, &value, 4);
+	return value;
+}
+Vector
+ReadVector(const UChar *p)
+{
+	return Vector(ReadFloat(p), ReadFloat(p + 4), ReadFloat(p + 8));
+}
+void
+WriteMaterial(UChar *record, const Material& material)
+{
+	Put32(record, material.principled ? 1 : 0);
+	PutVector(record + 4, material.color);
+	PutVector(record + 16, material.emission);
+	const Float values[6] = { material.roughness, material.metallic,		 material.ior,
+														material.specular,	material.transmission, material.alpha };
+	for (Int32 j = 0; j < 6; ++j)
+		PutFloat(record + 28 + j * 4, values[j]);
+}
+void
+WriteLight(UChar *record, const PointLight& light)
+{
+	PutVector(record, light.position);
+	PutVector(record + 12, light.strength);
+	PutFloat(record + 24, light.radius);
+	Put32(record + 28, light.type);
+	PutVector(record + 32, light.u);
+	PutVector(record + 44, light.v);
+	PutVector(record + 56, light.normal);
+	PutFloat(record + 68, light.sizeU);
+	PutFloat(record + 72, light.sizeV);
+	PutFloat(record + 76, light.spread);
+	Put32(record + 80, light.visible ? 1 : 0);
+}
+CameraObject *
+RenderCamera(BaseDocument *document)
+{
+	CameraObject *camera = nullptr;
+	BaseObject *stage = document->GetHighest(Ostage, false);
+	if (stage && stage->GetDeformMode())
+		camera =
+			static_cast<CameraObject *>(stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
+	BaseDraw *view = document->GetRenderBaseDraw();
+	if (!camera && view)
+		camera = static_cast<CameraObject *>(view->GetSceneCamera(document));
+	if (!camera && view)
+		camera = static_cast<CameraObject *>(view->GetEditorCamera());
+	return camera && camera->IsInstanceOf(Ocamera) ? camera : nullptr;
+}
+}
+
+Bool
+ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
+	UChar (&values)[56], UInt64& identity)
+{
+	if (!GeIsMainThread() || !document || width <= 0 || height <= 0)
+		return false;
+	CameraObject *camera = RenderCamera(document);
+	if (!camera)
+		return false;
+	Int32 projection = 0;
+	if (BaseTag *tag = FindRenderTag(camera, kCinecyclesCameraTagId))
+		if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED))
+			projection = tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
+	const Float aperture = lux::Real(*camera, CAMERAOBJECT_APERTURE), focal = lux::Real(*camera, CAMERA_FOCUS);
+	if (projection < 0 || projection > 1 ||
+		(projection == 0 && lux::Integer(*camera, CAMERA_PROJECTION) != Pperspective) ||
+		lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X) != 0 ||
+		lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y) != 0 || !(aperture > 0 && focal > 0))
+		return false;
+	PutMatrix(values, camera->GetMgn());
+	const Float correction = width >= height ? Float(height) / Float(width) : 1.0;
+	PutFloat(values + 48, 2.0 * ATan(0.5 * aperture * correction / focal));
+	Put32(values + 52, UInt32(projection));
+	identity = UInt64(reinterpret_cast<UInt>(camera)); // Diagnostic identity, never dereferenced off-main.
+	return true;
+}
+
+PreviewSceneCache *
+CreatePreviewSceneCache(BaseDocument *source, BaseDocument *clone)
+{
+	PreviewSceneCache *cache = nullptr;
+	iferr_scope_handler
+	{
+		DeleteObj(cache);
+		return nullptr;
+	};
+	cache = NewObjClear(PreviewSceneCache);
+	if (!cache)
+		return nullptr;
+	cache->source = source;
+	cache->time = source->GetTime();
+	cache->guard = CacheGuard(source);
+	cache->documentDirty = source->GetDirty(DIRTYFLAGS::DATA);
+	BaseObject *original = source->GetFirstObject(), *copy = clone->GetFirstObject();
+	while (original && copy)
+	{
+		if (original->GetType() != copy->GetType())
+		{
+			DeleteObj(cache);
+			return nullptr;
+		}
+		// Unknown generators/deformers/expressions can depend on camera, lights or
+		// materials. Keep their full evaluated export until dependencies are mapped.
+		const Int32 type = original->GetType();
+		if (type != Opolygon && type != Onull && type != Ocamera && type != Olight && type != Ostage &&
+				type != Ocube && type != Osphere && type != Ocylinder && type != Ocone && type != Oplane &&
+				type != Otorus && type != Ocapsule && type != Opyramid && type != Odisc && type != Oplatonic)
+		{
+			DeleteObj(cache);
+			return nullptr;
+		}
+		for (BaseTag *tag = original->GetFirstTag(); tag; tag = tag->GetNext())
+		{
+			if (tag->GetInfo() & TAG_EXPRESSION)
+			{
+				DeleteObj(cache);
+				return nullptr;
+			}
+		}
+		const LayerData *layer = original->GetLayerData(source);
+		cache->objects.Append(PreviewSceneCache::ObjectState{
+			original, copy, GeometryDirty(original), original->GetMg(), !layer || layer->render }) iferr_return;
+		original = NextObject(original);
+		copy = NextObject(copy);
+	}
+	if (original || copy)
+	{
+		DeleteObj(cache);
+		return nullptr;
+	}
+	BaseMaterial *material = source->GetFirstMaterial(), *materialCopy = clone->GetFirstMaterial();
+	while (material && materialCopy)
+	{
+		cache->sourceMaterials.Append(material) iferr_return;
+		cache->cloneMaterials.Append(materialCopy) iferr_return;
+		material = material->GetNext();
+		materialCopy = materialCopy->GetNext();
+	}
+	if (material || materialCopy)
+	{
+		DeleteObj(cache);
+		return nullptr;
+	}
+	return cache;
+}
+void
+FreePreviewSceneCache(PreviewSceneCache *& cache)
+{
+	DeleteObj(cache);
+}
+
+Bool
+RefreshPreviewSnapshot(PreviewSceneCache *cache,
+											 BaseDocument *source,
+											 Int32 width,
+											 Int32 height,
+											 Bool clay,
+											 Bytes& output)
+{
+	iferr_scope_handler
+	{
+		return false;
+	};
+	if (!cache || !cache->ready || source != cache->source || cache->clay != clay ||
+			source->GetTime() != cache->time || CacheGuard(source) != cache->guard ||
+			source->GetDirty(DIRTYFLAGS::DATA) != cache->documentDirty)
+		return false;
+	Int index = 0;
+	for (BaseObject *object = source->GetFirstObject(); object; object = NextObject(object), ++index)
+	{
+		if (index >= cache->objects.GetCount() || object != cache->objects[index].source ||
+				GeometryDirty(object) != cache->objects[index].dirty)
+			return false;
+		const LayerData *layer = object->GetLayerData(source);
+		if ((!layer || layer->render) != cache->objects[index].layerRender)
+			return false;
+	}
+	if (index != cache->objects.GetCount())
+		return false;
+	index = 0;
+	for (BaseMaterial *material = source->GetFirstMaterial(); material; material = material->GetNext(), ++index)
+	{
+		if (index >= cache->sourceMaterials.GetCount() || material != cache->sourceMaterials[index])
+			return false;
+		// Material-driven displacement can change evaluated geometry.
+		if (material->IsInstanceOf(Mmaterial) && lux::Integer(*material, MATERIAL_USE_DISPLACEMENT))
+			return false;
+	}
+	if (index != cache->sourceMaterials.GetCount())
+		return false;
+	CameraObject *camera = RenderCamera(source);
+	if (!camera || width <= 0 || height <= 0)
+		return false;
+	Int32 projection = 0;
+	if (BaseTag *tag = FindRenderTag(camera, kCinecyclesCameraTagId))
+		if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED))
+			projection = tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
+	const Float aperture = lux::Real(*camera, CAMERAOBJECT_APERTURE), focal = lux::Real(*camera, CAMERA_FOCUS);
+	if (projection < 0 || projection > 1 ||
+			(projection == 0 && lux::Integer(*camera, CAMERA_PROJECTION) != Pperspective) ||
+			lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X) != 0 ||
+			lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y) != 0 || !(aperture > 0 && focal > 0))
+		return false;
+	Exporter controls;
+	controls.document = source;
+	controls.clay = clay;
+	controls.renderInit.Init(source);
+	OcioConverter *converter = nullptr;
+	finally
+	{
+		DeleteObj(converter);
+	};
+	if (lux::Integer(*source, DOCUMENT_COLOR_MANAGEMENT) == DOCUMENT_COLOR_MANAGEMENT_OCIO)
+	{
+		converter = OcioConverter::Init(source) iferr_return;
+	}
+	controls.ocio = converter;
+	// Reuse exactly the full export's material evaluator and native light adapter.
+	// Do not invoke Hierarchy::Run (or Phong/cache generation) on the live document.
+	maxon::BaseArray<UInt32> slots;
+	for (Int sourceIndex : cache->slots)
+	{
+		const UInt32 slot =
+			controls.MaterialSlot(sourceIndex < 0 ? nullptr : cache->sourceMaterials[sourceIndex]) iferr_return;
+		slots.Append(slot) iferr_return;
+	}
+	for (Int sourceIndex : cache->lamps)
+	{
+		BaseObject *light = cache->objects[sourceIndex].source;
+		Inherited inherited;
+		const Int before = controls.lights.GetCount();
+		if (!controls.Do(&inherited, light, light->GetMg(), false) || controls.lights.GetCount() != before + 1)
+			return false;
+	}
+	if (controls.lights.IsEmpty())
+	{
+		PointLight light;
+		light.position = camera->GetMgn().off * kScale;
+		light.strength = Vector(100);
+		controls.lights.Append(light) iferr_return;
+	}
+	output.Resize(cache->snapshot.GetCount()) iferr_return;
+	CopyMem(cache->snapshot.GetFirst(), output.GetFirst(), output.GetCount());
+	UChar *data = output.GetFirst();
+	PutMatrix(data + 12, camera->GetMgn());
+	const Float correction = width >= height ? Float(height) / Float(width) : 1.0;
+	PutFloat(data + 60, 2.0 * ATan(0.5 * aperture * correction / focal));
+	PutVector(data + 112, controls.materials[slots[0]].color);
+	PutVector(data + 124, controls.lights[0].position);
+	PutVector(data + 136, controls.lights[0].strength);
+	Put32(data + cache->lightEnd - 4, UInt32(projection));
+	for (Int i = 0; i < slots.GetCount(); ++i)
+		WriteMaterial(data + cache->lightEnd + 4 + i * 52, controls.materials[slots[i]]);
+	for (Int i = 0; i < controls.lights.GetCount(); ++i)
+		WriteLight(data + cache->geometryBytes + 4 + i * 84, controls.lights[i]);
+	const Int shadeStart = cache->lightEnd + 4 + cache->slots.GetCount() * 52;
+	for (Int i = 0; i < cache->ranges.GetCount(); ++i)
+	{
+		const auto& owner = cache->objects[cache->owners[i]];
+		const Matrix current = owner.source->GetMg();
+		if (current == owner.matrix)
+			continue;
+		const Float oldDet = Dot(Cross(owner.matrix.sqmat.v1, owner.matrix.sqmat.v2), owner.matrix.sqmat.v3);
+		const Float newDet = Dot(Cross(current.sqmat.v1, current.sqmat.v2), current.sqmat.v3);
+		// Winding or degeneracy can change topology. Reuse the full Phong path then.
+		if (!(Abs(oldDet) > 1.0e-12 && Abs(newDet) > 1.0e-12) || (oldDet < 0) != (newDet < 0))
+			return false;
+		Matrix delta = current * ~owner.matrix;
+		delta.off *= kScale;
+		const auto normalMatrix = (~delta.sqmat).GetTransposed();
+		const auto& range = cache->ranges[i];
+		for (Int vertex = range.firstPoint; vertex < range.firstPoint + range.pointCount; ++vertex)
+		{
+			UChar *point = data + 156 + vertex * 12;
+			PutVector(point, delta * ReadVector(point));
+		}
+		for (Int triangle = range.firstTriangle; triangle < range.firstTriangle + range.triangleCount; ++triangle)
+		{
+			UChar *surface = data + shadeStart + triangle * 44;
+			if (!surface[4])
+				continue;
+			for (Int corner = 0; corner < 3; ++corner)
+			{
+				UChar *record = surface + 8 + corner * 12;
+				const Vector normal = normalMatrix * ReadVector(record);
+				const Float length = normal.GetLength();
+				if (!(length > 1.0e-12 && length < 1.0e30))
+					return false;
+				PutVector(record, normal / length);
+			}
+		}
+	}
+	return true;
 }
 
 Bool
@@ -522,23 +902,20 @@ ExportSnapshot(BaseDocument *document,
 	exporter.document = document;
 	exporter.thread = thread;
 	exporter.clay = options.clay;
+	exporter.stableSlots = options.cache != nullptr;
 	exporter.renderInit.Init(document);
+	OcioConverter *converter = nullptr;
+	finally
+	{
+		DeleteObj(converter);
+	};
 	const Bool managed = lux::Integer(*document, DOCUMENT_COLOR_MANAGEMENT) == DOCUMENT_COLOR_MANAGEMENT_OCIO;
 	if (managed)
 	{
-		exporter.ocio = OcioConverter::Init(document) iferr_return;
+		converter = OcioConverter::Init(document) iferr_return;
+		exporter.ocio = converter;
 	}
-	CameraObject *camera = nullptr;
-	// Adapted LuxC4D stage camera -> render BaseDraw -> editor camera fallback.
-	BaseObject *stage = document->GetHighest(Ostage, false);
-	if (stage && stage->GetDeformMode())
-		camera =
-			static_cast<CameraObject *>(stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
-	BaseDraw *view = document->GetRenderBaseDraw();
-	if (!camera && view)
-		camera = static_cast<CameraObject *>(view->GetSceneCamera(document));
-	if (!camera && view)
-		camera = static_cast<CameraObject *>(view->GetEditorCamera());
+	CameraObject *camera = RenderCamera(document);
 	if (!camera || !camera->IsInstanceOf(Ocamera))
 	{
 		error = "No render camera is available."_s;
@@ -590,7 +967,7 @@ ExportSnapshot(BaseDocument *document,
 	}
 	const Int extraLights = exporter.lights.GetCount() - 1;
 	const Int geometryBytes = 156 + count * 12 + faces * 12;
-	Bool areaScene = false;
+	Bool areaScene = options.cache != nullptr; // Stable schema/slot layout for cached IPR updates.
 	for (const PointLight& light : exporter.lights)
 		areaScene = areaScene || light.type != 0;
 	const Int lightStride = areaScene ? 84 : 28;
@@ -611,14 +988,16 @@ ExportSnapshot(BaseDocument *document,
 	if (bytes > scene_limits::kMaxSnapshotBytes)
 	{
 		error = String("Scene snapshot needs ") + String::IntToString((bytes + 1048575) / 1048576) +
-			String(" MiB; current budget is 256 MiB (") + String::IntToString(count) +
-			String(" points, ") + String::IntToString(faces) + String(" triangles). Reduce subdivision or exclude objects with the Cinecycles Object tag.");
+						String(" MiB; current budget is 256 MiB (") + String::IntToString(count) + String(" points, ") +
+						String::IntToString(faces) +
+						String(" triangles). Reduce subdivision or exclude objects with the Cinecycles Object tag.");
 		return false;
 	}
 	output.Resize(bytes) iferr_return;
 	ClearMem(output.GetFirst(), bytes);
 	UChar *data = output.GetFirst();
-	Put32(data, areaScene ? 6 : (principledScene ? 5 : (shadedScene ? 4 : (richScene ? 3 : (extraLights ? 2 : 1)))));
+	Put32(data,
+				areaScene ? 6 : (principledScene ? 5 : (shadedScene ? 4 : (richScene ? 3 : (extraLights ? 2 : 1)))));
 	Put32(data + 4, 1);
 	const Matrix cameraMatrix = camera->GetMgn();
 	PutMatrix(data + 12, cameraMatrix);
@@ -638,12 +1017,7 @@ ExportSnapshot(BaseDocument *document,
 			PutFloat(data + geometryBytes + 28 + i * lightStride, exporter.lights[i].radius);
 			if (areaScene)
 			{
-				const PointLight& light = exporter.lights[i];
-				UChar *record = data + geometryBytes + 4 + i * lightStride;
-				Put32(record + 28, light.type);
-				PutVector(record + 32, light.u); PutVector(record + 44, light.v); PutVector(record + 56, light.normal);
-				PutFloat(record + 68, light.sizeU); PutFloat(record + 72, light.sizeV); PutFloat(record + 76, light.spread);
-				Put32(record + 80, light.visible ? 1 : 0);
+				WriteLight(data + geometryBytes + 4 + i * lightStride, exporter.lights[i]);
 			}
 		}
 		Put32(data + lightEnd - 4, UInt32(cameraProjection));
@@ -669,11 +1043,7 @@ ExportSnapshot(BaseDocument *document,
 			PutVector(record + colorOffset + 12, material.emission);
 			if (principledScene || areaScene)
 			{
-				Put32(record, material.principled ? 1 : 0);
-				const Float values[6] = { material.roughness, material.metallic,		 material.ior,
-																	material.specular,	material.transmission, material.alpha };
-				for (Int32 j = 0; j < 6; ++j)
-					PutFloat(record + 28 + j * 4, values[j]);
+				WriteMaterial(record, material);
 			}
 		}
 		const Int shadeStart = lightEnd + 4 + exporter.materials.GetCount() * materialStride;
@@ -698,6 +1068,79 @@ ExportSnapshot(BaseDocument *document,
 		Put32(p, t.a);
 		Put32(p + 4, t.b);
 		Put32(p + 8, t.c);
+	}
+	if (PreviewSceneCache *cache = options.cache)
+	{
+		cache->ready = false;
+		cache->slots.Reset();
+		cache->lamps.Reset();
+		cache->ranges.Reset();
+		cache->owners.Reset();
+		Bool mapped = true;
+		for (BaseMaterial *material : exporter.materialSources)
+		{
+			Int index = -1;
+			for (Int i = 0; i < cache->cloneMaterials.GetCount(); ++i)
+			{
+				if (cache->cloneMaterials[i] == material)
+				{
+					index = i;
+					break;
+				}
+			}
+			if (material && index < 0)
+				mapped = false;
+			cache->slots.Append(index) iferr_return;
+		}
+		for (BaseObject *light : exporter.lightSources)
+		{
+			Int index = -1;
+			for (Int i = 0; i < cache->objects.GetCount(); ++i)
+			{
+				if (cache->objects[i].clone == light)
+				{
+					index = i;
+					break;
+				}
+			}
+			if (index < 0)
+				mapped = false;
+			cache->lamps.Append(index) iferr_return;
+		}
+		Int sourceLights = 0;
+		for (const auto& object : cache->objects)
+			if (object.source->IsInstanceOf(Olight))
+				++sourceLights;
+		// Hidden/excluded lights may become enabled; require a fresh capture then.
+		mapped = mapped && sourceLights == cache->lamps.GetCount();
+		for (const GeometryRange& range : exporter.ranges)
+		{
+			Int index = -1;
+			for (BaseObject *owner = range.owner; owner && index < 0; owner = owner->GetCacheParent())
+			{
+				for (Int i = 0; i < cache->objects.GetCount(); ++i)
+				{
+					if (cache->objects[i].clone == owner)
+					{
+						index = i;
+						break;
+					}
+				}
+			}
+			if (index < 0)
+				mapped = false;
+			cache->ranges.Append(range) iferr_return;
+			cache->owners.Append(index) iferr_return;
+		}
+		if (mapped && !cache->slots.IsEmpty())
+		{
+			cache->snapshot.Resize(bytes) iferr_return;
+			CopyMem(data, cache->snapshot.GetFirst(), bytes);
+			cache->geometryBytes = geometryBytes;
+			cache->lightEnd = lightEnd;
+			cache->clay = options.clay;
+			cache->ready = true;
+		}
 	}
 	GePrint(
 		"Cinecycles: own Principled node materials and native uniform diffuse/emission; textures, connected shader graphs and native reflection layers are not translated yet. Point-light intensity remains approximate."_s);
