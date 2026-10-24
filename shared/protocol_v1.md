@@ -1,5 +1,10 @@
 # Cinecycles wire protocol v1
 
+> 2026-10-25, PLAN-15 foundation: active source protocol is the preserved .13
+> baseline. Optional .14 UpdateCamera/feature 2048 is withdrawn from active source.
+> Local UI epoch is not serialized and is not a worker SceneAppliedACK.
+> The negotiated epoch/delta extension is still pending; see docs/PLAN-15.md.
+
 Нормативное описание начального протокола между плагином и worker находится в [ADR 0001](../docs/adr/0001-worker-ipc-contract.md). Реализация кодирования заголовка находится в [`protocol_v1.h`](protocol_v1.h).
 
 ## Принципы

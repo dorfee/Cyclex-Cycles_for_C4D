@@ -181,3 +181,36 @@ existing wire matrix/FOV conversion in scene_export.cpp. Trace metadata,
 progress revision propagation and timing markers are Cinecycles GPL-3.0-or-later
 glue. SDK and reference repositories remain unchanged. Direct camera transport
 is still planned; this observation work must not be described as that feature.
+
+## 2026-10-24 — direct camera and presentation candidate .14
+
+`shared/camera_update.h`, fixed-slot host arbitration, optional protocol feature
+2048, compatibility callbacks and regression fixtures are original Cinecycles
+GPL-3.0-or-later glue. No SDK/STL object layout is serialized. Existing LuxC4D
+camera selection and transform/FOV conversion are reused in the camera reader;
+the conservative dirty guard uses public SDK2026.3 object/tag/layer APIs.
+
+Pinned Blender session.cpp::view_draw (3894a0daa57f61a2c73c20156ef50817c1808170)
+is the reference for camera sync separate from geometry and nonblocking draw.
+The worker calls the actual pinned Cycles Session::reset/start/set_navigating
+and native Camera setters (a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0).
+Its previously attributed SyncScene camera setters are factored into SyncCamera;
+no renderer/BSDF/scheduler implementation is copied or replaced. Maxon OCIO and
+BaseBitmap display remain on the main thread. QueryPerformanceCounter measures
+bounded presentation slices. Upstream references/frameworks are unchanged.
+
+## 2026-10-25 — PLAN-15 foundation, source only
+
+Production client/protocol/worker and geometry export are based on the preserved
+.13 source archive, not the failed .14 camera guard. Existing attributions for
+LuxC4D hierarchy/normal conversion, CCSycles accumulation and pinned Cycles
+session/output code remain applicable. No upstream or SDK files are modified.
+Pinned Blender session.cpp::view_draw was rechecked for camera observation and
+nonblocking locking. Maxon SDK2026.3 GeUserArea::Redraw, GeDialog::SetDefaultColor,
+HDIRTYFLAGS and ThreadRef::Wait(Seconds(0)) were checked in local headers.
+
+core/preview_foundation.h, its unit fixture, local UI epoch/state, manual Reload
+arbitration, shared time-window presentation accounting and trace additions are
+original Cinecycles GPL-3.0-or-later adapter glue. No new renderer, BSDF, scheduler
+or color transform implementation is introduced. Display retains the existing
+Maxon bulk OCIO/bitmap path. The new local epoch does not implement a wire ACK.

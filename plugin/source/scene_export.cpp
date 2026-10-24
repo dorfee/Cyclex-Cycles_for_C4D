@@ -615,13 +615,16 @@ WriteLight(UChar *record, const PointLight& light)
 	Put32(record + 80, light.visible ? 1 : 0);
 }
 CameraObject *
-RenderCamera(BaseDocument *document)
+RenderCamera(BaseDocument *document, Bool useStageCamera = true)
 {
 	CameraObject *camera = nullptr;
-	BaseObject *stage = document->GetHighest(Ostage, false);
-	if (stage && stage->GetDeformMode())
-		camera =
-			static_cast<CameraObject *>(stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
+	if (useStageCamera)
+	{
+		BaseObject *stage = document->GetHighest(Ostage, false);
+		if (stage && stage->GetDeformMode())
+			camera =
+				static_cast<CameraObject *>(stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
+	}
 	BaseDraw *view = document->GetRenderBaseDraw();
 	if (!camera && view)
 		camera = static_cast<CameraObject *>(view->GetSceneCamera(document));
@@ -633,11 +636,11 @@ RenderCamera(BaseDocument *document)
 
 Bool
 ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
-	UChar (&values)[56], UInt64& identity)
+	UChar (&values)[56], UInt64& identity, Bool useStageCamera)
 {
 	if (!GeIsMainThread() || !document || width <= 0 || height <= 0)
 		return false;
-	CameraObject *camera = RenderCamera(document);
+	CameraObject *camera = RenderCamera(document, useStageCamera);
 	if (!camera)
 		return false;
 	Int32 projection = 0;
@@ -915,7 +918,7 @@ ExportSnapshot(BaseDocument *document,
 		converter = OcioConverter::Init(document) iferr_return;
 		exporter.ocio = converter;
 	}
-	CameraObject *camera = RenderCamera(document);
+	CameraObject *camera = RenderCamera(document, options.useStageCamera);
 	if (!camera || !camera->IsInstanceOf(Ocamera))
 	{
 		error = "No render camera is available."_s;

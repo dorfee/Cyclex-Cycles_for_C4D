@@ -1,9 +1,10 @@
 # 0012 — Direct IPR updates during viewport drag
 
-Status: .13 installed and host traces reviewed on 2026-10-24. Panel redraw from
-main-thread Draw works during this user's camera drag. Direct camera transport
-and fresh bitmap publication during drag remain unimplemented. Additional
-observability is prepared in source only; it has not been built or host-tested.
+Status: user's baseline local-20261024-174648-239 installed and traced on
+2026-10-24. Main-thread Draw requests reach the panel during camera drag, but
+fresh bitmap commits still depend on Timer and stop during the measured camera
+motion. Direct camera transport remains unimplemented. Latest evidence and
+the remaining UI backpressure are in ../IPR_BASELINE_20261024_71728.md.
 
 ## Verified bottlenecks in the current bridge
 
@@ -255,3 +256,16 @@ lock principle, using the already retained native Cycles Session.
 This source work adds observability only. No new build/test is authorized yet;
 installed .13 is unchanged. The next functional slice is steps 1-2 plus fresh
 bitmap publication (step 5), followed by the user's approved visual test.
+
+## User-built baseline after .13
+
+The user subsequently built and installed local-20261024-174648-239 with the
+global editorMoving/180 ms Timer gates removed. Host trace 71728 includes the
+additional observation fields above. See ../IPR_BASELINE_20261024_71728.md:
+camera motion still has no Timer or bitmap commits; _hasFrame prevents a new
+capture until the previous bitmap is ready; received frame to bitmap is over
+one second at the median. A camera-only command by itself will not solve that
+presentation dependency. Use worker progress for bounded reset backpressure,
+provide a Timer-independent main-thread publication path, and budget slices
+with a high-resolution clock rather than GetTickCount64. The initial .13
+findings above are historical and must not be mistaken for the current gates.

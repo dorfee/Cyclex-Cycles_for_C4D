@@ -8,13 +8,13 @@ namespace cinecycles
 {
 using Bytes = maxon::BaseArray<cinema::UChar>;
 struct PreviewSceneCache;
-// Main-thread observation only. Reuses the exporter's Stage/Render View camera
+// Main-thread observation only. Reuses the exporter's explicit camera-mode
 // selection and wire conversion. No scene evaluation, geometry or allocation.
 // Values: 12 Float32 matrix entries, Float32 fov, UInt32 Cycles projection.
 cinema::Bool
 ReadPreviewCameraState(cinema::BaseDocument *document,
 											cinema::Int32 width, cinema::Int32 height,
-											cinema::UChar (&values)[56], cinema::UInt64& identity);
+											cinema::UChar (&values)[56], cinema::UInt64& identity, cinema::Bool useStageCamera = false);
 PreviewSceneCache *
 CreatePreviewSceneCache(cinema::BaseDocument *source, cinema::BaseDocument *clone);
 void
@@ -30,6 +30,8 @@ RefreshPreviewSnapshot(PreviewSceneCache *cache,
 struct ExportOptions
 {
 	cinema::Bool clay = false;
+	// Offline rendering retains Stage priority; IPR opts into Render View by default.
+	cinema::Bool useStageCamera = true;
 	PreviewSceneCache *cache = nullptr;
 };
 cinema::Bool

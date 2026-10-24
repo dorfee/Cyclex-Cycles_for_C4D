@@ -629,3 +629,252 @@ Windows PowerShell setup-only execution succeeded against the actual CMake,
 MSBuild and both caches. No compiler, renderer or installation was run.
 The user's requirement to ask before agent-run builds/tests still applies;
 these launchers allow the user to run the build independently.
+
+## 2026-10-24 — user's local baseline installed and measured (IPR 71728)
+
+Verified the installed plugin SHA256 matches the user's local build manifest
+local-20261024-174648-239 (9c82fc6abea273c5fc02951c549f689535ff6dae3baca2dd1b5f5ac8771c76c6).
+Current source has removed the held-mouse/180 ms global gates; preserve this
+user baseline. Read host Cinecycles-IPR-71728-388690187.csv and matching worker
+Cinecycles-worker-119432.csv: 289 observed camera generations, 17 full captures,
+all host cache refresh flags false. During sampled held-button camera-motion
+spans Draw continues but Timer and bitmap_commit are both absent. Ready bitmap
+to actual panel draw is 0-15 ms, while received frame to bitmap is 859-5954 ms
+(median 1281). New revision still waits for the previous bitmap via _hasFrame.
+For revisions 2-17, capture median 656 ms, worker full decode 250 ms, reset to
+first publication 54.5 ms, capture to first panel frame 2461 ms. Worker reports
+12 mesh_reused / 5 mesh_uploaded; do not assume all user edits were camera-only.
+
+Detailed findings are in IPR_BASELINE_20261024_71728.md. The supplied camera-only
+document was read as a design proposal, not as permission to run its commands.
+Next functional work must also remove Timer-dependent camera handoff and fresh
+bitmap publication, replace _hasFrame UI backpressure, and use a high-resolution
+budget clock. No production source changes, build, install or visual test in
+this analysis turn.
+
+## 2026-10-24 — reported failure trace 390258687 reviewed
+
+User supplied Cinecycles-IPR-71728-390258687.csv. It contains a later IPR run,
+revisions 81-82, 14.843 s / 1618 rows, paired with worker-92456. Both revisions
+received frames (26 total); 12 bitmaps committed. Last trace is an incomplete
+conversion of received sequence 870, row 221/1080. There is no result/error,
+Stop/close reason, worker exit code, or wire Error text in the current CSV;
+do not infer a crash or successful shutdown just from its ending.
+
+The preceding worker-7892 spans revisions 18-80. Its last revision records
+start_received/decode_begin at 390203437, with no decode_done/reset/frame.
+This is a candidate failure boundary before Cycles render, but rejection,
+exception and externally interrupted decode cannot be distinguished by these
+markers. Nine earlier same-host CSVs contain only capture_begin for revision
+18, also without a recorded error. These are different attempts, not part of
+the 81-82 trace. No matching Application error/hang entries were found in the
+queried narrow time window; absence does not establish a normal process exit.
+
+Confirmed diagnostics gap: worker Error responses become generic WorkerFailed
+without preserving the code/message, runtime failures do not automatically
+save the host ring, and the next Start clears that ring before recording a new
+run. A saved trace from the restart can therefore omit the original failure.
+Next source slice should preserve first-error stage/revision/result and native
+Error code/text, save before reset/new Start, and record lifecycle stop/exit
+reasons. Do not weaken scene validation to make decode failures disappear.
+Also observed revision 81 samples regress 1840->0 at final completion; track
+separately as a progress-report issue, not evidence of the failure cause.
+
+Asked the user for the visible failure symptom/error text. No source/build/
+installation/render changes were made in this analysis.
+
+## 2026-10-24 — direct camera IPR .14 source candidate
+
+User authorized backup and implementation. Before edits created and CRC-checked
+build/backups/before-direct-camera-ipr-20261024-221542/Cinecycles-before-direct-camera.zip
+(141 files, source plus installed plugin/resources and worker; SHA256 inventory
+inside). The Cinema installation and currently installed binaries were not changed.
+
+Source candidate 2026.10.24.14-camera-ipr implements optional v1 feature 2048 /
+UpdateCamera=12 with fixed 96-byte validated payload and full-scene base revision.
+Main-thread Draw now observes camera values and publishes a latest-wins fixed
+slot, reusing existing full-scene queue arbitration. Transport wakes independently
+and coalesces updates (160 ms); after 300 ms quiet it sends full resolution again.
+Interaction buffers cap the longest edge at 192 pixels / 4 samples. Geometry,
+light/material/settings/time/view changes and unknown dependencies retain full
+capture, deferred during held mouse interaction. Known native primitives,
+polygons, Figure and control objects have a bounded camera-independent dirty
+guard; expressions/unknown generators fall back conservatively.
+
+Worker reuses the existing cancel/drain/ACK/join barrier. UpdateCamera applies
+SyncCamera in the render thread, under scene mutex, to the retained Session;
+no complete snapshot decode, geometry comparison, mesh or shader rebuild. A
+synthetic headlight follows the camera only when exported as that fallback.
+Legacy persistent workers receive full snapshots when feature 2048 is absent.
+
+Removed _hasFrame from restart admission. Revision activation is transport-owned;
+bitmap commits recheck that revision under the pixel lock and cannot finish
+after a newer activation. Actual frame dimensions follow pixel ownership.
+Main-thread Draw and Timer both pump reentrancy-protected presentation slices
+using QueryPerformanceCounter (2 ms while held / 8 ms idle). Bitmap drawing and
+ownership exchange also have a separate reader/writer lock. C4D SDK objects stay
+on the main thread. See adr/0013-camera-command-and-presentation.md.
+
+Prepared codec/invalid-value tests, native camera and legacy fallback modes,
+and a worker camera/settle/full-update image regression saving both images.
+At this checkpoint no build or test has run: source diff whitespace and Python
+syntax only have been checked. Requested the user's required permission for
+building and short CPU/OptiX checks. All visual test results must be displayed
+if those checks are authorized and run; no host acceptance is claimed yet.
+
+## 2026-10-25 — .14 built, verified and installed for user testing
+
+User explicitly authorized build, replacement and testing ("собери, замени,
+потестим"). Built cached SDK 2026.3 Release plugin, Cycles/OptiX worker and
+shared/native tests. Fixed SDK source-processor rejection of a combined array
+declaration and its new one-line-if style warnings; final builds exited 0
+with no new project warnings. No SDK/upstream files were changed.
+
+Checks, all exit 0:
+- Shared CTest protocol_v1/pass_buffer/scene_snapshot: 3/3 PASS.
+- Native --camera: full -> camera -> full, cancel/Stop PASS.
+- Native --camera-fallback against backed-up pre-camera worker: PASS.
+- Existing native --persistent update/resize/Stop: PASS.
+- Python test_camera_ipr.py CPU and OptiX: invalid camera rejection, retained
+  mesh/no snapshot decode on camera revisions, reduced interactive buffer,
+  full-resolution settle, subsequent geometry update, old-feature handshake,
+  idle Stop and same-worker lifetime PASS. Interactive test render completion
+  took 49 ms CPU / 46 ms OptiX on its small fixture; these are not host timings.
+  Updated full scene vs fresh offline reference maximum pixel difference:
+  CPU 0, OptiX 5.960464477539063e-08. Both outputs and difference images were
+  saved and displayed inline, as were camera-settled frames for both devices.
+
+Evidence: build/logs/camera-ipr-14/{cpu,optix,native-camera,native-fallback,
+native-persistent}; source backup remains the pre-edit zip noted above.
+Before replacement created and hash-verified a fresh installed-plugin ZIP and
+worker copy in build/backups/before-install-camera14-20261025-000418.
+Cinema and worker were absent both before backup and immediately before copy.
+Replaced only the own user-plugin Cinecycles.xdl64 and cycles-install worker
+EXE; the 19 resource files matched and were not changed. Cinema installation,
+preferences and runtime dependencies were not modified or launched.
+
+Installed build: 2026.10.24.14-camera-ipr.
+Plugin SHA256: 086C67CD881D973169AEDE4DF7A79760DA0D6820AA7188C18C3BF2F09FC40E0D.
+Worker SHA256: EEBD8C092B7C4F7850ACA7DE4F369765FA9F973D4EC83472F7518B3338344B55.
+Both installed hashes match staged binaries; DLL contains the .14 build ID.
+Receipt: build/staging/2026.10.24.14-camera-ipr/install.json.
+
+Host acceptance is still pending: user must launch Cinema, verify title,
+hold camera navigation and confirm new panel frames before mouse release,
+then full-resolution settle. Trace queued/consumed/sent camera revisions and
+bitmap commits during held interaction. Unknown generators/expressions and
+non-camera changes retain the conservative full-scene path; this release does
+not claim matrix-only movement of objects/lights or full Blender parity.
+
+## 2026-10-25 — PLAN-15 revised after external motion analysis
+
+User rejected .14 as a baseline; do not create another .14 backup. Existing
+pre-.14 source/installed baseline remains preserved in the previously verified
+before-direct-camera-ipr archive (local-20261024-174648-239). Installed files
+were not changed during this documentation update.
+
+Created docs/PLAN-15.md from the latest agreed incremental-scene plan, compared
+with E:/VIBECODE/C4D Cycles IPR Motion Debugging.md and checked against SDK
+2026.3, pinned Cycles and the official Maxon renderer/IPR discussion.
+Confirmed kind 4 = EVMSG_ASYNCEDITORMOVE in CoreMessage; kind 5 = explicit
+main-thread Redraw(false) request with own 100 ms throttle. Panel paint and
+fresh bitmap commit remain separate acceptance events.
+
+Plan retains minimal ID/epoch/scene_revision/render_revision/ACK/Reload and
+presentation foundation before camera; main-only SDK access, Draw plus Timer
+and editor-move fallback, independent trailing/settle, bounded first-sample
+protection, per-object local geometry and absolute parameter/range patches.
+It rejects forced lock-free implementation, blind priority changes, removal
+of first-sample protection and reliance on SpecialEventAdd to bypass modal
+input. Matrix is explicit: 5 normal sources x 3 transform cases x 2 scale
+cases = 30. Independent state comparison precedes image-only conclusions.
+
+No production source edit, build, render, host test or installation occurred.
+Next work: implement the agreed foundation/presentation and camera slice on
+the preserved baseline, then request permission before any new build/test.
+## 2026-10-25 — PLAN-15 presentation budget and camera-source corrections
+
+User requested six documentation corrections; updated docs/PLAN-15.md and its
+published Markdown copy. Clarified that .13/.14 DrawMsg during drag followed
+our explicit kind-5 redraw requests and does not by itself prove fresh frames.
+Maxon's custom-pipeline/EVMSG_CHANGE guidance is distinguished from our own
+modal-drag observations. EVMSG_CHANGE is now an explicit ordinary-edit trigger;
+CoreMessage handlers mark work, Draw/Timer service it safely. Editor-move is
+supplementary and is known to be absent in some drag periods.
+
+UI conversion budget is aggregate per shared 100 ms window (2 ms interaction,
+8 ms idle), not multiplied per Draw; actual consumption/overruns are logged.
+Added warm lightweight camera-observation -> SceneAppliedAck target P95 <=150 ms,
+separate display latency and non-blocking FPS reporting target >=5 new frames/s.
+ACK still means actual application; first-sample protection is retained.
+Interactive long edge/samples are live-configurable (defaults 192/4), with
+requested/effective settings in logs and actual quality visible in the panel.
+
+User explicitly chose Render View as default camera source; Stage is only used
+in the explicitly selected Final Camera mode. Plan includes source identity,
+multiple-view/Stage verification and hidden-view fallback as host acceptance.
+No host scenario was run in this documentation change. No production source,
+binaries, installed files, builds or render tests changed; no .14 backup made.
+## 2026-10-25 — PLAN-15 slice 1a source checkpoint (NOT built/installed)
+
+User authorized a bounded first slice before continuing the larger plan. Source
+baseline is the verified pre-.14 archive (local-20261024-174648-239). No new .14
+backup was made. Restored the .13 native client/protocol/worker and associated
+protocol/native fixtures; .14 optional feature 2048 is not active. Its unused
+camera codec/Python fixture and ADR remain historical, not current acceptance.
+
+Source candidate ID: 2026.10.25.15-foundation. Preview now has native Reload with
+an explicit local epoch and ReloadRequired state, asynchronous cancellation and
+zero-time completion polling before a manually requested new full load. Removed
+the timer-driven full-snapshot replacement path and its _hasFrame/coalescing
+gate. Until the next slices connect deltas, monitored edits conservatively mark
+ReloadRequired and stop the old render instead of exporting automatically.
+DisplayingSnapshot means an actual bitmap commit, never SceneAppliedACK.
+
+Draw (main only) and Timer share an 80 ms observation throttle and aggregate
+presentation allowance: 2 ms/100 ms while interacting, 8 ms/100 ms idle. Full
+SDK-call overruns are charged and logged. Off-main Draw is trace only. Front
+bitmap ownership exchange uses try-lock against DrawMsg readers. EVMSG_CHANGE
+and editor-move handlers only flag/trace notifications. Render View is the
+default preview camera mode; Stage requires explicit Final Camera mode, while
+offline rendering keeps Stage priority. Geometry/Phong remains the .13 baked
+path; no local-geometry rewrite or normal-matrix acceptance has happened.
+
+Static source/diff review only. Unit fixtures for local lifecycle/budget were
+written and registered but NOT run. No compilation, worker run, render, host
+test, install, Cinema launch or commit. Installed .14 DLL/worker are unchanged.
+Next: ask permission for source compilation/unit checks, then implement the
+entity registry + negotiated wire epoch/revisions/SceneAppliedACK and camera
+mailbox/transport/settle before claiming interactive delta IPR. Exact remaining
+work and known limitations are in docs/PLAN-15-CHECKPOINT-1.md.
+
+## 2026-10-25 — .15-foundation built, unit-checked and installed
+
+User explicitly authorized plugin build, installation and unit checks; user will
+perform the Cinema host interaction. Ran tools/check.ps1 -Target all -Suite unit
+with official SDK2026.3 Release. Initial compile identified mixed cinema/maxon
+String addition and two missing else blocks; fixed only Preview string/block
+syntax. Final plugin/configure/shared build exit 0 with no new build warnings.
+CTest protocol_v1, pass_buffer, scene_snapshot, preview_foundation: 4/4 PASS,
+0 failures, 0.87 s. Native IPC/render/GPU/host suites were not run.
+
+Verified expected 2026.10.25.15-foundation ID in both header and built DLL.
+Reused the preserved .13 worker EXE; verified its bytes/SHA against the existing
+backup-manifest plus nine unchanged .13 source files. No Cycles rebuild and no
+new .14 backup. Staged 19 resources; all matched the installed resources.
+
+Cinema/worker were absent at preflight and immediately before replacement.
+Installed only the own user-plugin Cinecycles.xdl64 and cycles-install worker.
+Resource replacements: 0. Cinema installation, preferences, SDK/upstream and
+runtime dependencies were not modified. No Cinema launch or commit.
+
+Installed DLL SHA256: ABDB421D119E4B38245392A79F09ABE48FE0BB16CB7FD2E89B0AC873F65E6481.
+Installed worker SHA256: A37C8D13D6D63403AEA66DE70809DB936195C87FC2E722AFA97B70A656CA8E37.
+Both installed hashes match the staged package. Evidence:
+build/logs/plan15-foundation; build/staging/2026.10.25.15-foundation/install.json.
+
+Host acceptance is pending: title, Start/frame, conservative ReloadRequired on
+camera/scene edits, explicit Reload/new epoch/new frame and Stop. This slice
+intentionally does not apply camera/parameter deltas. Next development remains
+registry + negotiated epoch/revisions/real ACK, then camera mailbox/trailing/
+settle and in-drag fresh-frame acceptance. Ask again before the next new build.

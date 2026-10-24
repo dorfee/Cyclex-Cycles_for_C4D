@@ -1,5 +1,10 @@
 # Native Cycles worker: первый кадр через IPC
 
+> 2026-10-25: PLAN-15 foundation restores the preserved .13 worker/client source.
+> No new worker build or installation has happened. Installed .14 binaries remain
+> unchanged and were rejected by host testing. Camera/delta IPC and SceneAppliedACK
+> are pending; see docs/PLAN-15.md and docs/PLAN-15-CHECKPOINT-1.md.
+
 Собственный `cinecycles_worker.exe` линкуется с закреплённым Cycles, создаёт
 `Session` и получает Combined через `OutputDriver`. Это не оболочка над
 `cycles.exe`. Сборка не изменяет upstream: внешний CMake hook добавляет target
