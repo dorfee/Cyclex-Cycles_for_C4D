@@ -304,7 +304,7 @@ Run(const Options& initial)
 	unsigned size = 0;
 	// Persistent IPR can change snapshot schema between revisions. Negotiate all current schemas.
 	if (persistent)
-		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature : 0));
+		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv : 0));
 	if (o.progressive)
 		handshake[4] |= 8;
 	const bool multi_light = o.payload_size >= 28 && Get32(o.payload + 24) == 2;
@@ -345,6 +345,8 @@ Run(const Options& initial)
 	if (mapped_scene && (Get32(response + 4) & scene_limits::kFeatureMappedScene) == 0)
 		return Result::UnsupportedFeature;
 	if (o.incremental && (Get32(response + 4) & delta::kFeature) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (Get32(response + 4) & delta::kFeatureUv) == 0)
 		return Result::UnsupportedFeature;
 	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
 	if (persistent && (Get32(response + 4) & 2047u) != 2047u)

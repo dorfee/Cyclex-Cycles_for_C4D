@@ -64,6 +64,11 @@ struct Triangle
 {
 	UInt32 a, b, c;
 };
+struct TriangleSource
+{
+	UInt32 polygon;
+	UChar corners[3];
+};
 struct GeometryRange
 {
 	BaseObject *owner = nullptr;
@@ -153,6 +158,8 @@ public:
 	InitRenderStruct renderInit;
 	maxon::BaseArray<Vector> points;
 	maxon::BaseArray<Triangle> triangles;
+	maxon::BaseArray<TriangleSource> triangleSources;
+	Bool recordTriangleSources = false;
 	maxon::BaseArray<Material> materials;
 	maxon::BaseArray<BaseMaterial *> materialSources;
 	maxon::BaseArray<BaseObject *> lightSources;
@@ -613,6 +620,9 @@ public:
 			triangles.Append(Triangle{
 				base + UInt32(a), base + UInt32(mirrored ? b : c), base + UInt32(mirrored ? c : b) }) iferr_return;
 			shading.Append(surface) iferr_return;
+			if (recordTriangleSources)
+				triangleSources.Append(TriangleSource{
+					UInt32(face), { UChar(ca), UChar(mirrored ? cb : cc), UChar(mirrored ? cc : cb) } }) iferr_return;
 			return maxon::OK;
 		};
 		for (Int32 i = 0; i < faces; ++i)

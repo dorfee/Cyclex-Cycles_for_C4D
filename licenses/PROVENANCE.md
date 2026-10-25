@@ -229,3 +229,19 @@ preflight are Cinecycles GPL-3.0-or-later glue. Existing LuxC4D notice is retain
 Existing prepared r6 resolution/light/transport/model edits were preserved by
 three-way merge; their pending unit checks remain in tests/shared/scene_delta_tests.cpp.
 The merged plugin and worker were compiled successfully. Installation and host verification are pending; tests were not run at the user's explicit choice.
+
+## PLAN-16 M1 UV attributes (2026-10-25, source only)
+
+Own versioned Mesh field 3, capability negotiation, validation and UV capture are
+Cinecycles GPL-3.0-or-later glue. The emitted polygon/corner map extends the existing
+attributed LuxC4D/Cinecycles triangulation in scene_export.cpp without changing its
+winding, mirror or Phong conversion. UVWTag::GetDataAddressR/Get, String UTF-8
+conversion and tag dirty counters use public SDK 2026.3 c4d_basetag.h/c4d_string.h.
+No SDK implementation is copied. Cycles attribute APIs (TypeFloat2,
+ATTR_ELEMENT_CORNER, ATTR_STD_UV) and ready tangent attribute conventions were
+consulted in pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0,
+Blender Foundation; upstream is unchanged. Actual MikkTSpace generation will use
+Mesh::update_tangents in M7 when normal-map graphs request it; M1 invalidates stale
+tangent attributes and does not implement a tangent generator. UTF-8 decoding
+reuses the existing project protocol validator. No new builds or tests were run
+for this source-only checkpoint, and the installed plugin/worker were not replaced.

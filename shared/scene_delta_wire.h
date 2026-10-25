@@ -7,6 +7,9 @@ namespace cinecycles::delta
 {
 using U64 = unsigned long long;
 constexpr unsigned kFeature = 4096, kMagic = 0x324C4443;
+constexpr unsigned kFeatureUv = 1u << 13;
+constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
+constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
 constexpr unsigned kHeader = 64, kOperation = 16;
 constexpr unsigned kFull = 1, kInteractive = 2, kValidateFlag = 4;
@@ -189,5 +192,38 @@ ValidMesh(const unsigned char *p, unsigned n)
 			}
 	}
 	return true;
+}
+
+// Mesh field 3, absolute replacement. Header: version, triangles, topology u64,
+// map_count, reserved. Each map: UVW-tag ordinal, name_bytes, UTF-8 name (no NUL),
+// then triangle_count * 3 Float2 corners. No positions/indices in this field.
+inline bool
+ValidUv(const unsigned char *p, unsigned n)
+{
+	if (!p || n < kUvHeader || R32(p) != kUvVersion || !R32(p + 4) ||
+			R32(p + 16) > kMaxUvMaps || R32(p + 20))
+		return false;
+	const U64 coordinateBytes = U64(R32(p + 4)) * 24;
+	unsigned cursor = kUvHeader, previous = 0;
+	for (unsigned map = 0; map < R32(p + 16); ++map)
+	{
+		if (n - cursor < 8)
+			return false;
+		const unsigned ordinal = R32(p + cursor), nameBytes = R32(p + cursor + 4);
+		cursor += 8;
+		if (ordinal >= kMaxUvMaps || (map && ordinal <= previous) || nameBytes > kMaxUvName ||
+				nameBytes > n - cursor || coordinateBytes > U64(n - cursor - nameBytes))
+			return false;
+		for (unsigned j = 0; j < nameBytes; ++j)
+			if (!p[cursor + j])
+				return false;
+		cursor += nameBytes;
+		for (U64 j = 0; j < coordinateBytes; j += 4)
+			if (!Finite(RF(p + cursor + unsigned(j))))
+				return false;
+		cursor += unsigned(coordinateBytes);
+		previous = ordinal;
+	}
+	return cursor == n;
 }
 }

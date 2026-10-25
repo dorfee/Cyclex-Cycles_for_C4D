@@ -3,6 +3,7 @@
 // Worker/test side only. Never included by the SDK plugin.
 #include "shared/scene_delta_wire.h"
 #include "shared/scene_limits.h"
+#include "shared/protocol_v1.h"
 #include <map>
 #include <memory>
 #include <set>
@@ -26,7 +27,7 @@ struct Transaction
 	std::vector<Operation> operations;
 };
 inline bool
-Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error)
+Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error, bool allowUv = true)
 {
 	auto fail = [&](const char *why)
 	{
@@ -72,6 +73,21 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		{
 			if (n < 24)
 				return fail("Truncated mesh ranges");
+		}
+		else if (key.kind == Mesh && key.field == kUvField)
+		{
+			if (!allowUv || !ValidUv(p + cursor, n))
+				return fail("Invalid or unnegotiated UV attributes");
+			unsigned uvCursor = kUvHeader;
+			for (unsigned map = 0; map < R32(p + cursor + 16); ++map)
+			{
+				const unsigned nameBytes = R32(p + cursor + uvCursor + 4);
+				uvCursor += 8;
+				if (!protocol::IsValidUtf8(std::span<const std::byte>(
+							reinterpret_cast<const std::byte *>(p + cursor + uvCursor), nameBytes)))
+					return fail("Invalid UTF-8 UV name");
+				uvCursor += nameBytes + R32(p + cursor + 4) * 24;
+			}
 		}
 		else if (!ValidScalar(key, p + cursor, n))
 		{
@@ -180,6 +196,13 @@ struct Model
 					return false;
 				}
 				const unsigned offset = 16 + points * 12 + faces * 12;
+				if (const auto *uv = Get(Mesh, key.id, kUvField))
+					if (!ValidUv(uv->data(), unsigned(uv->size())) || R32(uv->data() + 4) != faces ||
+							R64(uv->data() + 8) != R64(mesh->data() + 8))
+					{
+						error = "Stale UV topology/domain";
+						return false;
+					}
 				for (unsigned i = 0; i < faces; ++i)
 					if (!Present(Material, R64(mesh->data() + offset + i * 48)))
 					{

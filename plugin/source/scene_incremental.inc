@@ -21,6 +21,9 @@ struct IncrementalScene
 		Bool initialized = false;
 		Bool renderable = false;
 		maxon::BaseArray<UInt64> bindings;
+		maxon::BaseArray<TriangleSource> triangleSources;
+		UInt64 topology = 0, uvStamp = 0;
+		Bool uvInitialized = false;
 	};
 	struct Root
 	{
@@ -172,6 +175,8 @@ struct IncrementalScene
 		for (BaseObject *parent = object; parent; parent = AssignmentParent(parent))
 			for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
 			{
+				if (tag->IsInstanceOf(Tuvw))
+					continue; // UV dirty state has its own absolute field, not geometry/shading.
 				h = (h ^ UInt64(tag->GetType())) * 1099511628211ull;
 				h = (h ^ reinterpret_cast<UInt64>(tag)) * 1099511628211ull;
 				h = (h ^ UInt64(tag->GetName().GetHashCode())) * 1099511628211ull;
@@ -184,6 +189,102 @@ struct IncrementalScene
 				}
 			}
 		return h;
+	}
+	static UInt64 UvStamp(PolygonObject *mesh)
+	{
+		UInt64 stamp = 14695981039346656037ull;
+		for (BaseTag *tag = mesh->GetFirstTag(); tag; tag = tag->GetNext())
+			if (tag->IsInstanceOf(Tuvw))
+			{
+				stamp = (stamp ^ reinterpret_cast<UInt64>(tag)) * 1099511628211ull;
+				stamp = (stamp ^ UInt64(tag->GetName().GetHashCode())) * 1099511628211ull;
+				stamp = (stamp ^ UInt64(tag->GetDirty(DIRTYFLAGS::DATA))) * 1099511628211ull;
+				stamp = (stamp ^ UInt64(static_cast<UVWTag *>(tag)->GetDataCount())) * 1099511628211ull;
+			}
+		return stamp;
+	}
+	maxon::Result<void> UvFields(Surface& surface, PolygonObject *mesh)
+	{
+		iferr_scope;
+		const UInt64 stamp = UvStamp(mesh);
+		if (surface.uvInitialized && surface.uvStamp == stamp)
+			return maxon::OK;
+		Bytes bytes;
+		bytes.Resize(delta::kUvHeader) iferr_return;
+		ClearMem(bytes.GetFirst(), bytes.GetCount());
+		Put32(bytes.GetFirst(), delta::kUvVersion);
+		Put32(bytes.GetFirst() + 4, UInt32(surface.triangleSources.GetCount()));
+		delta::W64(bytes.GetFirst() + 8, surface.topology);
+		UInt32 ordinal = 0, maps = 0;
+		for (BaseTag *tag = mesh->GetFirstTag(); tag; tag = tag->GetNext())
+		{
+			if (!tag->IsInstanceOf(Tuvw))
+				continue;
+			const UInt32 current = ordinal++;
+			if (current >= delta::kMaxUvMaps)
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "More than 64 UVW tags on one mesh."_s);
+			auto *uvTag = static_cast<UVWTag *>(tag);
+			const auto handle = uvTag->GetDataAddressR();
+			if (!handle || uvTag->GetDataCount() != mesh->GetPolygonCount())
+			{
+				GePrint(String("Cinecycles: UVW polygon domain unavailable on '") + mesh->GetName() + String("'."));
+				continue; // No guessed source/cache UVs and no fabricated zero coordinates.
+			}
+			const String name = tag->GetName();
+			const Int32 nameBytes = name.GetCStringLen(STRINGENCODING::UTF8);
+			if (nameBytes < 0 || UInt32(nameBytes) > delta::kMaxUvName)
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "UVW name exceeds UTF-8 limit."_s);
+			maxon::BaseArray<Char> encoded;
+			encoded.Resize(Int(nameBytes) + 1) iferr_return;
+			name.GetCString(encoded.GetFirst(), encoded.GetCount(), STRINGENCODING::UTF8);
+			const UInt64 coordinateBytes = UInt64(surface.triangleSources.GetCount()) * 24;
+			const UInt64 size = UInt64(bytes.GetCount()) + 8 + UInt64(nameBytes) + coordinateBytes;
+			if (size > scene_limits::kMaxSnapshotBytes)
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "UVW data exceeds 256 MiB budget."_s);
+			const Int start = bytes.GetCount();
+			bytes.Resize(Int(size)) iferr_return;
+			UChar *record = bytes.GetFirst() + start;
+			Put32(record, current);
+			Put32(record + 4, UInt32(nameBytes));
+			CopyMem(encoded.GetFirst(), record + 8, nameBytes);
+			UChar *coordinates = record + 8 + nameBytes;
+			Bool valid = true;
+			for (Int triangle = 0; triangle < surface.triangleSources.GetCount() && valid; ++triangle)
+			{
+				const auto& source = surface.triangleSources[triangle];
+				if (source.polygon >= UInt32(mesh->GetPolygonCount()))
+					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "UVW source topology changed during capture."_s);
+				UVWStruct uv;
+				UVWTag::Get(handle, Int32(source.polygon), uv);
+				const Vector corners[4] = { uv.a, uv.b, uv.c, uv.d };
+				for (Int32 corner = 0; corner < 3; ++corner)
+				{
+					const Vector& value = corners[source.corners[corner]];
+					const float u = float(value.x), v = float(value.y);
+					if (!delta::Finite(u) || !delta::Finite(v))
+					{
+						valid = false;
+						break;
+					}
+					delta::WF(coordinates + triangle * 24 + corner * 8, u);
+					delta::WF(coordinates + triangle * 24 + corner * 8 + 4, v);
+				}
+			}
+			if (!valid)
+			{
+				bytes.Resize(start) iferr_return;
+				GePrint(String("Cinecycles: non-finite UVW map ignored on '") + mesh->GetName() + String("'."));
+				continue;
+			}
+			++maps;
+		}
+		Put32(bytes.GetFirst() + 16, maps);
+		if (!delta::ValidUv(bytes.GetFirst(), unsigned(bytes.GetCount())))
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid captured UVW attributes."_s);
+		Add({ surface.id, delta::Mesh, delta::kUvField }, bytes.GetFirst(), bytes.GetCount()) iferr_return;
+		surface.uvStamp = stamp;
+		surface.uvInitialized = true;
+		return maxon::OK;
 	}
 	Inherited Inheritance(BaseObject *object) const
 	{
@@ -224,6 +325,7 @@ struct IncrementalScene
 		exporter.stableSlots = true;
 		exporter.readonly = true;
 		exporter.includeHidden = true;
+		exporter.recordTriangleSources = true;
 		Inherited state = inheritance;
 		if (!exporter.Do(&state, mesh, Matrix(), false))
 		{
@@ -231,6 +333,8 @@ struct IncrementalScene
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
 		const Int points = exporter.points.GetCount(), faces = exporter.triangles.GetCount();
+		if (exporter.triangleSources.GetCount() != faces)
+			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Triangle/UVW corner map is incomplete."_s);
 		if (!points || !faces)
 		{
 			surface.renderable = false;
@@ -267,6 +371,11 @@ struct IncrementalScene
 		}
 		delta::W64(data + 8, delta::Hash(data + indices, unsigned(faces * 12), delta::Hash(data, 8)));
 		Add({ surface.id, delta::Mesh, 1 }, data, bytes.GetCount()) iferr_return;
+		surface.topology = delta::R64(data + 8);
+		surface.triangleSources.Reset();
+		for (const auto& source : exporter.triangleSources)
+			surface.triangleSources.Append(source) iferr_return;
+		surface.uvInitialized = false;
 		++stats.geometry;
 		surface.bindings.Reset();
 		for (UInt64 id : slots)
@@ -305,6 +414,8 @@ struct IncrementalScene
 				tagStamp != surface->tags || mesh->GetPointCount() != surface->points ||
 				mesh->GetPolygonCount() != surface->faces)
 			Geometry(*surface, mesh, inheritance) iferr_return;
+		if (surface->renderable)
+			UvFields(*surface, mesh) iferr_return;
 		Word(delta::Object, surface->id, 0, surface->renderable ? 1 : 0) iferr_return;
 		if (!surface->initialized || matrix != surface->matrix)
 			MatrixField(surface->id, matrix) iferr_return;

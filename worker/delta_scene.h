@@ -24,6 +24,7 @@ struct ObjectHandle
 	ccl::Mesh *mesh = nullptr;
 	ccl::Object *object = nullptr;
 	std::vector<d::U64> slots;
+	std::vector<ccl::ustring> uvAttributes;
 };
 struct LampHandle
 {
@@ -38,7 +39,61 @@ struct DeltaScene
 	std::map<d::U64, LampHandle> lights;
 	ccl::Shader *clay = nullptr;
 	ccl::Shader *lampShader = nullptr;
-	d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0;
+	d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0;
+	static ccl::ustring UvName(unsigned ordinal)
+	{
+		return ccl::ustring("cinecycles_uv_" + std::to_string(ordinal));
+	}
+	static void InvalidateTangents(ObjectHandle& h)
+	{
+		auto& attributes = h.mesh->attributes;
+		attributes.remove(ccl::ATTR_STD_UV_TANGENT);
+		attributes.remove(ccl::ATTR_STD_UV_TANGENT_SIGN);
+		attributes.remove(ccl::ATTR_STD_UV_TANGENT_UNDISPLACED);
+		attributes.remove(ccl::ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED);
+		for (const auto& name : h.uvAttributes)
+			for (const char *suffix : { ".tangent", ".tangent_sign", ".undisplaced_tangent", ".undisplaced_tangent_sign" })
+				attributes.remove(ccl::ustring(name.string() + suffix));
+	}
+	void UvAttributes(ccl::Scene& scene, ObjectHandle& h, const d::Bytes *bytes)
+	{
+		InvalidateTangents(h);
+		for (const auto& name : h.uvAttributes)
+			h.mesh->attributes.remove(name);
+		h.mesh->attributes.remove(ccl::ATTR_STD_UV);
+		h.uvAttributes.clear();
+		if (bytes)
+		{
+			const auto *p = bytes->data();
+			const unsigned faces = d::R32(p + 4);
+			unsigned cursor = d::kUvHeader;
+			for (unsigned map = 0; map < d::R32(p + 16); ++map)
+			{
+				const unsigned ordinal = d::R32(p + cursor), nameBytes = d::R32(p + cursor + 4);
+				cursor += 8 + nameBytes;
+				const auto name = UvName(ordinal);
+				auto *attr = h.mesh->attributes.add(name, ccl::TypeFloat2, ccl::ATTR_ELEMENT_CORNER);
+				auto *coordinates = attr->data_for_write<ccl::float2>();
+				for (unsigned corner = 0; corner < faces * 3; ++corner)
+					coordinates[corner] = ccl::make_float2(d::RF(p + cursor + corner * 8), d::RF(p + cursor + corner * 8 + 4));
+				attr->modified = true;
+				h.uvAttributes.push_back(name);
+				// Default UV is the first actual UVW tag, never an arbitrary named map.
+				// M4a will resolve every MaterialTag to its explicit ordinal attribute.
+				if (ordinal == 0)
+				{
+					auto *defaultUv = h.mesh->attributes.add(ccl::ATTR_STD_UV);
+					std::memcpy(defaultUv->data_for_write<ccl::float2>(), coordinates, size_t(faces) * 3 * sizeof(ccl::float2));
+					defaultUv->modified = true;
+				}
+				cursor += faces * 24;
+			}
+		}
+		// No positions/BVH topology change. M7 requests ready MikkTSpace tangents
+		// only after the shader graph actually consumes the selected UV map.
+		h.mesh->tag_update(&scene, false);
+		++uvUploads;
+	}
 	static const unsigned char *Data(const d::Model& m, unsigned kind, d::U64 id, unsigned field)
 	{
 		const auto *p = m.Get(kind, id, field);
@@ -189,13 +244,16 @@ struct DeltaScene
 			h.object->set_geometry(h.mesh);
 			h.object->name = ccl::ustring("Cinecycles:" + std::to_string(id));
 		}
-		if (created || Changed(previous, model, d::Mesh, id, 1))
+		const bool meshChanged = created || Changed(previous, model, d::Mesh, id, 1);
+		bool uvLayoutReset = created;
+		if (meshChanged)
 		{
 			const auto *old = previous ? previous->Get(d::Mesh, id, 1) : nullptr;
 			const bool topology =
 				created || !old || d::R64(old->data() + 8) != d::R64(p + 8) || old->size() != bytes->size();
 			if (topology)
 			{
+				uvLayoutReset = true;
 				h.mesh->clear(true);
 				h.mesh->resize_mesh(int(points), int(faces));
 			}
@@ -244,6 +302,13 @@ struct DeltaScene
 			++meshUploads;
 			clayChanged = true; // Binding ranges may have changed independently of topology.
 		}
+		if (meshChanged)
+			InvalidateTangents(h);
+		const auto *uv = model.Get(d::Mesh, id, d::kUvField);
+		const auto *oldUv = previous ? previous->Get(d::Mesh, id, d::kUvField) : nullptr;
+		const bool uvChanged = uv != oldUv && (!uv || !oldUv || *uv != *oldUv);
+		if (uvLayoutReset || uvChanged)
+			UvAttributes(scene, h, uv);
 		if (clayChanged || created)
 		{
 			h.slots.clear();
@@ -446,6 +511,42 @@ struct DeltaScene
 										 shading = indices + faces * 12;
 			if (h.mesh->num_verts() != points || h.mesh->num_triangles() != faces)
 				return fail("mesh count", id);
+			const auto *uv = expected.Get(d::Mesh, id, d::kUvField);
+			if (h.uvAttributes.size() != (uv ? d::R32(uv->data() + 16) : 0u))
+				return fail("UV map count", id);
+			if (uv)
+			{
+				const auto *u = uv->data();
+				unsigned cursor = d::kUvHeader;
+				bool hasDefault = false;
+				for (unsigned map = 0; map < d::R32(u + 16); ++map)
+				{
+					const unsigned ordinal = d::R32(u + cursor), nameBytes = d::R32(u + cursor + 4);
+					cursor += 8 + nameBytes;
+					const auto *attribute = h.mesh->attributes.find(UvName(ordinal));
+					if (!attribute || attribute->type != ccl::TypeFloat2 || attribute->element != ccl::ATTR_ELEMENT_CORNER ||
+							attribute->size != int(faces * 3) || !attribute->center.data)
+						return fail("named UV attribute", id);
+					const auto *coordinates = attribute->data<ccl::float2>();
+					const auto *standard = ordinal == 0 ? h.mesh->attributes.find(ccl::ATTR_STD_UV) : nullptr;
+					if (ordinal == 0 && (!standard || standard->type != ccl::TypeFloat2 ||
+							standard->element != ccl::ATTR_ELEMENT_CORNER || standard->size != int(faces * 3) || !standard->center.data))
+						return fail("default UV missing", id);
+					hasDefault = hasDefault || ordinal == 0;
+					for (unsigned corner = 0; corner < faces * 3; ++corner)
+					{
+						if (coordinates[corner].x != d::RF(u + cursor + corner * 8) ||
+								coordinates[corner].y != d::RF(u + cursor + corner * 8 + 4))
+							return fail("UV corner value", id);
+						if (standard && (standard->data<ccl::float2>()[corner].x != coordinates[corner].x ||
+								standard->data<ccl::float2>()[corner].y != coordinates[corner].y))
+							return fail("default UV value", id);
+					}
+					cursor += faces * 24;
+				}
+				if (!hasDefault && h.mesh->attributes.find(ccl::ATTR_STD_UV))
+					return fail("unexpected default UV", id);
+			}
 			for (unsigned i = 0; i < points; ++i)
 				if (!vectorNear(h.mesh->get_position()[i], p + 16 + i * 12))
 					return fail("vertex", id);

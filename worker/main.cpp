@@ -316,7 +316,7 @@ int main(int argc, char** argv) {
     Job job;
     Mapping mapping;
     bool hello = false, started = false, notified = false, persistent = false, incremental = false, applied_notified = false;
-    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false;
+    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
     std::uint32_t start_request = 0, width = 0, height = 0;
@@ -394,6 +394,7 @@ int main(int argc, char** argv) {
         persistent=job.progressive && (handshake.payload.features&p::kFeaturePersistent)!=0;
         job.persistent=persistent;
         incremental=persistent && (handshake.payload.features&d::kFeature)!=0;
+        uv_attributes=incremental && (handshake.payload.features&d::kFeatureUv)!=0;
         multi_light=(handshake.payload.features&cinecycles::scene::kFeatureMultiLight)!=0;
         render_tags=(handshake.payload.features&cinecycles::scene::kFeatureRenderTags)!=0;
         shading=(handshake.payload.features&cinecycles::scene::kFeatureShading)!=0;
@@ -402,7 +403,7 @@ int main(int argc, char** argv) {
         area_light=(handshake.payload.features&cinecycles::scene::kFeatureAreaLight)!=0;
         p::EncodedHandshake ack; p::ProtocolError e;
         if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
-        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0),ack,4);
+        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0),ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         hello = true; continue;
       }
@@ -493,7 +494,7 @@ int main(int argc, char** argv) {
         if(delta_request) {
           Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
           d::Transaction transaction;std::string error;
-          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error) ||
+          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
             send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
           }
