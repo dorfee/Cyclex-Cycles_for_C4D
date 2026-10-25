@@ -33,6 +33,7 @@
  */
 #include "c4d_basedraw.h"
 #include "c4d_basematerial.h"
+#include "../../core/light_radiance.h"
 #include "c4d_basetag.h"
 #include "c4d_shader.h"
 #include "ddoc.h"
@@ -41,6 +42,9 @@
 #include "olight.h"
 #include "ostage.h"
 #include "scene_bridge.h"
+#include "scene_incremental.h"
+#include "maxon/hashmap.h"
+#include "tphong.h"
 #include "../../shared/scene_limits.h"
 #include "material_nodes.h"
 #include "lux_parameter_access.h"
@@ -130,6 +134,16 @@ FindRenderTag(BaseObject *object, Int32 id)
 	}
 	return nullptr;
 }
+// Follow the evaluated hierarchy back to its source. Cache roots use the SDK's
+// GetCacheParent link instead of GetUp; ordinary children keep their tag scope.
+BaseObject *
+AssignmentParent(BaseObject *object)
+{
+	if (!object)
+		return nullptr;
+	BaseObject *parent = object->GetUp();
+	return parent ? parent : object->GetCacheParent();
+}
 class Exporter final : public Hierarchy
 {
 public:
@@ -147,6 +161,8 @@ public:
 	maxon::BaseArray<TriangleShading> shading;
 	Bool hasSmooth = false;
 	Bool clay = false;
+	Bool readonly = false;
+	Bool includeHidden = false;
 	String error;
 	Vector diffuse = Vector(0.8);
 	maxon::BaseArray<PointLight> lights;
@@ -263,6 +279,101 @@ public:
 			diffuse = value.color; // Keep the validated legacy prefix.
 		return result;
 	}
+	maxon::Result<void> FaceMaterials(PolygonObject *mesh,
+																		const Inherited& state,
+																		maxon::BaseArray<UInt32>& faceMaterials)
+	{
+		iferr_scope;
+		const Int32 faces = mesh->GetPolygonCount();
+		maxon::BaseArray<BaseMaterial *> sources;
+		sources.Resize(faces) iferr_return;
+		faceMaterials.Resize(faces) iferr_return;
+		for (Int32 i = 0; i < faces; ++i)
+			sources[i] = clay ? nullptr : state.material;
+		maxon::BaseArray<BaseObject *> owners;
+		for (BaseObject *owner = clay ? nullptr : mesh; owner; owner = AssignmentParent(owner))
+		{
+			for (BaseObject *seen : owners)
+				if (seen == owner)
+					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Cyclic material-assignment hierarchy."_s);
+			owners.Append(owner) iferr_return;
+		}
+		// Cinema applies parent assignments first, then local TextureTags from
+		// left to right. Resolve restrictions against the evaluated mesh first:
+		// generated cap selections and deformed selections use that numbering.
+		for (Int ownerIndex = owners.GetCount(); ownerIndex-- > 0;)
+		{
+			for (BaseTag *tag = owners[ownerIndex]->GetFirstTag(); tag; tag = tag->GetNext())
+			{
+				if (!tag->IsInstanceOf(Ttexture))
+					continue;
+				BaseMaterial *material = static_cast<TextureTag *>(tag)->GetMaterial();
+				if (!material)
+					continue;
+				const String restriction = lux::Text(*tag, TEXTURETAG_RESTRICTION);
+				const BaseSelect *selection = nullptr;
+				if (restriction.IsPopulated())
+				{
+					for (BaseObject *candidate = mesh; candidate && !selection; candidate = candidate->GetCacheParent())
+					{
+						// The child needs its own matching selection. Only fall back
+						// through cache/source equivalents with the same polygon domain;
+						// a parent's selection indices do not belong to an ordinary child.
+						if (!candidate->IsInstanceOf(Opolygon) ||
+								static_cast<PolygonObject *>(candidate)->GetPolygonCount() != faces)
+							continue;
+						for (BaseTag *named = candidate->GetFirstTag(); named; named = named->GetNext())
+						{
+							if (named->IsInstanceOf(Tpolygonselection) && named->GetName() == restriction)
+							{
+								selection = static_cast<SelectionTag *>(named)->GetBaseSelect();
+								break;
+							}
+						}
+					}
+					// A restriction without a matching selection affects no polygons.
+					// Inherited tags can legitimately target only one generated child.
+					if (!selection)
+						continue;
+				}
+				if (!selection)
+				{
+					for (Int32 i = 0; i < faces; ++i)
+						sources[i] = material;
+				}
+				else
+				{
+					// Public SDK BaseSelect range iteration avoids scanning every face
+					// for each sparse selection and clamps stale out-of-range indices.
+					Int32 first = 0, last = 0;
+					for (Int32 segment = 0; selection->GetRange(segment, LIMIT<Int32>::MAX, &first, &last); ++segment)
+					{
+						if (first >= faces)
+							break;
+						for (Int32 i = Max(0, first); i <= Min(faces - 1, last); ++i)
+							sources[i] = material;
+					}
+				}
+			}
+		}
+		// Translate only materials used by a face. An empty or missing selection
+		// must not fail the render because its unused shader is unsupported.
+		maxon::HashMap<BaseMaterial *, UInt32> slots;
+		for (Int32 i = 0; i < faces; ++i)
+		{
+			if (const UInt32 *slot = slots.FindValue(sources[i]))
+			{
+				faceMaterials[i] = *slot;
+			}
+			else
+			{
+				const UInt32 newSlot = MaterialSlot(sources[i]) iferr_return;
+				slots.Insert(sources[i], newSlot) iferr_return;
+				faceMaterials[i] = newSlot;
+			}
+		}
+		return maxon::OK;
+	}
 	Bool Do(void *scopeData, BaseObject *object, const Matrix& mg, Bool control) override
 	{
 		iferr_scope_handler
@@ -282,7 +393,8 @@ public:
 		{
 			if (tag->IsInstanceOf(Ttexture))
 			{
-				if (!lux::Text(*tag, TEXTURETAG_RESTRICTION).IsPopulated())
+				if (!lux::Text(*tag, TEXTURETAG_RESTRICTION).IsPopulated() &&
+						static_cast<TextureTag *>(tag)->GetMaterial())
 					state.material = static_cast<TextureTag *>(tag)->GetMaterial();
 			}
 		}
@@ -291,14 +403,19 @@ public:
 			const BaseContainer& data = tag->GetDataInstanceRef();
 			state.excluded = state.excluded || (data.GetBool(CC_TAG_ENABLED) && data.GetBool(CC_OBJECT_EXCLUDE));
 		}
+		if (includeHidden)
+		{
+			state.visible = true;
+			state.excluded = false;
+		}
 		if (control || !state.visible || state.excluded)
 			return true;
 		const LayerData *layer = object->GetLayerData(document);
-		if (layer && !layer->render)
+		if (!includeHidden && layer && !layer->render)
 			return true;
 		if (object->IsInstanceOf(Olight))
 		{
-			if (!object->GetDeformMode() || lux::Integer(*object, LIGHT_NOLIGHTRADIATION) != 0)
+			if (!includeHidden && (!object->GetDeformMode() || lux::Integer(*object, LIGHT_NOLIGHTRADIATION) != 0))
 				return true;
 			const Int32 lightType = lux::Integer(*object, LIGHT_TYPE);
 			if (lightType != LIGHT_TYPE_OMNI && lightType != LIGHT_TYPE_AREA)
@@ -307,8 +424,12 @@ public:
 				return Fail("Scene exceeds 4096 lights."_s);
 			PointLight light;
 			light.position = mg.off * kScale;
-			light.strength =
-				Linear(lux::Vector(*object, LIGHT_COLOR)) * lux::Real(*object, LIGHT_BRIGHTNESS) * 100.0;
+			Vector lightColor = Linear(lux::Vector(*object, LIGHT_COLOR));
+			const Float brightness = lux::Real(*object, LIGHT_BRIGHTNESS);
+			if (!LightColor(lightColor.x, lightColor.y, lightColor.z) ||
+					!(brightness >= 0 && brightness <= 1000000))
+				return Fail(String("Invalid light color/brightness on '") + object->GetName() + String("'."));
+			light.strength = lightColor * brightness * 100.0;
 			if (lightType == LIGHT_TYPE_AREA)
 			{
 				const Int32 shape = lux::Integer(*object, LIGHT_AREADETAILS_SHAPE);
@@ -368,57 +489,40 @@ public:
 				scene_limits::kMaxSnapshotBytes)
 			return Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() +
 									String("'."));
-		// Reuse C4D's assignments and selection data, retaining TextureTag order.
-		const UInt32 inheritedSlot = MaterialSlot(state.material) iferr_return;
+		// One shared assignment path for full export and incremental cache meshes.
 		maxon::BaseArray<UInt32> faceMaterials;
-		faceMaterials.Resize(faces) iferr_return;
-		for (Int32 i = 0; i < faces; ++i)
-			faceMaterials[i] = inheritedSlot;
-		for (BaseTag *tag = clay ? nullptr : object->GetFirstTag(); tag; tag = tag->GetNext())
-		{
-			if (!tag->IsInstanceOf(Ttexture))
-				continue;
-			const String restriction = lux::Text(*tag, TEXTURETAG_RESTRICTION);
-			const UInt32 slot = MaterialSlot(static_cast<TextureTag *>(tag)->GetMaterial()) iferr_return;
-			const BaseSelect *selection = nullptr;
-			if (restriction.IsPopulated())
-			{
-				for (BaseTag *candidate = object->GetFirstTag(); candidate; candidate = candidate->GetNext())
-				{
-					if (candidate->IsInstanceOf(Tpolygonselection) && candidate->GetName() == restriction)
-					{
-						selection = static_cast<SelectionTag *>(candidate)->GetBaseSelect();
-						break;
-					}
-				}
-				if (!selection)
-					return Fail("TextureTag references an unavailable polygon selection."_s);
-			}
-			for (Int32 i = 0; i < faces; ++i)
-				if (!selection || selection->IsSelected(i))
-					faceMaterials[i] = slot;
-		}
+		FaceMaterials(mesh, state, faceMaterials) iferr_return;
 		// LuxC4D's ready CreatePhongNormals path; explicit NormalTag has priority.
 		auto *normalTag = static_cast<NormalTag *>(FindRenderTag(object, Tnormal));
 		if (normalTag && normalTag->GetDataCount() != faces)
 			return Fail("NormalTag polygon count does not match evaluated geometry."_s);
 		Vector32 *phong = nullptr;
+		BaseObject *normalClone = nullptr;
 		finally
 		{
 			DeleteMem(phong);
+			BaseObject::Free(normalClone);
 		};
 		if (!normalTag && FindRenderTag(object, Tphong))
 		{
 			if (!object->GetTag(Tphong))
 			{
-				// The entire export operates on our clone, never the user's document.
+				// Live incremental capture never inserts a tag into the source/cache.
+				BaseObject *target = object;
+				if (readonly)
+				{
+					normalClone = static_cast<BaseObject *>(object->GetClone(COPYFLAGS::NONE, nullptr));
+					if (!normalClone)
+						return Fail("Could not copy the evaluated mesh for Phong normals."_s);
+					target = normalClone;
+				}
 				BaseTag *copy =
 					static_cast<BaseTag *>(FindRenderTag(object, Tphong)->GetClone(COPYFLAGS::NONE, nullptr));
 				if (!copy)
 					return Fail("Could not copy Phong settings onto the evaluated cache."_s);
-				object->InsertTag(copy);
+				target->InsertTag(copy);
 			}
-			phong = mesh->CreatePhongNormals();
+			phong = (normalClone ? static_cast<PolygonObject *>(normalClone) : mesh)->CreatePhongNormals();
 			if (!phong)
 				return Fail("C4D could not evaluate Phong normals."_s);
 		}
@@ -430,6 +534,9 @@ public:
 		hasSmooth = hasSmooth || smooth;
 		const UInt32 base = static_cast<UInt32>(points.GetCount());
 		const Int firstTriangle = triangles.GetCount();
+		points.EnsureCapacity(points.GetCount() + count) iferr_return;
+		triangles.EnsureCapacity(triangles.GetCount() + Int(faces) * 2) iferr_return;
+		shading.EnsureCapacity(shading.GetCount() + Int(faces) * 2) iferr_return;
 		for (Int32 i = 0; i < count; ++i)
 		{
 			points.Append((mg * vertices[i]) * kScale) iferr_return;
@@ -622,8 +729,8 @@ RenderCamera(BaseDocument *document, Bool useStageCamera = true)
 	{
 		BaseObject *stage = document->GetHighest(Ostage, false);
 		if (stage && stage->GetDeformMode())
-			camera =
-				static_cast<CameraObject *>(stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
+			camera = static_cast<CameraObject *>(
+				stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
 	}
 	BaseDraw *view = document->GetRenderBaseDraw();
 	if (!camera && view)
@@ -635,8 +742,12 @@ RenderCamera(BaseDocument *document, Bool useStageCamera = true)
 }
 
 Bool
-ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
-	UChar (&values)[56], UInt64& identity, Bool useStageCamera)
+ReadPreviewCameraState(BaseDocument *document,
+											 Int32 width,
+											 Int32 height,
+											 UChar (&values)[56],
+											 UInt64& identity,
+											 Bool useStageCamera)
 {
 	if (!GeIsMainThread() || !document || width <= 0 || height <= 0)
 		return false;
@@ -649,9 +760,9 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
 			projection = tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
 	const Float aperture = lux::Real(*camera, CAMERAOBJECT_APERTURE), focal = lux::Real(*camera, CAMERA_FOCUS);
 	if (projection < 0 || projection > 1 ||
-		(projection == 0 && lux::Integer(*camera, CAMERA_PROJECTION) != Pperspective) ||
-		lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X) != 0 ||
-		lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y) != 0 || !(aperture > 0 && focal > 0))
+			(projection == 0 && lux::Integer(*camera, CAMERA_PROJECTION) != Pperspective) ||
+			lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X) != 0 ||
+			lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y) != 0 || !(aperture > 0 && focal > 0))
 		return false;
 	PutMatrix(values, camera->GetMgn());
 	const Float correction = width >= height ? Float(height) / Float(width) : 1.0;
@@ -1146,7 +1257,8 @@ ExportSnapshot(BaseDocument *document,
 		}
 	}
 	GePrint(
-		"Cinecycles: own Principled node materials and native uniform diffuse/emission; textures, connected shader graphs and native reflection layers are not translated yet. Point-light intensity remains approximate."_s);
+		"Cinecycles supports Principled uniform/effective constant inputs, native uniform diffuse/emission and Polygon Selection material assignments. Varying textures/shader graphs and native reflection layers are not translated yet. Point-light intensity remains approximate."_s);
 	return true;
 }
+#include "scene_incremental.inc"
 }

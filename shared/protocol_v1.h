@@ -31,6 +31,11 @@ namespace cinecycles::protocol
 		FrameReady = 9,
 		Error = 10,
 		FrameAck = 11,
+		LoadScene = 13,
+		SceneDelta = 14,
+		SceneApplied = 15,
+		ValidateScene = 16,
+		SceneValidated = 17,
 	};
 
 	enum class ProtocolError : std::uint8_t
@@ -119,8 +124,9 @@ namespace cinecycles::protocol
 
 	[[nodiscard]] constexpr bool IsKnownMessageType(const std::uint16_t value) noexcept
 	{
-		return value >= static_cast<std::uint16_t>(MessageType::Hello) &&
-			value <= static_cast<std::uint16_t>(MessageType::FrameAck);
+		return (value >= static_cast<std::uint16_t>(MessageType::Hello) &&
+			value <= static_cast<std::uint16_t>(MessageType::FrameAck)) ||
+			(value >= 13 && value <= 17);
 	}
 
 	[[nodiscard]] constexpr bool IsKnownErrorCode(const std::uint16_t value) noexcept

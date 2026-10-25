@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <string.h>
+
+// Explicit little-endian wire. No STL/SDK types or raw struct serialization.
+namespace cinecycles::delta
+{
+using U64 = unsigned long long;
+constexpr unsigned kFeature = 4096, kMagic = 0x324C4443;
+constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
+constexpr unsigned kHeader = 64, kOperation = 16;
+constexpr unsigned kFull = 1, kInteractive = 2, kValidateFlag = 4;
+enum Kind : unsigned
+{
+	Object = 1,
+	Camera = 2,
+	Material = 3,
+	Light = 4,
+	Mesh = 5,
+	Settings = 6
+};
+struct Key
+{
+	U64 id = 0;
+	unsigned kind = 0, field = 0;
+	bool operator==(const Key& b) const
+	{
+		return id == b.id && kind == b.kind && field == b.field;
+	}
+	bool operator<(const Key& b) const
+	{
+		return kind < b.kind || (kind == b.kind && (id < b.id || (id == b.id && field < b.field)));
+	}
+};
+inline unsigned
+R32(const unsigned char *p)
+{
+	return unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16) | (unsigned(p[3]) << 24);
+}
+inline U64
+R64(const unsigned char *p)
+{
+	return R32(p) | (U64(R32(p + 4)) << 32);
+}
+inline void
+W32(unsigned char *p, unsigned x)
+{
+	for (unsigned i = 0; i < 4; ++i)
+		p[i] = (unsigned char)(x >> (8 * i));
+}
+inline void
+W64(unsigned char *p, U64 x)
+{
+	W32(p, unsigned(x));
+	W32(p + 4, unsigned(x >> 32));
+}
+inline float
+RF(const unsigned char *p)
+{
+	unsigned bits = R32(p);
+	float f;
+	memcpy(&f, &bits, 4);
+	return f;
+}
+inline void
+WF(unsigned char *p, float f)
+{
+	unsigned bits;
+	memcpy(&bits, &f, 4);
+	W32(p, bits);
+}
+inline bool
+Finite(float f, float bound = 1.0e9f)
+{
+	return f == f && f >= -bound && f <= bound;
+}
+inline U64
+Hash(const unsigned char *p, unsigned n, U64 h = 14695981039346656037ull)
+{
+	for (unsigned i = 0; i < n; ++i)
+		h = (h ^ U64(p[i])) * 1099511628211ull;
+	return h;
+}
+inline unsigned
+ScalarSize(unsigned kind, unsigned field)
+{
+	if (field == 0)
+		return kind >= Object && kind <= Settings ? 4 : 0;
+	if (kind == Object)
+		return field == 1 ? 48 : (field == 2 ? 4 : 0);
+	if (kind == Camera)
+		return field == 1 ? 48 : ((field == 2 || field == 3) ? 4 : 0);
+	if (kind == Material)
+		return field <= 9 ? ((field == 2 || field == 3) ? 12 : 4) : 0;
+	if (kind == Light)
+		return field <= 11 ? ((field == 1 || field == 2 || (field >= 5 && field <= 7)) ? 12 : 4) : 0;
+	if (kind == Settings)
+		return field == 1 ? 4 : 0; // Clay override, authored materials retained.
+	return 0;
+}
+inline bool
+ValidScalar(Key key, const unsigned char *p, unsigned n)
+{
+	if (!key.id || !p || n != ScalarSize(key.kind, key.field))
+		return false;
+	if (key.field == 0)
+		return R32(p) <= 1;
+	if ((key.kind == Object && key.field == 2) || key.kind == Settings)
+		return R32(p) <= 1;
+	if (key.kind == Camera && key.field == 3)
+		return R32(p) <= 1;
+	if (key.kind == Material && key.field == 1)
+		return R32(p) <= 1;
+	if (key.kind == Light && (key.field == 4 || key.field == 11))
+		return R32(p) <= (key.field == 4 ? 2u : 1u);
+	for (unsigned i = 0; i < n; i += 4)
+		if (!Finite(RF(p + i)))
+			return false;
+	if ((key.kind == Camera || key.kind == Object) && key.field == 1)
+	{
+		const double det =
+			double(RF(p)) * (double(RF(p + 20)) * RF(p + 40) - double(RF(p + 24)) * RF(p + 36)) -
+			double(RF(p + 4)) * (double(RF(p + 16)) * RF(p + 40) - double(RF(p + 24)) * RF(p + 32)) +
+			double(RF(p + 8)) * (double(RF(p + 16)) * RF(p + 36) - double(RF(p + 20)) * RF(p + 32));
+		return det > 1.0e-12 || det < -1.0e-12;
+	}
+	if (key.kind == Camera && key.field == 2)
+		return RF(p) > 0 && RF(p) < 3.14159265f;
+	if (key.kind == Material)
+	{
+		if (key.field >= 4)
+			return RF(p) >= (key.field == 6 ? 1.0f : 0.0f) && RF(p) <= (key.field == 6 ? 100.0f : 1.0f);
+		for (unsigned i = 0; i < n; i += 4)
+			if (RF(p + i) < 0 || (key.field == 2 && RF(p + i) > 1))
+				return false;
+	}
+	if (key.kind == Light)
+	{
+		if (key.field == 2)
+			for (unsigned i = 0; i < n; i += 4)
+				if (RF(p + i) < 0)
+					return false;
+		if (key.field == 3 || key.field >= 8)
+			return RF(p) >= 0;
+	}
+	return true;
+}
+// Mesh: point_count, triangle_count, topology hash, positions, indices, shading.
+// Shading: material ID u64, smooth u32, three Float32 corner normals (48 bytes).
+inline bool
+MeshLayout(const unsigned char *p, unsigned n, unsigned& points, unsigned& faces)
+{
+	if (!p || n < 16)
+		return false;
+	points = R32(p);
+	faces = R32(p + 4);
+	return points >= 3 && faces && U64(16) + U64(points) * 12 + U64(faces) * 60 == n;
+}
+inline bool
+ValidMesh(const unsigned char *p, unsigned n)
+{
+	unsigned points = 0, faces = 0;
+	if (!MeshLayout(p, n, points, faces))
+		return false;
+	for (unsigned i = 0; i < points * 3; ++i)
+		if (!Finite(RF(p + 16 + i * 4)))
+			return false;
+	const unsigned indices = 16 + points * 12, shading = indices + faces * 12;
+	if (R64(p + 8) != Hash(p + indices, faces * 12, Hash(p, 8)))
+		return false;
+	for (unsigned i = 0; i < faces; ++i)
+	{
+		for (unsigned j = 0; j < 3; ++j)
+			if (R32(p + indices + i * 12 + j * 4) >= points)
+				return false;
+		const unsigned char *s = p + shading + i * 48;
+		if (!R64(s) || R32(s + 8) > 1)
+			return false;
+		for (unsigned j = 0; j < 9; ++j)
+			if (!Finite(RF(s + 12 + j * 4), 2))
+				return false;
+		if (R32(s + 8))
+			for (unsigned j = 0; j < 3; ++j)
+			{
+				float x = RF(s + 12 + j * 12), y = RF(s + 16 + j * 12), z = RF(s + 20 + j * 12);
+				float length = x * x + y * y + z * z;
+				if (!(length > 0.9f && length < 1.1f))
+					return false;
+			}
+	}
+	return true;
+}
+}

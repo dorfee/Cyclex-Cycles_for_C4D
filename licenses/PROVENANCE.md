@@ -214,3 +214,18 @@ arbitration, shared time-window presentation accounting and trace additions are
 original Cinecycles GPL-3.0-or-later adapter glue. No new renderer, BSDF, scheduler
 or color transform implementation is introduced. Display retains the existing
 Maxon bulk OCIO/bitmap path. The new local epoch does not implement a wire ACK.
+
+## 2026-10-25 .18-selection-r7 — Polygon Selection assignments (source only)
+
+The existing attributed LuxC4D hierarchy/export adapter now resolves native
+TextureTag restrictions across source/cache ancestry. It uses public SDK2026.3
+SelectionTag::GetBaseSelect, BaseSelect::GetRange/GetDirty and BaseObject::GetCacheParent.
+The local c4d_baseselect.h documented range loop and Maxon TextureTag manual were
+consulted; no SDK implementation or vendor repository was changed or copied.
+Reference behavior: https://help.maxon.net/c4d/2026/en-us/Content/html/TTEXTURE-ID_TAGPROPERTIES.html
+and https://developers.maxon.net/docs/cpp/2025_3_0/page_manual_texturetag.html .
+Field ordering, assignment resolution, tag stamps and generated polygon-path
+preflight are Cinecycles GPL-3.0-or-later glue. Existing LuxC4D notice is retained.
+Existing prepared r6 resolution/light/transport/model edits were preserved by
+three-way merge; their pending unit checks remain in tests/shared/scene_delta_tests.cpp.
+The merged plugin and worker were compiled successfully. Installation and host verification are pending; tests were not run at the user's explicit choice.

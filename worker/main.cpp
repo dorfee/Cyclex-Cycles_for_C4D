@@ -27,8 +27,10 @@
 #include "util/path.h"
 #include "worker/scene_builder.h"
 #include "worker/pass_buffer.h"
+#include "worker/delta_scene.h"
 
 namespace p = cinecycles::protocol;
+namespace d = cinecycles::delta;
 using Bytes = std::vector<std::byte>;
 using Clock = std::chrono::steady_clock;
 
@@ -42,7 +44,7 @@ static void trace_bytes(const char* kind, const Bytes& bytes) {
 }
 // Diagnostic worker-side milestones use the same monotonic Windows clock as
 // the host CSV. One file per worker process, no scene data or pixels.
-static void trace_timing(const char* stage, std::uint64_t revision, unsigned samples=0) {
+static void trace_timing(const char* stage, std::uint64_t revision, unsigned samples=0, const char* detail=nullptr) {
   static std::mutex guard;
   std::lock_guard<std::mutex> lock(guard);
   char temp[MAX_PATH]{};
@@ -53,8 +55,13 @@ static void trace_timing(const char* stage, std::uint64_t revision, unsigned sam
   const bool fresh=GetFileAttributesA(path.c_str())==INVALID_FILE_ATTRIBUTES;
   std::ofstream output(path,std::ios::app);
   if(!output) return;
-  if(fresh) output<<"ms,stage,revision,samples\n";
-  output<<GetTickCount64()<<','<<stage<<','<<revision<<','<<samples<<'\n';
+  if(fresh) output<<"ms,stage,revision,samples,detail\n";
+  output<<GetTickCount64()<<','<<stage<<','<<revision<<','<<samples<<",\"";
+  if(detail) for(const char* p=detail;*p;++p) {
+    if(*p=='\"') output<<'\"';
+    output<<(*p=='\r'||*p=='\n'?' ':*p);
+  }
+  output<<"\"\n";
 }
 struct Handle {
   HANDLE value = INVALID_HANDLE_VALUE;
@@ -95,6 +102,11 @@ struct Job {
   std::unique_ptr<ccl::Session> session;
   cinecycles::worker::SceneState scene_state;
   std::shared_ptr<const cinecycles::scene::Snapshot> previous;
+  std::shared_ptr<const d::Model> delta_previous;
+  cinecycles::worker::DeltaScene delta_scene;
+  std::atomic<bool> applied{false};
+  std::uint64_t applied_epoch=0,applied_scene=0,applied_render=0;
+  bool incremental=false;
   ~Job() { cancel = true; if (thread.joinable()) thread.join(); }
 };
 
@@ -129,6 +141,7 @@ void send(HANDLE pipe, p::MessageType type, std::uint64_t session,
 void send_error(HANDLE pipe, std::uint64_t session, std::uint32_t request,
                 std::uint16_t code, const std::string& text) {
   const auto message = text.substr(0, 1024);
+  trace_timing("worker_error", 0, code, message.c_str());
   Bytes bytes(8 + message.size());
   p::WriteU16LE(code, bytes, 0);
   bytes[2] = std::byte{0};
@@ -154,11 +167,18 @@ class FrameOutput final : public ccl::OutputDriver {
       std::memcpy(top.data()+static_cast<size_t>(y)*stride,pixels.data()+static_cast<size_t>(height-1-y)*stride,stride*sizeof(float));
     if(job.progressive) {
       if(!job.pass.Update(0,0,width,height,top)) { job.error="Pass buffer update failed"; return false; }
-      job.generation.fetch_add(1,std::memory_order_release);
+      // Publish generation only after its sample lower bound is visible.
     } else {
       job.pixels.resize(top.size()*sizeof(float));
       std::memcpy(job.pixels.data(),top.data(),job.pixels.size());
     }
+    // OutputDriver has now published a rendered pass. Small interactive jobs
+    // can finish before Progress's status callback runs; never report zero
+    // progress and hold the first-sample guard for its cold-start timeout.
+    const unsigned completed=(final && !job.cancel.load())?job.total_samples:1u;
+    unsigned observed=job.samples.load(std::memory_order_relaxed);
+    while(observed<completed && !job.samples.compare_exchange_weak(observed,completed,std::memory_order_relaxed)){}
+    if(job.progressive)job.generation.fetch_add(1,std::memory_order_release);
     last_update=Clock::now();
     return true;
   }
@@ -172,7 +192,8 @@ public:
 };
 
 void render(Job& job, int width, int height, int samples, bool optix, const std::string& scene,
-            std::shared_ptr<const cinecycles::scene::Snapshot> snapshot, std::uint64_t revision) {
+            std::shared_ptr<const cinecycles::scene::Snapshot> snapshot, std::uint64_t revision,
+            std::shared_ptr<const d::Model> delta_model, bool navigating) {
   try {
     trace_timing("render_thread_enter",revision);
     const auto type = optix ? ccl::DEVICE_OPTIX : ccl::DEVICE_CPU;
@@ -193,11 +214,13 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     params.samples = samples; params.use_auto_tile = false;
     ccl::SceneParams scene_params;
     scene_params.background = !job.persistent;
+    if (delta_model) scene_params.bvh_type=ccl::BVH_TYPE_DYNAMIC;
     const bool created = !job.session || job.session->params.modified(params) ||
-      (snapshot && job.previous && !cinecycles::worker::SameLayout(*snapshot,*job.previous));
+      (snapshot && job.previous && !cinecycles::worker::SameLayout(*snapshot,*job.previous)) ||
+      (delta_model && !job.delta_previous);
     if (created) {
       job.session = std::make_unique<ccl::Session>(params, scene_params);
-      job.scene_state = {}; job.previous.reset();
+      job.scene_state = {}; job.previous.reset(); job.delta_previous.reset(); job.delta_scene={};
     }
     auto& session = *job.session;
     if (job.persistent) std::cerr << "Cinecycles session: " << (created ? "created" : "reused") << '\n';
@@ -206,7 +229,14 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     session.progress.reset();
     trace_timing("sync_begin",revision);
     cinecycles::worker::SceneSyncStats sync_stats;
-    if (snapshot) {
+    if (delta_model) {
+      const ccl::thread_scoped_lock scene_lock(session.scene->mutex);
+      const auto mesh_before=job.delta_scene.meshUploads;
+      job.delta_scene.Sync(*session.scene,*delta_model,job.delta_previous.get());
+      job.delta_previous=delta_model;
+      trace_timing(job.delta_scene.meshUploads==mesh_before ? "delta_geometry_retained" : "delta_mesh_changed",revision);
+    }
+    else if (snapshot) {
       cinecycles::worker::SyncScene(*session.scene, *snapshot, job.previous.get(), job.scene_state, &sync_stats);
       job.previous = snapshot;
     }
@@ -225,10 +255,19 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     buffer.width = buffer.full_width = width;
     buffer.height = buffer.full_height = height;
     trace_timing("reset_begin",revision);
+    session.set_navigating(navigating);
     session.reset(params, buffer);
+    session.set_pause(false);
+    if (delta_model) {
+      job.applied_epoch=delta_model->epoch; job.applied_scene=delta_model->revision;job.applied_render=revision;
+      job.applied.store(true,std::memory_order_release);
+      trace_timing("scene_applied",revision);
+    }
     trace_timing("reset",revision);
     session.progress.set_update_callback([&] {
-      job.samples.store(static_cast<unsigned>((std::max)(0,session.progress.get_current_sample())),std::memory_order_relaxed);
+      const unsigned completed=static_cast<unsigned>((std::max)(0,session.progress.get_current_sample()));
+      unsigned observed=job.samples.load(std::memory_order_relaxed);
+      while(observed<completed && !job.samples.compare_exchange_weak(observed,completed,std::memory_order_relaxed)){}
     });
     session.progress.set_cancel_callback([&] {
       if (job.cancel.load()) session.progress.set_cancel("Client cancelled");
@@ -276,7 +315,7 @@ int main(int argc, char** argv) {
     }
     Job job;
     Mapping mapping;
-    bool hello = false, started = false, notified = false, persistent = false;
+    bool hello = false, started = false, notified = false, persistent = false, incremental = false, applied_notified = false;
     bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
@@ -292,7 +331,7 @@ int main(int argc, char** argv) {
       trace_bytes("frame",job.pixels);
       mapping.create(name,static_cast<DWORD>(job.pixels.size()));
       std::memcpy(mapping.view,job.pixels.data(),job.pixels.size());
-      Bytes frame(48+name.size()+(job.progressive?12:0));
+      Bytes frame(48+name.size()+(job.progressive?12:0)+(job.incremental?16:0));
       p::WriteU64LE(revision,frame,0); p::WriteU64LE(frame_sequence,frame,8);
       p::WriteU32LE(width,frame,16); p::WriteU32LE(height,frame,20);
       p::WriteU32LE(width*16,frame,24); p::WriteU32LE(1,frame,28);
@@ -304,6 +343,10 @@ int main(int argc, char** argv) {
         p::WriteU32LE((std::min)(job.samples.load(),job.total_samples),frame,52+name.size());
         p::WriteU32LE(job.total_samples,frame,56+name.size());
       }
+      if(job.incremental) {
+        p::WriteU64LE(job.applied_epoch,frame,60+name.size());
+        p::WriteU64LE(job.applied_scene,frame,68+name.size());
+      }
       send(pipe.value,p::MessageType::FrameReady,session_id,start_request,frame);
       trace_timing(final?"frame_final":"frame_progress",revision,job.samples.load());
       in_flight=true;
@@ -311,6 +354,10 @@ int main(int argc, char** argv) {
 
     auto last_activity = Clock::now();
     for (;;) {
+      if(started && job.incremental && !applied_notified && job.applied.load(std::memory_order_acquire)) {
+        Bytes ack(24);p::WriteU64LE(job.applied_epoch,ack,0);p::WriteU64LE(job.applied_scene,ack,8);p::WriteU64LE(job.applied_render,ack,16);
+        send(pipe.value,p::MessageType::SceneApplied,session_id,start_request,ack);applied_notified=true;
+      }
       if (started && !notified) {
         const bool done=job.done.load(std::memory_order_acquire);
         if(done && job.thread.joinable()) job.thread.join();
@@ -346,6 +393,7 @@ int main(int argc, char** argv) {
         job.progressive=(handshake.payload.features&p::kFeatureProgressive)!=0;
         persistent=job.progressive && (handshake.payload.features&p::kFeaturePersistent)!=0;
         job.persistent=persistent;
+        incremental=persistent && (handshake.payload.features&d::kFeature)!=0;
         multi_light=(handshake.payload.features&cinecycles::scene::kFeatureMultiLight)!=0;
         render_tags=(handshake.payload.features&cinecycles::scene::kFeatureRenderTags)!=0;
         shading=(handshake.payload.features&cinecycles::scene::kFeatureShading)!=0;
@@ -354,7 +402,7 @@ int main(int argc, char** argv) {
         area_light=(handshake.payload.features&cinecycles::scene::kFeatureAreaLight)!=0;
         p::EncodedHandshake ack; p::ProtocolError e;
         if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
-        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent,ack,4);
+        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0),ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         hello = true; continue;
       }
@@ -375,7 +423,9 @@ int main(int argc, char** argv) {
         if (!started || notified) { send_error(pipe.value,session_id,h.request_id,3,"No active render"); continue; }
         job.cancel = true; continue;
       }
-      if (h.type != p::MessageType::StartRender ||
+      const bool validation_request=h.type==p::MessageType::ValidateScene;
+      const bool delta_request=h.type==p::MessageType::LoadScene || h.type==p::MessageType::SceneDelta || validation_request;
+      if ((!delta_request && h.type != p::MessageType::StartRender) || (delta_request && !incremental) ||
           (started && (!persistent || !notified || in_flight)) || payload.size() < 24) {
         send_error(pipe.value,session_id,h.request_id,5,"One START_RENDER per connection; unsupported command/payload"); continue;
       }
@@ -384,13 +434,15 @@ int main(int argc, char** argv) {
       if (persistent && started && p::ReadU64LE(payload,0) <= revision) {
         send_error(pipe.value,session_id,h.request_id,3,"Revision must increase"); continue;
       }
-      revision = p::ReadU64LE(payload,0); width = p::ReadU32LE(payload,8); height = p::ReadU32LE(payload,12);
+      const auto requested_revision=p::ReadU64LE(payload,0);
+      const auto requested_width=p::ReadU32LE(payload,8),requested_height=p::ReadU32LE(payload,12);
       const auto samples = p::ReadU32LE(payload,16), device = p::ReadU32LE(payload,20);
-      if (!revision || !width || !height || static_cast<std::uint64_t>(width)*height > 16777216 ||
+      if (!requested_revision || !requested_width || !requested_height || static_cast<std::uint64_t>(requested_width)*requested_height > 16777216 ||
           !samples || samples > 1048576 || device > 1 || (!persistent && job.cancel)) {
         send_error(pipe.value,session_id,h.request_id,4,"Invalid dimensions/samples/device/revision/state"); continue;
       }
       std::shared_ptr<cinecycles::scene::Snapshot> snapshot;
+      std::shared_ptr<const d::Model> delta_model;bool navigating=false;
       if (payload.size()>24) {
         std::span<const std::byte> scene_data=std::span<const std::byte>(payload).subspan(24);
         Mapping scene_mapping;
@@ -419,42 +471,73 @@ int main(int argc, char** argv) {
           }
           scene_data={static_cast<const std::byte*>(scene_mapping.view),size};
         }
-        if(scene_data.size()>=156 && !mapped_scene &&
+        if(!delta_request && scene_data.size()>=156 && !mapped_scene &&
            (p::ReadU32LE(scene_data,148)>1000000 || p::ReadU32LE(scene_data,152)>1000000)) {
           send_error(pipe.value,session_id,h.request_id,5,"Expanded scene limits not negotiated"); continue;
         }
-        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==2 && !multi_light) {
+        if(!delta_request && scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==2 && !multi_light) {
           send_error(pipe.value,session_id,h.request_id,5,"Multi-light snapshot not negotiated"); continue;
         }
-        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==3 && !render_tags) {
+        if(!delta_request && scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==3 && !render_tags) {
           send_error(pipe.value,session_id,h.request_id,5,"Render-tag snapshot not negotiated"); continue;
         }
-        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==4 && !shading) {
+        if(!delta_request && scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==4 && !shading) {
           send_error(pipe.value,session_id,h.request_id,5,"Shading snapshot not negotiated"); continue;
         }
-        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)>=5 && !principled) {
+        if(!delta_request && scene_data.size()>=4 && p::ReadU32LE(scene_data,0)>=5 && !principled) {
           send_error(pipe.value,session_id,h.request_id,5,"Principled snapshot not negotiated"); continue;
         }
-        if(scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==6 && !area_light) {
+        if(!delta_request && scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==6 && !area_light) {
           send_error(pipe.value,session_id,h.request_id,5,"Area light snapshot not negotiated"); continue;
         }
+        if(delta_request) {
+          Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
+          d::Transaction transaction;std::string error;
+          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error) ||
+             (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
+            send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
+          }
+          d::Model candidate;const d::Model empty;
+          const d::Model& base=(!validation_request && job.delta_previous)?*job.delta_previous:empty;
+          if(!base.Apply(transaction,candidate,error)) {
+            send_error(pipe.value,session_id,h.request_id,4,error);continue;
+          }
+          if(validation_request)
+          {
+            if(!job.session || !job.delta_previous || transaction.epoch!=job.delta_previous->epoch || transaction.scene!=job.delta_previous->revision) {
+              send_error(pipe.value,session_id,h.request_id,4,"Validation epoch/revision mismatch");continue;
+            }
+            bool match=false;
+            {const ccl::thread_scoped_lock scene_lock(job.session->scene->mutex);match=job.delta_scene.ValidateNative(*job.session->scene,candidate,error);}
+            const std::string report=match?"Native Cycles state matches independent full export":error.substr(0,1024);
+            Bytes result(32+report.size());p::WriteU64LE(candidate.epoch,result,0);p::WriteU64LE(candidate.revision,result,8);p::WriteU64LE(requested_revision,result,16);
+            p::WriteU32LE(match?1:0,result,24);p::WriteU32LE(unsigned(report.size()),result,28);std::memcpy(result.data()+32,report.data(),report.size());
+            send(pipe.value,p::MessageType::SceneValidated,session_id,h.request_id,result);
+            candidate=*job.delta_previous;candidate.render=requested_revision; // Resume actual scene, never apply reference.
+            trace_timing(match?"native_validation_pass":"native_validation_fail",requested_revision);
+          }
+          delta_model=std::make_shared<const d::Model>(std::move(candidate));navigating=(transaction.flags&d::kInteractive)!=0;
+          trace_timing("delta_validated",requested_revision,unsigned(transaction.operations.size()));
+        } else {
         snapshot=std::make_shared<cinecycles::scene::Snapshot>();
-        trace_timing("decode_begin",revision);
+        trace_timing("decode_begin",requested_revision);
         if (!cinecycles::scene::Decode(scene_data,*snapshot)) {
           send_error(pipe.value,session_id,h.request_id,4,"Invalid scene snapshot"); continue;
         }
-        trace_timing("decode_done",revision);
+        trace_timing("decode_done",requested_revision);
+        }
       }
+      revision=requested_revision;width=requested_width;height=requested_height;
       job.cancel=false; job.done=false; job.final_written=false; job.generation=0; job.samples=0;
       job.error.clear(); job.error_code=7; job.pixels.clear();
-      notified=false; sent_generation=0;
+      notified=false; sent_generation=0;applied_notified=false;job.applied=false;job.incremental=delta_request;
       job.total_samples=samples;
       if(job.progressive && !job.pass.Reset(width,height,4)) {
         send_error(pipe.value,session_id,h.request_id,8,"Pass allocation failed"); continue;
       }
       started = true; start_request = h.request_id;
       job.thread = std::thread(render, std::ref(job), static_cast<int>(width), static_cast<int>(height),
-        static_cast<int>(samples), device == 1, argc == 7 ? std::string(argv[6]) : std::string(), snapshot, revision);
+        static_cast<int>(samples), device == 1, argc == 7 ? std::string(argv[6]) : std::string(), snapshot, revision, delta_model, navigating);
     }
     job.cancel = true;
     // Job destructor joins the render thread before the pipe is destroyed.

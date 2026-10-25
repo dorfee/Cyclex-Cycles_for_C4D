@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <windows.h>
 #include "../shared/scene_limits.h"
+#include "../shared/scene_delta_wire.h"
 
 namespace cinecycles::client
 {
@@ -25,6 +26,11 @@ struct Options;
 using Next = bool (*)(void *, Options&);
 using Changed = bool (*)(void *);
 using RevisionFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long);
+using Applied = bool (*)(void *, unsigned long long, unsigned long long, unsigned long long);
+using SceneFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
+using Validated = bool (*)(void*, unsigned long long, unsigned long long, unsigned long long, bool, const char*,unsigned);
+using WaitChanges = void (*)(void *, unsigned);
+using Error = void (*)(void *, unsigned, const char *, unsigned);
 struct Options
 {
 	const wchar_t *executable;
@@ -44,6 +50,13 @@ struct Options
 	Next next = nullptr;
 	Changed changed = nullptr;
 	RevisionFrame revision_frame = nullptr;
+	bool incremental = false;
+	unsigned message_type = 3;
+	Applied applied = nullptr;
+	Validated validated = nullptr;
+	SceneFrame scene_frame = nullptr;
+	WaitChanges wait_changes = nullptr;
+	Error error = nullptr;
 };
 enum class Result
 {
@@ -162,7 +175,7 @@ Run(const Options& initial)
 	const bool persistent = o.next && o.changed && o.progressive;
 	if (!o.executable || !o.resources || !o.payload || o.payload_size < 24 ||
 			o.payload_size > scene_limits::kMaxSnapshotBytes + 24u || !o.width || !o.height ||
-			static_cast<unsigned long long>(o.width) * o.height > 16777216 || !o.frame)
+			static_cast<unsigned long long>(o.width) * o.height > 16777216 || (!o.frame && !o.revision_frame && !o.scene_frame))
 		return Result::ProtocolFailed;
 	const DWORD attributes = GetFileAttributesW(o.executable);
 	if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
@@ -283,12 +296,15 @@ Run(const Options& initial)
 		if (!Transfer(pipe.h, response, size, false, o, deadline))
 			return false;
 		received_packet = true;
+		if (header[6] == 10 && size >= 8 && Get32(response + 4) == size - 8 && o.error)
+			o.error(o.context, unsigned(response[0]) | (unsigned(response[1]) << 8),
+				reinterpret_cast<const char *>(response + 8), size - 8);
 		return header[6] == expected;
 	};
 	unsigned size = 0;
 	// Persistent IPR can change snapshot schema between revisions. Negotiate all current schemas.
 	if (persistent)
-		Put32(handshake + 4, 2047u);
+		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature : 0));
 	if (o.progressive)
 		handshake[4] |= 8;
 	const bool multi_light = o.payload_size >= 28 && Get32(o.payload + 24) == 2;
@@ -309,7 +325,7 @@ Run(const Options& initial)
 	// Negotiate before sending the descriptor: an old worker must refuse cleanly.
 	const bool mapped_scene =
 		o.payload_size > scene_limits::kInlinePayloadBytes ||
-		(o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
+		(!o.incremental && o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
 	if (mapped_scene)
 		Put32(handshake + 4, Get32(handshake + 4) | scene_limits::kFeatureMappedScene);
 	if (!Send(pipe.h, 1, 1, handshake, 8, o, deadline) || !Receive(2, 1, size) || size != 8 ||
@@ -328,6 +344,8 @@ Run(const Options& initial)
 		return Result::UnsupportedFeature;
 	if (mapped_scene && (Get32(response + 4) & scene_limits::kFeatureMappedScene) == 0)
 		return Result::UnsupportedFeature;
+	if (o.incremental && (Get32(response + 4) & delta::kFeature) == 0)
+		return Result::UnsupportedFeature;
 	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
 	if (persistent && (Get32(response + 4) & 2047u) != 2047u)
 		return Result::UnsupportedFeature;
@@ -343,7 +361,7 @@ Run(const Options& initial)
 		unsigned start_size = o.payload_size;
 		const bool map_revision =
 			o.payload_size > scene_limits::kInlinePayloadBytes ||
-			(o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
+			(!o.incremental && o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
 		if (map_revision)
 		{
 			char name[128];
@@ -393,7 +411,7 @@ Run(const Options& initial)
 		}
 		if (o.transport_trace)
 			o.transport_trace(o.context, 1, o.revision);
-		if (!Send(pipe.h, 3, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
+		if (!Send(pipe.h, o.message_type, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
 			return Cancel(o) ? Result::Cancelled
 											 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
 		if (o.transport_trace)
@@ -429,6 +447,19 @@ Run(const Options& initial)
 			}
 			if (!Receive(9, 2, size))
 			{
+				if(o.incremental && received_packet && header[6]==delta::kValidated && size>=32 && size<=1056)
+				{
+					if(Get64(response+16)!=o.revision || Get32(response+24)>1 || Get32(response+28)!=size-32 || !o.validated ||
+						!o.validated(o.context,Get64(response),Get64(response+8),Get64(response+16),Get32(response+24)!=0,reinterpret_cast<const char*>(response+32),size-32))return Result::ProtocolFailed;
+					continue;
+				}
+				if (o.incremental && received_packet && header[6] == delta::kApplied && size == 24)
+				{
+					if (Get64(response + 16) != o.revision || !o.applied ||
+						!o.applied(o.context, Get64(response), Get64(response + 8), Get64(response + 16)))
+						return Result::ProtocolFailed;
+					continue;
+				}
 				if (Cancel(o))
 					return Result::Cancelled;
 				if (GetTickCount64() >= deadline)
@@ -445,7 +476,7 @@ Run(const Options& initial)
 					Get64(response + 32) != expected || Get32(response + 40) != 1)
 				return Result::ProtocolFailed;
 			const unsigned name_size = Get32(response + 44);
-			if (name_size < 6 || name_size > 255 || size != 48 + name_size + (streaming ? 12 : 0))
+			if (name_size < 6 || name_size > 255 || size != 48 + name_size + (streaming ? 12 : 0) + (o.incremental ? 16 : 0))
 				return Result::ProtocolFailed;
 			const bool final = !streaming || Get32(response + 48 + name_size) == 1;
 			unsigned samples = 0, total = 0;
@@ -481,7 +512,11 @@ Run(const Options& initial)
 				else if (streaming && o.progress)
 					o.progress(o.context, samples, total);
 				const bool copied =
-					o.revision_frame
+					o.incremental && o.scene_frame
+						? o.scene_frame(o.context, static_cast<const float *>(pixels), o.width, o.height,
+							o.revision, Get64(response + 48 + name_size + 12),
+							Get64(response + 48 + name_size + 20), Get64(response + 8))
+						: o.revision_frame
 						? o.revision_frame(o.context, static_cast<const float *>(pixels), o.width, o.height, o.revision)
 						: o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
 				UnmapViewOfFile(pixels);
@@ -508,7 +543,8 @@ Run(const Options& initial)
 				return Result::Cancelled;
 			if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0)
 				return Result::WorkerFailed;
-			Sleep(5); // Idle IPR has no render deadline; Stop/close still interrupt it.
+			if (o.wait_changes) o.wait_changes(o.context, 5);
+			else Sleep(5); // Independent timeout also delivers trailing/settle.
 		}
 		if (!o.payload || o.payload_size < 24 || o.payload_size > scene_limits::kMaxSnapshotBytes + 24u ||
 				o.revision <= old_revision || Get64(o.payload) != o.revision || !o.width || !o.height ||

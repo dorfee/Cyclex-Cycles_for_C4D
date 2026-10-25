@@ -5,7 +5,16 @@
 // Main-thread owned. Epoch is local until PLAN-15's negotiated delta protocol.
 namespace cinecycles::preview
 {
-enum class State { Stopped, Loading, DisplayingSnapshot, ReloadRequired, Failed };
+enum class State
+{
+	Stopped,
+	Loading,
+	DisplayingSnapshot,
+	Applying,
+	Synchronized,
+	ReloadRequired,
+	Failed
+};
 
 struct Lifecycle
 {
@@ -27,11 +36,28 @@ struct Lifecycle
 	}
 	void Invalidate()
 	{
-		if (state == State::Loading || state == State::DisplayingSnapshot)
+		if (state == State::Loading || state == State::DisplayingSnapshot || state == State::Applying ||
+				state == State::Synchronized)
 			state = State::ReloadRequired;
 	}
-	void Fail() { state = State::Failed; }
-	void Stop() { state = State::Stopped; }
+	void BeginApply()
+	{
+		if (state == State::DisplayingSnapshot || state == State::Synchronized)
+			state = State::Applying;
+	}
+	void WorkerApplied()
+	{
+		if (state == State::Loading || state == State::DisplayingSnapshot || state == State::Applying)
+			state = State::Synchronized;
+	}
+	void Fail()
+	{
+		state = State::Failed;
+	}
+	void Stop()
+	{
+		state = State::Stopped;
+	}
 };
 
 // Aggregate conversion time across BOTH Draw and Timer. Callers measure the
@@ -55,6 +81,9 @@ struct PresentationBudget
 		const unsigned long long limit = interacting ? 2000 : 8000;
 		return spentUs < limit ? limit - spentUs : 0;
 	}
-	void Charge(unsigned long long elapsedUs) { spentUs += elapsedUs; }
+	void Charge(unsigned long long elapsedUs)
+	{
+		spentUs += elapsedUs;
+	}
 };
 }

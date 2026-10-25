@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// Worker/test side only. Never included by the SDK plugin.
+#include "shared/scene_delta_wire.h"
+#include "shared/scene_limits.h"
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+#include <cstring>
+
+namespace cinecycles::delta
+{
+using Bytes = std::vector<unsigned char>;
+using Value = std::shared_ptr<const Bytes>;
+struct Operation
+{
+	Key key;
+	Value value;
+};
+struct Transaction
+{
+	U64 render = 0, epoch = 0, base = 0, scene = 0;
+	unsigned width = 0, height = 0, samples = 0, device = 0, flags = 0;
+	std::vector<Operation> operations;
+};
+inline bool
+Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error)
+{
+	auto fail = [&](const char *why)
+	{
+		error = why;
+		return false;
+	};
+	if (!p || size < kHeader || size > scene_limits::kMaxSnapshotBytes || R32(p + 24) != kMagic ||
+			R32(p + 60) || (R32(p + 28) & ~7u))
+		return fail("Invalid delta header");
+	Transaction t;
+	t.render = R64(p);
+	t.width = R32(p + 8);
+	t.height = R32(p + 12);
+	t.samples = R32(p + 16);
+	t.device = R32(p + 20);
+	t.flags = R32(p + 28);
+	t.epoch = R64(p + 32);
+	t.base = R64(p + 40);
+	t.scene = R64(p + 48);
+	if (!t.render || !t.epoch || !t.scene || !t.width || !t.height || U64(t.width) * t.height > 16777216 ||
+			!t.samples || t.samples > 1048576 || t.device > 1)
+		return fail("Invalid render/epoch/settings");
+	const unsigned count = R32(p + 56);
+	if (count > (size - kHeader) / kOperation)
+		return fail("Invalid operation count");
+	unsigned cursor = kHeader;
+	std::set<Key> keys;
+	for (unsigned i = 0; i < count; ++i)
+	{
+		if (size - cursor < kOperation)
+			return fail("Truncated operation");
+		Key key{ R64(p + cursor + 8), R32(p + cursor) & 65535u, R32(p + cursor) >> 16 };
+		const unsigned n = R32(p + cursor + 4);
+		cursor += kOperation;
+		if (!key.id || key.kind < Object || key.kind > Settings || n > size - cursor || !keys.insert(key).second)
+			return fail("Invalid or duplicate field");
+		if (key.kind == Mesh && key.field == 1)
+		{
+			if (!ValidMesh(p + cursor, n))
+				return fail("Invalid full mesh");
+		}
+		else if (key.kind == Mesh && key.field == 2)
+		{
+			if (n < 24)
+				return fail("Truncated mesh ranges");
+		}
+		else if (!ValidScalar(key, p + cursor, n))
+		{
+			error = "Invalid parameter: kind=" + std::to_string(key.kind) + " id=" +
+				std::to_string(key.id) + " field=" + std::to_string(key.field);
+			if (n == ScalarSize(key.kind, key.field) && n && key.field != 0)
+				for (unsigned offset = 0; offset < n; offset += 4)
+					error += " " + std::to_string(RF(p + cursor + offset));
+			return false;
+		}
+		t.operations.push_back({ key, std::make_shared<const Bytes>(p + cursor, p + cursor + n) });
+		cursor += n;
+	}
+	if (cursor != size)
+		return fail("Trailing bytes");
+	output = std::move(t);
+	return true;
+}
+
+// ACK state is a COW model: a camera transaction never copies a mesh.
+struct Model
+{
+	U64 epoch = 0, revision = 0, render = 0;
+	std::map<Key, Value> fields;
+	const Bytes *Get(unsigned kind, U64 id, unsigned field) const
+	{
+		auto it = fields.find({ id, kind, field });
+		return it == fields.end() ? nullptr : it->second.get();
+	}
+	bool Present(unsigned kind, U64 id) const
+	{
+		const auto *v = Get(kind, id, 0);
+		return v && R32(v->data()) == 1;
+	}
+	bool PatchMesh(U64 id, const Bytes& patch, std::string& error)
+	{
+		const Bytes *original = Get(Mesh, id, 1);
+		unsigned points = 0, faces = 0;
+		if (!original || !MeshLayout(original->data(), unsigned(original->size()), points, faces) ||
+				patch.size() < 24 || R64(patch.data()) != R64(original->data() + 8) ||
+				R32(patch.data() + 8) != points || R32(patch.data() + 12) != faces || R32(patch.data() + 20))
+		{
+			error = "Stale mesh topology";
+			return false;
+		}
+		Bytes updated = *original;
+		unsigned cursor = 24, previousArray = 0, previousEnd = 0;
+		const unsigned count = R32(patch.data() + 16);
+		if (count > (patch.size() - 24) / 12)
+		{
+			error = "Invalid range count";
+			return false;
+		}
+		for (unsigned i = 0; i < count; ++i)
+		{
+			if (patch.size() - cursor < 12)
+			{
+				error = "Truncated range";
+				return false;
+			}
+			const unsigned array = R32(patch.data() + cursor), start = R32(patch.data() + cursor + 4),
+										 n = R32(patch.data() + cursor + 8);
+			cursor += 12;
+			const unsigned limit = array == 0 ? points : faces, stride = array == 0 ? 12 : 48;
+			if (array > 1 || !n || start > limit || n > limit - start || U64(n) * stride > patch.size() - cursor ||
+					(i && (array < previousArray || (array == previousArray && start < previousEnd))))
+			{
+				error = "Invalid/overlapping ranges";
+				return false;
+			}
+			const unsigned offset = array == 0 ? 16 : 16 + points * 12 + faces * 12;
+			std::memcpy(updated.data() + offset + start * stride, patch.data() + cursor, size_t(n) * stride);
+			cursor += n * stride;
+			previousArray = array;
+			previousEnd = start + n;
+		}
+		if (cursor != patch.size() || !ValidMesh(updated.data(), unsigned(updated.size())))
+		{
+			error = "Invalid patched mesh";
+			return false;
+		}
+		fields[{ id, Mesh, 1 }] = std::make_shared<const Bytes>(std::move(updated));
+		return true;
+	}
+	bool Validate(std::string& error) const
+	{
+		if (!Present(Camera, 1) || !Get(Camera, 1, 1) || !Get(Camera, 1, 2) || !Get(Camera, 1, 3))
+		{
+			error = "Camera incomplete";
+			return false;
+		}
+		for (const auto& [key, value] : fields)
+		{
+			if (key.kind == Object && key.field == 0 && R32(value->data()))
+			{
+				const auto *mesh = Get(Mesh, key.id, 1);
+				if (!mesh || !Get(Object, key.id, 1) || !Get(Object, key.id, 2))
+				{
+					error = "Object incomplete";
+					return false;
+				}
+				unsigned points = 0, faces = 0;
+				if (!MeshLayout(mesh->data(), unsigned(mesh->size()), points, faces))
+				{
+					error = "Invalid mesh layout";
+					return false;
+				}
+				const unsigned offset = 16 + points * 12 + faces * 12;
+				for (unsigned i = 0; i < faces; ++i)
+					if (!Present(Material, R64(mesh->data() + offset + i * 48)))
+					{
+						error = "Unknown material binding";
+						return false;
+					}
+			}
+			if ((key.kind == Material || key.kind == Light) && key.field == 0 && R32(value->data()))
+				for (unsigned f = 1; f <= (key.kind == Material ? 9u : 11u); ++f)
+					if (!Get(key.kind, key.id, f))
+					{
+						error = "Incomplete material/light";
+						return false;
+					}
+		}
+		return true;
+	}
+	bool Apply(const Transaction& t, Model& output, std::string& error) const
+	{
+		const bool full = (t.flags & kFull) != 0;
+		if ((full && (t.base || (epoch && t.epoch <= epoch))) ||
+				(!full && (t.epoch != epoch || t.base != revision || t.render <= render ||
+									 (t.operations.empty() ? t.scene != revision : t.scene <= revision))))
+		{
+			error = "Stale epoch/base/revision";
+			return false;
+		}
+		Model candidate = full ? Model{} : *this;
+		for (const auto& op : t.operations)
+		{
+			if (op.key.kind == Mesh && op.key.field == 2)
+			{
+				if (!candidate.PatchMesh(op.key.id, *op.value, error))
+					return false;
+			}
+			else
+				candidate.fields[op.key] = op.value;
+		}
+		candidate.epoch = t.epoch;
+		candidate.revision = t.scene;
+		candidate.render = t.render;
+		if (!candidate.Validate(error))
+			return false;
+		output = std::move(candidate);
+		return true;
+	}
+};
+}
