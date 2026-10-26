@@ -296,3 +296,28 @@ Mesh::set_used_shaders, per-triangle shader indices and attribute storage are
 reused. These source changes do not implement image sampling or context kernels.
 Prepared binding contract cases were not compiled or executed; no new binary,
 host/visual test or installation was performed.
+
+## PLAN-16 M5a Image Texture (2026-10-26, source only)
+
+Native node description/URL/enum resources and GraphNode GetConnections/Inhibit
+use the already attributed Maxon SDK2026.3 example.nodes lazy-description and
+create_node_material patterns. GenerateTexturePath, MaxonConvert, URL schemes,
+and the URL GUI are public SDK mechanisms; vendor implementations are unchanged.
+The allowlist reader, MaterialDesc v2, path cache, enum mapping, and per-UV shader
+variant lifetime are original Cinecycles GPL-3.0-or-later glue.
+
+Cycles is pinned to a456b761034dda42c32eef9f4aae0fa5a5c9f604. Ready
+scene/shader_nodes.cpp ImageTextureNode/RGBToBWNode/AttributeNode and
+scene/shader_graph.cpp connect/ConvertNode/clone are used. ImageManager,
+ImageHandle sharing and util/colorspace.cpp detect_known_colorspace implement
+the actual loading, metadata, filtering, alpha and builtin color conversion;
+no image sampler or decoder was rewritten. Cycles notices remain Apache-2.0,
+SPDX-FileCopyrightText 2011-2026 Blender Foundation (see upstream file headers).
+
+The in-process worker OCIO configuration reuses the OpenColorIO public API
+from the bundled dependency headers. Its ready ExponentWithLinearTransform
+sRGB curve uses gamma=2.4, offset=0.055 as in the local Blender
+release/datafiles/colormanagement/config.ocio sRGB entry; the worker reference
+space is linear Rec.709, so no Blender XYZ-reference matrix is copied.
+No upstream, SDK or Cinema installation file is modified. No build, test,
+Cinema launch, visual check or installed-binary replacement was performed.

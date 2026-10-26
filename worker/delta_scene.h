@@ -10,10 +10,18 @@
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
+#include "util/colorspace.h"
+#include <iostream>
 
 namespace cinecycles::worker
 {
 namespace d = cinecycles::delta;
+struct ImageVariant
+{
+	ccl::Shader *shader = nullptr;
+	d::U64 generation = 0;
+	bool live = false;
+};
 struct ShaderHandle
 {
 	ccl::Shader *shader = nullptr;
@@ -22,7 +30,9 @@ struct ShaderHandle
 	ccl::unique_ptr<ccl::ShaderGraph> editable;
 	std::map<unsigned, ccl::ShaderNode *> nodes;
 	d::Bytes structure;
-	d::U64 submittedHash = 0;
+	d::U64 submittedHash = 0, generation = 0;
+	bool hasImages = false;
+	std::map<std::pair<unsigned, unsigned>, ImageVariant> variants;
 };
 struct ObjectHandle
 {
@@ -32,6 +42,8 @@ struct ObjectHandle
 	std::vector<d::U64> assignmentSlots;
 	d::Value bindingMetadata;
 	std::vector<ccl::ustring> uvAttributes;
+	std::vector<d::U64> shaderGenerations;
+	std::vector<ImageVariant *> imageVariants; // Stable own map entries, not render-graph pointers.
 };
 struct LampHandle
 {
@@ -209,6 +221,8 @@ struct DeltaScene
 			case d::material::AddClosure: return graph.create_node<ccl::AddClosureNode>();
 			case d::material::Color: return graph.create_node<ccl::ColorNode>();
 			case d::material::Value: return graph.create_node<ccl::ValueNode>();
+			case d::material::ImageTexture: return graph.create_node<ccl::ImageTextureNode>();
+			case d::material::RgbToBw: return graph.create_node<ccl::RGBToBWNode>();
 			default: throw std::runtime_error("Unsupported validated material node");
 		}
 	}
@@ -221,7 +235,7 @@ struct DeltaScene
 		{
 			const auto *link = p + firstLink + i * d::material::kLink;
 			const unsigned from = d::R32(link), to = d::R32(link + 8), socket = d::R32(link + 12);
-			graph.connect(nodes.at(from)->output(d::material::OutputName(d::material::TypeOf(p, from))),
+			graph.connect(nodes.at(from)->output(d::material::OutputName(d::material::TypeOf(p, from), d::R32(link + 4))),
 					nodes.at(to)->input(d::material::InputName(d::material::TypeOf(p, to), socket)));
 		}
 		const unsigned surface = d::R32(p + 12);
@@ -230,6 +244,32 @@ struct DeltaScene
 	}
 	static void SetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket, const unsigned char *p)
 	{
+		if (type == d::material::ImageTexture)
+		{
+			auto *image = static_cast<ccl::ImageTextureNode *>(node);
+			if (socket == 1) image->set_filename(ccl::ustring(reinterpret_cast<const char *>(p)));
+			else
+			{
+				const unsigned v = d::R32(p);
+				if (socket == 2) image->set_colorspace(v == 0 ? ccl::u_colorspace_auto : (v == 1 ? ccl::u_colorspace_srgb : (v == 2 ? ccl::u_colorspace_data : ccl::u_colorspace_scene_linear)));
+				else if (socket == 3)
+				{
+					const ccl::InterpolationType types[] = { ccl::INTERPOLATION_CLOSEST, ccl::INTERPOLATION_LINEAR, ccl::INTERPOLATION_CUBIC, ccl::INTERPOLATION_SMART };
+					image->set_interpolation(types[v]);
+				}
+				else if (socket == 4)
+				{
+					const ccl::ExtensionType types[] = { ccl::EXTENSION_REPEAT, ccl::EXTENSION_EXTEND, ccl::EXTENSION_CLIP, ccl::EXTENSION_MIRROR };
+					image->set_extension(types[v]);
+				}
+				else if (socket == 5)
+				{
+					const ccl::ImageAlphaType types[] = { ccl::IMAGE_ALPHA_AUTO, ccl::IMAGE_ALPHA_UNASSOCIATED, ccl::IMAGE_ALPHA_ASSOCIATED, ccl::IMAGE_ALPHA_CHANNEL_PACKED, ccl::IMAGE_ALPHA_IGNORE };
+					image->set_alpha_type(types[v]);
+				}
+			}
+			return;
+		}
 		if (type == d::material::Color) static_cast<ccl::ColorNode *>(node)->set_value(Vec(p));
 		else if (type == d::material::Value) static_cast<ccl::ValueNode *>(node)->set_value(d::RF(p));
 		else
@@ -240,8 +280,45 @@ struct DeltaScene
 			else input->set(d::RF(p));
 		}
 	}
-	static void GetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket, unsigned char *p)
+	static d::Bytes GetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket)
 	{
+		if (type == d::material::ImageTexture)
+		{
+			const auto *image = static_cast<ccl::ImageTextureNode *>(node);
+			if (socket == 1)
+			{
+				const auto text = image->get_filename().string();
+				return d::Bytes(text.c_str(), text.c_str() + text.size() + 1);
+			}
+			unsigned value = 0;
+			if (socket == 2)
+			{
+				const auto cs = image->get_colorspace();
+				if (cs == ccl::u_colorspace_auto) value = 0;
+				else if (cs == ccl::u_colorspace_srgb) value = 1;
+				else if (cs == ccl::u_colorspace_data) value = 2;
+				else if (cs == ccl::u_colorspace_scene_linear) value = 3;
+				else throw std::runtime_error("Unexpected native image color space");
+			}
+			else if (socket == 3)
+			{
+				const ccl::InterpolationType types[] = { ccl::INTERPOLATION_CLOSEST, ccl::INTERPOLATION_LINEAR, ccl::INTERPOLATION_CUBIC, ccl::INTERPOLATION_SMART };
+				while (value < 4 && types[value] != image->get_interpolation()) ++value;
+			}
+			else if (socket == 4)
+			{
+				const ccl::ExtensionType types[] = { ccl::EXTENSION_REPEAT, ccl::EXTENSION_EXTEND, ccl::EXTENSION_CLIP, ccl::EXTENSION_MIRROR };
+				while (value < 4 && types[value] != image->get_extension()) ++value;
+			}
+			else if (socket == 5)
+			{
+				const ccl::ImageAlphaType types[] = { ccl::IMAGE_ALPHA_AUTO, ccl::IMAGE_ALPHA_UNASSOCIATED, ccl::IMAGE_ALPHA_ASSOCIATED, ccl::IMAGE_ALPHA_CHANNEL_PACKED, ccl::IMAGE_ALPHA_IGNORE };
+				while (value < 5 && types[value] != image->get_alpha_type()) ++value;
+			}
+			d::Bytes bytes(4); d::W32(bytes.data(), value); return bytes;
+		}
+		d::Bytes bytes(d::material::ParameterType(type, socket) == d::material::Color3 ? 12 : 4);
+		auto *p = bytes.data();
 		if (d::material::ParameterType(type, socket) == d::material::Color3)
 		{
 			const auto v = type == d::material::Color ? static_cast<ccl::ColorNode *>(node)->get_value() :
@@ -254,6 +331,7 @@ struct DeltaScene
 					node->get_float(node->input(d::material::ParameterName(type, socket))->socket_type);
 			d::WF(p, v);
 		}
+		return bytes;
 	}
 	static bool MaterialTypeMatches(ccl::ShaderNode *node, unsigned type)
 	{
@@ -265,8 +343,34 @@ struct DeltaScene
 			case d::material::AddClosure: return node->type == ccl::AddClosureNode::get_node_type();
 			case d::material::Color: return node->type == ccl::ColorNode::get_node_type();
 			case d::material::Value: return node->type == ccl::ValueNode::get_node_type();
+			case d::material::ImageTexture: return node->type == ccl::ImageTextureNode::get_node_type();
+			case d::material::RgbToBw: return node->type == ccl::RGBToBWNode::get_node_type();
 			default: return false;
 		}
+	}
+	static unsigned MaterialConvertCount(const d::Bytes& graph)
+	{
+		unsigned count = 0;
+		const auto *p = graph.data();
+		const unsigned first = d::material::kHeader + d::R32(p + 4) * d::material::kNode;
+		for (unsigned i = 0; i < d::R32(p + 8); ++i)
+		{
+			const auto *link = p + first + i * d::material::kLink;
+			if (d::material::OutputType(d::material::TypeOf(p, d::R32(link)), d::R32(link + 4)) !=
+					d::material::InputType(d::material::TypeOf(p, d::R32(link + 8)), d::R32(link + 12))) ++count;
+		}
+		return count;
+	}
+	static bool MaterialConnection(const ccl::ShaderInput *input, ccl::ShaderOutput *wanted)
+	{
+		if (!wanted || wanted->type() == input->type()) return input->link == wanted;
+		// ShaderGraph::connect inserts the ready Cycles ConvertNode immediately.
+		// Validate that path too, rather than assuming every wire is direct.
+		if (!input->link) return false;
+		const auto *convert = input->link->parent;
+		return convert->shader_node_type() == ccl::NODE_CONVERT && convert->inputs.size() == 1 &&
+			convert->outputs.size() == 1 && convert->inputs[0]->link == wanted &&
+			convert->inputs[0]->type() == wanted->type() && convert->outputs[0]->type() == input->type();
 	}
 	void Material(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
 	{
@@ -291,6 +395,7 @@ struct DeltaScene
 			h.editable = ccl::make_unique<ccl::ShaderGraph>();
 			h.nodes.clear();
 			h.structure = structure;
+			h.hasImages = d::material::HasImages(structure.data());
 			for (unsigned i = 0; i < d::R32(structure.data() + 4); ++i)
 			{
 				const auto *n = structure.data() + d::material::kHeader + i * d::material::kNode;
@@ -321,6 +426,19 @@ struct DeltaScene
 			}
 		}
 		if (!changed) return;
+		for (const auto& [nodeId, node] : h.nodes)
+			if (d::material::TypeOf(structure.data(), nodeId) == d::material::ImageTexture)
+			{
+				auto *image = static_cast<ccl::ImageTextureNode *>(node);
+				// Keep a ready ImageHandle in the editable model. Clones then share
+				// the same manager resource across material recompiles/UV variants.
+				// Acquire the new handle before releasing the old one.
+				image->handle = scene.image_manager->add_image(image->get_filename().string(), image->image_params());
+				std::cerr << "Cinecycles ImageTexture material=" << id << " node=" << nodeId << " file=" << image->get_filename().string()
+					<< " colorspace=" << (image->get_colorspace().empty() ? "Auto(color): OIIO metadata/bit-depth" : image->get_colorspace().string())
+					<< " working=Linear Rec.709 interpolation=" << unsigned(image->get_interpolation()) << " extension=" << unsigned(image->get_extension())
+					<< " alpha=" << unsigned(image->get_alpha_type()) << '\n';
+			}
 		// Adapt Cycles ShaderGraph::copy_nodes using public clone/connect: the
 		// canonical graph remains unfinalized. Clone only the changed material,
 		// not the scene. Scalar edits never recreate its authored topology.
@@ -335,7 +453,9 @@ struct DeltaScene
 			for (unsigned socket = 1; socket <= d::material::ParameterCount(type); ++socket)
 			{
 				auto value = MaterialValue(model, id, structure, nodeId, socket);
-				GetMaterialValue(node, type, socket, value.data() + d::material::kValueHeader);
+				const auto actual = GetMaterialValue(node, type, socket);
+				if (actual.size() + d::material::kValueHeader != value.size()) throw std::runtime_error("Material clone value size mismatch");
+				std::memcpy(value.data() + d::material::kValueHeader, actual.data(), actual.size());
 				hash = d::Hash(value.data(), unsigned(value.size()), hash);
 			}
 		}
@@ -343,7 +463,54 @@ struct DeltaScene
 		h.shader->set_graph(std::move(submitted));
 		h.shader->tag_update(&scene);
 		h.submittedHash = hash;
+		++h.generation;
 		++materialUpdates;
+	}
+	static std::pair<unsigned, unsigned> ImageBinding(const ObjectHandle& object, unsigned slot)
+	{
+		unsigned uv = 0, flags = 0;
+		if (object.bindingMetadata)
+		{
+			const auto *r = d::binding::Record(object.bindingMetadata->data(), slot);
+			uv = d::R32(r + 8); flags = d::R32(r + 16);
+		}
+		if (uv == d::binding::kNoUv || !object.mesh->attributes.find(UvName(uv))) flags |= d::binding::MissingUv;
+		return { uv, flags };
+	}
+	ccl::Shader *BindingShader(ccl::Scene& scene, d::U64 id, const ObjectHandle& object, unsigned slot)
+	{
+		auto& material = materials.at(id);
+		if (!material.hasImages) return material.shader;
+		const auto key = ImageBinding(object, slot);
+		auto& variant = material.variants[key];
+		variant.live = true;
+		if (variant.shader && variant.generation == material.generation) return variant.shader;
+		auto graph = ccl::make_unique<ccl::ShaderGraph>();
+		if (key.second)
+		{
+			// Visible diagnostic instead of guessing UV/projection/unsupported tag
+			// settings, and instead of stopping unrelated objects or the viewport.
+			auto *missing = graph->create_node<ccl::DiffuseBsdfNode>();
+			missing->set_color(ccl::make_float3(1, 0, 1));
+			graph->connect(missing->output("BSDF"), graph->output()->input("Surface"));
+			if (!variant.shader) std::cerr << "Cinecycles [X] material=" << id << " UVW binding unavailable, flags=" << key.second << "; showing magenta placeholder\n";
+		}
+		else
+		{
+			std::map<unsigned, ccl::ShaderNode *> nodes;
+			for (const auto& [nodeId, node] : material.nodes) nodes[nodeId] = node->clone(graph.get());
+			ConnectMaterial(*graph, material.structure, nodes);
+			auto *coordinates = graph->create_node<ccl::AttributeNode>();
+			coordinates->set_attribute(UvName(key.first));
+			for (const auto& [nodeId, node] : nodes)
+				if (d::material::TypeOf(material.structure.data(), nodeId) == d::material::ImageTexture)
+					graph->connect(coordinates->output("Vector"), node->input("Vector"));
+		}
+		if (!variant.shader) variant.shader = scene.create_node<ccl::Shader>();
+		variant.shader->set_graph(std::move(graph));
+		variant.shader->tag_update(&scene);
+		variant.generation = material.generation;
+		return variant.shader;
 	}
 	void Mesh(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id, bool clayChanged)
 	{
@@ -426,7 +593,8 @@ struct DeltaScene
 		if (uvLayoutReset || uvChanged)
 			UvAttributes(scene, h, uv);
 		const auto *assignmentMap = model.Get(d::Mesh, id, d::binding::kMapField);
-		if (clayChanged || created || Changed(previous, model, d::Mesh, id, d::binding::kMapField))
+		const bool assignmentsChanged = clayChanged || created || Changed(previous, model, d::Mesh, id, d::binding::kMapField);
+		if (assignmentsChanged)
 		{
 			h.slots.clear();
 			h.assignmentSlots.clear();
@@ -450,21 +618,42 @@ struct DeltaScene
 					h.mesh->get_shader()[i] = int(it - h.slots.begin());
 				}
 			}
-			const auto *clayValue = model.Get(d::Settings, 1, 1);
-			const bool useClay = clayValue && d::R32(clayValue->data()) != 0;
-			ccl::array<ccl::Node *> shaders;
-			for (d::U64 material : h.slots)
-				shaders.push_back_slow(useClay ? clay : materials.at(material).shader);
-			h.mesh->set_used_shaders(shaders);
 			h.mesh->tag_update(&scene, false);
 			++assignmentUpdates; // Shader slots/indices, not vertex/BVH topology uploads.
 		}
-		if (created || Changed(previous, model, d::Mesh, id, d::binding::kMetaField))
+		const bool metadataChanged = created || Changed(previous, model, d::Mesh, id, d::binding::kMetaField);
+		if (metadataChanged)
 		{
 			auto found = model.fields.find({ id, d::Mesh, d::binding::kMetaField });
 			h.bindingMetadata = found == model.fields.end() ? d::Value{} : found->second;
 			++bindingMetadataUpdates; // M5/M6 consume per-assignment coordinate metadata.
 		}
+		const auto *clayValue = model.Get(d::Settings, 1, 1);
+		const bool useClay = clayValue && d::R32(clayValue->data()) != 0;
+		bool refresh = assignmentsChanged || metadataChanged || uvChanged || uvLayoutReset || h.shaderGenerations.size() != h.slots.size();
+		for (unsigned slot = 0; !refresh && slot < h.slots.size(); ++slot)
+			refresh = h.shaderGenerations[slot] != materials.at(h.slots[slot]).generation;
+		if (refresh)
+		{
+			ccl::array<ccl::Node *> shaders;
+			h.shaderGenerations.clear(); h.imageVariants.clear();
+			bool bindingsChanged = h.mesh->get_used_shaders().size() != h.slots.size();
+			for (unsigned slot = 0; slot < h.slots.size(); ++slot)
+			{
+				auto& material = materials.at(h.slots[slot]);
+				auto *shader = useClay ? clay : BindingShader(scene, h.slots[slot], h, slot);
+				h.shaderGenerations.push_back(material.generation);
+				if (!useClay && material.hasImages) h.imageVariants.push_back(&material.variants.at(ImageBinding(h, slot)));
+				shaders.push_back_slow(shader);
+				if (!bindingsChanged && h.mesh->get_used_shaders()[slot] != shader) bindingsChanged = true;
+			}
+			if (bindingsChanged)
+			{
+				h.mesh->set_used_shaders(shaders);
+				h.mesh->tag_update(&scene, false);
+			}
+		}
+		for (auto *variant : h.imageVariants) variant->live = true;
 		bool objectChanged = created;
 		if (created || Changed(previous, model, d::Object, id, 1))
 		{
@@ -575,6 +764,12 @@ struct DeltaScene
 				else if (key.kind == d::Light)
 					Light(scene, model, previous, key.id);
 			}
+		// Shader variants are shared for equal (material, UV map, diagnostic
+		// state). They never create duplicate C4D materials or image managers.
+		for (auto& [id, material] : materials)
+			for (auto it = material.variants.begin(); it != material.variants.end();)
+				if (!it->second.live) { scene.delete_node(it->second.shader); it = material.variants.erase(it); }
+				else { it->second.live = false; ++it; }
 		for (auto it = materials.begin(); it != materials.end();)
 			if (!model.Present(d::Material, it->first))
 			{
@@ -709,7 +904,15 @@ struct DeltaScene
 				auto material = materials.find(h.slots[slot]);
 				if (material == materials.end())
 					return fail("native material missing", id);
-				if (h.mesh->get_used_shaders()[slot] != (useClay ? clay : material->second.shader))
+				ccl::Shader *wanted = useClay ? clay : material->second.shader;
+				if (!useClay && d::material::HasImages(material->second.structure.data()))
+				{
+					const auto variant = material->second.variants.find(ImageBinding(h, unsigned(slot)));
+					if (variant == material->second.variants.end() || variant->second.generation != material->second.generation)
+						return fail("image UV binding generation", id);
+					wanted = variant->second.shader;
+				}
+				if (h.mesh->get_used_shaders()[slot] != wanted)
 					return fail("native shader binding", id);
 			}
 			const auto *assignments = expected.Get(d::Mesh, id, d::binding::kMapField);
@@ -753,7 +956,7 @@ struct DeltaScene
 			const auto structure = MaterialStructure(expected, id);
 			const auto *p = structure.data();
 			if (!h.shader || !h.editable || h.editable->finalized || h.structure != structure ||
-					h.nodes.size() != d::R32(p + 4) || h.editable->nodes.size() != h.nodes.size() + 1 ||
+					h.nodes.size() != d::R32(p + 4) || h.editable->nodes.size() != h.nodes.size() + 1 + MaterialConvertCount(structure) ||
 					std::find(scene.shaders.begin(), scene.shaders.end(), h.shader) == scene.shaders.end())
 				return fail("native material structure", id);
 			d::U64 hash = d::Hash(p, unsigned(structure.size()));
@@ -767,10 +970,15 @@ struct DeltaScene
 				for (unsigned socket = 1; socket <= d::material::ParameterCount(type); ++socket)
 				{
 					const auto value = MaterialValue(expected, id, structure, nodeId, socket);
-					unsigned char actual[12];
-					GetMaterialValue(foundNode->second, type, socket, actual);
+					const auto actual = GetMaterialValue(foundNode->second, type, socket);
+					if (actual.size() + d::material::kValueHeader != value.size()) return fail("native material value size", id);
+					if (type == d::material::ImageTexture)
+					{
+						if (std::memcmp(actual.data(), value.data() + d::material::kValueHeader, actual.size())) return fail("native image parameter", id);
+					}
+					else
 					for (unsigned offset = 0; offset < value.size() - d::material::kValueHeader; offset += 4)
-						if (!closeEnough(d::RF(actual + offset), d::RF(value.data() + d::material::kValueHeader + offset)))
+						if (!closeEnough(d::RF(actual.data() + offset), d::RF(value.data() + d::material::kValueHeader + offset)))
 							return fail("native material socket", id);
 					hash = d::Hash(value.data(), unsigned(value.size()), hash);
 				}
@@ -783,9 +991,9 @@ struct DeltaScene
 					{
 						const auto *link = p + firstLink + j * d::material::kLink;
 						if (d::R32(link + 8) == nodeId && input->name() == ccl::ustring(d::material::InputName(type, d::R32(link + 12))))
-							wanted = h.nodes.at(d::R32(link))->output(d::material::OutputName(d::material::TypeOf(p, d::R32(link))));
+							wanted = h.nodes.at(d::R32(link))->output(d::material::OutputName(d::material::TypeOf(p, d::R32(link)), d::R32(link + 4)));
 					}
-					if (input->link != wanted) return fail("native material connection", id);
+					if (!MaterialConnection(input, wanted)) return fail("native material connection", id);
 				}
 			}
 			const unsigned surface = d::R32(p + 12);

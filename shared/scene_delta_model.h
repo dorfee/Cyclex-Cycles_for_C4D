@@ -31,7 +31,7 @@ struct Transaction
 inline bool
 Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error,
 		bool allowUv = true, bool allowMaterialGraph = true, bool allowObjectProperties = true,
-		bool allowBindings = true)
+		bool allowBindings = true, bool allowImages = true)
 {
 	auto fail = [&](const char *why)
 	{
@@ -102,13 +102,20 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		}
 		else if (key.kind == Material && key.field == material::kGraphField)
 		{
-			if (!allowMaterialGraph || !material::ValidGraph(p + cursor, n))
+			if (!allowMaterialGraph || !material::ValidGraph(p + cursor, n) ||
+					(!allowImages && material::HasImages(p + cursor)))
 				return fail("Invalid or unnegotiated MaterialDesc structure");
 		}
 		else if (key.kind == Material && material::IsSocketField(key.field))
 		{
 			if (!allowMaterialGraph || !material::ValidValue(p + cursor, n))
 				return fail("Invalid or unnegotiated material socket");
+			if (R32(p + cursor + 8) == material::Utf8 &&
+					(!allowImages || !protocol::IsValidUtf8(std::span<const std::byte>(
+						reinterpret_cast<const std::byte *>(p + cursor + material::kValueHeader), n - material::kValueHeader - 1))))
+				return fail("Invalid or unnegotiated UTF-8 material path");
+			if (!allowImages && R32(p + cursor + 8) == material::Word)
+				return fail("Image parameters not negotiated");
 		}
 		else if (!ValidScalar(key, p + cursor, n))
 		{
@@ -287,7 +294,8 @@ struct Model
 							for (unsigned socket = 1; socket <= material::ParameterCount(type); ++socket)
 							{
 								const auto *v = Get(Material, key.id, material::Field(node, socket));
-								if (!v || !material::ValidParameter(type, socket, v->data(), unsigned(v->size()), R64(p + 16)))
+								const bool unchanged = checkedStructure && previous->Get(Material, key.id, material::Field(node, socket)) == v;
+								if (!v || (!unchanged && !material::ValidParameter(type, socket, v->data(), unsigned(v->size()), R64(p + 16))))
 								{
 									error = "Incomplete, stale or invalid material socket";
 									return false;

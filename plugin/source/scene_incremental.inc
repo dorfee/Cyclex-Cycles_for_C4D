@@ -66,6 +66,7 @@ struct IncrementalScene
 	BaseTime lastTime;
 	UInt64 lastWalk = 0;
 	maxon::BaseArray<MaterialSource> materials;
+	maxon::BaseArray<MaterialImagePath> imagePaths; // One resolver cache per IPR epoch, no repeated filesystem lookup during polling.
 	maxon::HashMap<BaseList2D *, Int> rootLookup, materialLookup;
 	maxon::BaseArray<Update> updates;
 	UInt64 nextId = 2, lastStructure = 0, cycleStarted = 0;
@@ -128,6 +129,60 @@ struct IncrementalScene
 		controls.ocio = ocio;
 		controls.renderInit.Init(document);
 		controls.stableSlots = true;
+		MaterialGraphData authored;
+		const Bool ownGraph = ReadCinecyclesGraph(source, document, authored, error, &imagePaths) iferr_return;
+		if (ownGraph)
+		{
+			namespace m = delta::material;
+			Word(delta::Material, id, 0, 1) iferr_return;
+			const auto *graph = authored.structure.GetFirst();
+			const UInt64 generation = delta::R64(graph + 16);
+			Add({ id, delta::Material, m::kGraphField }, graph, authored.structure.GetCount()) iferr_return;
+			// Uniform inputs use the existing document->linear RGB conversion.
+			// Emission stays split into Color and Strength when either is linked.
+			auto v = authored.uniform;
+			v.color = controls.Linear(v.color);
+			v.emission = controls.Linear(v.emission);
+			auto finite = [](const Vector& c) -> Bool
+			{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
+			if (!finite(v.color) || !finite(v.emission))
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Non-finite material color/emission."_s);
+			v.color = Vector(Min(1.0, Max(0.0, v.color.x)), Min(1.0, Max(0.0, v.color.y)), Min(1.0, Max(0.0, v.color.z)));
+			v.emission = Vector(Max(0.0, v.emission.x), Max(0.0, v.emission.y), Max(0.0, v.emission.z));
+			UChar legacy[52];
+			WriteMaterial(legacy, v);
+			for (UInt32 socket = 1; socket <= 9; ++socket)
+			{
+				UChar value[28];
+				const UInt32 size = m::LegacyParameter(legacy, 1, socket, value, generation);
+				if (socket == 9) delta::WF(value + m::kValueHeader, Float32(v.emissionStrength));
+				if (!m::ValidParameter(m::Principled, socket, value, size, generation))
+				{
+					error = String("Invalid Cinecycles material parameter: ") + (source ? source->GetName() : String("default"));
+					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+				}
+				Add({ id, delta::Material, m::Field(1, socket) }, value, size) iferr_return;
+			}
+			for (const auto& image : authored.images)
+			{
+				const Int32 length = image.filename.GetCStringLen(STRINGENCODING::UTF8);
+				if (length < 0 || length >= 32768) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Image path too long."_s);
+				Bytes path;
+				path.Resize(m::kValueHeader + length + 1) iferr_return;
+				delta::W64(path.GetFirst(), generation); delta::W32(path.GetFirst() + 8, m::Utf8); delta::W32(path.GetFirst() + 12, 0);
+				image.filename.GetCString(reinterpret_cast<Char *>(path.GetFirst() + m::kValueHeader), length + 1, STRINGENCODING::UTF8);
+				Add({ id, delta::Material, m::Field(image.id, 1) }, path.GetFirst(), path.GetCount()) iferr_return;
+				const UInt32 options[] = { image.colorspace, image.interpolation, image.extension, image.alpha };
+				for (UInt32 option = 0; option < 4; ++option)
+				{
+					UChar value[20];
+					delta::W64(value, generation); delta::W32(value + 8, m::Word); delta::W32(value + 12, 0);
+					delta::W32(value + m::kValueHeader, options[option]);
+					Add({ id, delta::Material, m::Field(image.id, option + 2) }, value, sizeof(value)) iferr_return;
+				}
+			}
+			return maxon::OK;
+		}
 		const UInt32 slot = controls.MaterialSlot(source) iferr_return;
 		if (controls.error.IsPopulated())
 		{
@@ -567,6 +622,7 @@ struct IncrementalScene
 		exporter.ocio = ocio;
 		exporter.renderInit.Init(document);
 		exporter.stableSlots = true;
+		exporter.graphDefaults = true;
 		exporter.readonly = true;
 		exporter.includeHidden = true;
 		exporter.recordTriangleSources = true;

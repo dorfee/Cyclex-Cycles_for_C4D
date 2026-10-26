@@ -13,6 +13,7 @@
 #include "maxon/nodeslib.h"
 #include "maxon/nodetemplate.h"
 #include "maxon/derived_nodeattributes.h"
+#include "../../shared/material_graph_wire.h"
 
 namespace cinecycles
 {
@@ -27,12 +28,17 @@ maxon::nodes::NodeSystemClass g_nodeClass;
 
 template<typename T>
 maxon::Result<T>
-Value(const maxon::GraphNode& node, const char *id)
+Value(const maxon::GraphNode& node, const char *id, Bool defaults = false)
 {
 	iferr_scope;
 	const maxon::GraphNode port = node.GetInputs().FindChild(maxon::Id(id)) iferr_return;
 	if (!port.IsValid())
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Missing Cinecycles material port."_s);
+	if (defaults)
+	{
+		const auto stored = port.GetPortValue<T>() iferr_return;
+		if (stored) return stored.GetValueOrDefault();
+	}
 	// SDK graph evaluation resolves upstream constant nodes and conversions.
 	// Do not reject a connection that already has an effective value.
 	const auto value = port.GetEffectivePortValue<T>() iferr_return;
@@ -41,25 +47,25 @@ Value(const maxon::GraphNode& node, const char *id)
 	return value.GetValueOrDefault();
 }
 maxon::Result<MaterialValues>
-ReadNode(const maxon::GraphNode& node)
+ReadNode(const maxon::GraphNode& node, Bool defaults = false)
 {
 	iferr_scope;
 	MaterialValues v;
 	v.principled = true;
-	const maxon::Color color = Value<maxon::Color>(node, "base_color") iferr_return;
-	const maxon::Color emission = Value<maxon::Color>(node, "emission_color") iferr_return;
-	const Float strength = Value<Float>(node, "emission_strength") iferr_return;
+	const maxon::Color color = Value<maxon::Color>(node, "base_color", defaults) iferr_return;
+	const maxon::Color emission = Value<maxon::Color>(node, "emission_color", defaults) iferr_return;
+	const Float strength = Value<Float>(node, "emission_strength", defaults) iferr_return;
 	if (!(strength >= 0 && strength <= 1.0e9))
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid emission strength."_s);
 	v.color = Vector(color.r, color.g, color.b);
 	v.emission = Vector(emission.r, emission.g, emission.b);
 	v.emissionStrength = strength;
-	v.roughness = Value<Float>(node, "roughness") iferr_return;
-	v.metallic = Value<Float>(node, "metallic") iferr_return;
-	v.ior = Value<Float>(node, "ior") iferr_return;
-	v.specular = Value<Float>(node, "specular") iferr_return;
-	v.transmission = Value<Float>(node, "transmission") iferr_return;
-	v.alpha = Value<Float>(node, "alpha") iferr_return;
+	v.roughness = Value<Float>(node, "roughness", defaults) iferr_return;
+	v.metallic = Value<Float>(node, "metallic", defaults) iferr_return;
+	v.ior = Value<Float>(node, "ior", defaults) iferr_return;
+	v.specular = Value<Float>(node, "specular", defaults) iferr_return;
+	v.transmission = Value<Float>(node, "transmission", defaults) iferr_return;
+	v.alpha = Value<Float>(node, "alpha", defaults) iferr_return;
 	return v;
 }
 class CreateMaterialCommand final : public CommandData
@@ -100,7 +106,7 @@ class CreateMaterialCommand final : public CommandData
 }
 
 maxon::Result<Bool>
-ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& error)
+ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& error, Bool graphDefaults)
 {
 	iferr_scope_handler
 	{
@@ -124,9 +130,18 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 	const auto asset = node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
 	if (asset.Get<0>() != kSurface)
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Unsupported Cinecycles surface node."_s);
-	values = ReadNode(node) iferr_return;
+	if (!graphDefaults)
+	{
+		MaterialGraphData authored;
+		ReadCinecyclesGraph(material, material->GetDocument(), authored, error) iferr_return;
+		if (!authored.images.IsEmpty()) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
+			"Image Texture is available in incremental Cinecycles IPR. The legacy offline snapshot does not carry shader graphs yet."_s);
+	}
+	values = ReadNode(node, graphDefaults) iferr_return;
 	return true;
 }
+
+#include "material_image_export.inc"
 
 MAXON_METHOD maxon::Result<void>
 MaterialNodeSpace::Init(maxon::DataDictionary data)

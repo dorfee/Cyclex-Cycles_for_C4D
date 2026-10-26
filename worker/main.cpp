@@ -28,6 +28,43 @@
 #include "worker/scene_builder.h"
 #include "worker/pass_buffer.h"
 #include "worker/delta_scene.h"
+#ifdef WITH_OCIO
+#include <OpenColorIO/OpenColorIO.h>
+#endif
+
+// The host already sends linear Rec.709/sRGB primaries. Keep the worker's
+// image interpretation in that space even if an inherited OCIO env config
+// names ACEScg as scene_linear. Only this worker process is configured.
+static void configure_image_working_space() {
+#ifdef WITH_OCIO
+  namespace OCIO = OCIO_NAMESPACE;
+  auto config = OCIO::Config::Create();
+  auto linear = OCIO::ColorSpace::Create();
+  linear->setName("Cinecycles Linear Rec.709");
+  linear->addAlias("lin_rec709_scene");
+  linear->addAlias("Linear");
+  linear->addAlias("lin_srgb");
+  linear->setIsData(false);
+  config->addColorSpace(linear);
+  config->setRole(OCIO::ROLE_SCENE_LINEAR, linear->getName());
+  auto srgb = OCIO::ColorSpace::Create();
+  srgb->setName("sRGB");
+  srgb->addAlias("srgb_rec709_scene");
+  srgb->addAlias("srgb_rec709_display");
+  auto decode = OCIO::ExponentWithLinearTransform::Create();
+  // Blender's config.ocio sRGB curve, using the ready OCIO transform.
+  const double gamma[4] = { 2.4, 2.4, 2.4, 1.0 }, offset[4] = { 0.055, 0.055, 0.055, 0.0 };
+  decode->setGamma(gamma); decode->setOffset(offset);
+  srgb->setTransform(decode, OCIO::COLORSPACE_DIR_TO_REFERENCE);
+  config->addColorSpace(srgb);
+  // No default_byte/default_float roles: Cycles' ready Auto path then uses
+  // file metadata/bit depth for builtin sRGB vs linear. No arbitrary profiles
+  // are advertised without an explicit conversion into the working space.
+  OCIO::SetCurrentConfig(config);
+  const char *inherited = std::getenv("OCIO");
+  if (inherited && *inherited) std::cerr << "Cinecycles: worker images use Linear Rec.709; inherited OCIO profile is overridden in this worker process. Supported image spaces: sRGB, Linear sRGB, Non-Color.\n";
+#endif
+}
 
 namespace p = cinecycles::protocol;
 namespace d = cinecycles::delta;
@@ -217,10 +254,14 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     if (delta_model) scene_params.bvh_type=ccl::BVH_TYPE_DYNAMIC;
     const bool created = !job.session || job.session->params.modified(params) ||
       (snapshot && job.previous && !cinecycles::worker::SameLayout(*snapshot,*job.previous)) ||
+      (delta_model && job.delta_previous && delta_model->epoch != job.delta_previous->epoch) ||
       (delta_model && !job.delta_previous);
     if (created) {
+      // Editable ImageTexture nodes now own ImageHandles. Release them while
+      // the old scene's ImageManager is still alive, before replacing Session.
+      job.delta_scene={};
+      job.scene_state = {}; job.previous.reset(); job.delta_previous.reset();
       job.session = std::make_unique<ccl::Session>(params, scene_params);
-      job.scene_state = {}; job.previous.reset(); job.delta_previous.reset(); job.delta_scene={};
     }
     auto& session = *job.session;
     if (job.persistent) std::cerr << "Cinecycles session: " << (created ? "created" : "reused") << '\n';
@@ -306,6 +347,7 @@ int main(int argc, char** argv) {
     if ((argc != 5 && argc != 7) || std::string(argv[1]) != "--pipe" || std::string(argv[3]) != "--resources" ||
         (argc == 7 && std::string(argv[5]) != "--scene")) throw std::runtime_error("Usage: --pipe NAME --resources DIR --scene XML");
     ccl::path_init(argv[4]);
+    configure_image_working_space();
     if (argc == 7 && !ccl::path_is_file(argv[6])) throw std::runtime_error("Test scene file does not exist");
     const std::string pipe_name = argv[2];
     if (pipe_name.rfind("\\\\.\\pipe\\cinecycles-", 0) != 0) throw std::runtime_error("Invalid pipe namespace");
@@ -324,7 +366,7 @@ int main(int argc, char** argv) {
     Job job;
     Mapping mapping;
     bool hello = false, started = false, notified = false, persistent = false, incremental = false, applied_notified = false;
-    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false, material_graph = false, object_properties = false, material_bindings = false;
+    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false, material_graph = false, object_properties = false, material_bindings = false, material_images = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
     std::uint32_t start_request = 0, width = 0, height = 0;
@@ -406,6 +448,7 @@ int main(int argc, char** argv) {
         material_graph=incremental && (handshake.payload.features&d::material::kFeature)!=0;
         object_properties=incremental && (handshake.payload.features&d::kFeatureObjectProperties)!=0;
         material_bindings=incremental && (handshake.payload.features&d::binding::kFeature)!=0;
+        material_images=material_graph && (handshake.payload.features&d::material::kImageFeature)!=0;
         multi_light=(handshake.payload.features&cinecycles::scene::kFeatureMultiLight)!=0;
         render_tags=(handshake.payload.features&cinecycles::scene::kFeatureRenderTags)!=0;
         shading=(handshake.payload.features&cinecycles::scene::kFeatureShading)!=0;
@@ -414,7 +457,7 @@ int main(int argc, char** argv) {
         area_light=(handshake.payload.features&cinecycles::scene::kFeatureAreaLight)!=0;
         p::EncodedHandshake ack; p::ProtocolError e;
         if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
-        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0),ack,4);
+        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0) | (material_images?d::material::kImageFeature:0),ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         hello = true; continue;
       }
@@ -505,7 +548,7 @@ int main(int argc, char** argv) {
         if(delta_request) {
           Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
           d::Transaction transaction;std::string error;
-          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings) ||
+          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
             send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
           }

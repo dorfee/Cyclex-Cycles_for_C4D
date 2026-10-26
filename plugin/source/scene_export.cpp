@@ -177,6 +177,7 @@ public:
 	maxon::BaseArray<BaseObject *> lightSources;
 	maxon::BaseArray<GeometryRange> ranges;
 	Bool stableSlots = false;
+	Bool graphDefaults = false; // Only IPR geometry bookkeeping; real values come from MaterialDesc.
 	maxon::BaseArray<TriangleShading> shading;
 	Bool hasSmooth = false;
 	Bool clay = false;
@@ -225,7 +226,7 @@ public:
 		Material value;
 		if (source && !clay)
 		{
-			const Bool ownMaterial = ReadCinecyclesMaterial(source, value, error) iferr_return;
+			const Bool ownMaterial = ReadCinecyclesMaterial(source, value, error, graphDefaults) iferr_return;
 			if (ownMaterial)
 			{
 				value.color = Linear(value.color);
@@ -1291,7 +1292,7 @@ ExportSnapshot(BaseDocument *document,
 		}
 	}
 	GePrint(
-		"Cinecycles supports Principled uniform/effective constant inputs, native uniform diffuse/emission and Polygon Selection material assignments. Varying textures/shader graphs and native reflection layers are not translated yet. Point-light intensity remains approximate."_s);
+		"Cinecycles snapshot: uniform Principled, native diffuse/emission and Polygon Selection. Image Texture is supported by incremental IPR; legacy offline snapshots, native reflection layers and other varying graphs still need adapters. Point-light intensity remains approximate."_s);
 	return true;
 }
 #include "scene_incremental.inc"
