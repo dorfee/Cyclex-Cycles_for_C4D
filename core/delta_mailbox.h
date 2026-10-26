@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 #include "../shared/scene_delta_wire.h"
+#include "../shared/material_graph_wire.h"
 #include "../shared/scene_limits.h"
 
 // Original IPC glue. Immutable refcounted byte values, no SDK objects. C4D only
@@ -182,6 +183,17 @@ class Mailbox
 			if (!_slots[index].key.id || _slots[index].key == key)
 				return &_slots[index];
 		return nullptr;
+	}
+	bool ActiveMaterialSocket(const Slot& slot) const // Caller holds _lock.
+	{
+		if (slot.key.kind != Material || !material::IsSocketField(slot.key.field)) return true;
+		const Slot *presence = Find({ slot.key.id, Material, 0 });
+		const Slot *graph = Find({ slot.key.id, Material, material::kGraphField });
+		if (!presence || !presence->value || presence->value->size != 4 || !R32(presence->value->data) ||
+				!graph || !graph->value || graph->value->size < material::kHeader) return false;
+		const unsigned type = material::TypeOf(graph->value->data, material::FieldNode(slot.key.field));
+		return material::ValidParameter(type, material::FieldSocket(slot.key.field), slot.value->data,
+				slot.value->size, R64(graph->value->data + 16));
 	}
 	void ReleaseSent()
 	{
@@ -464,7 +476,7 @@ public:
 		for (unsigned i = 0; i < _capacity; ++i)
 		{
 			const Slot& slot = _slots[i];
-			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)))
+			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot))
 				continue;
 			_sent[_sentCount++] = { slot.key, slot.value, slot.ack };
 			Blob::Keep(slot.value);

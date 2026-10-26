@@ -2,6 +2,7 @@
 #include "core/delta_mailbox.h"
 #include "shared/scene_delta_model.h"
 #include "core/light_radiance.h"
+#include "shared/object_settings.h"
 #include <limits>
 #include <cstdlib>
 #include <iostream>
@@ -51,6 +52,176 @@ static bool Same(const d::Model& a,const d::Model& b)
 {
 	if(a.fields.size()!=b.fields.size())return false;
 	for(const auto& [key,value]:a.fields){auto it=b.fields.find(key);if(it==b.fields.end()||*it->second!=*value)return false;}return true;
+}
+// M2 contract cases: prepared with the implementation, not run at this checkpoint.
+static Fields GraphMaterial(unsigned type)
+{
+	const auto fixture=Fixture();unsigned char legacy[52],graph[80];
+	d::W32(legacy,type);std::memcpy(legacy+4,fixture.at({1,d::Material,2}).data(),12);
+	std::memcpy(legacy+16,fixture.at({1,d::Material,3}).data(),12);
+	for(unsigned f=4;f<=9;++f)std::memcpy(legacy+28+(f-4)*4,fixture.at({1,d::Material,f}).data(),4);
+	const unsigned size=d::material::LegacyGraph(type,graph);
+	Fields fields;fields[{1,d::Material,0}]=Word(1);fields[{1,d::Material,d::material::kGraphField}]=d::Bytes(graph,graph+size);
+	for(unsigned i=0;i<d::R32(graph+4);++i)
+	{
+		const auto* spec=graph+d::material::kHeader+i*d::material::kNode;
+		const unsigned node=d::R32(spec),nodeType=d::R32(spec+4);
+		for(unsigned socket=1;socket<=d::material::ParameterCount(nodeType);++socket)
+		{
+			unsigned char value[28];const unsigned n=d::material::LegacyParameter(legacy,node,socket,value,d::R64(graph+16));
+			fields[{1,d::Material,d::material::Field(node,socket)}]=d::Bytes(value,value+n);
+		}
+	}
+	return fields;
+}
+static void MaterialContract()
+{
+	const auto principal=GraphMaterial(1),diffuse=GraphMaterial(0);
+	const auto& pg=principal.at({1,d::Material,d::material::kGraphField});
+	const auto& dg=diffuse.at({1,d::Material,d::material::kGraphField});
+	Require(d::material::ValidGraph(pg.data(),unsigned(pg.size()))&&d::material::ValidGraph(dg.data(),unsigned(dg.size())),"legacy graph descriptions");
+	for(unsigned n=0;n<dg.size();++n)Require(!d::material::ValidGraph(dg.data(),n),"truncated graph accepted");
+	auto invalid=dg;d::W32(invalid.data()+d::material::kHeader+3*d::material::kNode,3);
+	d::W64(invalid.data()+16,d::material::StructureHash(invalid.data(),unsigned(invalid.size())));
+	Require(!d::material::ValidGraph(invalid.data(),unsigned(invalid.size())),"self-connected graph accepted");
+	unsigned char unused[4]{};Require(!d::ValidScalar({1,d::Material,65535},unused,0),"unknown zero-byte field accepted");
+	auto nonfinite=principal.at({1,d::Material,d::material::Field(1,3)});
+	d::WF(nonfinite.data()+d::material::kValueHeader,std::numeric_limits<float>::quiet_NaN());
+	Require(!d::material::ValidValue(nonfinite.data(),unsigned(nonfinite.size())),"nonfinite material value accepted");
+	auto wrongType=principal.at({1,d::Material,d::material::Field(1,1)});
+	Require(!d::material::ValidParameter(d::material::Principled,3,wrongType.data(),unsigned(wrongType.size()),d::R64(pg.data()+16)),"color accepted in scalar socket");
+	Fields fixture=Fixture();for(unsigned f=1;f<=9;++f)fixture.erase({1,d::Material,f});
+	for(const auto& [key,value]:principal)fixture[key]=value;
+	d::Quality quality;d::Mailbox box(Clock);now+=1000;
+	Require(box.Begin(201,quality)&&Publish(box,fixture)&&box.Next(),"graph material initial load");
+	auto first=Packet(box);auto state=Apply({},first);Ack(box,first);
+	d::Transaction ignored;std::string error;
+	Require(!d::Decode(box.Packet()->data,box.Packet()->size,ignored,error,true,false),"unnegotiated material graph accepted");
+	const d::Key rough{1,d::Material,d::material::Field(1,3)},color{1,d::Material,d::material::Field(1,1)};
+	Fields edits;edits[rough]=principal.at(rough);d::WF(edits[rough].data()+d::material::kValueHeader,.23f);
+	now+=200;Require(Publish(box,edits)&&box.Next(),"roughness delta");auto next=Packet(box);
+	Require(next.operations.size()==1&&next.operations[0].key==rough,"value edit sent graph or geometry");
+	const auto* mesh=state.Get(d::Mesh,2,1);state=Apply(state,next);
+	Require(state.Get(d::Mesh,2,1)==mesh,"material edit copied mesh");
+	Fields pending;pending[color]=principal.at(color);d::WF(pending[color].data()+d::material::kValueHeader,.31f);
+	now+=20;Require(Publish(box,pending),"pending independent color");
+	pending.clear();pending[rough]=edits[rough];d::WF(pending[rough].data()+d::material::kValueHeader,.67f);
+	now+=20;Require(Publish(box,pending)&&!box.Next(),"material bypassed ACK barrier");Ack(box,next);
+	now+=200;Require(box.Next(),"material burst lost");auto burst=Packet(box);
+	Require(burst.operations.size()==2,"independent socket burst lost or duplicated structure");
+	state=Apply(state,burst);Ack(box,burst);
+	Require(Publish(box,pending)&&!box.Ready(),"same socket created a revision");
+	auto stale=burst;stale.base=state.revision;stale.scene=state.revision+1;stale.render=state.render+1;
+	stale.operations.resize(1);auto bad=std::make_shared<d::Bytes>(*stale.operations[0].value);
+	d::W64(bad->data(),d::R64(bad->data())+1);stale.operations[0].value=bad;
+	d::Model untouched=state;
+	Require(!state.Apply(stale,untouched,error)&&Same(untouched,state),"stale socket mutated model");
+	// Both directions must suppress obsolete slots, including a graph edit which
+	// coalesces with unacknowledged values of the old structure.
+	now+=200;Require(Publish(box,diffuse)&&box.Next(),"principled to diffuse");auto toDiffuse=Packet(box);
+	state=Apply(state,toDiffuse);
+	now+=20;Require(Publish(box,principal),"back to principled while awaiting ACK");Ack(box,toDiffuse);
+	now+=200;Require(box.Next(),"coalesced graph generation missing");auto toPrincipal=Packet(box);
+	for(const auto& op:toPrincipal.operations)
+		if(d::material::IsSocketField(op.key.field))Require(d::material::FieldNode(op.key.field)==1,"retired emission socket leaked");
+	state=Apply(state,toPrincipal);Ack(box,toPrincipal);
+	d::Mailbox fresh(Clock);Fields full=Fixture();for(unsigned f=1;f<=9;++f)full.erase({1,d::Material,f});
+	for(const auto& [key,value]:principal)full[key]=value;
+	Require(fresh.Begin(202,quality)&&Publish(fresh,full)&&fresh.Next(),"independent graph reload");
+	const auto independent=Apply({},Packet(fresh));
+	for(const auto& [key,value]:independent.fields)Require(state.Get(key.kind,key.id,key.field)&&*state.Get(key.kind,key.id,key.field)==*value,"graph delta differs from full export");
+}
+static void ObjectContract()
+{
+	namespace o=cinecycles::object_settings;
+	o::State state;unsigned resolved=0;
+	o::Override grandparent;grandparent.groups=o::Visibility|o::Exclusion|o::Matte;
+	grandparent.values.rays=0;grandparent.values.excluded=true;grandparent.values.holdout=true;
+	o::Override parent;parent.values.rays=0; // No Override: values have no effect.
+	o::Override child;child.groups=o::Visibility|o::Exclusion;
+	child.values.rays=o::All;child.values.excluded=false;
+	o::Accumulate(state,resolved,child);o::Accumulate(state,resolved,parent);o::Accumulate(state,resolved,grandparent);
+	Require(state.rays==o::All&&!state.excluded&&state.holdout,"nearest group did not replace parent atomically");
+	state={};resolved=0;child.enabled=false;
+	o::Accumulate(state,resolved,child);o::Accumulate(state,resolved,parent);o::Accumulate(state,resolved,grandparent);
+	Require(state.rays==0&&state.excluded&&state.holdout,"disabled tag blocked ancestor inheritance");
+	for(unsigned enabled=0;enabled<2;++enabled)for(unsigned exclude=0;exclude<2;++exclude)
+	{
+		const auto old=o::Legacy(enabled!=0,exclude!=0);
+		Require(old.enabled==bool(enabled)&&old.values.excluded==bool(exclude)&&
+			old.groups==(exclude?o::Exclusion:0u),"legacy migration activated former placeholders");
+	}
+	state={};resolved=0;
+	o::Accumulate(state,resolved,o::Legacy(true,false));o::Accumulate(state,resolved,o::Legacy(true,true));
+	Require(state.excluded&&state.rays==o::All&&state.terminatorGeometry==.1f,"legacy Exclude or native defaults changed");
+	Fields fixture=Fixture();fixture[{2,d::Object,3}]=Word(o::All);fixture[{2,d::Object,4}]=Word(0);
+	fixture[{2,d::Object,5}]=Word(0);fixture[{2,d::Object,6}]=Floats({.1f});fixture[{2,d::Object,7}]=Floats({0});
+	d::Quality quality;d::Mailbox box(Clock);now+=1000;
+	Require(box.Begin(301,quality)&&Publish(box,fixture)&&box.Next(),"object property full load");
+	auto first=Packet(box);auto model=Apply({},first);Ack(box,first);
+	d::Transaction ignored;std::string error;
+	Require(!d::Decode(box.Packet()->data,box.Packet()->size,ignored,error,true,true,false),"unnegotiated object properties accepted");
+	Fields edit;edit[{2,d::Object,3}]=Word(o::All&~o::Camera);now+=200;
+	Require(Publish(box,edit)&&box.Next(),"ray visibility delta");auto changed=Packet(box);
+	Require(changed.operations.size()==1&&changed.operations[0].key==d::Key{2,d::Object,3},"object change sent geometry or other fields");
+	const auto* mesh=model.Get(d::Mesh,2,1);model=Apply(model,changed);Ack(box,changed);
+	Require(model.Get(d::Mesh,2,1)==mesh,"object properties copied mesh");
+	Require(Publish(box,edit)&&!box.Ready(),"identical object values created a revision");
+	const auto invalidMask=Word(64),invalidId=Word(32768),nan=Floats({std::numeric_limits<float>::quiet_NaN()});
+	Require(!d::ValidScalar({2,d::Object,3},invalidMask.data(),4),"unknown ray categories accepted");
+	Require(!d::ValidScalar({2,d::Object,5},invalidId.data(),4),"out-of-range pass index accepted");
+	Require(!d::ValidScalar({2,d::Object,6},nan.data(),4),"nonfinite terminator accepted");
+	auto missing=first;missing.epoch=302;
+	for(auto it=missing.operations.begin();it!=missing.operations.end();++it)
+		if(it->key==d::Key{2,d::Object,7}){missing.operations.erase(it);break;}
+	d::Model empty,out;Require(!empty.Apply(missing,out,error)&&out.fields.empty(),"partial initial property block accepted");
+}
+static void BindingContract()
+{
+	namespace b=d::binding;
+	Fields fixture=Fixture();const auto topology=d::R64(fixture.at({2,d::Mesh,1}).data()+8);
+	d::Bytes uv(d::kUvHeader+2*(8+24));d::W32(uv.data(),d::kUvVersion);d::W32(uv.data()+4,1);d::W64(uv.data()+8,topology);d::W32(uv.data()+16,2);
+	for(unsigned i=0;i<2;++i)d::W32(uv.data()+d::kUvHeader+i*32,i);
+	fixture[{2,d::Mesh,d::kUvField}]=uv;
+	d::Bytes map(b::kMapHeader+2*b::kSlot+4);d::W32(map.data(),b::kVersion);d::W32(map.data()+4,1);d::W64(map.data()+8,topology);d::W32(map.data()+16,2);
+	d::Bytes meta(b::kMetaHeader+2*b::kRecord);d::W32(meta.data(),b::kVersion);d::W32(meta.data()+4,2);
+	for(unsigned i=0;i<2;++i)
+	{
+		auto* slot=map.data()+b::kMapHeader+i*b::kSlot;d::W64(slot,1001+i);d::W64(slot+8,1);
+		auto* r=meta.data()+b::kMetaHeader+i*b::kRecord;d::W64(r,1001+i);d::W32(r+8,i);d::W32(r+12,6);
+		for(unsigned m:{24u,72u})for(unsigned diagonal:{0u,20u,40u})d::WF(r+m+diagonal,1);
+		for(unsigned offset=120;offset<132;offset+=4)d::WF(r+offset,1);d::WF(r+132,.01f);
+	}
+	Require(b::ValidMap(map.data(),unsigned(map.size()))&&b::ValidMeta(meta.data(),unsigned(meta.size()))&&b::Compatible(map.data(),meta.data()),"independent binding map/metadata schema");
+	for(unsigned n=0;n<meta.size();++n)Require(!b::ValidMeta(meta.data(),n),"truncated binding metadata accepted");
+	auto duplicate=map;d::W64(duplicate.data()+b::kMapHeader+b::kSlot,1001);
+	Require(!b::ValidMap(duplicate.data(),unsigned(duplicate.size())),"duplicate assignment ID accepted");
+	fixture[{2,d::Mesh,b::kMapField}]=map;fixture[{2,d::Mesh,b::kMetaField}]=meta;
+	d::Quality quality;d::Mailbox box(Clock);now+=1000;
+	Require(box.Begin(401,quality)&&Publish(box,fixture)&&box.Next(),"binding full load");auto first=Packet(box);auto model=Apply({},first);Ack(box,first);
+	d::Transaction ignored;std::string error;
+	Require(!d::Decode(box.Packet()->data,box.Packet()->size,ignored,error,true,true,true,false),"unnegotiated binding metadata accepted");
+	Fields axis;auto moved=meta;d::WF(moved.data()+b::kMetaHeader+24+12,25);axis[{2,d::Mesh,b::kMetaField}]=moved;now+=200;
+	Require(Publish(box,axis)&&box.Next(),"axis metadata delta");auto changed=Packet(box);
+	Require(changed.operations.size()==1&&changed.operations[0].key==d::Key{2,d::Mesh,b::kMetaField},"axis edit transmitted UVs, face map or positions");
+	const auto* mesh=model.Get(d::Mesh,2,1);const auto* coordinates=model.Get(d::Mesh,2,d::kUvField);
+	model=Apply(model,changed);Ack(box,changed);
+	Require(model.Get(d::Mesh,2,1)==mesh&&model.Get(d::Mesh,2,d::kUvField)==coordinates,"metadata edit copied geometry/UV buffers");
+	Require(Publish(box,axis)&&!box.Ready(),"duplicate axis observation created a revision");
+	Fields selection;auto selected=map;d::W32(selected.data()+b::kMapHeader+2*b::kSlot,1);selection[{2,d::Mesh,b::kMapField}]=selected;now+=200;
+	Require(Publish(box,selection)&&box.Next(),"selection binding delta");auto selectedTx=Packet(box);
+	Require(selectedTx.operations.size()==1&&selectedTx.operations[0].key.field==b::kMapField,"selection edit transmitted mesh");
+	model=Apply(model,selectedTx);Ack(box,selectedTx);
+	Require(model.Get(d::Mesh,2,1)==mesh,"selection changed position blob");
+	auto stale=selectedTx;stale.base=model.revision;stale.scene=model.revision+1;stale.render=model.render+1;
+	auto bad=std::make_shared<d::Bytes>(selected);d::W64(bad->data()+8,topology+1);stale.operations={{ {2,d::Mesh,b::kMapField},bad }};
+	d::Model untouched=model;Require(!model.Apply(stale,untouched,error)&&Same(untouched,model),"stale assignment topology mutated model");
+	// The new map is authoritative even when old Mesh field 1 still names a
+	// removed material. Shader reassignment must not force a vertex update.
+	Fields reassigned;for(const auto& [key,value]:Fixture())if(key.kind==d::Material)reassigned[{2,d::Material,key.field}]=value;
+	reassigned[{1,d::Material,0}]=Word(0);for(unsigned i=0;i<2;++i)d::W64(selected.data()+b::kMapHeader+i*b::kSlot+8,2);
+	reassigned[{2,d::Mesh,b::kMapField}]=selected;now+=200;Require(Publish(box,reassigned)&&box.Next(),"reassignment plus material removal");
+	model=Apply(model,Packet(box));Require(model.Get(d::Mesh,2,1)==mesh&&!model.Present(d::Material,1),"legacy IDs forced geometry rewrite or material retention");
 }
 int main()
 {
@@ -115,5 +286,8 @@ int main()
 	Require(cinecycles::LightColor(red,green,blue)&&red==1.3&&green==.2&&blue==0,"gamut clamp destroyed HDR or retained negative radiance");
 	red=std::numeric_limits<double>::quiet_NaN();Require(!cinecycles::LightColor(red,green,blue),"nonfinite color accepted");
 	red=1.;green=std::numeric_limits<double>::infinity();Require(!cinecycles::LightColor(red,green,blue),"infinite color accepted");
+	MaterialContract();
+	ObjectContract();
+	BindingContract();
 	std::cout<<checks<<" incremental model/mailbox checks passed\n";
 }

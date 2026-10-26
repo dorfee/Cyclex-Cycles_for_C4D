@@ -8,6 +8,7 @@ namespace cinecycles::delta
 using U64 = unsigned long long;
 constexpr unsigned kFeature = 4096, kMagic = 0x324C4443;
 constexpr unsigned kFeatureUv = 1u << 13;
+constexpr unsigned kFeatureObjectProperties = 1u << 15;
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
 constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
@@ -90,7 +91,7 @@ ScalarSize(unsigned kind, unsigned field)
 	if (field == 0)
 		return kind >= Object && kind <= Settings ? 4 : 0;
 	if (kind == Object)
-		return field == 1 ? 48 : (field == 2 ? 4 : 0);
+		return field == 1 ? 48 : (field >= 2 && field <= 7 ? 4 : 0);
 	if (kind == Camera)
 		return field == 1 ? 48 : ((field == 2 || field == 3) ? 4 : 0);
 	if (kind == Material)
@@ -104,12 +105,19 @@ ScalarSize(unsigned kind, unsigned field)
 inline bool
 ValidScalar(Key key, const unsigned char *p, unsigned n)
 {
-	if (!key.id || !p || n != ScalarSize(key.kind, key.field))
+	if (!key.id || !p || !n || n != ScalarSize(key.kind, key.field))
 		return false;
 	if (key.field == 0)
 		return R32(p) <= 1;
 	if ((key.kind == Object && key.field == 2) || key.kind == Settings)
 		return R32(p) <= 1;
+	if (key.kind == Object && key.field >= 3)
+	{
+		if (key.field == 3) return R32(p) <= 63; // Portable ray categories, not Cycles bits.
+		if (key.field == 4) return R32(p) <= 1; // Holdout.
+		if (key.field == 5) return R32(p) <= 32767; // Pass index.
+		return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1; // Terminator geometry/shading.
+	}
 	if (key.kind == Camera && key.field == 3)
 		return R32(p) <= 1;
 	if (key.kind == Material && key.field == 1)

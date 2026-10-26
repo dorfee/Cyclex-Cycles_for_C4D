@@ -13,6 +13,8 @@
 #include <windows.h>
 #include "../shared/scene_limits.h"
 #include "../shared/scene_delta_wire.h"
+#include "../shared/material_graph_wire.h"
+#include "../shared/material_binding_wire.h"
 
 namespace cinecycles::client
 {
@@ -304,7 +306,7 @@ Run(const Options& initial)
 	unsigned size = 0;
 	// Persistent IPR can change snapshot schema between revisions. Negotiate all current schemas.
 	if (persistent)
-		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv : 0));
+		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv | delta::material::kFeature | delta::kFeatureObjectProperties | delta::binding::kFeature : 0));
 	if (o.progressive)
 		handshake[4] |= 8;
 	const bool multi_light = o.payload_size >= 28 && Get32(o.payload + 24) == 2;
@@ -347,6 +349,12 @@ Run(const Options& initial)
 	if (o.incremental && (Get32(response + 4) & delta::kFeature) == 0)
 		return Result::UnsupportedFeature;
 	if (o.incremental && (Get32(response + 4) & delta::kFeatureUv) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (Get32(response + 4) & delta::material::kFeature) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (Get32(response + 4) & delta::kFeatureObjectProperties) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (Get32(response + 4) & delta::binding::kFeature) == 0)
 		return Result::UnsupportedFeature;
 	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
 	if (persistent && (Get32(response + 4) & 2047u) != 2047u)

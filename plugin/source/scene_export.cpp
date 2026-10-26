@@ -43,6 +43,10 @@
 #include "ostage.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"
+#include "object_settings.h"
+#include "tcompositing.h"
+#include "../../shared/material_graph_wire.h"
+#include "../../shared/material_binding_wire.h"
 #include "maxon/hashmap.h"
 #include "tphong.h"
 #include "../../shared/scene_limits.h"
@@ -90,11 +94,19 @@ struct PointLight
 	Float sizeU = 1, sizeV = 1, spread = 3.141592653589793;
 	Bool visible = false;
 };
+struct FaceAssignment
+{
+	BaseMaterial *material = nullptr;
+	TextureTag *tag = nullptr;
+	BaseObject *owner = nullptr;
+};
 struct Inherited
 {
 	Bool visible = true;
 	BaseMaterial *material = nullptr;
 	Bool excluded = false;
+	Bool layerExcluded = false;
+	object_settings::State objectProperties;
 };
 
 void
@@ -286,17 +298,15 @@ public:
 			diffuse = value.color; // Keep the validated legacy prefix.
 		return result;
 	}
-	maxon::Result<void> FaceMaterials(PolygonObject *mesh,
+	maxon::Result<void> FaceAssignments(PolygonObject *mesh,
 																		const Inherited& state,
-																		maxon::BaseArray<UInt32>& faceMaterials)
+																		maxon::BaseArray<FaceAssignment>& sources)
 	{
 		iferr_scope;
 		const Int32 faces = mesh->GetPolygonCount();
-		maxon::BaseArray<BaseMaterial *> sources;
 		sources.Resize(faces) iferr_return;
-		faceMaterials.Resize(faces) iferr_return;
 		for (Int32 i = 0; i < faces; ++i)
-			sources[i] = clay ? nullptr : state.material;
+			sources[i] = { clay ? nullptr : state.material, nullptr, nullptr };
 		maxon::BaseArray<BaseObject *> owners;
 		for (BaseObject *owner = clay ? nullptr : mesh; owner; owner = AssignmentParent(owner))
 		{
@@ -346,7 +356,7 @@ public:
 				if (!selection)
 				{
 					for (Int32 i = 0; i < faces; ++i)
-						sources[i] = material;
+						sources[i] = { material, static_cast<TextureTag *>(tag), owners[ownerIndex] };
 				}
 				else
 				{
@@ -358,24 +368,34 @@ public:
 						if (first >= faces)
 							break;
 						for (Int32 i = Max(0, first); i <= Min(faces - 1, last); ++i)
-							sources[i] = material;
+							sources[i] = { material, static_cast<TextureTag *>(tag), owners[ownerIndex] };
 					}
 				}
 			}
 		}
+		return maxon::OK;
+	}
+	maxon::Result<void> FaceMaterials(PolygonObject *mesh, const Inherited& state,
+			maxon::BaseArray<UInt32>& faceMaterials)
+	{
+		iferr_scope;
+		maxon::BaseArray<FaceAssignment> sources;
+		FaceAssignments(mesh, state, sources) iferr_return;
+		const Int32 faces = mesh->GetPolygonCount();
+		faceMaterials.Resize(faces) iferr_return;
 		// Translate only materials used by a face. An empty or missing selection
 		// must not fail the render because its unused shader is unsupported.
 		maxon::HashMap<BaseMaterial *, UInt32> slots;
 		for (Int32 i = 0; i < faces; ++i)
 		{
-			if (const UInt32 *slot = slots.FindValue(sources[i]))
+			if (const UInt32 *slot = slots.FindValue(sources[i].material))
 			{
 				faceMaterials[i] = *slot;
 			}
 			else
 			{
-				const UInt32 newSlot = MaterialSlot(sources[i]) iferr_return;
-				slots.Insert(sources[i], newSlot) iferr_return;
+				const UInt32 newSlot = MaterialSlot(sources[i].material) iferr_return;
+				slots.Insert(sources[i].material, newSlot) iferr_return;
 				faceMaterials[i] = newSlot;
 			}
 		}
@@ -405,11 +425,10 @@ public:
 					state.material = static_cast<TextureTag *>(tag)->GetMaterial();
 			}
 		}
-		if (BaseTag *tag = FindRenderTag(object, kCinecyclesObjectTagId))
-		{
-			const BaseContainer& data = tag->GetDataInstanceRef();
-			state.excluded = state.excluded || (data.GetBool(CC_TAG_ENABLED) && data.GetBool(CC_OBJECT_EXCLUDE));
-		}
+		state.objectProperties = ResolveObjectSettings(object, state.objectProperties);
+		const LayerData *layer = object->GetLayerData(document);
+		if (layer && !layer->render) state.layerExcluded = true;
+		state.excluded = state.layerExcluded || state.objectProperties.excluded;
 		if (includeHidden)
 		{
 			state.visible = true;
@@ -417,9 +436,14 @@ public:
 		}
 		if (control || !state.visible || state.excluded)
 			return true;
-		const LayerData *layer = object->GetLayerData(document);
 		if (!includeHidden && layer && !layer->render)
 			return true;
+		// The legacy offline snapshot has no per-object property records. Refuse
+		// unsupported non-default values explicitly instead of silently losing them.
+		const auto& props = state.objectProperties;
+		if (!includeHidden && object->IsInstanceOf(Opolygon) && (props.rays != object_settings::All || props.holdout || props.passId ||
+				props.terminatorGeometry != 0.1f || props.terminatorShading != 0))
+			return Fail("Extended Cinecycles Object Tag properties currently require Live IPR; legacy offline export is not connected."_s);
 		if (object->IsInstanceOf(Olight))
 		{
 			if (!includeHidden && (!object->GetDeformMode() || lux::Integer(*object, LIGHT_NOLIGHTRADIATION) != 0))

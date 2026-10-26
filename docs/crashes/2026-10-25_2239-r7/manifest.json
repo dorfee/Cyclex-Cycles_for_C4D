@@ -1,0 +1,72 @@
+[
+  {
+    "bytes": 1156554,
+    "source": "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\_bugreports\\_BugReport.txt",
+    "name": "_BugReport.txt",
+    "last_write_local": "2026-10-25T22:38:26.0203799+03:00",
+    "sha256": "83F6E9BF08D8F0D5A67AEB5B141FD80CC565C54484C5C5F7694CB13AE9221E29"
+  },
+  {
+    "bytes": 65695,
+    "source": "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\_bugreports\\_BugReport.zip",
+    "name": "_BugReport.zip",
+    "last_write_local": "2026-10-25T22:39:02.9010713+03:00",
+    "sha256": "09213CE3B07E9F4BBE1F29C94D7DF143779609B0287EC4A3B5AF3E8D0746C4CB"
+  },
+  {
+    "bytes": 4551112,
+    "source": "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\_bugreports\\minidump.dmp",
+    "name": "minidump.dmp",
+    "last_write_local": "2026-10-25T22:38:24.6608916+03:00",
+    "sha256": "B2BB4DC4DE154D6BB5D40A4C422E756FC79F021EC671C53D39AD18D7B8C595EB"
+  },
+  {
+    "bytes": 8080,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\codex-clipboard-110108c8-d648-41c5-8baa-78c486b63ac4.png",
+    "name": "codex-clipboard-110108c8-d648-41c5-8baa-78c486b63ac4.png",
+    "last_write_local": "2026-10-25T22:38:43.8321320+03:00",
+    "sha256": "C8727045F72B9FF24B506B8007AA43018D69876801110C2D4CD4479D634701F3"
+  },
+  {
+    "bytes": 2871678,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-IPR-96812-478300000.csv",
+    "name": "Cinecycles-IPR-96812-478300000.csv",
+    "last_write_local": "2026-10-25T22:31:04.1058002+03:00",
+    "sha256": "20AC6BADAF334FF68EB7078E7C99848D511CB30F1A5AE6E55B8B646B9048635F"
+  },
+  {
+    "bytes": 12361,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-worker-126036.csv",
+    "name": "Cinecycles-worker-126036.csv",
+    "last_write_local": "2026-10-25T22:38:20.0390446+03:00",
+    "sha256": "A526608B39B4D7F4195105040C0A52E83076B2E27D76DE3663722C599D57ED39"
+  },
+  {
+    "bytes": 38314,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-worker-113912.csv",
+    "name": "Cinecycles-worker-113912.csv",
+    "last_write_local": "2026-10-25T22:37:27.9061618+03:00",
+    "sha256": "14C3B8D19355D9D57B57709FFF725BEAF9B292654FBC86F753DD02E6CB33A209"
+  },
+  {
+    "bytes": 7959,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-worker-25248.csv",
+    "name": "Cinecycles-worker-25248.csv",
+    "last_write_local": "2026-10-25T22:35:09.1066528+03:00",
+    "sha256": "E4AAE9B2DE73DE8D0B2D16510655A56C38A4644EC54999956F40FE8FC413F5FE"
+  },
+  {
+    "bytes": 4040,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-worker-99496.csv",
+    "name": "Cinecycles-worker-99496.csv",
+    "last_write_local": "2026-10-25T22:34:36.4065802+03:00",
+    "sha256": "5D6E389C9AE63FB74BA279968E8628E3D8165A9549A009867CA9B5EC29EB6052"
+  },
+  {
+    "bytes": 31275,
+    "source": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-worker-112636.csv",
+    "name": "Cinecycles-worker-112636.csv",
+    "last_write_local": "2026-10-25T22:34:17.9476226+03:00",
+    "sha256": "BE3291F0AF1954FF6804163E3E668DCF8D83050AF38473FB56AF7BC0AE04BC8C"
+  }
+]

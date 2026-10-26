@@ -245,3 +245,54 @@ Mesh::update_tangents in M7 when normal-map graphs request it; M1 invalidates st
 tangent attributes and does not implement a tangent generator. UTF-8 decoding
 reuses the existing project protocol validator. No new builds or tests were run
 for this source-only checkpoint, and the installed plugin/worker were not replaced.
+
+## PLAN-16 M2a MaterialDesc and socket deltas (2026-10-25, source only)
+
+Portable graph schema, generation-tagged values, allowlist validation, mailbox
+retired-socket filtering and negotiation are original Cinecycles GPL-3.0-or-later
+glue. The adapter continues using the existing SDK effective constant reader and
+working-space material conversion; it does not implement a BSDF or color transform.
+Worker graph copying adapts the public clone/connect pattern in pinned Cycles
+`src/scene/shader_graph.cpp::ShaderGraph::copy_nodes` (Blender Foundation,
+SPDX-FileCopyrightText: 2011-2022 Blender Foundation, Apache-2.0), at
+`a456b761034dda42c32eef9f4aae0fa5a5c9f604`. Canonical graphs remain editable;
+render copies are finalized/optimized by the unchanged upstream renderer.
+The exact ready Principled/Diffuse/Emission/AddClosure/Color/Value socket APIs
+were read in scene/shader_nodes.cpp, shader_graph.h and graph/node.h.
+No upstream/SDK implementation is changed. Prepared unit source cases have not
+been executed; no compile, render, Cinema launch or installation took place.
+
+## PLAN-16 M3 Object Tag group overrides (2026-10-25, source only)
+
+Group inheritance, new active parameter IDs, versioned container migration,
+portable Object fields 3-7, negotiation and Compositing diagnostics are original
+Cinecycles GPL-3.0-or-later adapter glue. Existing LuxC4D notices in tags.cpp and
+the hierarchy exporter are retained. Public SDK2026.3 BaseContainer presets,
+NodeData::Message, MSG_MULTI_DOCUMENTIMPORTED and native Tcompositing defaults
+were read locally; no SDK implementation is copied or changed.
+The ray-mask adapter follows Blender intern/cycles/blender/util.h
+object_ray_visibility and object.cpp property dispatch (Blender Foundation,
+SPDX-FileCopyrightText: 2011-2022 Blender Foundation, Apache-2.0). The pinned
+Cycles object.h/object.cpp ready setters and native default values are reused;
+the kernel visibility flags remain internal to the worker. No new shading,
+shadow, matte or motion-blur algorithm is implemented. Worker Object::tag_update
+handles native invalidation. New tests are source cases only, not executed.
+No build, Cinema launch, visual test or installation occurred.
+
+## PLAN-16 M4a Material Tag / UV binding (2026-10-25, source only)
+
+The attributed LuxC4D/Cinecycles FaceMaterials precedence and BaseSelect range
+loops are reused in a common FaceAssignments resolver. Winning tag/owner metadata
+is retained without introducing a second assignment algorithm. Own binding IDs,
+split wire fields, status flags, validation and worker dispatch are original
+Cinecycles GPL-3.0-or-later glue. Native TextureTag::GetMl/GetScale and SDK2026.3
+Ttexture parameter IDs were consulted; vendor sources are unchanged.
+UVW ordering is documented by Maxon:
+https://help.maxon.net/c4d/en-us/Content/html/5748.html
+and the texture matrix is documented at
+https://developers.maxon.net/docs/cpp/2025_3_0/page_manual_texturetag.html .
+No projection or UV generator implementation is copied. Cycles' ready
+Mesh::set_used_shaders, per-triangle shader indices and attribute storage are
+reused. These source changes do not implement image sampling or context kernels.
+Prepared binding contract cases were not compiled or executed; no new binary,
+host/visual test or installation was performed.

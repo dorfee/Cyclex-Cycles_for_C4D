@@ -13,6 +13,7 @@
 #include "../res/description/tcccamera.h"
 #include "../res/description/tcclight.h"
 #include "../res/description/tccobject.h"
+#include "object_settings.h"
 
 namespace cinecycles
 {
@@ -56,8 +57,19 @@ public:
 			data.SetFloat(CC_LIGHT_SPREAD, 3.141592653589793);
 		}
 		if (tag->GetType() == kCinecyclesObjectTagId)
-			data.SetBool(CC_OBJECT_EXCLUDE, false);
+			InitObjectTag(data);
 		return true;
+	}
+	Bool Message(GeListNode *node, Int32 type, void *data) override
+	{
+		// Container deserialization precedes document-imported notification. No
+		// custom HyperFile payload or Read/Write/CopyTo state is introduced.
+		if (node && GeIsMainThread() && (type == MSG_MULTI_DOCUMENTIMPORTED || type == MSG_MENUPREPARE))
+		{
+			auto *tag = static_cast<BaseTag *>(node);
+			if (tag->GetType() == kCinecyclesObjectTagId) MigrateObjectTag(tag->GetDataInstanceRef());
+		}
+		return SUPER::Message(node, type, data);
 	}
 	Bool GetDDescription(const GeListNode *node, Description *desc, DESCFLAGS_DESC& flags) const override
 	{
@@ -79,6 +91,12 @@ public:
 		const auto *tag = static_cast<const BaseTag *>(node);
 		if (!Suitable(tag->GetObject(), tag->GetType()))
 			return false;
+		if (tag->GetType() == kCinecyclesObjectTagId)
+		{
+			if (id[0].id == CC_OBJECT_OVERRIDE_MOTION) return false;
+			if (const Int32 control = ObjectOverrideControl(id[0].id))
+				if (!tag->GetDataInstanceRef().GetBool(control)) return false;
+		}
 		if (tag->GetType() == kCinecyclesLightTagId && (id[0].id == CC_LIGHT_RADIUS || id[0].id == CC_LIGHT_SPREAD))
 		{
 			const Int32 type = tag->GetObject()->GetDataInstanceRef().GetInt32(LIGHT_TYPE);
@@ -87,7 +105,7 @@ public:
 			if (id[0].id == CC_LIGHT_SPREAD && type != LIGHT_TYPE_AREA)
 				return false;
 		}
-		return id[0].id == CC_TAG_ENABLED || tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED);
+		return id[0].id == CC_TAG_ENABLED || tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED, true);
 	}
 };
 

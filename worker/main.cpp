@@ -232,9 +232,17 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     if (delta_model) {
       const ccl::thread_scoped_lock scene_lock(session.scene->mutex);
       const auto mesh_before=job.delta_scene.meshUploads;
+      const auto graphs_before=job.delta_scene.materialStructures, sockets_before=job.delta_scene.materialSocketUpdates;
+      const auto properties_before=job.delta_scene.objectPropertyUpdates;
+      const auto assignments_before=job.delta_scene.assignmentUpdates, metadata_before=job.delta_scene.bindingMetadataUpdates;
       job.delta_scene.Sync(*session.scene,*delta_model,job.delta_previous.get());
       job.delta_previous=delta_model;
       trace_timing(job.delta_scene.meshUploads==mesh_before ? "delta_geometry_retained" : "delta_mesh_changed",revision);
+      trace_timing("material_graphs_changed",revision,unsigned(job.delta_scene.materialStructures-graphs_before));
+      trace_timing("material_sockets_changed",revision,unsigned(job.delta_scene.materialSocketUpdates-sockets_before));
+      trace_timing("object_properties_changed",revision,unsigned(job.delta_scene.objectPropertyUpdates-properties_before));
+      trace_timing("assignments_changed",revision,unsigned(job.delta_scene.assignmentUpdates-assignments_before));
+      trace_timing("binding_metadata_changed",revision,unsigned(job.delta_scene.bindingMetadataUpdates-metadata_before));
     }
     else if (snapshot) {
       cinecycles::worker::SyncScene(*session.scene, *snapshot, job.previous.get(), job.scene_state, &sync_stats);
@@ -316,7 +324,7 @@ int main(int argc, char** argv) {
     Job job;
     Mapping mapping;
     bool hello = false, started = false, notified = false, persistent = false, incremental = false, applied_notified = false;
-    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false;
+    bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false, material_graph = false, object_properties = false, material_bindings = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
     std::uint32_t start_request = 0, width = 0, height = 0;
@@ -395,6 +403,9 @@ int main(int argc, char** argv) {
         job.persistent=persistent;
         incremental=persistent && (handshake.payload.features&d::kFeature)!=0;
         uv_attributes=incremental && (handshake.payload.features&d::kFeatureUv)!=0;
+        material_graph=incremental && (handshake.payload.features&d::material::kFeature)!=0;
+        object_properties=incremental && (handshake.payload.features&d::kFeatureObjectProperties)!=0;
+        material_bindings=incremental && (handshake.payload.features&d::binding::kFeature)!=0;
         multi_light=(handshake.payload.features&cinecycles::scene::kFeatureMultiLight)!=0;
         render_tags=(handshake.payload.features&cinecycles::scene::kFeatureRenderTags)!=0;
         shading=(handshake.payload.features&cinecycles::scene::kFeatureShading)!=0;
@@ -403,7 +414,7 @@ int main(int argc, char** argv) {
         area_light=(handshake.payload.features&cinecycles::scene::kFeatureAreaLight)!=0;
         p::EncodedHandshake ack; p::ProtocolError e;
         if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
-        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0),ack,4);
+        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0),ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         hello = true; continue;
       }
@@ -494,7 +505,7 @@ int main(int argc, char** argv) {
         if(delta_request) {
           Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
           d::Transaction transaction;std::string error;
-          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes) ||
+          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
             send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
           }

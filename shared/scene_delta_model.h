@@ -2,6 +2,8 @@
 #pragma once
 // Worker/test side only. Never included by the SDK plugin.
 #include "shared/scene_delta_wire.h"
+#include "shared/material_graph_wire.h"
+#include "shared/material_binding_wire.h"
 #include "shared/scene_limits.h"
 #include "shared/protocol_v1.h"
 #include <map>
@@ -27,7 +29,9 @@ struct Transaction
 	std::vector<Operation> operations;
 };
 inline bool
-Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error, bool allowUv = true)
+Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error,
+		bool allowUv = true, bool allowMaterialGraph = true, bool allowObjectProperties = true,
+		bool allowBindings = true)
 {
 	auto fail = [&](const char *why)
 	{
@@ -64,6 +68,8 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		cursor += kOperation;
 		if (!key.id || key.kind < Object || key.kind > Settings || n > size - cursor || !keys.insert(key).second)
 			return fail("Invalid or duplicate field");
+		if (!allowObjectProperties && key.kind == Object && key.field >= 3)
+			return fail("Object properties not negotiated");
 		if (key.kind == Mesh && key.field == 1)
 		{
 			if (!ValidMesh(p + cursor, n))
@@ -88,6 +94,21 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 					return fail("Invalid UTF-8 UV name");
 				uvCursor += nameBytes + R32(p + cursor + 4) * 24;
 			}
+		}
+		else if (key.kind == Mesh && (key.field == binding::kMapField || key.field == binding::kMetaField))
+		{
+			if (!allowBindings || !(key.field == binding::kMapField ? binding::ValidMap(p + cursor, n) : binding::ValidMeta(p + cursor, n)))
+				return fail("Invalid or unnegotiated material bindings");
+		}
+		else if (key.kind == Material && key.field == material::kGraphField)
+		{
+			if (!allowMaterialGraph || !material::ValidGraph(p + cursor, n))
+				return fail("Invalid or unnegotiated MaterialDesc structure");
+		}
+		else if (key.kind == Material && material::IsSocketField(key.field))
+		{
+			if (!allowMaterialGraph || !material::ValidValue(p + cursor, n))
+				return fail("Invalid or unnegotiated material socket");
 		}
 		else if (!ValidScalar(key, p + cursor, n))
 		{
@@ -172,7 +193,7 @@ struct Model
 		fields[{ id, Mesh, 1 }] = std::make_shared<const Bytes>(std::move(updated));
 		return true;
 	}
-	bool Validate(std::string& error) const
+	bool Validate(std::string& error, const Model *previous = nullptr) const
 	{
 		if (!Present(Camera, 1) || !Get(Camera, 1, 1) || !Get(Camera, 1, 2) || !Get(Camera, 1, 3))
 		{
@@ -189,6 +210,15 @@ struct Model
 					error = "Object incomplete";
 					return false;
 				}
+				bool properties = false;
+				for (unsigned f = 3; f <= 7; ++f) properties = properties || Get(Object, key.id, f) != nullptr;
+				if (properties)
+					for (unsigned f = 3; f <= 7; ++f)
+						if (!Get(Object, key.id, f))
+						{
+							error = "Incomplete object properties";
+							return false;
+						}
 				unsigned points = 0, faces = 0;
 				if (!MeshLayout(mesh->data(), unsigned(mesh->size()), points, faces))
 				{
@@ -197,13 +227,40 @@ struct Model
 				}
 				const unsigned offset = 16 + points * 12 + faces * 12;
 				if (const auto *uv = Get(Mesh, key.id, kUvField))
-					if (!ValidUv(uv->data(), unsigned(uv->size())) || R32(uv->data() + 4) != faces ||
+					if ((!(previous && previous->Get(Mesh, key.id, kUvField) == uv) && !ValidUv(uv->data(), unsigned(uv->size()))) || R32(uv->data() + 4) != faces ||
 							R64(uv->data() + 8) != R64(mesh->data() + 8))
 					{
 						error = "Stale UV topology/domain";
 						return false;
 					}
-				for (unsigned i = 0; i < faces; ++i)
+				const auto *map = Get(Mesh, key.id, binding::kMapField);
+				const auto *meta = Get(Mesh, key.id, binding::kMetaField);
+				if (map || meta)
+				{
+					const bool checkedMap = previous && previous->Get(Mesh, key.id, binding::kMapField) == map;
+					const bool checkedMeta = previous && previous->Get(Mesh, key.id, binding::kMetaField) == meta;
+					if (!map || !meta || (!checkedMap && !binding::ValidMap(map->data(), unsigned(map->size()))) ||
+							(!checkedMeta && !binding::ValidMeta(meta->data(), unsigned(meta->size()))) ||
+							R32(map->data() + 4) != faces || R64(map->data() + 8) != R64(mesh->data() + 8) ||
+							!binding::Compatible(map->data(), meta->data()))
+					{
+						error = "Incomplete or stale material bindings";
+						return false;
+					}
+					const auto *uv = Get(Mesh, key.id, kUvField);
+					for (unsigned slot = 0; slot < R32(map->data() + 16); ++slot)
+					{
+						const unsigned ordinal = R32(binding::Record(meta->data(), slot) + 8);
+						if (!Present(Material, R64(binding::Slot(map->data(), slot) + 8)) ||
+								(ordinal != binding::kNoUv && (!uv || !binding::HasUv(uv->data(), ordinal))))
+						{
+							error = "Unknown binding material/UV map";
+							return false;
+						}
+					}
+				}
+				// New assignment map supersedes legacy material IDs in Mesh field 1.
+				for (unsigned i = 0; !map && i < faces; ++i)
 					if (!Present(Material, R64(mesh->data() + offset + i * 48)))
 					{
 						error = "Unknown material binding";
@@ -211,12 +268,41 @@ struct Model
 					}
 			}
 			if ((key.kind == Material || key.kind == Light) && key.field == 0 && R32(value->data()))
+			{
+				if (key.kind == Material)
+					if (const auto *graph = Get(Material, key.id, material::kGraphField))
+					{
+						const auto *p = graph->data();
+						const bool checkedStructure = previous && previous->Present(Material, key.id) &&
+								previous->Get(Material, key.id, material::kGraphField) == graph;
+						if (!checkedStructure && !material::ValidGraph(p, unsigned(graph->size())))
+						{
+							error = "Invalid material graph";
+							return false;
+						}
+						for (unsigned i = 0; i < R32(p + 4); ++i)
+						{
+							const unsigned node = R32(p + material::kHeader + i * material::kNode);
+							const unsigned type = R32(p + material::kHeader + i * material::kNode + 4);
+							for (unsigned socket = 1; socket <= material::ParameterCount(type); ++socket)
+							{
+								const auto *v = Get(Material, key.id, material::Field(node, socket));
+								if (!v || !material::ValidParameter(type, socket, v->data(), unsigned(v->size()), R64(p + 16)))
+								{
+									error = "Incomplete, stale or invalid material socket";
+									return false;
+								}
+							}
+						}
+						continue; // Graph materials do not require legacy fields 1..9.
+					}
 				for (unsigned f = 1; f <= (key.kind == Material ? 9u : 11u); ++f)
 					if (!Get(key.kind, key.id, f))
 					{
 						error = "Incomplete material/light";
 						return false;
 					}
+			}
 		}
 		return true;
 	}
@@ -244,8 +330,24 @@ struct Model
 		candidate.epoch = t.epoch;
 		candidate.revision = t.scene;
 		candidate.render = t.render;
-		if (!candidate.Validate(error))
+		if (!candidate.Validate(error, full ? nullptr : this))
 			return false;
+		// Validate against the final graph, independently of operation order.
+		// Old generations can remain in COW storage, but new stale/unknown writes
+		// are never ACKed. Historical fields are not active shader parameters.
+		for (const auto& op : t.operations)
+			if (op.key.kind == Material && material::IsSocketField(op.key.field))
+			{
+				const auto *graph = candidate.Get(Material, op.key.id, material::kGraphField);
+				const unsigned node = material::FieldNode(op.key.field), socket = material::FieldSocket(op.key.field);
+				if (!candidate.Present(Material, op.key.id) || !graph ||
+						!material::ValidParameter(material::TypeOf(graph->data(), node), socket,
+							op.value->data(), unsigned(op.value->size()), R64(graph->data() + 16)))
+				{
+					error = "Stale or unknown material socket delta";
+					return false;
+				}
+			}
 		output = std::move(candidate);
 		return true;
 	}

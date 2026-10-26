@@ -9,6 +9,14 @@ struct IncrementalScene
 		delta::Key key;
 		Bytes data;
 	};
+	struct BindingIdentity
+	{
+		BaseLink *tag = nullptr, *owner = nullptr;
+		UInt64 id = 0, material = 1;
+		String key;
+		Bool native = false;
+		Int32 cacheDepth = 0, cacheOrdinal = 0;
+	};
 	struct Surface
 	{
 		String path;
@@ -24,6 +32,12 @@ struct IncrementalScene
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
 		Bool uvInitialized = false;
+		UInt64 validUvs = 0, assignmentStamp = 0, metadataHash = 0;
+		Bool assignmentsInitialized = false, metadataInitialized = false;
+		maxon::BaseArray<BindingIdentity> assignments;
+		maxon::BaseArray<Int> usedAssignments;
+		Bytes bindingMetadata;
+		UInt32 warningFlags = 0;
 	};
 	struct Root
 	{
@@ -65,13 +79,25 @@ struct IncrementalScene
 	IncrementalStats stats;
 	String error;
 	UInt32 flushFailures = 0;
+	BaseTag *compositingDefaults = nullptr;
+	maxon::BaseArray<BaseLink *> warnedCompositing;
 
 	~IncrementalScene()
 	{
 		for (auto& root : roots)
+		{
 			BaseLink::Free(root.link);
+			for (auto& surface : root.surfaces)
+				for (auto& binding : surface.assignments)
+				{
+					BaseLink::Free(binding.tag);
+					BaseLink::Free(binding.owner);
+				}
+		}
 		for (auto& material : materials)
 			BaseLink::Free(material.link);
+		for (auto *link : warnedCompositing) BaseLink::Free(link);
+		BaseTag::Free(compositingDefaults);
 	}
 	maxon::Result<void> Add(delta::Key key, const UChar *data, Int size)
 	{
@@ -111,11 +137,22 @@ struct IncrementalScene
 		UChar bytes[52];
 		WriteMaterial(bytes, controls.materials[slot]);
 		Word(delta::Material, id, 0, 1) iferr_return;
-		Add({ id, delta::Material, 1 }, bytes, 4) iferr_return;
-		Add({ id, delta::Material, 2 }, bytes + 4, 12) iferr_return;
-		Add({ id, delta::Material, 3 }, bytes + 16, 12) iferr_return;
-		for (UInt32 f = 4; f <= 9; ++f)
-			Add({ id, delta::Material, f }, bytes + 28 + (f - 4) * 4, 4) iferr_return;
+		// Reuse existing shader/OCIO validation; replace only the IPR wire form.
+		// Structure stays identical on a value edit, so Mailbox sends one socket.
+		UChar graph[80];
+		const UInt32 graphSize = delta::material::LegacyGraph(delta::R32(bytes), graph);
+		Add({ id, delta::Material, delta::material::kGraphField }, graph, graphSize) iferr_return;
+		for (UInt32 i = 0; i < delta::R32(graph + 4); ++i)
+		{
+			const UChar *node = graph + delta::material::kHeader + i * delta::material::kNode;
+			const UInt32 nodeId = delta::R32(node), type = delta::R32(node + 4);
+			for (UInt32 socket = 1; socket <= delta::material::ParameterCount(type); ++socket)
+			{
+				UChar value[28];
+				const UInt32 size = delta::material::LegacyParameter(bytes, nodeId, socket, value, delta::R64(graph + 16));
+				Add({ id, delta::Material, delta::material::Field(nodeId, socket) }, value, size) iferr_return;
+			}
+		}
 		return maxon::OK;
 	}
 	maxon::Result<UInt64> MaterialId(BaseMaterial *source)
@@ -175,8 +212,9 @@ struct IncrementalScene
 		for (BaseObject *parent = object; parent; parent = AssignmentParent(parent))
 			for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
 			{
-				if (tag->IsInstanceOf(Tuvw))
-					continue; // UV dirty state has its own absolute field, not geometry/shading.
+				if (tag->IsInstanceOf(Tuvw) || tag->IsInstanceOf(Ttexture) || tag->IsInstanceOf(Tpolygonselection) ||
+						tag->GetType() == kCinecyclesObjectTagId || tag->IsInstanceOf(Tcompositing))
+					continue; // UV/assignment/object properties have separate fields.
 				h = (h ^ UInt64(tag->GetType())) * 1099511628211ull;
 				h = (h ^ reinterpret_cast<UInt64>(tag)) * 1099511628211ull;
 				h = (h ^ UInt64(tag->GetName().GetHashCode())) * 1099511628211ull;
@@ -210,6 +248,7 @@ struct IncrementalScene
 		if (surface.uvInitialized && surface.uvStamp == stamp)
 			return maxon::OK;
 		Bytes bytes;
+		surface.validUvs = 0;
 		bytes.Resize(delta::kUvHeader) iferr_return;
 		ClearMem(bytes.GetFirst(), bytes.GetCount());
 		Put32(bytes.GetFirst(), delta::kUvVersion);
@@ -277,6 +316,7 @@ struct IncrementalScene
 				continue;
 			}
 			++maps;
+			surface.validUvs |= UInt64(1) << current;
 		}
 		Put32(bytes.GetFirst() + 16, maps);
 		if (!delta::ValidUv(bytes.GetFirst(), unsigned(bytes.GetCount())))
@@ -286,11 +326,217 @@ struct IncrementalScene
 		surface.uvInitialized = true;
 		return maxon::OK;
 	}
+	static UInt64 AssignmentStamp(PolygonObject *mesh)
+	{
+		UInt64 h = 14695981039346656037ull;
+		for (BaseObject *owner = mesh; owner; owner = AssignmentParent(owner))
+			for (BaseTag *tag = owner->GetFirstTag(); tag; tag = tag->GetNext())
+			{
+				if (!tag->IsInstanceOf(Ttexture) && !tag->IsInstanceOf(Tpolygonselection) && !tag->IsInstanceOf(Tuvw)) continue;
+				h = (h ^ reinterpret_cast<UInt64>(tag)) * 1099511628211ull;
+				if (tag->IsInstanceOf(Ttexture))
+				{
+					h = (h ^ reinterpret_cast<UInt64>(static_cast<TextureTag *>(tag)->GetMaterial())) * 1099511628211ull;
+					h = (h ^ UInt64(lux::Text(*tag, TEXTURETAG_RESTRICTION).GetHashCode())) * 1099511628211ull;
+				}
+				if (tag->IsInstanceOf(Tpolygonselection))
+				{
+					h = (h ^ UInt64(tag->GetName().GetHashCode())) * 1099511628211ull;
+					const auto *select = static_cast<SelectionTag *>(tag)->GetBaseSelect();
+					if (select) h = (h ^ UInt64(select->GetDirty())) * 1099511628211ull;
+				}
+			}
+		return h; // Axis/offset edits intentionally do not trigger a face-resolution pass.
+	}
+	maxon::Result<Int> BindingId(Surface& surface, PolygonObject *mesh, const FaceAssignment& value)
+	{
+		iferr_scope;
+		Bool native = false;
+		if (value.owner)
+			if (Int *index = rootLookup.FindValue(value.owner)) native = roots[*index].link->GetLink(document) == value.owner;
+		Int32 ordinal = 0, depth = 0;
+		if (value.tag)
+			for (BaseTag *tag = value.owner->GetFirstTag(); tag && tag != value.tag; tag = tag->GetNext())
+				if (tag->IsInstanceOf(Ttexture)) ++ordinal;
+		for (BaseObject *owner = mesh; owner && owner != value.owner; owner = AssignmentParent(owner)) ++depth;
+		const String key = value.tag ? String("cache/") + String::IntToString(depth) + String("/") + String::IntToString(ordinal) : String("default");
+		Int found = -1;
+		for (Int i = 0; i < surface.assignments.GetCount(); ++i)
+			if (surface.assignments[i].native == native &&
+					(native ? surface.assignments[i].tag->GetLink(document) == value.tag : surface.assignments[i].key == key)) { found = i; break; }
+		if (found < 0)
+		{
+			BindingIdentity b;
+			b.tag = BaseLink::Alloc(); b.owner = BaseLink::Alloc();
+			if (!b.tag || !b.owner) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION); }
+			b.id = nextId++; b.key = key; b.native = native;
+			iferr (surface.assignments.Append(b)) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return err; }
+			found = surface.assignments.GetCount() - 1;
+		}
+		auto& b = surface.assignments[found];
+		if (native) { b.tag->SetLink(value.tag); b.owner->SetLink(value.owner); }
+		b.cacheDepth = depth; b.cacheOrdinal = ordinal;
+		b.material = MaterialId(value.material) iferr_return;
+		return found;
+	}
+	static void RawMatrix(UChar *p, const Matrix& m)
+	{
+		PutMatrix(p, m);
+		PutFloat(p + 12, m.off.x); PutFloat(p + 28, m.off.y); PutFloat(p + 44, m.off.z);
+	}
+	maxon::Result<void> BindingFields(Surface& surface, PolygonObject *mesh, const Matrix& world, const Inherited& inheritance)
+	{
+		iferr_scope;
+		const UInt64 stamp = AssignmentStamp(mesh);
+		if (!surface.assignmentsInitialized || surface.assignmentStamp != stamp)
+		{
+			Exporter resolver;
+			maxon::BaseArray<FaceAssignment> polygons;
+			resolver.FaceAssignments(mesh, inheritance, polygons) iferr_return;
+			maxon::HashMap<BaseTag *, UInt32> used;
+			maxon::BaseArray<UInt32> faceSlots;
+			faceSlots.Resize(surface.triangleSources.GetCount()) iferr_return;
+			surface.usedAssignments.Reset(); surface.bindings.Reset();
+			for (Int face = 0; face < surface.triangleSources.GetCount(); ++face)
+			{
+				const UInt32 polygon = surface.triangleSources[face].polygon;
+				if (polygon >= UInt32(polygons.GetCount())) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION);
+				const auto& assignment = polygons[polygon];
+				if (const UInt32 *slot = used.FindValue(assignment.tag)) faceSlots[face] = *slot;
+				else
+				{
+					if (surface.usedAssignments.GetCount() >= delta::binding::kMaxSlots)
+						return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "More than 4096 assignments on one mesh."_s);
+					const Int index = BindingId(surface, mesh, assignment) iferr_return;
+					const UInt32 slotIndex = UInt32(surface.usedAssignments.GetCount());
+					surface.usedAssignments.Append(index) iferr_return;
+					surface.bindings.Append(surface.assignments[index].material) iferr_return;
+					used.Insert(assignment.tag, slotIndex) iferr_return;
+					faceSlots[face] = slotIndex;
+				}
+			}
+			const UInt64 size = delta::binding::kMapHeader + UInt64(surface.usedAssignments.GetCount()) * delta::binding::kSlot + UInt64(faceSlots.GetCount()) * 4;
+			if (size > 256ull * 1024 * 1024) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+			Bytes map; map.Resize(Int(size)) iferr_return;
+			ClearMem(map.GetFirst(), map.GetCount());
+			Put32(map.GetFirst(), delta::binding::kVersion); Put32(map.GetFirst() + 4, UInt32(faceSlots.GetCount()));
+			delta::W64(map.GetFirst() + 8, surface.topology); Put32(map.GetFirst() + 16, UInt32(surface.usedAssignments.GetCount()));
+			for (Int slot = 0; slot < surface.usedAssignments.GetCount(); ++slot)
+			{
+				const auto& b = surface.assignments[surface.usedAssignments[slot]];
+				UChar *record = map.GetFirst() + delta::binding::kMapHeader + slot * delta::binding::kSlot;
+				delta::W64(record, b.id); delta::W64(record + 8, b.material);
+			}
+			for (Int face = 0; face < faceSlots.GetCount(); ++face)
+				Put32(map.GetFirst() + delta::binding::kMapHeader + surface.usedAssignments.GetCount() * delta::binding::kSlot + face * 4, faceSlots[face]);
+			Add({ surface.id, delta::Mesh, delta::binding::kMapField }, map.GetFirst(), map.GetCount()) iferr_return;
+			surface.assignmentStamp = stamp; surface.assignmentsInitialized = true; surface.metadataInitialized = false;
+		}
+		const Int slots = surface.usedAssignments.GetCount();
+		auto& meta = surface.bindingMetadata;
+		meta.Resize(delta::binding::kMetaHeader + slots * delta::binding::kRecord) iferr_return;
+		ClearMem(meta.GetFirst(), meta.GetCount());
+		Put32(meta.GetFirst(), delta::binding::kVersion); Put32(meta.GetFirst() + 4, UInt32(slots));
+		UInt32 warningFlags = 0;
+		for (Int slot = 0; slot < slots; ++slot)
+		{
+			const auto& b = surface.assignments[surface.usedAssignments[slot]];
+			auto *tag = static_cast<TextureTag *>(b.tag->GetLink(document));
+			auto *owner = static_cast<BaseObject *>(b.owner->GetLink(document));
+			if (!b.native && b.key != String("default"))
+			{
+				owner = mesh;
+				for (Int32 depth = 0; owner && depth < b.cacheDepth; ++depth) owner = AssignmentParent(owner);
+				Int32 ordinal = 0;
+				for (BaseTag *candidate = owner ? owner->GetFirstTag() : nullptr; candidate; candidate = candidate->GetNext())
+					if (candidate->IsInstanceOf(Ttexture) && ordinal++ == b.cacheOrdinal) { tag = static_cast<TextureTag *>(candidate); break; }
+			}
+			if (b.key != String("default") && (!tag || !owner))
+				return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Assignment source expired; Reload Scene is required."_s);
+			UInt32 projection = TEXTURETAG_PROJECTION_UVW, flags = 0, uv = delta::binding::kNoUv;
+			BaseTag *chosen = nullptr;
+			if (tag)
+			{
+				projection = UInt32(lux::Integer(*tag, TEXTURETAG_PROJECTION));
+				for (BaseTag *next = tag->GetNext(); next && !chosen; next = next->GetNext()) if (next->IsInstanceOf(Tuvw)) chosen = next;
+				if (!chosen) chosen = owner->GetTag(Tuvw);
+				const auto& data = tag->GetDataInstanceRef();
+				if (data.GetFloat(TEXTURETAG_OFFSETX) != 0 || data.GetFloat(TEXTURETAG_OFFSETY) != 0 ||
+						data.GetFloat(TEXTURETAG_LENGTHX, 1) != 1 || data.GetFloat(TEXTURETAG_LENGTHY, 1) != 1 ||
+						!data.GetBool(TEXTURETAG_TILE, true) || data.GetBool(TEXTURETAG_SEAMLESS) || data.GetBool(TEXTURETAG_MIX) ||
+						data.GetInt32(TEXTURETAG_SIDE) != TEXTURETAG_SIDE_FRONTANDBACK) flags |= delta::binding::ParametersPending;
+			}
+			if (!chosen) chosen = mesh->GetTag(Tuvw);
+			UInt32 ordinal = 0;
+			for (BaseTag *candidate = mesh->GetFirstTag(); candidate; candidate = candidate->GetNext())
+				if (candidate->IsInstanceOf(Tuvw)) { if (candidate == chosen) uv = ordinal; ++ordinal; }
+			if (uv == delta::binding::kNoUv) flags |= chosen ? delta::binding::UnresolvedUv : delta::binding::MissingUv;
+			else if (!(surface.validUvs & (UInt64(1) << uv))) { uv = delta::binding::kNoUv; flags |= delta::binding::MissingUv; }
+			if (projection != TEXTURETAG_PROJECTION_UVW) flags |= delta::binding::ProjectionPending;
+			Matrix relative, axis;
+			Vector scale(1);
+			if (tag) { axis = tag->GetMl(); scale = tag->GetScale(); }
+			if (owner && owner != mesh)
+			{
+				if (b.native) { if (world != owner->GetMg()) relative = ~world * owner->GetMg(); }
+				else if (projection != TEXTURETAG_PROJECTION_UVW) flags |= delta::binding::UnresolvedAxis;
+			}
+			UChar *record = meta.GetFirst() + delta::binding::kMetaHeader + slot * delta::binding::kRecord;
+			delta::W64(record, b.id); Put32(record + 8, uv); Put32(record + 12, projection); Put32(record + 16, flags);
+			RawMatrix(record + 24, axis); RawMatrix(record + 72, relative); PutVector(record + 120, scale); PutFloat(record + 132, kScale);
+			warningFlags |= flags;
+		}
+		const UInt64 hash = delta::Hash(meta.GetFirst(), unsigned(meta.GetCount()));
+		if (!surface.metadataInitialized || surface.metadataHash != hash)
+		{
+			Add({ surface.id, delta::Mesh, delta::binding::kMetaField }, meta.GetFirst(), meta.GetCount()) iferr_return;
+			surface.metadataHash = hash; surface.metadataInitialized = true;
+			if ((warningFlags & delta::binding::ParametersPending) && surface.warningFlags != warningFlags)
+				GePrint(String("Cinecycles [X]: non-default Material Tag offset/length/tile/side/mix parameters on '") + mesh->GetName() + String("' are not translated yet."));
+			surface.warningFlags = warningFlags;
+		}
+		return maxon::OK;
+	}
+	maxon::Result<void> WarnCompositing(BaseObject *object)
+	{
+		iferr_scope;
+		for (BaseTag *tag = object->GetFirstTag(); tag; tag = tag->GetNext())
+		{
+			if (!tag->IsInstanceOf(Tcompositing)) continue;
+			Bool warned = false;
+			for (auto *link : warnedCompositing) warned = warned || link->GetLink(document) == tag;
+			if (warned) continue;
+			if (!compositingDefaults) compositingDefaults = BaseTag::Alloc(Tcompositing);
+			if (!compositingDefaults) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+			const auto& actual = tag->GetDataInstanceRef();
+			const auto& defaults = compositingDefaults->GetDataInstanceRef();
+			const Int32 ids[] = { COMPOSITINGTAG_CASTSHADOW, COMPOSITINGTAG_RECEIVESHADOW,
+				COMPOSITINGTAG_SEENBYCAMERA, COMPOSITINGTAG_SEENBYRAYS, COMPOSITINGTAG_SEENBYGI,
+				COMPOSITINGTAG_SELFSHADOW, COMPOSITINGTAG_SEENBYTRANSPARENCY, COMPOSITINGTAG_SEENBYREFLECTION,
+				COMPOSITINGTAG_SEENBYREFRACTION, COMPOSITINGTAG_SEENBYAO, COMPOSITINGTAG_BACKGROUND,
+				COMPOSITINGTAG_BACKGROUND_GI, COMPOSITINGTAG_MATTEOBJECT, COMPOSITINGTAG_AAOVERWRITE,
+				COMPOSITINGTAG_ENABLECHN0, COMPOSITINGTAG_ENABLECHN1, COMPOSITINGTAG_ENABLECHN2,
+				COMPOSITINGTAG_ENABLECHN3, COMPOSITINGTAG_ENABLECHN4, COMPOSITINGTAG_ENABLECHN5,
+				COMPOSITINGTAG_ENABLECHN6, COMPOSITINGTAG_ENABLECHN7, COMPOSITINGTAG_ENABLECHN8,
+				COMPOSITINGTAG_ENABLECHN9, COMPOSITINGTAG_ENABLECHN10, COMPOSITINGTAG_ENABLECHN11 };
+			Bool nondefault = false;
+			for (Int32 id : ids) nondefault = nondefault || actual.GetBool(id, defaults.GetBool(id)) != defaults.GetBool(id);
+			if (!nondefault) continue;
+			BaseLink *link = BaseLink::Alloc();
+			if (!link) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+			link->SetLink(tag);
+			iferr (warnedCompositing.Append(link)) { BaseLink::Free(link); return err; }
+			GePrint(String("Cinecycles: non-default Compositing Tag on '") + object->GetName() +
+				String("' is ignored. Use Cinecycles Object Tag overrides; nothing was converted."));
+		}
+		return maxon::OK;
+	}
 	Inherited Inheritance(BaseObject *object) const
 	{
 		Inherited state;
 		Bool foundVisibility = false, foundMaterial = false;
-		for (BaseObject *parent = object; parent; parent = parent->GetUp())
+		state.objectProperties = ResolveObjectSettings(object);
+		for (BaseObject *parent = object; parent; parent = AssignmentParent(parent))
 		{
 			const Int32 mode = parent->GetRenderMode();
 			if (!foundVisibility && mode != MODE_UNDEF)
@@ -300,10 +546,7 @@ struct IncrementalScene
 			}
 			const LayerData *layer = parent->GetLayerData(document);
 			if (layer && !layer->render)
-				state.excluded = true;
-			if (BaseTag *tag = parent->GetTag(kCinecyclesObjectTagId))
-				state.excluded = state.excluded || (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED) &&
-																						tag->GetDataInstanceRef().GetBool(CC_OBJECT_EXCLUDE));
+				state.layerExcluded = true;
 			if (!foundMaterial)
 				for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
 					if (tag->IsInstanceOf(Ttexture) && !lux::Text(*tag, TEXTURETAG_RESTRICTION).IsPopulated() &&
@@ -313,6 +556,7 @@ struct IncrementalScene
 						foundMaterial = true;
 					}
 		}
+		state.excluded = state.layerExcluded || state.objectProperties.excluded;
 		return state;
 	}
 	maxon::Result<void> Geometry(Surface& surface, PolygonObject *mesh, const Inherited& inheritance)
@@ -376,6 +620,7 @@ struct IncrementalScene
 		for (const auto& source : exporter.triangleSources)
 			surface.triangleSources.Append(source) iferr_return;
 		surface.uvInitialized = false;
+		surface.assignmentsInitialized = false;
 		++stats.geometry;
 		surface.bindings.Reset();
 		for (UInt64 id : slots)
@@ -415,11 +660,25 @@ struct IncrementalScene
 				mesh->GetPolygonCount() != surface->faces)
 			Geometry(*surface, mesh, inheritance) iferr_return;
 		if (surface->renderable)
+		{
 			UvFields(*surface, mesh) iferr_return;
+			BindingFields(*surface, mesh, matrix, inheritance) iferr_return;
+		}
 		Word(delta::Object, surface->id, 0, surface->renderable ? 1 : 0) iferr_return;
 		if (!surface->initialized || matrix != surface->matrix)
 			MatrixField(surface->id, matrix) iferr_return;
-		Word(delta::Object, surface->id, 2, inheritance.visible && !inheritance.excluded ? 1 : 0) iferr_return;
+		const auto props = ResolveObjectSettings(mesh, inheritance.objectProperties);
+		// Native render/layer gates remain separate; a local Exclusion override
+		// may re-enable a child under an excluded Cinecycles parent.
+		Word(delta::Object, surface->id, 2, inheritance.visible && !inheritance.layerExcluded && !props.excluded ? 1 : 0) iferr_return;
+		Word(delta::Object, surface->id, 3, props.rays) iferr_return;
+		Word(delta::Object, surface->id, 4, props.holdout ? 1 : 0) iferr_return;
+		Word(delta::Object, surface->id, 5, props.passId) iferr_return;
+		UChar value[4];
+		PutFloat(value, props.terminatorGeometry);
+		Add({ surface->id, delta::Object, 6 }, value, 4) iferr_return;
+		PutFloat(value, props.terminatorShading);
+		Add({ surface->id, delta::Object, 7 }, value, 4) iferr_return;
 		surface->identity = mesh;
 		surface->dirty = dirty;
 		surface->tags = tagStamp;
@@ -442,6 +701,12 @@ struct IncrementalScene
 		Int32 index = 0;
 		for (BaseObject *object = first; object; object = object->GetNext(), ++index)
 		{
+			Inherited current = inheritance;
+			if (object->GetRenderMode() != MODE_UNDEF) current.visible = object->GetRenderMode() == MODE_ON;
+			const LayerData *layer = object->GetLayerData(document);
+			current.layerExcluded = current.layerExcluded || (layer && !layer->render);
+			current.objectProperties = ResolveObjectSettings(object, inheritance.objectProperties);
+			current.excluded = current.layerExcluded || current.objectProperties.excluded;
 			const String path = prefix + String("/") + String::IntToString(index);
 			const Matrix world = parent * object->GetMl();
 			const UInt32 type = UInt32(object->GetType());
@@ -455,7 +720,7 @@ struct IncrementalScene
 									cache,
 									world,
 									path + String(deform ? "/d" : "/c"),
-									inheritance,
+									current,
 									signature,
 									forceGeometry,
 									layoutOnly) iferr_return;
@@ -467,7 +732,7 @@ struct IncrementalScene
 				signature = (signature ^ UInt64(type)) * 1099511628211ull;
 				signature = (signature ^ UInt64(path.GetHashCode())) * 1099511628211ull;
 				if (!layoutOnly)
-					SurfaceNode(root, static_cast<PolygonObject *>(object), world, path, inheritance, forceGeometry)
+					SurfaceNode(root, static_cast<PolygonObject *>(object), world, path, current, forceGeometry)
 						iferr_return;
 			}
 			if (object->GetDown())
@@ -475,7 +740,7 @@ struct IncrementalScene
 									object->GetDown(),
 									world,
 									path + String("/child"),
-									inheritance,
+									current,
 									signature,
 									forceGeometry,
 									layoutOnly) iferr_return;
@@ -516,14 +781,10 @@ struct IncrementalScene
 		BaseObject *object = static_cast<BaseObject *>(root.link->GetLink(document));
 		if (!object || !root.active)
 			return maxon::OK;
+		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
 		const UInt32 data = object->GetDirty(DIRTYFLAGS::DATA);
 		Bool forceGeometry = !root.initialized || tagStamp != root.tags || data != root.dirty;
-		for (const auto& material : materials)
-			if (!material.link->GetLink(document))
-				for (const auto& surface : root.surfaces)
-					for (UInt64 id : surface.bindings)
-						forceGeometry = forceGeometry || id == material.id;
 		const Inherited inheritance = Inheritance(object);
 		const UInt64 now = GetTickCount64();
 		root.lastCheck = now;
@@ -1156,6 +1417,18 @@ CaptureIncrementalReference(IncrementalScene *live,
 				surface.path = old.path;
 				surface.id = old.id;
 				surface.type = old.type;
+				// Share identities, never captured assignment/UV/axis values. Fresh
+				// capture independently resolves faces and metadata with the same IDs.
+				for (const auto& oldBinding : old.assignments)
+				{
+					IncrementalScene::BindingIdentity b;
+					b.id = oldBinding.id; b.key = oldBinding.key; b.native = oldBinding.native;
+					b.cacheDepth = oldBinding.cacheDepth; b.cacheOrdinal = oldBinding.cacheOrdinal;
+					b.tag = BaseLink::Alloc(); b.owner = BaseLink::Alloc();
+					if (!b.tag || !b.owner) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return false; }
+					if (b.native) { b.tag->SetLink(oldBinding.tag->GetLink(live->document)); b.owner->SetLink(oldBinding.owner->GetLink(live->document)); }
+					iferr (surface.assignments.Append(b)) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return false; }
+				}
 			}
 		}
 	for (const auto& original : live->materials)
