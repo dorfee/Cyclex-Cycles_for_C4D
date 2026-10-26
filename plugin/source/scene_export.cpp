@@ -177,7 +177,8 @@ public:
 	maxon::BaseArray<BaseObject *> lightSources;
 	maxon::BaseArray<GeometryRange> ranges;
 	Bool stableSlots = false;
-	Bool graphDefaults = false; // Only IPR geometry bookkeeping; real values come from MaterialDesc.
+	Bool graphDefaults = false;
+	Bool materialReferencesOnly = false; // IPR geometry keeps references, never evaluates user shaders.
 	maxon::BaseArray<TriangleShading> shading;
 	Bool hasSmooth = false;
 	Bool clay = false;
@@ -224,7 +225,7 @@ public:
 				if (materialSources[i] == source)
 					return UInt32(i);
 		Material value;
-		if (source && !clay)
+		if (source && !clay && !materialReferencesOnly)
 		{
 			const Bool ownMaterial = ReadCinecyclesMaterial(source, value, error, graphDefaults) iferr_return;
 			if (ownMaterial)
@@ -237,7 +238,7 @@ public:
 				if (source->IsNodeBased() || !source->IsInstanceOf(Mmaterial) || source->GetFirstShader())
 				{
 					Fail(
-						"Use Cinecycles Principled or a uniform Standard color/luminance material. Other node spaces and textures need a later adapter."_s);
+						"Use Cycles B, Cycles C or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter."_s);
 					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 				}
 				value.color = lux::Integer(*source, MATERIAL_USE_COLOR) != 0
@@ -277,7 +278,7 @@ public:
 		if (!unit(value.roughness) || !unit(value.metallic) || !unit(value.specular) ||
 				!unit(value.transmission) || !unit(value.alpha) || !(value.ior >= 1 && value.ior <= 100))
 		{
-			Fail("Invalid Cinecycles Principled parameter range."_s);
+			Fail("Invalid Cycles surface parameter range."_s);
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
 		for (Int i = 0; !stableSlots && i < materials.GetCount(); ++i)
@@ -646,8 +647,10 @@ public:
 				base + UInt32(a), base + UInt32(mirrored ? b : c), base + UInt32(mirrored ? c : b) }) iferr_return;
 			shading.Append(surface) iferr_return;
 			if (recordTriangleSources)
+			{
 				triangleSources.Append(TriangleSource{
 					UInt32(face), { UChar(ca), UChar(mirrored ? cb : cc), UChar(mirrored ? cc : cb) } }) iferr_return;
+			}
 			return maxon::OK;
 		};
 		for (Int32 i = 0; i < faces; ++i)

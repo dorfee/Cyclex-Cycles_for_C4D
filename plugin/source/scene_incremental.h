@@ -12,6 +12,8 @@ struct IncrementalScene;
 struct IncrementalStats
 {
 	cinema::UInt64 checked = 0, geometry = 0, sweepMs = 0, polls = 0;
+	cinema::UInt64 cacheRebuilds = 0, retiredSurfaces = 0, topologyChanges = 0, pendingGeometry = 0;
+	cinema::UInt64 placeholderMaterials = 0, deferredMaterials = 0, pendingImages = 0;
 };
 IncrementalScene *
 CreateIncrementalScene(cinema::BaseDocument *source,
@@ -19,6 +21,7 @@ CreateIncrementalScene(cinema::BaseDocument *source,
 											 cinema::Int32 width,
 											 cinema::Int32 height,
 											 cinema::Bool finalCamera,
+											 cinema::Bool clay,
 											 cinema::OcioConverter *converter,
 											 cinema::String& error);
 void
@@ -30,6 +33,13 @@ PollIncrementalScene(IncrementalScene *scene,
 										 cinema::Int32 height,
 										 cinema::Bool finalCamera,
 										 cinema::String& error);
+cinema::Bool
+SetIncrementalClay(IncrementalScene *scene, cinema::Bool clay, cinema::String& error);
+cinema::Bool
+PollIncrementalImageResources(IncrementalScene *scene, cinema::String& error);
+// Main-thread console drain; no I/O is performed by the Draw observer.
+cinema::String
+TakeIncrementalMaterialDiagnostics(IncrementalScene *scene);
 cinema::String
 IncrementalCameraLabel(const IncrementalScene *scene);
 IncrementalStats

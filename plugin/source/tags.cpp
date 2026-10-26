@@ -286,6 +286,8 @@ BuildMenus()
 		materials.InsData(MENURESOURCE_SUBTITLE, "Materials"_s);
 		materials.InsData(MENURESOURCE_COMMAND,
 											String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
+		materials.InsData(MENURESOURCE_COMMAND,
+			String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, materials);
 		main->InsData(MENURESOURCE_SUBMENU, menu);
 	}
@@ -307,6 +309,8 @@ BuildMenus()
 				menu.InsData(MENURESOURCE_SUBTITLE, "Cinecycles"_s);
 				menu.InsData(MENURESOURCE_COMMAND,
 					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
+				menu.InsData(MENURESOURCE_COMMAND,
+					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
 				create.InsData(MENURESOURCE_SUBMENU, menu);
 				materials->SetIndexData(i, GeData(create));
 			}

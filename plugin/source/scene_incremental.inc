@@ -22,7 +22,7 @@ struct IncrementalScene
 		String path;
 		UInt64 id = 0;
 		BaseObject *identity = nullptr; // Compared only after fresh cache traversal.
-		UInt32 dirty = 0;
+		UInt32 dirty = 0, cacheDirty = 0;
 		UInt64 tags = 0;
 		Int32 type = 0, points = 0, faces = 0;
 		Matrix matrix;
@@ -48,14 +48,16 @@ struct IncrementalScene
 		maxon::BaseArray<Surface> surfaces;
 		UInt64 signature = 0, tags = 0, lastCheck = 0, lastChange = 0, missingCacheSince = 0;
 		UInt32 dirty = 0, cacheDirty = 0;
-		Bool initialized = false, seen = false, active = true, dynamic = false, light = false;
+		UInt32 layoutKind = 0; // none, native polygon, generated cache, deform cache
+		Bool initialized = false, seen = false, active = true, dynamic = false, light = false, waitingCache = false;
 	};
 	struct MaterialSource
 	{
 		BaseLink *link = nullptr;
 		UInt64 id = 0, lastCheck = 0;
 		UInt32 dirty = 0;
-		Bool initialized = false, active = true;
+		Bool initialized = false, active = true, placeholder = false, deferred = false, imagePending = false;
+		String warning;
 	};
 	BaseDocument *document = nullptr;
 	delta::Mailbox *mailbox = nullptr;
@@ -72,13 +74,13 @@ struct IncrementalScene
 	UInt64 nextId = 2, lastStructure = 0, cycleStarted = 0;
 	UInt32 hierarchyDirty = 0;
 	Int cursor = 0, materialCursor = 0;
-	Bool initialized = false, finalCamera = false, referenceOnly = false;
+	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false;
 	Int32 width = 0, height = 0;
 	UChar camera[56]{};
 	UInt64 cameraIdentity = 0;
 	String cameraLabel;
 	IncrementalStats stats;
-	String error;
+	String error, materialDiagnostics;
 	UInt32 flushFailures = 0;
 	BaseTag *compositingDefaults = nullptr;
 	maxon::BaseArray<BaseLink *> warnedCompositing;
@@ -100,20 +102,70 @@ struct IncrementalScene
 		for (auto *link : warnedCompositing) BaseLink::Free(link);
 		BaseTag::Free(compositingDefaults);
 	}
-	maxon::Result<void> Add(delta::Key key, const UChar *data, Int size)
+	void CaptureFailure(const String& stage, const String& cause, BaseObject *object = nullptr,
+		UInt64 id = 0, BaseMaterial *material = nullptr, BaseTag *tag = nullptr)
+	{
+		// Error-only main-thread context: no extra hierarchy/parameter polling.
+		String context = String("stage=") + stage + String(" entity=") + String::IntToString(Int64(id));
+		if (object)
+		{
+			String path = object->GetName();
+			BaseObject *parent = object->GetUp();
+			for (Int depth = 0; parent && depth < 64; ++depth, parent = parent->GetUp())
+				path = parent->GetName() + String("/") + path;
+			context += String(" object='") + path + String("' type=") + String::IntToString(object->GetType());
+		}
+		if (material)
+			context += String(" material='") + material->GetName() + String("' type=") + String::IntToString(material->GetType());
+		if (tag)
+		{
+			context += String(" tag='") + tag->GetName() + String("' type=") + String::IntToString(tag->GetType());
+			if (tag->IsInstanceOf(Ttexture))
+			{
+				const Int32 reals[] = { TEXTURETAG_OFFSETX, TEXTURETAG_OFFSETY, TEXTURETAG_LENGTHX,
+					TEXTURETAG_LENGTHY, TEXTURETAG_TILESX, TEXTURETAG_TILESY };
+				for (Int32 parameter : reals)
+					context += String(" param[") + String::IntToString(parameter) + String("]=") + String::FloatToString(lux::Real(*tag, parameter));
+				const Int32 integers[] = { TEXTURETAG_PROJECTION, TEXTURETAG_TILE, TEXTURETAG_SEAMLESS, TEXTURETAG_MIX, TEXTURETAG_SIDE };
+				for (Int32 parameter : integers)
+					context += String(" param[") + String::IntToString(parameter) + String("]=") + String::IntToString(lux::Integer(*tag, parameter));
+			}
+		}
+		if (error.IsEmpty())
+			error = cause;
+		else if (cause.IsPopulated())
+		{
+			Int32 position = 0;
+			if (!error.FindFirst(cause, &position)) error += String("\n") + cause;
+		}
+		error += String("\nwhile ") + context;
+	}
+	static maxon::Result<void> AppendField(maxon::BaseArray<Update>& target,
+		delta::Key key, const UChar *data, Int size)
 	{
 		iferr_scope;
-		Update& update = updates.Append() iferr_return;
+		// Complete the payload before exposing even a draft field.
+		Update update;
 		update.key = key;
 		update.data.Resize(size) iferr_return;
 		CopyMem(data, update.data.GetFirst(), size);
+		target.Append(std::move(update)) iferr_return;
 		return maxon::OK;
 	}
-	maxon::Result<void> Word(UInt32 kind, UInt64 id, UInt32 field, UInt32 value)
+	maxon::Result<void> Add(delta::Key key, const UChar *data, Int size)
+	{
+		return AppendField(updates, key, data, size);
+	}
+	static maxon::Result<void> AppendWord(maxon::BaseArray<Update>& target,
+		UInt32 kind, UInt64 id, UInt32 field, UInt32 value)
 	{
 		UChar bytes[4];
 		Put32(bytes, value);
-		return Add({ id, kind, field }, bytes, 4);
+		return AppendField(target, { id, kind, field }, bytes, 4);
+	}
+	maxon::Result<void> Word(UInt32 kind, UInt64 id, UInt32 field, UInt32 value)
+	{
+		return AppendWord(updates, kind, id, field, value);
 	}
 	maxon::Result<void> MatrixField(UInt64 id, const Matrix& matrix)
 	{
@@ -121,82 +173,29 @@ struct IncrementalScene
 		PutMatrix(bytes, matrix);
 		return Add({ id, delta::Object, 1 }, bytes, 48);
 	}
-	maxon::Result<void> MaterialFields(BaseMaterial *source, UInt64 id)
+	maxon::Result<void> CommitMaterial(maxon::BaseArray<Update>& draft)
 	{
 		iferr_scope;
-		Exporter controls;
-		controls.document = document;
-		controls.ocio = ocio;
-		controls.renderInit.Init(document);
-		controls.stableSlots = true;
-		MaterialGraphData authored;
-		const Bool ownGraph = ReadCinecyclesGraph(source, document, authored, error, &imagePaths) iferr_return;
-		if (ownGraph)
+		// Resize allocates before any move. Failure leaves the published draft out
+		// of updates; subsequent moves of BaseArray payloads do not allocate.
+		const Int first = updates.GetCount();
+		updates.Resize(first + draft.GetCount()) iferr_return;
+		for (Int i = 0; i < draft.GetCount(); ++i)
 		{
-			namespace m = delta::material;
-			Word(delta::Material, id, 0, 1) iferr_return;
-			const auto *graph = authored.structure.GetFirst();
-			const UInt64 generation = delta::R64(graph + 16);
-			Add({ id, delta::Material, m::kGraphField }, graph, authored.structure.GetCount()) iferr_return;
-			// Uniform inputs use the existing document->linear RGB conversion.
-			// Emission stays split into Color and Strength when either is linked.
-			auto v = authored.uniform;
-			v.color = controls.Linear(v.color);
-			v.emission = controls.Linear(v.emission);
-			auto finite = [](const Vector& c) -> Bool
-			{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
-			if (!finite(v.color) || !finite(v.emission))
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Non-finite material color/emission."_s);
-			v.color = Vector(Min(1.0, Max(0.0, v.color.x)), Min(1.0, Max(0.0, v.color.y)), Min(1.0, Max(0.0, v.color.z)));
-			v.emission = Vector(Max(0.0, v.emission.x), Max(0.0, v.emission.y), Max(0.0, v.emission.z));
-			UChar legacy[52];
-			WriteMaterial(legacy, v);
-			for (UInt32 socket = 1; socket <= 9; ++socket)
-			{
-				UChar value[28];
-				const UInt32 size = m::LegacyParameter(legacy, 1, socket, value, generation);
-				if (socket == 9) delta::WF(value + m::kValueHeader, Float32(v.emissionStrength));
-				if (!m::ValidParameter(m::Principled, socket, value, size, generation))
-				{
-					error = String("Invalid Cinecycles material parameter: ") + (source ? source->GetName() : String("default"));
-					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-				}
-				Add({ id, delta::Material, m::Field(1, socket) }, value, size) iferr_return;
-			}
-			for (const auto& image : authored.images)
-			{
-				const Int32 length = image.filename.GetCStringLen(STRINGENCODING::UTF8);
-				if (length < 0 || length >= 32768) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Image path too long."_s);
-				Bytes path;
-				path.Resize(m::kValueHeader + length + 1) iferr_return;
-				delta::W64(path.GetFirst(), generation); delta::W32(path.GetFirst() + 8, m::Utf8); delta::W32(path.GetFirst() + 12, 0);
-				image.filename.GetCString(reinterpret_cast<Char *>(path.GetFirst() + m::kValueHeader), length + 1, STRINGENCODING::UTF8);
-				Add({ id, delta::Material, m::Field(image.id, 1) }, path.GetFirst(), path.GetCount()) iferr_return;
-				const UInt32 options[] = { image.colorspace, image.interpolation, image.extension, image.alpha };
-				for (UInt32 option = 0; option < 4; ++option)
-				{
-					UChar value[20];
-					delta::W64(value, generation); delta::W32(value + 8, m::Word); delta::W32(value + 12, 0);
-					delta::W32(value + m::kValueHeader, options[option]);
-					Add({ id, delta::Material, m::Field(image.id, option + 2) }, value, sizeof(value)) iferr_return;
-				}
-			}
-			return maxon::OK;
+			updates[first + i].key = draft[i].key;
+			updates[first + i].data = std::move(draft[i].data);
 		}
-		const UInt32 slot = controls.MaterialSlot(source) iferr_return;
-		if (controls.error.IsPopulated())
-		{
-			error = controls.error;
-			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-		}
-		UChar bytes[52];
-		WriteMaterial(bytes, controls.materials[slot]);
-		Word(delta::Material, id, 0, 1) iferr_return;
-		// Reuse existing shader/OCIO validation; replace only the IPR wire form.
-		// Structure stays identical on a value edit, so Mailbox sends one socket.
-		UChar graph[80];
+		return maxon::OK;
+	}
+	static maxon::Result<void> LegacyMaterialFields(maxon::BaseArray<Update>& draft,
+		UInt64 id, const Material& material)
+	{
+		iferr_scope;
+		UChar bytes[52], graph[80];
+		WriteMaterial(bytes, material);
 		const UInt32 graphSize = delta::material::LegacyGraph(delta::R32(bytes), graph);
-		Add({ id, delta::Material, delta::material::kGraphField }, graph, graphSize) iferr_return;
+		AppendWord(draft, delta::Material, id, 0, 1) iferr_return;
+		AppendField(draft, { id, delta::Material, delta::material::kGraphField }, graph, graphSize) iferr_return;
 		for (UInt32 i = 0; i < delta::R32(graph + 4); ++i)
 		{
 			const UChar *node = graph + delta::material::kHeader + i * delta::material::kNode;
@@ -205,10 +204,237 @@ struct IncrementalScene
 			{
 				UChar value[28];
 				const UInt32 size = delta::material::LegacyParameter(bytes, nodeId, socket, value, delta::R64(graph + 16));
-				Add({ id, delta::Material, delta::material::Field(nodeId, socket) }, value, size) iferr_return;
+				AppendField(draft, { id, delta::Material, delta::material::Field(nodeId, socket) }, value, size) iferr_return;
 			}
 		}
 		return maxon::OK;
+	}
+	maxon::Result<void> BuildMaterialFields(BaseMaterial *source, UInt64 id,
+		maxon::BaseArray<Update>& draft, String& reason, Bool& rejected, Bool& pending)
+	{
+		Exporter controls;
+		MaterialGraphData authored;
+		iferr_scope_handler
+		{
+			// MaterialSlot can fail before its caller gets a slot. Preserve its
+			// detailed reason here, rather than checking controls.error afterwards.
+			if (controls.error.IsPopulated()) reason = controls.error;
+			if (reason.IsEmpty()) reason = String(err.ToString());
+			rejected = authored.inputRejected || controls.error.IsPopulated();
+			return err;
+		};
+		controls.document = document;
+		controls.ocio = ocio;
+		controls.renderInit.Init(document);
+		controls.stableSlots = true;
+		const Bool ownGraph = ReadCinecyclesGraph(source, document, authored, reason, &imagePaths) iferr_return;
+		if (authored.pendingImages) { pending = true; return maxon::OK; }
+		if (!ownGraph)
+		{
+			const UInt32 slot = controls.MaterialSlot(source) iferr_return;
+			return LegacyMaterialFields(draft, id, controls.materials[slot]);
+		}
+		namespace m = delta::material;
+		const auto *graph = authored.structure.GetFirst();
+		// An invalid serializer result is a protocol/programming error, never a
+		// user-material fallback. Check before accessing the graph header.
+		if (!m::ValidGraph(graph, unsigned(authored.structure.GetCount())))
+			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Invalid generated material graph description."_s);
+		const UInt64 generation = delta::R64(graph + 16);
+		AppendWord(draft, delta::Material, id, 0, 1) iferr_return;
+		AppendField(draft, { id, delta::Material, m::kGraphField }, graph, authored.structure.GetCount()) iferr_return;
+		// Uniform inputs use the existing document->linear RGB conversion.
+		// Emission stays split into Color and Strength when either is linked.
+		auto v = authored.uniform;
+		v.color = controls.Linear(v.color);
+		v.emission = controls.Linear(v.emission);
+		auto finite = [](const Vector& c) -> Bool
+		{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
+		if (!finite(v.color) || !finite(v.emission))
+		{
+			rejected = true;
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Non-finite material color/emission."_s);
+		}
+		v.color = Vector(Min(1.0, Max(0.0, v.color.x)), Min(1.0, Max(0.0, v.color.y)), Min(1.0, Max(0.0, v.color.z)));
+		v.emission = Vector(Max(0.0, v.emission.x), Max(0.0, v.emission.y), Max(0.0, v.emission.z));
+		UChar legacy[52];
+		WriteMaterial(legacy, v);
+		for (UInt32 socket = 1; socket <= 9; ++socket)
+		{
+			UChar value[28];
+			const UInt32 size = m::LegacyParameter(legacy, 1, socket, value, generation);
+			if (socket == 9) delta::WF(value + m::kValueHeader, Float32(v.emissionStrength));
+			if (!m::ValidParameter(m::Principled, socket, value, size, generation))
+			{
+				rejected = true;
+				reason = String("Invalid Cinecycles material socket ") + String::IntToString(Int32(socket));
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid Cinecycles material socket range."_s);
+			}
+			AppendField(draft, { id, delta::Material, m::Field(1, socket) }, value, size) iferr_return;
+		}
+		for (const auto& image : authored.images)
+		{
+			const Int32 length = image.filename.GetCStringLen(STRINGENCODING::UTF8);
+			if (length < 0 || length >= 32768)
+			{
+				rejected = true;
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Image path too long."_s);
+			}
+			Bytes path;
+			path.Resize(m::kValueHeader + length + 1) iferr_return;
+			delta::W64(path.GetFirst(), generation); delta::W32(path.GetFirst() + 8, m::Utf8); delta::W32(path.GetFirst() + 12, 0);
+			image.filename.GetCString(reinterpret_cast<Char *>(path.GetFirst() + m::kValueHeader), length + 1, STRINGENCODING::UTF8);
+			AppendField(draft, { id, delta::Material, m::Field(image.id, 1) }, path.GetFirst(), path.GetCount()) iferr_return;
+			const UInt32 options[] = { image.colorspace, image.interpolation, image.extension, image.alpha };
+			for (UInt32 option = 0; option < 4; ++option)
+			{
+				UChar value[20];
+				delta::W64(value, generation); delta::W32(value + 8, m::Word); delta::W32(value + 12, 0);
+				delta::W32(value + m::kValueHeader, options[option]);
+				AppendField(draft, { id, delta::Material, m::Field(image.id, option + 2) }, value, sizeof(value)) iferr_return;
+			}
+		}
+		return maxon::OK;
+	}
+	void MaterialDiagnostic(const String& message)
+	{
+		if (referenceOnly || materialDiagnostics.GetLength() >= 16000) return;
+		const Int available = 16000 - materialDiagnostics.GetLength();
+		materialDiagnostics += message.GetLength() <= available ? message :
+			message.SubStr(0, available) + String("\n[material diagnostics truncated]");
+		materialDiagnostics += String("\n");
+	}
+	maxon::Result<void> MaterialFields(BaseMaterial *source, UInt64 id,
+		MaterialSource *item = nullptr, Bool evaluateInClay = false)
+	{
+		String reason;
+		iferr_scope_handler
+		{
+			String cause = String(err.ToString());
+			if (reason.IsPopulated()) cause += String("\nMaterial detail: ") + reason;
+			CaptureFailure("material translation"_s, cause, nullptr, id, source);
+			return err;
+		};
+		if (source && clay && !evaluateInClay)
+		{
+			// Retain an existing descriptor; new IDs need only a valid neutral
+			// descriptor while the worker's ready Clay override is active.
+			if (!item || !item->initialized)
+			{
+				maxon::BaseArray<Update> draft;
+				LegacyMaterialFields(draft, id, Material{}) iferr_return;
+				CommitMaterial(draft) iferr_return;
+			}
+			if (item && !item->deferred) { item->deferred = true; ++stats.deferredMaterials; }
+			return maxon::OK;
+		}
+		maxon::BaseArray<Update> draft;
+		Bool placeholder = false, rejected = false, pending = false;
+		iferr (BuildMaterialFields(source, id, draft, reason, rejected, pending))
+		{
+			if (reason.IsEmpty()) reason = String(err.ToString());
+			// Only user graph/value rejection is recoverable at this boundary.
+			// NullptrError derives from IllegalArgumentError in SDK2026.3, hence
+			// the explicit exclusion. OOM, cancellation, state/API and protocol
+			// errors propagate; aggregated errors are not flattened into fallback.
+			if (!source || !rejected || !err.IsInstanceOf<maxon::IllegalArgumentError>() ||
+				err.IsInstanceOf<maxon::NullptrError>()) iferr_throw(err);
+			draft.Reset();
+			Material fallback;
+			fallback.color = Vector(1, 0, 1);
+			LegacyMaterialFields(draft, id, fallback) iferr_return;
+			placeholder = true;
+		}
+		if (pending)
+		{
+			// Keep the last complete shader while the SDK resolves the new file.
+			// A new ID gets a complete neutral descriptor, never a partial graph.
+			if (!item || !item->initialized)
+			{
+				draft.Reset();
+				LegacyMaterialFields(draft, id, Material{}) iferr_return;
+				CommitMaterial(draft) iferr_return;
+			}
+			if (item && !item->imagePending)
+			{
+				item->imagePending = true; ++stats.pendingImages;
+				if (!item->placeholder)
+					MaterialDiagnostic(String("Cinecycles: resolving image resource for '") + source->GetName() + String("' in background."));
+			}
+			return maxon::OK;
+		}
+		CommitMaterial(draft) iferr_return;
+		if (item)
+		{
+			if (placeholder && (!item->placeholder || item->warning != reason))
+				MaterialDiagnostic(String("Cinecycles [X]: material '") + source->GetName() +
+					String("' id=") + String::IntToString(Int64(id)) + String(" uses a magenta placeholder: ") + reason);
+			else if (!placeholder && item->placeholder)
+				MaterialDiagnostic(String("Cinecycles: material '") + source->GetName() +
+					String("' id=") + String::IntToString(Int64(id)) + String(" restored by material delta."));
+			if (placeholder != item->placeholder)
+			{
+				if (placeholder) ++stats.placeholderMaterials;
+				else --stats.placeholderMaterials;
+			}
+			if (item->deferred) { item->deferred = false; --stats.deferredMaterials; }
+			if (item->imagePending)
+			{
+				item->imagePending = false; --stats.pendingImages;
+				if (!placeholder) MaterialDiagnostic(String("Cinecycles: image resource ready for '") + source->GetName() + String("'."));
+			}
+			item->placeholder = placeholder;
+			item->warning = placeholder ? reason : String();
+		}
+		return maxon::OK;
+	}
+	Bool PollImageResources()
+	{
+		iferr_scope_handler
+		{
+			CaptureFailure("pending image resource"_s, String(err.ToString()));
+			return false;
+		};
+		if (!Flush()) return false;
+		if (!updates.IsEmpty() || clay || !stats.pendingImages) return true;
+		const UInt64 started = GetTickCount64();
+		Int visited = 0;
+		while (visited < materials.GetCount() && GetTickCount64() - started < 2)
+		{
+			if (materialCursor >= materials.GetCount()) materialCursor = 0;
+			auto& item = materials[materialCursor++];
+			++visited;
+			if (!item.active || !item.imagePending) continue;
+			auto *material = static_cast<BaseMaterial *>(item.link->GetLink(document));
+			if (!material) { item.imagePending = false; --stats.pendingImages; continue; }
+			MaterialFields(material, item.id, &item) iferr_return;
+			item.lastCheck = GetTickCount64();
+		}
+		return Flush();
+	}
+	Bool SetClay(Bool value)
+	{
+		iferr_scope_handler
+		{
+			CaptureFailure("Clay material refresh"_s, String(err.ToString()));
+			return false;
+		};
+		if (value == clay) return true;
+		if (!value)
+			for (auto& item : materials)
+				if (item.active)
+					if (auto *source = static_cast<BaseMaterial *>(item.link->GetLink(document)))
+					{
+						MaterialFields(source, item.id, &item, true) iferr_return;
+						item.initialized = true;
+						item.dirty = source->GetDirty(DIRTYFLAGS::DATA);
+						item.lastCheck = GetTickCount64();
+					}
+		// Publish the completed descriptors and flag in one mailbox batch. If
+		// busy, Flush retains this entire batch; no shader-less Clay OFF frame.
+		Word(delta::Settings, 1, 1, value ? 1 : 0) iferr_return;
+		clay = value;
+		return Flush();
 	}
 	maxon::Result<UInt64> MaterialId(BaseMaterial *source)
 	{
@@ -228,9 +454,9 @@ struct IncrementalScene
 		item.link->SetLink(source);
 		item.id = nextId++;
 		const Int index = materials.GetCount();
-		materials.Append(item) iferr_return;
+		iferr (materials.Append(item)) { BaseLink::Free(item.link); return err; }
 		materialLookup.Insert(source, index) iferr_return;
-		MaterialFields(source, item.id) iferr_return;
+		MaterialFields(source, item.id, &materials[index]) iferr_return;
 		materials[index].initialized = true;
 		materials[index].dirty = source->GetDirty(DIRTYFLAGS::DATA);
 		materials[index].lastCheck = GetTickCount64();
@@ -298,7 +524,11 @@ struct IncrementalScene
 	}
 	maxon::Result<void> UvFields(Surface& surface, PolygonObject *mesh)
 	{
-		iferr_scope;
+		iferr_scope_handler
+		{
+			CaptureFailure("UVW capture"_s, String(err.ToString()), mesh, surface.id);
+			return err;
+		};
 		const UInt64 stamp = UvStamp(mesh);
 		if (surface.uvInitialized && surface.uvStamp == stamp)
 			return maxon::OK;
@@ -441,7 +671,12 @@ struct IncrementalScene
 	}
 	maxon::Result<void> BindingFields(Surface& surface, PolygonObject *mesh, const Matrix& world, const Inherited& inheritance)
 	{
-		iferr_scope;
+		BaseTag *diagnosticTag = nullptr;
+		iferr_scope_handler
+		{
+			CaptureFailure("material assignment"_s, String(err.ToString()), mesh, surface.id, nullptr, diagnosticTag);
+			return err;
+		};
 		const UInt64 stamp = AssignmentStamp(mesh);
 		if (!surface.assignmentsInitialized || surface.assignmentStamp != stamp)
 		{
@@ -457,6 +692,7 @@ struct IncrementalScene
 				const UInt32 polygon = surface.triangleSources[face].polygon;
 				if (polygon >= UInt32(polygons.GetCount())) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION);
 				const auto& assignment = polygons[polygon];
+				diagnosticTag = assignment.tag;
 				if (const UInt32 *slot = used.FindValue(assignment.tag)) faceSlots[face] = *slot;
 				else
 				{
@@ -506,20 +742,61 @@ struct IncrementalScene
 				for (BaseTag *candidate = owner ? owner->GetFirstTag() : nullptr; candidate; candidate = candidate->GetNext())
 					if (candidate->IsInstanceOf(Ttexture) && ordinal++ == b.cacheOrdinal) { tag = static_cast<TextureTag *>(candidate); break; }
 			}
+			diagnosticTag = tag;
 			if (b.key != String("default") && (!tag || !owner))
 				return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Assignment source expired; Reload Scene is required."_s);
 			UInt32 projection = TEXTURETAG_PROJECTION_UVW, flags = 0, uv = delta::binding::kNoUv;
 			BaseTag *chosen = nullptr;
+			Float32 uvTransform[4] = { 0, 0, 1, 1 };
 			if (tag)
 			{
 				projection = UInt32(lux::Integer(*tag, TEXTURETAG_PROJECTION));
 				for (BaseTag *next = tag->GetNext(); next && !chosen; next = next->GetNext()) if (next->IsInstanceOf(Tuvw)) chosen = next;
 				if (!chosen) chosen = owner->GetTag(Tuvw);
-				const auto& data = tag->GetDataInstanceRef();
-				if (data.GetFloat(TEXTURETAG_OFFSETX) != 0 || data.GetFloat(TEXTURETAG_OFFSETY) != 0 ||
-						data.GetFloat(TEXTURETAG_LENGTHX, 1) != 1 || data.GetFloat(TEXTURETAG_LENGTHY, 1) != 1 ||
-						!data.GetBool(TEXTURETAG_TILE, true) || data.GetBool(TEXTURETAG_SEAMLESS) || data.GetBool(TEXTURETAG_MIX) ||
-						data.GetInt32(TEXTURETAG_SIDE) != TEXTURETAG_SIDE_FRONTANDBACK) flags |= delta::binding::ParametersPending;
+				// LuxC4D LuxUVMapping: q = (uv - offset) * tiles, via GetParameter.
+				// Length/Tiles are one scale. No abs(), second scale or V flip.
+				const Int32 realIds[] = { TEXTURETAG_OFFSETX, TEXTURETAG_OFFSETY, TEXTURETAG_LENGTHX,
+					TEXTURETAG_LENGTHY, TEXTURETAG_TILESX, TEXTURETAG_TILESY };
+				const Float realDefaults[] = { 0, 0, 1, 1, 1, 1 };
+				Float values[6];
+				Bool invalidTransform = false;
+				for (Int32 i = 0; i < 6; ++i)
+				{
+					values[i] = lux::Real(*tag, realIds[i]);
+					invalidTransform |= !delta::Finite(Float32(values[i]));
+				}
+				uvTransform[0] = Float32(values[0]); uvTransform[1] = Float32(values[1]);
+				uvTransform[2] = Float32(values[4]); uvTransform[3] = Float32(values[5]);
+				invalidTransform |= values[2] == 0 || values[3] == 0 || uvTransform[2] == 0 || uvTransform[3] == 0 ||
+					!delta::Finite(-uvTransform[0] * uvTransform[2]) || !delta::Finite(-uvTransform[1] * uvTransform[3]);
+				if (invalidTransform)
+				{
+					// Diagnose only this binding; never serialize NaN or a zero scale.
+					uvTransform[0] = uvTransform[1] = 0; uvTransform[2] = uvTransform[3] = 1;
+				}
+				Bool pending = invalidTransform;
+				const Int32 wordIds[] = { TEXTURETAG_TILE, TEXTURETAG_SEAMLESS, TEXTURETAG_MIX, TEXTURETAG_SIDE };
+				const Int32 wordDefaults[] = { 1, 0, 0, TEXTURETAG_SIDE_FRONTANDBACK };
+				Int32 words[4];
+				for (Int32 i = 0; i < 4; ++i) { words[i] = lux::Integer(*tag, wordIds[i]); pending |= words[i] != wordDefaults[i]; }
+				if (pending)
+				{
+					flags |= delta::binding::ParametersPending;
+					if (!(surface.warningFlags & delta::binding::ParametersPending) && materialDiagnostics.GetLength() < 16000)
+					{
+						const char *realNames[] = { "Offset U", "Offset V", "Length U", "Length V", "Tiles U", "Tiles V" };
+						const char *wordNames[] = { "Tile", "Seamless", "Mix", "Side" };
+						String detail = String("Cinecycles [X]: Material Tag '") + tag->GetName() +
+							String("' on '") + mesh->GetName() + String("': ") + (invalidTransform ? String("invalid UV transform;") : String("unsupported parameters:"));
+						for (Int32 i = 0; i < 6; ++i)
+							if (invalidTransform && values[i] != realDefaults[i]) detail += String(" ") + String(realNames[i]) +
+								String(" [") + String::IntToString(realIds[i]) + String("]=") + String::FloatToString(values[i]);
+						for (Int32 i = 0; i < 4; ++i)
+							if (words[i] != wordDefaults[i]) detail += String(" ") + String(wordNames[i]) +
+								String(" [") + String::IntToString(wordIds[i]) + String("]=") + String::IntToString(words[i]);
+						MaterialDiagnostic(detail);
+					}
+				}
 			}
 			if (!chosen) chosen = mesh->GetTag(Tuvw);
 			UInt32 ordinal = 0;
@@ -539,6 +816,8 @@ struct IncrementalScene
 			UChar *record = meta.GetFirst() + delta::binding::kMetaHeader + slot * delta::binding::kRecord;
 			delta::W64(record, b.id); Put32(record + 8, uv); Put32(record + 12, projection); Put32(record + 16, flags);
 			RawMatrix(record + 24, axis); RawMatrix(record + 72, relative); PutVector(record + 120, scale); PutFloat(record + 132, kScale);
+			for (Int32 i = 0; i < 4; ++i)
+				delta::WF(record + delta::binding::kUvTransformOffset + i * 4, uvTransform[i]);
 			warningFlags |= flags;
 		}
 		const UInt64 hash = delta::Hash(meta.GetFirst(), unsigned(meta.GetCount()));
@@ -546,8 +825,8 @@ struct IncrementalScene
 		{
 			Add({ surface.id, delta::Mesh, delta::binding::kMetaField }, meta.GetFirst(), meta.GetCount()) iferr_return;
 			surface.metadataHash = hash; surface.metadataInitialized = true;
-			if ((warningFlags & delta::binding::ParametersPending) && surface.warningFlags != warningFlags)
-				GePrint(String("Cinecycles [X]: non-default Material Tag offset/length/tile/side/mix parameters on '") + mesh->GetName() + String("' are not translated yet."));
+			if (!(warningFlags & delta::binding::ParametersPending) && (surface.warningFlags & delta::binding::ParametersPending))
+				MaterialDiagnostic(String("Cinecycles: Material Tag parameter restriction cleared on '") + mesh->GetName() + String("'."));
 			surface.warningFlags = warningFlags;
 		}
 		return maxon::OK;
@@ -616,13 +895,17 @@ struct IncrementalScene
 	}
 	maxon::Result<void> Geometry(Surface& surface, PolygonObject *mesh, const Inherited& inheritance)
 	{
-		iferr_scope;
+		iferr_scope_handler
+		{
+			CaptureFailure("geometry capture"_s, String(err.ToString()), mesh, surface.id);
+			return err;
+		};
 		Exporter exporter;
 		exporter.document = document;
 		exporter.ocio = ocio;
 		exporter.renderInit.Init(document);
 		exporter.stableSlots = true;
-		exporter.graphDefaults = true;
+		exporter.materialReferencesOnly = true;
 		exporter.readonly = true;
 		exporter.includeHidden = true;
 		exporter.recordTriangleSources = true;
@@ -635,9 +918,20 @@ struct IncrementalScene
 		const Int points = exporter.points.GetCount(), faces = exporter.triangles.GetCount();
 		if (exporter.triangleSources.GetCount() != faces)
 			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Triangle/UVW corner map is incomplete."_s);
+		++stats.geometry;
 		if (!points || !faces)
 		{
+			if (surface.renderable && surface.topology) ++stats.topologyChanges;
 			surface.renderable = false;
+			surface.topology = 0;
+			surface.triangleSources.Reset();
+			surface.bindings.Reset();
+			surface.usedAssignments.Reset();
+			surface.bindingMetadata.Reset();
+			surface.validUvs = 0;
+			surface.uvInitialized = false;
+			surface.assignmentsInitialized = false;
+			surface.metadataInitialized = false;
 			Word(delta::Object, surface.id, 0, 0) iferr_return;
 			return maxon::OK;
 		}
@@ -648,7 +942,10 @@ struct IncrementalScene
 			slots.Append(id) iferr_return;
 		}
 		Bytes bytes;
-		bytes.Resize(16 + points * 12 + faces * 60) iferr_return;
+		const UInt64 size = 16 + UInt64(points) * 12 + UInt64(faces) * 60;
+		if (size > scene_limits::kMaxSnapshotBytes)
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Changed mesh exceeds the 256 MiB geometry limit."_s);
+		bytes.Resize(Int(size)) iferr_return;
 		UChar *data = bytes.GetFirst();
 		ClearMem(data, bytes.GetCount());
 		Put32(data, UInt32(points));
@@ -671,13 +968,14 @@ struct IncrementalScene
 		}
 		delta::W64(data + 8, delta::Hash(data + indices, unsigned(faces * 12), delta::Hash(data, 8)));
 		Add({ surface.id, delta::Mesh, 1 }, data, bytes.GetCount()) iferr_return;
-		surface.topology = delta::R64(data + 8);
+		const UInt64 topology = delta::R64(data + 8);
+		if (surface.initialized && surface.topology != topology) ++stats.topologyChanges;
+		surface.topology = topology;
 		surface.triangleSources.Reset();
 		for (const auto& source : exporter.triangleSources)
 			surface.triangleSources.Append(source) iferr_return;
 		surface.uvInitialized = false;
 		surface.assignmentsInitialized = false;
-		++stats.geometry;
 		surface.bindings.Reset();
 		for (UInt64 id : slots)
 			surface.bindings.Append(id) iferr_return;
@@ -704,17 +1002,23 @@ struct IncrementalScene
 			Surface& item = root.surfaces.Append() iferr_return;
 			item.path = path;
 			item.type = mesh->GetType();
-			item.id = path == String("source") ? root.id : nextId++;
+			// A replacement cache gets fresh IDs; never resurrect a retired path
+			// with stale Mesh/UV/binding fields. Native first capture keeps root.id.
+			item.id = path == String("source") && !root.initialized ? root.id : nextId++;
 			surface = &item;
 		}
 		if (surface->initialized && surface->matrix != matrix)
 			root.lastChange = GetTickCount64();
 		const UInt32 dirty = mesh->GetDirty(DIRTYFLAGS::DATA);
+		const UInt32 cacheDirty = mesh->GetDirty(DIRTYFLAGS::CACHE);
 		const UInt64 tagStamp = Tags(mesh);
-		if (!surface->initialized || forceGeometry || mesh != surface->identity || dirty != surface->dirty ||
+		if (!surface->initialized || forceGeometry || mesh != surface->identity || dirty != surface->dirty || cacheDirty != surface->cacheDirty ||
 				tagStamp != surface->tags || mesh->GetPointCount() != surface->points ||
 				mesh->GetPolygonCount() != surface->faces)
+		{
 			Geometry(*surface, mesh, inheritance) iferr_return;
+			root.lastChange = GetTickCount64();
+		}
 		if (surface->renderable)
 		{
 			UvFields(*surface, mesh) iferr_return;
@@ -737,6 +1041,7 @@ struct IncrementalScene
 		Add({ surface->id, delta::Object, 7 }, value, 4) iferr_return;
 		surface->identity = mesh;
 		surface->dirty = dirty;
+		surface->cacheDirty = cacheDirty;
 		surface->tags = tagStamp;
 		surface->points = mesh->GetPointCount();
 		surface->faces = mesh->GetPolygonCount();
@@ -805,7 +1110,11 @@ struct IncrementalScene
 	}
 	maxon::Result<void> LightFields(BaseObject *light, UInt64 id, const Inherited& inheritance)
 	{
-		iferr_scope;
+		iferr_scope_handler
+		{
+			CaptureFailure("light capture"_s, String(err.ToString()), light, id);
+			return err;
+		};
 		Exporter exporter;
 		exporter.document = document;
 		exporter.ocio = ocio;
@@ -831,15 +1140,55 @@ struct IncrementalScene
 				iferr_return;
 		return maxon::OK;
 	}
-	maxon::Result<void> CheckRoot(Root& root)
+	maxon::Result<void> QueueRecent(Root& root, UInt64 now)
 	{
 		iferr_scope;
+		root.lastChange = now;
+		if (!root.recentQueued)
+		{
+			recentRoots.Append(root.index) iferr_return;
+			root.recentQueued = true;
+		}
+		return maxon::OK;
+	}
+	void WaitingCache(Root& root, Bool waiting)
+	{
+		if (root.waitingCache == waiting) return;
+		root.waitingCache = waiting;
+		if (waiting) ++stats.pendingGeometry;
+		else --stats.pendingGeometry;
+	}
+	maxon::Result<void> RetireSurfaces(Root& root)
+	{
+		iferr_scope;
+		// One publication includes tombstones and all new meshes. No partial
+		// worker scene and no guessed identity when generated paths change.
+		for (const auto& surface : root.surfaces)
+			Word(delta::Object, surface.id, 0, 0) iferr_return;
+		for (auto& surface : root.surfaces)
+			for (auto& binding : surface.assignments)
+			{
+				BaseLink::Free(binding.tag);
+				BaseLink::Free(binding.owner);
+			}
+		stats.retiredSurfaces += UInt64(root.surfaces.GetCount());
+		root.surfaces.Reset();
+		return maxon::OK;
+	}
+	maxon::Result<void> CheckRoot(Root& root)
+	{
 		BaseObject *object = static_cast<BaseObject *>(root.link->GetLink(document));
+		iferr_scope_handler
+		{
+			CaptureFailure("object update"_s, String(err.ToString()), object, root.id);
+			return err;
+		};
 		if (!object || !root.active)
 			return maxon::OK;
 		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
 		const UInt32 data = object->GetDirty(DIRTYFLAGS::DATA);
+		const UInt32 cacheDirty = object->GetDirty(DIRTYFLAGS::CACHE);
 		Bool forceGeometry = !root.initialized || tagStamp != root.tags || data != root.dirty;
 		const Inherited inheritance = Inheritance(object);
 		const UInt64 now = GetTickCount64();
@@ -853,59 +1202,64 @@ struct IncrementalScene
 		}
 		else if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage))
 		{
-			UInt64 signature = 14695981039346656037ull;
+			constexpr UInt64 emptySignature = 14695981039346656037ull;
+			UInt64 signature = emptySignature;
 			BaseObject *cache = object->GetDeformCache();
 			const Bool deform = cache != nullptr;
-			if (!cache)
-				cache = object->GetCache();
-			if (!cache && root.initialized && !root.surfaces.IsEmpty() && root.surfaces[0].path != String("source"))
+			if (!cache) cache = object->GetCache();
+			// A rebuilt cache can reuse both the old address and its initial
+			// local dirty counters. The owner's CACHE stamp closes that hole.
+			if (cache && root.initialized && cacheDirty != root.cacheDirty) forceGeometry = true;
+			const Bool polygon = object->IsInstanceOf(Opolygon) && !object->GetBit(BIT_CONTROLOBJECT);
+			const Bool generator = (object->GetInfo() & OBJECT_GENERATOR) != 0;
+			const Bool wasCached = root.layoutKind == 2 || root.layoutKind == 3;
+			if (!cache && (wasCached || (!polygon && generator)))
 			{
-				if (!root.missingCacheSince)
-					root.missingCacheSince = now;
-				if (now - root.missingCacheSince > 750)
+				// A temporarily absent evaluated cache is not desynchronization.
+				// Keep the previous result briefly, then remove just this result.
+				// Never execute/evaluate the document from a viewport Draw hook.
+				WaitingCache(root, true);
+				QueueRecent(root, now) iferr_return;
+				if (!root.missingCacheSince) root.missingCacheSince = now;
+				if (now - root.missingCacheSince < 250) return maxon::OK;
+				if (!polygon && generator)
 				{
-					error = "Evaluated cache is unavailable; Reload Scene is required."_s;
-					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION);
+					if (!root.surfaces.IsEmpty())
+					{
+						RetireSurfaces(root) iferr_return;
+						++stats.cacheRebuilds;
+					}
+					root.layoutKind = 0; root.signature = emptySignature;
+					return maxon::OK; // Poll again: a valid cache can arrive later.
 				}
-				return maxon::OK;
+				// A native polygon with its deformer removed may now be the valid
+				// source itself. Other non-generators can legitimately become empty.
 			}
+			WaitingCache(root, false);
 			root.missingCacheSince = 0;
+			const UInt32 layoutKind = cache ? (deform ? 3u : 2u) : (polygon ? 1u : 0u);
+			if (cache)
+				CacheTree(root, cache, object->GetMg(), String(deform ? "d" : "c"),
+					inheritance, signature, forceGeometry, true) iferr_return;
+			if (root.initialized && (root.signature != signature || root.layoutKind != layoutKind))
+			{
+				// Reconcile only this generator/root. New paths have new IDs;
+				// unaffected roots, materials, camera and the worker session survive.
+				RetireSurfaces(root) iferr_return;
+				++stats.cacheRebuilds;
+				forceGeometry = true;
+			}
 			if (cache)
 			{
-				// Check entity layout before exporting/publishing any replacement
-				// mesh. Never guess IDs after a genuine generated-path change.
-				CacheTree(root,
-									cache,
-									object->GetMg(),
-									String(deform ? "d" : "c"),
-									inheritance,
-									signature,
-									forceGeometry,
-									true) iferr_return;
-				if (root.initialized && root.signature != signature)
-				{
-					error = String("Generated polygon paths changed: ") + object->GetName();
-					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION);
-				}
-				signature = 14695981039346656037ull;
-				CacheTree(
-					root, cache, object->GetMg(), String(deform ? "d" : "c"), inheritance, signature, forceGeometry)
-					iferr_return;
+				signature = emptySignature;
+				CacheTree(root, cache, object->GetMg(), String(deform ? "d" : "c"),
+					inheritance, signature, forceGeometry) iferr_return;
 			}
-			else if (object->IsInstanceOf(Opolygon) && !object->GetBit(BIT_CONTROLOBJECT))
-			{
-				SurfaceNode(
-					root, static_cast<PolygonObject *>(object), object->GetMg(), "source"_s, inheritance, forceGeometry)
-					iferr_return;
-			}
-			else if (object->GetInfo() & OBJECT_GENERATOR)
-				return maxon::OK; // Cache not evaluated yet; retry a later Draw/Timer, never export the whole scene.
-			if (root.initialized && root.signature != signature)
-			{
-				error = String("Generated cache structure changed: ") + object->GetName();
-				return maxon::IllegalStateError(MAXON_SOURCE_LOCATION);
-			}
+			else if (polygon)
+				SurfaceNode(root, static_cast<PolygonObject *>(object), object->GetMg(),
+					"source"_s, inheritance, forceGeometry) iferr_return;
 			root.signature = signature;
+			root.layoutKind = layoutKind;
 		}
 		if (forceGeometry)
 			root.lastChange = now;
@@ -916,8 +1270,19 @@ struct IncrementalScene
 		}
 		root.tags = tagStamp;
 		root.dirty = data;
-		root.cacheDirty = object->GetDirty(DIRTYFLAGS::CACHE);
+		root.cacheDirty = cacheDirty;
 		root.initialized = true;
+		return maxon::OK;
+	}
+	maxon::Result<void> CheckAncestors(BaseObject *object, UInt64 now)
+	{
+		iferr_scope;
+		// Editing a selected deformer/spline/child changes a parent's evaluated
+		// mesh. Prioritize that owner too; do not wait for the background sweep.
+		for (auto *parent = object ? object->GetUp() : nullptr; parent; parent = parent->GetUp())
+			if (Int *index = rootLookup.FindValue(parent))
+				if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+					CheckRoot(roots[*index]) iferr_return;
 		return maxon::OK;
 	}
 	maxon::Result<void> Structure()
@@ -957,8 +1322,9 @@ struct IncrementalScene
 		for (auto& root : roots)
 			if (!root.seen && root.active)
 			{
-				for (const auto& surface : root.surfaces)
-					Word(delta::Object, surface.id, 0, 0) iferr_return;
+				RetireSurfaces(root) iferr_return;
+				WaitingCache(root, false);
+				root.missingCacheSince = 0;
 				if (root.light)
 					Word(delta::Light, root.id, 0, 0) iferr_return;
 				root.active = false;
@@ -1037,8 +1403,7 @@ struct IncrementalScene
 	{
 		iferr_scope_handler
 		{
-			if (!error.IsPopulated())
-				error = "Could not capture incremental state."_s;
+			CaptureFailure(full ? "initial scene capture"_s : "incremental scene capture"_s, String(err.ToString()));
 			return false;
 		};
 		if (!GeIsMainThread() || !document)
@@ -1059,7 +1424,7 @@ struct IncrementalScene
 		const BaseTime time = document->GetTime();
 		// Editor camera remains outside this guard. Periodic recovery polling also
 		// catches node-graph edits which do not propagate a DATA stamp reliably.
-		if (!full && documentStamp == lastDocumentStamp && time == lastTime && dynamicRoots.IsEmpty() &&
+		if (!full && documentStamp == lastDocumentStamp && time == lastTime && dynamicRoots.IsEmpty() && recentRoots.IsEmpty() &&
 				now - lastWalk < 400)
 			return Flush();
 		lastDocumentStamp = documentStamp;
@@ -1080,6 +1445,7 @@ struct IncrementalScene
 			for (Int32 i = 0; i < selected->GetCount(); ++i)
 			{
 				BaseObject *first = static_cast<BaseObject *>(selected->GetIndex(i));
+				CheckAncestors(first, now) iferr_return;
 				BaseObject *object = first;
 				while (object)
 				{
@@ -1100,7 +1466,10 @@ struct IncrementalScene
 			}
 			for (Int index : dynamicRoots)
 				if (roots[index].active && now - roots[index].lastCheck >= 80)
+				{
+					CheckAncestors(static_cast<BaseObject *>(roots[index].link->GetLink(document)), now) iferr_return;
 					CheckRoot(roots[index]) iferr_return;
+				}
 			for (Int i = recentRoots.GetCount() - 1; i >= 0; --i)
 			{
 				auto& root = roots[recentRoots[i]];
@@ -1153,13 +1522,17 @@ struct IncrementalScene
 				{
 					Word(delta::Material, item.id, 0, 0) iferr_return;
 					item.active = false;
+					if (item.placeholder) { item.placeholder = false; --stats.placeholderMaterials; }
+					if (item.deferred) { item.deferred = false; --stats.deferredMaterials; }
+					if (item.imagePending) { item.imagePending = false; --stats.pendingImages; }
 				}
 				continue;
 			}
 			const UInt32 dirty = material->GetDirty(DIRTYFLAGS::DATA);
-			if (full || !item.initialized || dirty != item.dirty || now - item.lastCheck >= 400)
+			if ((full && initialized) || !item.initialized || dirty != item.dirty ||
+				(now >= item.lastCheck && now - item.lastCheck >= 400))
 			{
-				MaterialFields(material, item.id) iferr_return;
+				MaterialFields(material, item.id, &item) iferr_return;
 				item.lastCheck = now;
 				item.dirty = dirty;
 				item.initialized = true;
@@ -1346,6 +1719,7 @@ CreateIncrementalScene(BaseDocument *document,
 											 Int32 width,
 											 Int32 height,
 											 Bool finalCamera,
+											 Bool clay,
 											 OcioConverter *converter,
 											 String& error)
 {
@@ -1354,8 +1728,14 @@ CreateIncrementalScene(BaseDocument *document,
 	IncrementalScene *state = nullptr;
 	iferr_scope_handler
 	{
+		if (state)
+		{
+			state->CaptureFailure("entity registry creation"_s, String(err.ToString()));
+			error = state->error;
+		}
+		else
+			error = String("Could not allocate the entity registry: ") + String(err.ToString());
 		DeleteObj(state);
-		error = "Could not allocate the entity registry."_s;
 		return nullptr;
 	};
 	state = NewObjClear(IncrementalScene);
@@ -1367,10 +1747,11 @@ CreateIncrementalScene(BaseDocument *document,
 	state->height = height;
 	state->finalCamera = finalCamera;
 	state->ocio = converter;
+	state->clay = clay;
 	state->cycleStarted = GetTickCount64();
 	state->MaterialFields(nullptr, 1) iferr_return;
 	state->Word(delta::Settings, 1, 0, 1) iferr_return;
-	state->Word(delta::Settings, 1, 1, 0) iferr_return;
+	state->Word(delta::Settings, 1, 1, clay ? 1 : 0) iferr_return;
 	if (!state->Poll(true) || !state->initialized || !state->updates.IsEmpty())
 	{
 		error = state->error.IsPopulated() ? state->error : String("Initial state publication did not finish.");
@@ -1407,6 +1788,36 @@ PollIncrementalScene(IncrementalScene *state,
 	}
 	return true;
 }
+Bool
+PollIncrementalImageResources(IncrementalScene *state, String& error)
+{
+	if (!state || !GeIsMainThread()) return false;
+	if (!state->PollImageResources()) { error = state->error; return false; }
+	return true;
+}
+Bool
+SetIncrementalClay(IncrementalScene *state, Bool clay, String& error)
+{
+	if (!GeIsMainThreadAndNoDrawThread() || !state)
+	{
+		error = "Clay update requires an active scene registry on the main thread outside Draw."_s;
+		return false;
+	}
+	if (!state->SetClay(clay))
+	{
+		error = state->error;
+		return false;
+	}
+	return true;
+}
+String
+TakeIncrementalMaterialDiagnostics(IncrementalScene *state)
+{
+	if (!state || !GeIsMainThread()) return String();
+	String result = state->materialDiagnostics;
+	state->materialDiagnostics = String();
+	return result;
+}
 String
 IncrementalCameraLabel(const IncrementalScene *state)
 {
@@ -1432,10 +1843,20 @@ CaptureIncrementalReference(IncrementalScene *live,
 	};
 	if (!live || !GeIsMainThread())
 		return false;
+	if (clay || live->clay)
+	{
+		error = "Disable Clay render to independently validate user material graphs."_s;
+		return false;
+	}
 	// Explicit debug action may capture all meshes. Routine observation never does.
 	if (!live->Poll(true) || !live->updates.IsEmpty())
 	{
 		error = live->error;
+		return false;
+	}
+	if (live->stats.pendingGeometry || live->stats.pendingImages)
+	{
+		error = "Geometry or image resources are still pending. Retry validation when ready."_s;
 		return false;
 	}
 	const UInt32 before = live->document->GetHDirty(HDIRTYFLAGS::ALL);
@@ -1449,6 +1870,10 @@ CaptureIncrementalReference(IncrementalScene *live,
 	fresh.finalCamera = live->finalCamera;
 	fresh.referenceOnly = true;
 	fresh.nextId = live->nextId;
+	// Share only pinned external asset resources, never a shader/parameter or
+	// captured mesh. Local file paths and the entire graph are read afresh.
+	for (const auto& path : live->imagePaths)
+		if (path.asset) fresh.imagePaths.Append(path) iferr_return;
 	for (const auto& original : live->roots)
 		if (original.active)
 		{
@@ -1508,6 +1933,11 @@ CaptureIncrementalReference(IncrementalScene *live,
 	if (!fresh.Poll(true))
 	{
 		error = fresh.error;
+		return false;
+	}
+	if (fresh.stats.pendingImages)
+	{
+		error = "Image resource changed during independent capture; retry when ready."_s;
 		return false;
 	}
 	if (before != live->document->GetHDirty(HDIRTYFLAGS::ALL) || time != live->document->GetTime() ||

@@ -3,6 +3,7 @@
 // Scene conversion: existing LuxC4D adaptation in scene_export.cpp.
 // See licenses/PROVENANCE.md. No Qt or private Cinema window APIs.
 #include "../../core/worker_client.h"
+#include "../../core/worker_location.h"
 #include "../../core/preview_foundation.h"
 #include "maxon/utilities/undef_win_macros.h"
 #include "c4d.h"
@@ -68,6 +69,8 @@ constexpr Int32 kTraceIpcSendStart = 10, kTraceIpcSendDone = 11;
 constexpr Int32 kTraceCameraObserved = 12, kTraceCaptureBegin = 13, kTraceSnapshotReady = 14;
 constexpr Int32 kTraceBitmapCommit = 15, kTracePublishSliceBegin = 16, kTracePublishSliceEnd = 17;
 constexpr Int32 kTraceFillUs = 44, kTraceColorUs = 45, kTraceBitmapUs = 46, kTracePrepared = 47;
+constexpr Int32 kTraceCacheRebuild = 48, kTraceGeometryRetire = 49, kTraceGeometryWaiting = 50, kTraceTopology = 51;
+constexpr Int32 kTraceCaptureError = 52;
 constexpr Int32 kTraceObserve = 32, kTraceDesync = 33, kTraceEpoch = 34;
 constexpr Int32 kTraceBudgetOverrun = 35, kTraceCoreChange = 36, kTraceBudgetSlice = 37;
 const char *
@@ -107,6 +110,8 @@ TraceName(Int32 kind)
 			return "start_render_send_end";
 		case kTraceCameraObserved:
 			return "camera_observed";
+		case kTraceCaptureError:
+			return "capture_error";
 		case kTraceCaptureBegin:
 			return "capture_begin";
 		case kTraceSnapshotReady:
@@ -137,6 +142,14 @@ TraceName(Int32 kind)
 			return "registry_poll";
 		case kTraceGeometryCapture:
 			return "object_geometry_capture";
+		case kTraceCacheRebuild:
+			return "generator_result_rebuilt";
+		case kTraceGeometryRetire:
+			return "geometry_entities_retired";
+		case kTraceGeometryWaiting:
+			return "geometry_cache_pending";
+		case kTraceTopology:
+			return "object_topology_changed";
 		default:
 			return "unknown";
 	}
@@ -235,9 +248,74 @@ Trace(Int32 kind,
 	++g_trace.written;
 	ReleaseSRWLockExclusive(&g_trace.lock);
 }
+// Main-thread-only diagnostic strings. Worker/Draw trace writers use only the
+// numeric ring. Console/file output is deferred to Timer or explicit SaveTrace.
+String g_captureErrors;
+Int g_captureErrorsPrinted = 0;
+Int32 g_captureErrorCount = 0;
+
+void
+TraceCaptureFailure(const String& reason)
+{
+	if (!GeIsMainThread())
+		return;
+	++g_captureErrorCount;
+	Trace(kTraceCaptureError, nullptr, 0, 0, g_captureErrorCount);
+	constexpr Int32 limit = 16000;
+	if (g_captureErrors.GetLength() >= limit)
+		return;
+	String entry = String("\r\nerror=") + String::IntToString(g_captureErrorCount) +
+		String(" epoch=") + String::IntToString(InterlockedCompareExchange64(&g_trace.epoch, 0, 0)) +
+		String(" ms=") + String::IntToString(Int64(GetTickCount64())) +
+		String(" us=") + String::IntToString(Int64(MonotonicUs())) + String("\r\n") + reason + String("\r\n");
+	const Int available = limit - g_captureErrors.GetLength();
+	if (entry.GetLength() > available)
+		entry = entry.SubStr(0, available) + String("\r\n[diagnostic text truncated]\r\n");
+	g_captureErrors += entry;
+}
+
+void
+PrintCaptureFailures()
+{
+	if (!GeIsMainThreadAndNoDrawThread() || g_captureErrorsPrinted >= g_captureErrors.GetLength())
+		return;
+	GePrint(String("Cinecycles capture diagnostic:") + g_captureErrors.SubStr(g_captureErrorsPrinted, g_captureErrors.GetLength() - g_captureErrorsPrinted));
+	g_captureErrorsPrinted = g_captureErrors.GetLength();
+}
+
+void
+SaveCaptureFailures(const wchar_t *csvPath)
+{
+	if (!GeIsMainThreadAndNoDrawThread() || g_captureErrors.IsEmpty())
+		return;
+	wchar_t path[MAX_PATH]{};
+	if (wcscpy_s(path, csvPath) != 0)
+		return;
+	wchar_t *extension = wcsrchr(path, L'.');
+	if (!extension || wcscpy_s(extension, MAX_PATH - size_t(extension - path), L".log") != 0)
+		return;
+	HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE)
+	{
+		GePrint("Cinecycles: could not save capture diagnostic sidecar; see Console."_s);
+		return;
+	}
+	// A bounded UTF-32 string requires at most 4 bytes per code point in UTF-8.
+	char text[65536]{};
+	const Int32 bytes = g_captureErrors.GetCString(text, sizeof(text), STRINGENCODING::UTF8);
+	DWORD written = 0;
+	const Bool saved = bytes >= 0 && WriteFile(file, text, DWORD(bytes), &written, nullptr) && written == DWORD(bytes);
+	CloseHandle(file);
+	if (saved)
+		GePrint(String("Cinecycles capture diagnostic saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)));
+	else
+		GePrint("Cinecycles: could not write capture diagnostic sidecar completely; see Console."_s);
+}
+
 void
 SaveTrace()
 {
+	PrintCaptureFailures();
 	if (InterlockedExchange(&g_trace.enabled, 0) == 0)
 		return;
 	wchar_t temp[MAX_PATH]{}, path[MAX_PATH]{};
@@ -292,6 +370,7 @@ SaveTrace()
 			WriteFile(file, line, DWORD(size), &count, nullptr);
 	}
 	CloseHandle(file);
+	SaveCaptureFailures(path);
 	GePrint(String("Cinecycles IPR trace saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)) +
 					String("; dropped=") + String::IntToString(InterlockedCompareExchange64(&g_trace.dropped, 0, 0)));
 }
@@ -593,6 +672,7 @@ class PreviewDialog final : public GeDialog
 	volatile LONG64 _wantedRevision = 0;
 	UInt64 _revision = 0;
 	Bool _inTick = false, _capturing = false;
+	const char *_captureStage = "not started";
 	maxon::BaseArray<Float32> _pixels, _displayPixels;
 	OcioConverter *_ocio = nullptr; // Owned and used only on the main thread.
 	maxon::BaseArray<Vector32> _colorRow;
@@ -809,7 +889,7 @@ class PreviewDialog final : public GeDialog
 		Enable(kInteractiveEdge, !stopping);
 		Enable(kInteractiveSamples, !stopping);
 		Enable(kInputResolution, !stopping);
-		Enable(kValidate, busy && !stopping && _life.state != preview::State::ReloadRequired);
+		Enable(kValidate, busy && !stopping && !_clay && _life.state != preview::State::ReloadRequired);
 		Enable(kScale, !stopping);
 		Enable(kClay, !stopping);
 		Enable(kCameraMode, !stopping);
@@ -853,6 +933,14 @@ class PreviewDialog final : public GeDialog
 				state = "Stopped"_s;
 				break;
 		}
+		if (!desynced && _live && GetIncrementalStats(_incremental).pendingGeometry)
+			state = "Waiting for evaluated geometry (auto update)"_s;
+		const auto materials = GetIncrementalStats(_incremental);
+		if (!_clay && materials.placeholderMaterials)
+			state += String(" | [X] material placeholders: ") + String::IntToString(Int64(materials.placeholderMaterials));
+		if (!_clay && materials.pendingImages)
+			state += String(" | Loading images: ") + String::IntToString(Int64(materials.pendingImages));
+		if (_clay) state += " | Clay: user shaders deferred"_s;
 		state += " | local epoch "_s;
 		state += String::IntToString(Int64(_life.epoch));
 		SetString(kSync, state);
@@ -880,8 +968,15 @@ class PreviewDialog final : public GeDialog
 		ShowState();
 		Controls(_pending);
 	}
+	void PrintMaterialDiagnostics()
+	{
+		if (!GeIsMainThreadAndNoDrawThread()) return;
+		const String messages = TakeIncrementalMaterialDiagnostics(_incremental);
+		if (messages.IsPopulated()) GePrint(messages);
+	}
 	void ReleaseScene()
 	{
+		PrintMaterialDiagnostics();
 		_prepare.Shutdown();
 		FreeIncrementalScene(_incremental);
 		_displayConverter = maxon::ColorProfileConvert();
@@ -1010,6 +1105,7 @@ class PreviewDialog final : public GeDialog
 		if (_capturing || _pending || _thread || !GeIsMainThreadAndNoDrawThread())
 			return false;
 		_capturing = true;
+		_captureStage = "preview settings";
 		struct CaptureGuard
 		{
 			Bool& active;
@@ -1029,7 +1125,7 @@ class PreviewDialog final : public GeDialog
 			if (!_pending)
 				ReleaseScene();
 			Controls(_pending);
-			SetString(kStatus, "Could not allocate or start preview."_s);
+			SetString(kStatus, String("Preview stage=") + String(_captureStage) + String(": ") + String(err.ToString()));
 			return false;
 		};
 		BaseDocument *active = GetActiveDocument();
@@ -1054,6 +1150,8 @@ class PreviewDialog final : public GeDialog
 				SetString(kStatus, "Select the folder containing cinecycles_worker.exe."_s);
 				return false;
 			}
+			if (!runtime::RememberWorkerFolder(_directory))
+				GePrint("Cinecycles: could not save the worker folder to Cinecycles/cinecycles.ini. This IPR run still uses the selected folder."_s);
 		}
 		Int32 samples = 32, device = 0, divisor = 1;
 		GetInt32(kScale, divisor);
@@ -1095,10 +1193,12 @@ class PreviewDialog final : public GeDialog
 		Trace(kTraceCaptureBegin);
 		ReleaseScene();
 		const ULONGLONG cloneStarted = GetTickCount64();
+		_captureStage = "document clone";
 		_scene = static_cast<BaseDocument *>(active->GetClone(COPYFLAGS::NONE, nullptr));
 		_cloneMs = GetTickCount64() - cloneStarted;
 		if (!_scene)
 			return false;
+		_captureStage = "color management";
 		if (lux::Integer(*_scene, DOCUMENT_COLOR_MANAGEMENT) == DOCUMENT_COLOR_MANAGEMENT_OCIO)
 		{
 			_ocio = OcioConverter::Init(_scene) iferr_return;
@@ -1130,26 +1230,23 @@ class PreviewDialog final : public GeDialog
 		delta::Quality quality;
 		if (!ReadQuality(active, quality))
 			return false;
+		_captureStage = "epoch initialization";
 		if (!_mailbox.Begin(_life.epoch, quality))
 			return false;
+		_captureStage = "document evaluation";
 		if (!active->ExecutePasses(nullptr, true, true, true, BUILDFLAGS::NONE))
 			return false;
 		String error;
-		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _ocio, error);
+		_captureStage = "initial scene capture";
+		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _clay, _ocio, error);
 		if (!_incremental)
 		{
 			SetString(kStatus, error);
 			return false;
 		}
-		if (_clay)
-		{
-			UChar flag[4];
-			client::Put32(flag, 1);
-			const delta::Field field{ { 1, delta::Settings, 1 }, flag, 4 };
-			if (!_mailbox.Publish(&field, 1, GetTickCount64()))
-				return false;
-		}
+		PrintMaterialDiagnostics();
 		Trace(kTraceSnapshotReady);
+		_captureStage = "worker transport startup";
 		_sourceDocument = active;
 		_exportMs = GetTickCount64() - started - _cloneMs;
 		_hasFrame = false;
@@ -1319,6 +1416,7 @@ class PreviewDialog final : public GeDialog
 			String error;
 			if (!PollIncrementalScene(_incremental, active, _width, _height, _finalCamera, error))
 			{
+				TraceCaptureFailure(error);
 				RequireReload(error);
 				return;
 			}
@@ -1332,6 +1430,26 @@ class PreviewDialog final : public GeDialog
 						_cameraFingerprint);
 			if (after.geometry != before.geometry)
 				Trace(kTraceGeometryCapture, nullptr, 0, _revision, Int32(after.geometry - before.geometry));
+			if (after.cacheRebuilds != before.cacheRebuilds)
+				Trace(kTraceCacheRebuild, nullptr, 0, _revision, Int32(after.cacheRebuilds - before.cacheRebuilds));
+			if (after.retiredSurfaces != before.retiredSurfaces)
+				Trace(kTraceGeometryRetire, nullptr, 0, _revision, Int32(after.retiredSurfaces - before.retiredSurfaces));
+			if (after.pendingGeometry != before.pendingGeometry)
+				Trace(kTraceGeometryWaiting, nullptr, 0, _revision, Int32(after.pendingGeometry));
+			if (after.topologyChanges != before.topologyChanges)
+				Trace(kTraceTopology, nullptr, 0, _revision, Int32(after.topologyChanges - before.topologyChanges));
+		}
+		else if (GetIncrementalStats(_incremental).pendingImages)
+		{
+			// Complete the initial file load even with Live IPR monitoring off;
+			// this path reads no camera, transforms, geometry or assignments.
+			String error;
+			if (!PollIncrementalImageResources(_incremental, error))
+			{
+				TraceCaptureFailure(error);
+				RequireReload(error);
+				return;
+			}
 		}
 		if (_prepare.Failed())
 		{
@@ -1441,6 +1559,9 @@ class PreviewDialog final : public GeDialog
 		_reloadRequested = _stopRequested = false;
 		if (!Begin())
 		{
+			String reason;
+			GetString(kStatus, reason);
+			TraceCaptureFailure(String("Preview stage=") + String(_captureStage) + String("\n") + reason);
 			_live = false;
 			_life.Fail();
 			_thread = nullptr; // Begin failed before its successful Start/pending publication.
@@ -1483,6 +1604,11 @@ public:
 		}
 		if (subid == 6)
 		{
+			if (_clay)
+			{
+				GePrint("Cinecycles: disable Clay render to capture material references."_s);
+				return false;
+			}
 			Bytes legacy, local;
 			String error;
 			UInt64 generation = 0;
@@ -1687,7 +1813,7 @@ public:
 		SetInt32(CC_FUTURE_PREVIEW_BOUNCES, 12);
 
 		wchar_t directory[16000]{};
-		if (GetEnvironmentVariableW(L"CINECYCLES_WORKER_DIR", directory, 16000) < 16000)
+		if (runtime::ResolveWorkerFolder(directory, 16000))
 			SetString(kWorker, String(reinterpret_cast<const maxon::Utf16Char *>(directory)));
 		Controls(_pending);
 		ShowState();
@@ -1711,6 +1837,8 @@ public:
 				AcquireSRWLockExclusive(&g_trace.lock);
 				g_trace.written = 0;
 				ReleaseSRWLockExclusive(&g_trace.lock);
+				g_captureErrors = String();
+				g_captureErrorsPrinted = g_captureErrorCount = 0;
 				InterlockedExchange64(&g_trace.dropped, 0);
 				InterlockedExchange(&g_trace.enabled, 1);
 			}
@@ -1733,22 +1861,31 @@ public:
 		}
 		if (id == kClay)
 		{
-			_clay = !_clay;
+			const Bool next = !_clay;
+			if (_pending)
+			{
+				String error;
+				_capturing = true;
+				const Bool changed = SetIncrementalClay(_incremental, next, error);
+				_capturing = false;
+				if (!changed)
+				{
+					TraceCaptureFailure(error);
+					RequireReload(error);
+					return true;
+				}
+			}
+			_clay = next;
 			SetString(kClay, _clay ? "Clay render: ON"_s : "Clay render: OFF"_s);
+			PrintMaterialDiagnostics();
+			Controls(_pending);
+			ShowState();
 		}
 		if (id == kCameraMode)
 		{
 			GetInt32(kCameraMode, _cameraModeValue);
 			_finalCamera = _cameraModeValue == 1;
 			ShowState();
-		}
-		if (id == kClay && _pending)
-		{
-			UChar value[4];
-			client::Put32(value, _clay ? 1 : 0);
-			const delta::Field field{ { 1, delta::Settings, 1 }, value, 4 };
-			if (!_mailbox.Publish(&field, 1, GetTickCount64()))
-				RequireReload("Could not publish Clay override."_s);
 		}
 		if (id == kScale || id == kSamples || id == kDevice || id == kInteractiveEdge ||
 				id == kInteractiveSamples || id == kInputResolution || id == kCameraMode)
@@ -1811,6 +1948,8 @@ public:
 		Trace(kTraceTimer);
 		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
 			return;
+		PrintCaptureFailures();
+		PrintMaterialDiagnostics();
 		_inTick = true;
 		finally
 		{

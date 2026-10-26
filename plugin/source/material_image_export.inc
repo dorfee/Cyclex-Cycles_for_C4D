@@ -5,7 +5,7 @@ namespace
 {
 const char *const kPrincipledInputs[] = { "base_color", "emission_color", "roughness", "metallic",
 	"ior", "specular", "transmission", "alpha", "emission_strength" };
-maxon::Result<maxon::GraphNode> ImageSource(const maxon::GraphNode& input)
+maxon::Result<maxon::GraphNode> ImageSource(const maxon::GraphNode& input, Bool *rejected)
 {
 	iferr_scope;
 	maxon::GraphNode result;
@@ -15,19 +15,19 @@ maxon::Result<maxon::GraphNode> ImageSource(const maxon::GraphNode& input)
 			// INHIBIT is the SDK's muted wire (example.nodes/create_node_material).
 			if (wire.second[maxon::Wires::INHIBIT] != maxon::WIRE_MODE::NONE) return true;
 			if (result.IsValid())
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Multiple active material input wires."_s);
+				return RejectMaterialInput(rejected, "Multiple active material input wires."_s);
 			result = wire.first;
 			return true;
 		}) iferr_return;
 	return result;
 }
 maxon::Result<UInt32> ImageOption(const maxon::GraphNode& node, const char *port,
-	const char *const *choices, UInt32 count)
+	const char *const *choices, UInt32 count, Bool *rejected)
 {
 	iferr_scope;
-	const auto v = Value<maxon::InternedId>(node, port) iferr_return;
-	for (UInt32 i = 0; i < count; ++i) if (v == maxon::InternedId(choices[i])) return i;
-	return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Unsupported image option."_s);
+	const auto v = Value<maxon::InternedId>(node, port, false, rejected) iferr_return;
+	for (UInt32 i = 0; i < count; ++i) if (v == maxon::Id(choices[i])) return i;
+	return RejectMaterialInput(rejected, "Unsupported image option."_s);
 }
 }
 maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material, BaseDocument *doc,
@@ -47,19 +47,19 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material, BaseDocument *do
 	const auto& graph = nm->GetGraph(kSpace) iferr_return;
 	maxon::NodePath endPath;
 	nm->GetMaterialNodePath(kSpace, endPath) iferr_return;
-	if (endPath.IsEmpty()) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "No Cinecycles surface."_s);
+	if (endPath.IsEmpty()) return RejectMaterialInput(&result.inputRejected, "No Cinecycles surface."_s);
 	const auto end = graph.GetNode(endPath);
 	const auto asset = end.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
-	if (asset.Get<0>() != kSurface)
-		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Unsupported Cinecycles surface."_s);
-	result.uniform = ReadNode(end, true) iferr_return;
+	if (!IsCinecyclesSurface(asset.Get<0>()))
+		return RejectMaterialInput(&result.inputRejected, "Unsupported Cinecycles surface."_s);
+	result.uniform = ReadNode(end, true, &result.inputRejected) iferr_return;
 	maxon::BaseArray<maxon::GraphNode> sources;
 	struct Link { UInt32 from, output, socket, target = 1; };
 	maxon::BaseArray<Link> links;
 	for (UInt32 socket = 1; socket <= 9; ++socket)
 	{
 		const auto input = end.GetInputs().FindChild(maxon::Id(kPrincipledInputs[socket - 1])) iferr_return;
-		const auto upstream = ImageSource(input) iferr_return;
+		const auto upstream = ImageSource(input, &result.inputRejected) iferr_return;
 		if (!upstream.IsValid()) continue;
 		const auto node = upstream.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
 		const auto id = node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
@@ -69,69 +69,47 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material, BaseDocument *do
 			// allowlist fail explicitly; no silent substitution with socket defaults.
 			if (socket <= 2)
 			{
-				const auto c = Value<maxon::Color>(end, kPrincipledInputs[socket - 1]) iferr_return;
+				const auto c = Value<maxon::Color>(end, kPrincipledInputs[socket - 1], false, &result.inputRejected) iferr_return;
 				(socket == 1 ? result.uniform.color : result.uniform.emission) = Vector(c.r, c.g, c.b);
 			}
 			else
 			{
-				const Float v = Value<Float>(end, kPrincipledInputs[socket - 1]) iferr_return;
+				const Float v = Value<Float>(end, kPrincipledInputs[socket - 1], false, &result.inputRejected) iferr_return;
 				Float *parameters[] = { &result.uniform.roughness, &result.uniform.metallic, &result.uniform.ior,
 					&result.uniform.specular, &result.uniform.transmission, &result.uniform.alpha, &result.uniform.emissionStrength };
 				*parameters[socket - 3] = v;
 			}
 			continue;
 		}
+		String filename;
+		const auto url = Value<maxon::Url>(node, "filename", false, &result.inputRejected) iferr_return;
+		const Bool ready = ResolveImagePath(url, doc, paths, filename, &result.inputRejected) iferr_return;
+		if (!ready) { result.pendingImages = true; return true; }
+		if (filename.IsEmpty()) continue;
 		UInt32 index = 0;
 		while (index < UInt32(sources.GetCount()) && sources[index] != node) ++index;
 		if (index == UInt32(sources.GetCount()))
 		{
 			if (sources.GetCount() >= delta::material::kMaxNodes - 1)
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Too many image nodes."_s);
+				return RejectMaterialInput(&result.inputRejected, "Too many image nodes."_s);
 			sources.Append(node) iferr_return;
 			auto& image = result.images.Append() iferr_return;
 			image.id = index + 2;
-			const auto url = Value<maxon::Url>(node, "filename") iferr_return;
-			if (url.IsPopulated())
-			{
-				const Bool relative = url.GetScheme() == maxon::URLSCHEME_RELATIVE;
-				if (!relative && url.GetScheme() != maxon::URLSCHEME_FILESYSTEM)
-					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Image Texture needs a local file. Resolve asset/remote URLs first."_s);
-				const Filename source = maxon::MaxonConvert(url);
-				const Filename directory = doc ? doc->GetDocumentPath() : Filename();
-				Bool cached = false;
-				if (paths) for (const auto& entry : *paths)
-					if (entry.source == source.GetString() && entry.document == directory.GetString() && entry.relative == relative)
-					{ image.filename = entry.resolved; cached = true; break; }
-				if (!cached)
-				{
-					Filename resolved;
-					if (GenerateTexturePath(directory, source, Filename(), &resolved)) image.filename = resolved.GetString();
-					else if (!relative) image.filename = source.GetString();
-					else if (directory.IsPopulated()) image.filename = (directory + source).GetString();
-					else return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Cannot resolve relative image in an unsaved document. Choose an absolute file path."_s);
-					// Missing absolute files are handled by Cycles' ready placeholder.
-					if (paths)
-					{
-						auto& entry = paths->Append() iferr_return;
-						entry.source = source.GetString(); entry.document = directory.GetString();
-						entry.relative = relative; entry.resolved = image.filename;
-					}
-				}
-			}
+			image.filename = filename;
 			const char *colors[] = { "auto", "srgb", "non_color", "linear_srgb" };
 			const char *filters[] = { "closest", "linear", "cubic", "smart" };
 			const char *extend[] = { "repeat", "extend", "clip", "mirror" };
 			const char *alpha[] = { "auto", "straight", "premultiplied", "channel_packed", "ignore" };
-			image.colorspace = ImageOption(node, "colorspace", colors, 4) iferr_return;
-			image.interpolation = ImageOption(node, "interpolation", filters, 4) iferr_return;
-			image.extension = ImageOption(node, "extension", extend, 4) iferr_return;
-			image.alpha = ImageOption(node, "alpha_mode", alpha, 5) iferr_return;
+			image.colorspace = ImageOption(node, "colorspace", colors, 4, &result.inputRejected) iferr_return;
+			image.interpolation = ImageOption(node, "interpolation", filters, 4, &result.inputRejected) iferr_return;
+			image.extension = ImageOption(node, "extension", extend, 4, &result.inputRejected) iferr_return;
+			image.alpha = ImageOption(node, "alpha_mode", alpha, 5, &result.inputRejected) iferr_return;
 		}
 		UInt32 output = 0;
-		if (upstream.GetId() == maxon::InternedId("alpha")) output = 1;
-		else if (upstream.GetId() == maxon::InternedId("value")) output = 2;
-		else if (upstream.GetId() != maxon::InternedId("color"))
-			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Unsupported Image Texture output."_s);
+		if (upstream.GetId() == maxon::Id("alpha")) output = 1;
+		else if (upstream.GetId() == maxon::Id("value")) output = 2;
+		else if (upstream.GetId() != maxon::Id("color"))
+			return RejectMaterialInput(&result.inputRejected, "Unsupported Image Texture output."_s);
 		links.Append(Link{ index + 2, output, socket }) iferr_return;
 	}
 	// Auto is role-based. An image shared between color and data sockets needs
@@ -142,7 +120,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material, BaseDocument *do
 			Bool color = false, data = false;
 			for (const auto& link : links) if (link.from == image.id && link.output != 1)
 				(link.socket <= 2 ? color : data) = true;
-			if (color && data) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
+			if (color && data) return RejectMaterialInput(&result.inputRejected,
 				"One Auto image feeds color and data channels. Choose Color Space explicitly or use two Image Texture nodes."_s);
 			// Color Auto is resolved by ready Cycles/OIIO metadata and bit depth,
 			// not guessed from the file extension. Numeric slots always use Data.
@@ -160,7 +138,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material, BaseDocument *do
 		}
 		if (image.valueNode) links.Append(Link{ image.id, 0, 1, image.valueNode }) iferr_return;
 	}
-	if (nodes > m::kMaxNodes) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Too many texture/value nodes."_s);
+	if (nodes > m::kMaxNodes) return RejectMaterialInput(&result.inputRejected, "Too many texture/value nodes."_s);
 	const UInt32 count = UInt32(links.GetCount());
 	result.structure.Resize(m::kHeader + nodes * m::kNode + count * m::kLink) iferr_return;
 	auto *p = result.structure.GetFirst();

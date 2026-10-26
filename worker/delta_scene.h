@@ -12,14 +12,22 @@
 #include <cmath>
 #include "util/colorspace.h"
 #include <iostream>
+#include <array>
+#include <tuple>
 
 namespace cinecycles::worker
 {
 namespace d = cinecycles::delta;
+// Identity bindings remain shared. A transformed binding uses its stable ID;
+// changing Offset/Tiles replaces the graph in that slot, not its cache key.
+using ImageVariantKey = std::tuple<d::U64, unsigned, unsigned>;
+using BindingUvTransform = std::array<float, 4>;
+inline BindingUvTransform IdentityUvTransform() { return { 0, 0, 1, 1 }; }
 struct ImageVariant
 {
 	ccl::Shader *shader = nullptr;
 	d::U64 generation = 0;
+	BindingUvTransform uvTransform = IdentityUvTransform();
 	bool live = false;
 };
 struct ShaderHandle
@@ -32,7 +40,7 @@ struct ShaderHandle
 	d::Bytes structure;
 	d::U64 submittedHash = 0, generation = 0;
 	bool hasImages = false;
-	std::map<std::pair<unsigned, unsigned>, ImageVariant> variants;
+	std::map<ImageVariantKey, ImageVariant> variants;
 };
 struct ObjectHandle
 {
@@ -466,16 +474,24 @@ struct DeltaScene
 		++h.generation;
 		++materialUpdates;
 	}
-	static std::pair<unsigned, unsigned> ImageBinding(const ObjectHandle& object, unsigned slot)
+	static BindingUvTransform UvTransform(const ObjectHandle& object, unsigned slot)
+	{
+		if (!object.bindingMetadata) return IdentityUvTransform();
+		const auto *r = d::binding::Record(object.bindingMetadata->data(), slot) + d::binding::kUvTransformOffset;
+		return { d::RF(r), d::RF(r + 4), d::RF(r + 8), d::RF(r + 12) };
+	}
+	static ImageVariantKey ImageBinding(const ObjectHandle& object, unsigned slot)
 	{
 		unsigned uv = 0, flags = 0;
+		d::U64 binding = 0;
 		if (object.bindingMetadata)
 		{
 			const auto *r = d::binding::Record(object.bindingMetadata->data(), slot);
-			uv = d::R32(r + 8); flags = d::R32(r + 16);
+			uv = d::R32(r + 8); flags = d::R32(r + 16); binding = d::R64(r);
 		}
 		if (uv == d::binding::kNoUv || !object.mesh->attributes.find(UvName(uv))) flags |= d::binding::MissingUv;
-		return { uv, flags };
+		const bool transformed = !flags && UvTransform(object, slot) != IdentityUvTransform();
+		return { transformed ? binding : 0, uv, flags };
 	}
 	ccl::Shader *BindingShader(ccl::Scene& scene, d::U64 id, const ObjectHandle& object, unsigned slot)
 	{
@@ -484,16 +500,19 @@ struct DeltaScene
 		const auto key = ImageBinding(object, slot);
 		auto& variant = material.variants[key];
 		variant.live = true;
-		if (variant.shader && variant.generation == material.generation) return variant.shader;
+		const unsigned uv = std::get<1>(key), flags = std::get<2>(key);
+		const auto uvTransform = flags ? IdentityUvTransform() : UvTransform(object, slot);
+		if (variant.shader && variant.generation == material.generation && variant.uvTransform == uvTransform)
+			return variant.shader;
 		auto graph = ccl::make_unique<ccl::ShaderGraph>();
-		if (key.second)
+		if (flags)
 		{
 			// Visible diagnostic instead of guessing UV/projection/unsupported tag
 			// settings, and instead of stopping unrelated objects or the viewport.
 			auto *missing = graph->create_node<ccl::DiffuseBsdfNode>();
 			missing->set_color(ccl::make_float3(1, 0, 1));
 			graph->connect(missing->output("BSDF"), graph->output()->input("Surface"));
-			if (!variant.shader) std::cerr << "Cinecycles [X] material=" << id << " UVW binding unavailable, flags=" << key.second << "; showing magenta placeholder\n";
+			if (!variant.shader) std::cerr << "Cinecycles [X] material=" << id << " UVW binding unavailable, flags=" << flags << "; showing magenta placeholder\n";
 		}
 		else
 		{
@@ -501,15 +520,28 @@ struct DeltaScene
 			for (const auto& [nodeId, node] : material.nodes) nodes[nodeId] = node->clone(graph.get());
 			ConnectMaterial(*graph, material.structure, nodes);
 			auto *coordinates = graph->create_node<ccl::AttributeNode>();
-			coordinates->set_attribute(UvName(key.first));
+			coordinates->set_attribute(UvName(uv));
+			ccl::ShaderNode *mapped = coordinates;
+			if (uvTransform != IdentityUvTransform())
+			{
+				// Ready Cycles POINT mapping, as exposed by CCSycles MappingNode.
+				// POINT: q = uv * scale + location; LuxC4D supplies -offset * tiles.
+				auto *mapping = graph->create_node<ccl::MappingNode>();
+				mapping->set_mapping_type(ccl::NODE_MAPPING_TYPE_POINT);
+				mapping->set_scale(ccl::make_float3(uvTransform[2], uvTransform[3], 1));
+				mapping->set_location(ccl::make_float3(-uvTransform[0] * uvTransform[2], -uvTransform[1] * uvTransform[3], 0));
+				graph->connect(coordinates->output("Vector"), mapping->input("Vector"));
+				mapped = mapping;
+			}
 			for (const auto& [nodeId, node] : nodes)
 				if (d::material::TypeOf(material.structure.data(), nodeId) == d::material::ImageTexture)
-					graph->connect(coordinates->output("Vector"), node->input("Vector"));
+					graph->connect(mapped->output("Vector"), node->input("Vector"));
 		}
 		if (!variant.shader) variant.shader = scene.create_node<ccl::Shader>();
 		variant.shader->set_graph(std::move(graph));
 		variant.shader->tag_update(&scene);
 		variant.generation = material.generation;
+		variant.uvTransform = uvTransform;
 		return variant.shader;
 	}
 	void Mesh(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id, bool clayChanged)
@@ -764,8 +796,8 @@ struct DeltaScene
 				else if (key.kind == d::Light)
 					Light(scene, model, previous, key.id);
 			}
-		// Shader variants are shared for equal (material, UV map, diagnostic
-		// state). They never create duplicate C4D materials or image managers.
+		// Identity/diagnostic variants are shared; transformed assignments reuse
+		// stable Binding IDs across edits. Every path shares the ImageManager.
 		for (auto& [id, material] : materials)
 			for (auto it = material.variants.begin(); it != material.variants.end();)
 				if (!it->second.live) { scene.delete_node(it->second.shader); it = material.variants.erase(it); }
@@ -910,6 +942,9 @@ struct DeltaScene
 					const auto variant = material->second.variants.find(ImageBinding(h, unsigned(slot)));
 					if (variant == material->second.variants.end() || variant->second.generation != material->second.generation)
 						return fail("image UV binding generation", id);
+					const auto binding = ImageBinding(h, unsigned(slot));
+					const auto transform = std::get<2>(binding) ? IdentityUvTransform() : UvTransform(h, unsigned(slot));
+					if (variant->second.uvTransform != transform) return fail("image UV transform", id);
 					wanted = variant->second.shader;
 				}
 				if (h.mesh->get_used_shaders()[slot] != wanted)

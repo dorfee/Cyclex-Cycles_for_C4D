@@ -191,9 +191,18 @@ static void BindingContract()
 		auto* r=meta.data()+b::kMetaHeader+i*b::kRecord;d::W64(r,1001+i);d::W32(r+8,i);d::W32(r+12,6);
 		for(unsigned m:{24u,72u})for(unsigned diagonal:{0u,20u,40u})d::WF(r+m+diagonal,1);
 		for(unsigned offset=120;offset<132;offset+=4)d::WF(r+offset,1);d::WF(r+132,.01f);
+		d::WF(r+b::kUvTransformOffset+8,1);d::WF(r+b::kUvTransformOffset+12,1);
 	}
 	Require(b::ValidMap(map.data(),unsigned(map.size()))&&b::ValidMeta(meta.data(),unsigned(meta.size()))&&b::Compatible(map.data(),meta.data()),"independent binding map/metadata schema");
 	for(unsigned n=0;n<meta.size();++n)Require(!b::ValidMeta(meta.data(),n),"truncated binding metadata accepted");
+	auto negative=meta;d::WF(negative.data()+b::kMetaHeader+b::kUvTransformOffset+8,-1);
+	Require(b::ValidMeta(negative.data(),unsigned(negative.size())),"negative Tiles U rejected");
+	auto zero=negative;d::WF(zero.data()+b::kMetaHeader+b::kUvTransformOffset+8,0);
+	Require(!b::ValidMeta(zero.data(),unsigned(zero.size())),"zero Tiles accepted");
+	auto invalid=negative;d::WF(invalid.data()+b::kMetaHeader+b::kUvTransformOffset,std::numeric_limits<float>::quiet_NaN());
+	Require(!b::ValidMeta(invalid.data(),unsigned(invalid.size())),"NaN UV offset accepted");
+	auto legacy=meta;d::W32(legacy.data(),1);
+	Require(!b::ValidMeta(legacy.data(),unsigned(legacy.size())),"legacy binding version accepted as v2");
 	auto duplicate=map;d::W64(duplicate.data()+b::kMapHeader+b::kSlot,1001);
 	Require(!b::ValidMap(duplicate.data(),unsigned(duplicate.size())),"duplicate assignment ID accepted");
 	fixture[{2,d::Mesh,b::kMapField}]=map;fixture[{2,d::Mesh,b::kMetaField}]=meta;
@@ -208,6 +217,13 @@ static void BindingContract()
 	model=Apply(model,changed);Ack(box,changed);
 	Require(model.Get(d::Mesh,2,1)==mesh&&model.Get(d::Mesh,2,d::kUvField)==coordinates,"metadata edit copied geometry/UV buffers");
 	Require(Publish(box,axis)&&!box.Ready(),"duplicate axis observation created a revision");
+	Fields tiling;auto tiled=moved;d::WF(tiled.data()+b::kMetaHeader+b::kUvTransformOffset,.25f);
+	d::WF(tiled.data()+b::kMetaHeader+b::kUvTransformOffset+8,-1);tiling[{2,d::Mesh,b::kMetaField}]=tiled;now+=200;
+	Require(Publish(box,tiling)&&box.Next(),"negative tiling delta");auto tilingTx=Packet(box);
+	Require(tilingTx.operations.size()==1&&tilingTx.operations[0].key==d::Key{2,d::Mesh,b::kMetaField},"tiling edit transmitted geometry or assignment map");
+	model=Apply(model,tilingTx);Ack(box,tilingTx);
+	Require(model.Get(d::Mesh,2,1)==mesh&&model.Get(d::Mesh,2,d::kUvField)==coordinates,"tiling edit copied vertices or UVs");
+	Require(Publish(box,tiling)&&!box.Ready(),"duplicate tiling created a revision");
 	Fields selection;auto selected=map;d::W32(selected.data()+b::kMapHeader+2*b::kSlot,1);selection[{2,d::Mesh,b::kMapField}]=selected;now+=200;
 	Require(Publish(box,selection)&&box.Next(),"selection binding delta");auto selectedTx=Packet(box);
 	Require(selectedTx.operations.size()==1&&selectedTx.operations[0].key.field==b::kMapField,"selection edit transmitted mesh");

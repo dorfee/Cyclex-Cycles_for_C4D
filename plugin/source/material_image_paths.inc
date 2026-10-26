@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SDK2026.3 urlfile_cache.h ready adapter for libraries requiring fopen paths.
+// Included in material_nodes.cpp. No document, graph, bitmap or C4D pointer
+// crosses the background job; the SDK cache entry pins the resolved file.
+namespace
+{
+struct MaterialImageJob
+{
+	maxon::JobRef job;
+	maxon::StrongRef<MaterialImageResolution> result;
+};
+maxon::BaseArray<MaterialImageJob> g_imageJobs; // Main-thread submission/shutdown.
+
+maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *document,
+	maxon::BaseArray<MaterialImagePath> *paths, String& filename, Bool *rejected)
+{
+	iferr_scope;
+	filename = String();
+	if (url.IsEmpty()) return true; // Deliberately empty input, not a missing file.
+	const Bool relative = url.GetScheme() == maxon::URLSCHEME_RELATIVE;
+	const Bool local = url.GetScheme() == maxon::URLSCHEME_FILESYSTEM || relative;
+	const String key(url.GetUrl());
+	const Filename directory = document ? document->GetDocumentPath() : Filename();
+	MaterialImagePath *entry = nullptr;
+	if (paths)
+	{
+		for (auto& item : *paths)
+			if (item.source == key && item.document == directory.GetString()) { entry = &item; break; }
+		if (!entry)
+		{
+			auto& created = paths->Append() iferr_return;
+			entry = &created;
+			entry->source = key;
+			entry->document = directory.GetString();
+			entry->relative = relative;
+		}
+	}
+	if (local)
+	{
+		if (entry && entry->resolved.IsPopulated()) { filename = entry->resolved; return true; }
+		const Filename source = cinema::MaxonConvert(url);
+		if (source.GetString().IsEmpty()) return true;
+		Filename resolved;
+		if (GenerateTexturePath(directory, source, Filename(), &resolved)) filename = resolved.GetString();
+		else if (!relative) filename = source.GetString();
+		else if (directory.IsPopulated()) filename = (directory + source).GetString();
+		else return RejectMaterialInput(rejected, "Cannot resolve relative image in an unsaved document. Choose an absolute file path."_s);
+		if (entry) entry->resolved = filename;
+		return true;
+	}
+	const auto scheme = url.GetScheme();
+	if (scheme != maxon::Id("asset") && scheme != maxon::Id("preset") && scheme != maxon::Id("ramdisk"))
+		return RejectMaterialInput(rejected, "Unsupported image URL scheme. Choose a disk file or an Asset Browser file (asset URL)."_s);
+	if (!entry)
+		return RejectMaterialInput(rejected, "Asset images require the incremental IPR resource cache."_s);
+	const UInt64 now = UInt64(std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count());
+	if (entry->asset && entry->asset->ready.load(std::memory_order_acquire) &&
+		entry->asset->failure && now - entry->attemptMs >= 5000)
+		entry->asset = nullptr; // A newly downloaded/available asset can recover without Reload.
+	if (!entry->asset)
+	{
+		// Prune only by an atomic completion marker: Wait(0) can assist jobs on
+		// the caller. Never wait/normalize/copy asset content in Draw or Timer.
+		for (Int i = g_imageJobs.GetCount(); i-- > 0;)
+			if (g_imageJobs[i].result->ready.load(std::memory_order_acquire))
+				g_imageJobs.Erase(i) iferr_return;
+		if (g_imageJobs.GetCount() >= 4) return false;
+		maxon::StrongRef<MaterialImageResolution> request = NewObj(MaterialImageResolution) iferr_return;
+		request->source = url;
+		maxon::JobRef job = maxon::JobRef::Create([request]() -> maxon::Result<void>
+		{
+			iferr_scope_handler
+			{
+				request->failure = err;
+				request->ready.store(true, std::memory_order_release);
+				return maxon::OK;
+			};
+			// Reuse the SDK cache, including its I/O handlers for asset/preset URLs.
+			// It preserves access while the scene's entry retains this handle.
+			request->cache = maxon::UrlFileCacheInterface::FindOrCreateUrl(request->source) iferr_return;
+			request->path = request->cache.GetCacheUrl().GetSystemPath() iferr_return;
+			request->ready.store(true, std::memory_order_release);
+			return maxon::OK;
+		}) iferr_return;
+		auto& tracked = g_imageJobs.Append() iferr_return;
+		tracked.job = job;
+		tracked.result = request;
+		entry->asset = request;
+		entry->attemptMs = now;
+		job.Enqueue(maxon::JobQueueInterface::GetServiceIOQueue());
+	}
+	if (!entry->asset->ready.load(std::memory_order_acquire)) return false;
+	const auto& request = entry->asset;
+	if (request->failure)
+	{
+		const auto& failure = request->failure;
+		// Invalid/missing resource is local to this material. Infrastructure and
+		// allocation failures still propagate as fatal, just as in .27.
+		if (failure.IsInstanceOf<maxon::IoError>() ||
+			(failure.IsInstanceOf<maxon::IllegalArgumentError>() && !failure.IsInstanceOf<maxon::NullptrError>()) ||
+			failure.IsInstanceOf<maxon::FunctionNotImplementedError>())
+			return RejectMaterialInput(rejected, "Cannot resolve image resource: "_s + failure.ToString());
+		return failure;
+	}
+	filename = String(request->path);
+	if (filename.IsEmpty())
+		return RejectMaterialInput(rejected, "Image resource resolved to an empty disk path."_s);
+	return true;
+}
+
+void StopImagePathJobs()
+{
+	// Module teardown only, after live scenes are stopped. Never called by IPR
+	// capture, polling, ordinary scene release or a material edit.
+	for (auto& entry : g_imageJobs) entry.job.CancelAndWait();
+	g_imageJobs.Reset();
+}
+}

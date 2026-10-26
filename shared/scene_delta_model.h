@@ -335,6 +335,18 @@ struct Model
 			else
 				candidate.fields[op.key] = op.value;
 		}
+		// Apply the whole transaction first: replacements can carry old-object
+		// tombstones, new meshes and updated bindings in any operation order.
+		// Retain only cheap inactive Object state; Mesh/UV payloads are not a
+		// historical cache. A reappearing object must submit its complete mesh.
+		for (const auto& op : t.operations)
+			if (op.key.kind == Object && op.key.field == 0 && !R32(op.value->data()) &&
+					!candidate.Present(Object, op.key.id))
+			{
+				auto it = candidate.fields.lower_bound({ op.key.id, Mesh, 0 });
+				while (it != candidate.fields.end() && it->first.kind == Mesh && it->first.id == op.key.id)
+					it = candidate.fields.erase(it);
+			}
 		candidate.epoch = t.epoch;
 		candidate.revision = t.scene;
 		candidate.render = t.render;

@@ -87,7 +87,7 @@ STRINGTABLE vpcinecycles
  CC_FUTURE_GROUP_MATERIALS "Material / shader support roadmap";
  CC_FUTURE_PHONG_SUPPORT "Phong / NormalTag export";
  CC_FUTURE_MATERIAL_SLOTS "Uniform per-face material slots and emission";
- CC_FUTURE_PRINCIPLED "Cinecycles Principled: create via Cinecycles > Materials";
+ CC_FUTURE_PRINCIPLED "Cycles B: create via Cinecycles > Materials";
  CC_FUTURE_PRINCIPLED_EXTRA "[X] Coat / sheen / subsurface";
  CC_FUTURE_TEXTURES_UV "[X] Textures / UV / Asset Browser paths";
  CC_FUTURE_NORMAL_BUMP "[X] Normal / bump mapping";

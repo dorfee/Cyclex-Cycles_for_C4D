@@ -4,9 +4,12 @@
 
 namespace cinecycles::delta::binding
 {
-constexpr unsigned kFeature = 1u << 16, kVersion = 1;
+// Bit 16 was binding v1: old/new pairs reject one another before scene data.
+constexpr unsigned kFeature = 1u << 18, kVersion = 2;
 constexpr unsigned kMapField = 4, kMetaField = 5, kMapHeader = 24, kMetaHeader = 8;
-constexpr unsigned kSlot = 16, kRecord = 136, kMaxSlots = 4096, kNoUv = 0xffffffffu;
+constexpr unsigned kSlot = 16, kRecord = 152, kMaxSlots = 4096, kNoUv = 0xffffffffu;
+// Appended absolute Offset U/V, Tiles U/V. Length is the same native scale.
+constexpr unsigned kUvTransformOffset = 136;
 enum Status : unsigned { MissingUv = 1, ProjectionPending = 2, ParametersPending = 4, UnresolvedUv = 8, UnresolvedAxis = 16 };
 inline const unsigned char *Slot(const unsigned char *map, unsigned slot)
 {
@@ -53,6 +56,11 @@ inline bool ValidMeta(const unsigned char *p, unsigned n)
 		for (unsigned offset = 24; offset < kRecord; offset += 4)
 			if (!Finite(RF(r + offset))) return false;
 		if (!(RF(r + 132) > 0)) return false; // Native C4D lengths -> Cycles units.
+		const auto *uvTransform = r + kUvTransformOffset;
+		const float tilesU = RF(uvTransform + 8), tilesV = RF(uvTransform + 12);
+		// Signed values are supported; zero/non-finite/overflow is invalid.
+		if (tilesU == 0 || tilesV == 0 || !Finite(-RF(uvTransform) * tilesU) ||
+				!Finite(-RF(uvTransform + 4) * tilesV)) return false;
 	}
 	return true;
 }

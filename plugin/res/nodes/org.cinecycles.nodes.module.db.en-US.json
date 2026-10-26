@@ -279,7 +279,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Cinecycles Principled"
+                  "content": "Cycles B"
                 }
               ]
             }
@@ -576,396 +576,12 @@
                 "net.maxon.description.base.identifier",
                 {
                   "dataType": "net.maxon.datatype.internedid",
-                  "content": "auto"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Auto"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "srgb"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "sRGB"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "non_color"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Non-Color / Data"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "linear"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Linear"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "closest"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Closest / Nearest"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "cubic"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Cubic"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "smart"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Smart"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "repeat"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Repeat / Tile"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "extend"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Extend / Clamp"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "clip"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Clip / Black"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "mirror"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Mirror"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "straight"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Straight / Unassociated"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "premultiplied"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Premultiplied / Associated"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "channel_packed"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Channel Packed"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "ignore"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Ignore"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
                   "content": "value"
                 },
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
                   "content": "Value / Luminance"
-                }
-              ]
-            }
-          },
-          {
-            "referenceDataType": "net.maxon.interface.datadictionary-C",
-            "_impl": {
-              "_mode": 1,
-              "_keyType": "net.maxon.datatype.internedid",
-              "_fastData": [
-                "net.maxon.description.base.command",
-                {
-                  "dataType": "net.maxon.datatype.id",
-                  "content": "attribute"
-                },
-                "net.maxon.description.base.identifier",
-                {
-                  "dataType": "net.maxon.datatype.internedid",
-                  "content": "linear_srgb"
-                },
-                "net.maxon.description.string.base.translatedstring",
-                {
-                  "dataType": "net.maxon.interface.string-C",
-                  "content": "Linear sRGB"
                 }
               ]
             }
@@ -989,7 +605,818 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Cinecycles Image Texture"
+                  "content": "Image Texure [Cinecycles]"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "colorspace#enum#auto"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Auto"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "colorspace#enum#srgb"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "sRGB"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "colorspace#enum#non_color"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Non-Color"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "colorspace#enum#linear_srgb"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Linear sRGB"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "interpolation#enum#closest"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Closest"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "interpolation#enum#linear"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Linear"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "interpolation#enum#cubic"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Cubic"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "interpolation#enum#smart"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Smart"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "extension#enum#repeat"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Repeat"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "extension#enum#extend"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Extend"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "extension#enum#clip"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Clip"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "extension#enum#mirror"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Mirror"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "alpha_mode#enum#auto"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Auto"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "alpha_mode#enum#straight"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Straight"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "alpha_mode#enum#premultiplied"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Premultiplied"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "alpha_mode#enum#channel_packed"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Channel Packed"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "alpha_mode#enum#ignore"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Ignore"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "org.cinecycles.node.standard_surface",
+      {
+        "referenceClassType": "net.maxon.class.datadescriptiondefinition",
+        "_info": {
+          "referenceDataType": "net.maxon.interface.datadictionary-C",
+          "_impl": {
+            "_mode": 1,
+            "_keyType": "net.maxon.datatype.internedid",
+            "_fastData": []
+          }
+        },
+        "_description": [
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "include"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "net.maxon.node.base"
+                },
+                "net.maxon.description.data.base.generateignoreheader",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.data.base.include",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "base_color"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Base Color"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "roughness"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Reflection Roughness"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "metallic"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Metalness"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "ior"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Reflection IOR"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "specular"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Specular IOR Level"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "transmission"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Transmission Weight"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "alpha"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Opacity"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "emission_color"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Emission Color"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "emission_strength"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Emission Weight"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "exportedstring"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "net.maxon.object.base.name"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Cycles C"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "group"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "org.cinecycles.standard_surface.group.base"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Base"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "group"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "org.cinecycles.standard_surface.group.reflection"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Reflection"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "group"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "org.cinecycles.standard_surface.group.transmission"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Transmission"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "group"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "org.cinecycles.standard_surface.group.geometry"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Geometry"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "group"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "org.cinecycles.standard_surface.group.emission"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "Emission"
                 }
               ]
             }

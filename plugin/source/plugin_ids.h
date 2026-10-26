@@ -12,3 +12,4 @@ inline constexpr cinema::Int32 kCinecyclesCameraCommandId = 1987654340;
 inline constexpr cinema::Int32 kCinecyclesLightCommandId = 1987654341;
 inline constexpr cinema::Int32 kCinecyclesObjectCommandId = 1987654342;
 inline constexpr cinema::Int32 kCinecyclesMaterialCommandId = 1987654350;
+inline constexpr cinema::Int32 kCinecyclesStandardMaterialCommandId = 1987654351;

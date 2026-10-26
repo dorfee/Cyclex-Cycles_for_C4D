@@ -3,6 +3,7 @@
 // OcioAwareRenderer::Execute (SDK 2026.3). Native process path follows LuxC4D's
 // explicit-argument external renderer launch, with owned handles and deadlines.
 #include "../../core/worker_client.h"
+#include "../../core/worker_location.h"
 #include "maxon/utilities/undef_win_macros.h"
 
 #include "../res/description/vpcinecycles.h"
@@ -84,12 +85,11 @@ RenderWithWorker(BaseVideoPost *node, VideoPostStruct *vps)
 		GePrint("Cinecycles: first bridge requires a 32-bit RGBA output buffer."_s);
 		return RENDERRESULT::FAILED;
 	}
-	wchar_t directory[16000];
-	const DWORD length = GetEnvironmentVariableW(L"CINECYCLES_WORKER_DIR", directory, 16000);
-	if (!length || length >= 16000)
+	wchar_t directory[16000]{};
+	if (!runtime::ResolveWorkerFolder(directory, 16000))
 	{
 		GePrint(
-			"Cinecycles: set CINECYCLES_WORKER_DIR to the folder containing cinecycles_worker.exe and its dependencies before starting Cinema 4D."_s);
+			"Cinecycles: worker folder is not configured or is invalid. Select the folder in Cinecycles Preview and press Start/Render to save it. An explicit CINECYCLES_WORKER_DIR overrides the saved folder."_s);
 		return RENDERRESULT::FAILED;
 	}
 	wchar_t executable[16384];

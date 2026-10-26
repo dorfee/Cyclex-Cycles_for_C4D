@@ -150,6 +150,7 @@ class Mailbox
 		Key key;
 		Blob *value;
 		Blob *ack;
+		Blob *retired = nullptr; // Release old ACK refs outside _lock, even after a tombstone.
 	};
 	SRWLOCK _lock = SRWLOCK_INIT;
 	Slot *_slots = nullptr;
@@ -195,12 +196,19 @@ class Mailbox
 		return material::ValidParameter(type, material::FieldSocket(slot.key.field), slot.value->data,
 				slot.value->size, R64(graph->value->data + 16));
 	}
+	bool InactiveMesh(U64 id) const // Caller holds _lock.
+	{
+		const Slot *presence = Find({ id, Object, 0 });
+		return presence && presence->key.id && presence->value && presence->value->size == 4 &&
+				!R32(presence->value->data);
+	}
 	void ReleaseSent()
 	{
 		for (unsigned i = 0; i < _sentCount; ++i)
 		{
 			Blob::Drop(_sent[i].value);
 			Blob::Drop(_sent[i].ack);
+			Blob::Drop(_sent[i].retired);
 		}
 		if (_sent)
 			HeapFree(GetProcessHeap(), 0, _sent);
@@ -301,10 +309,21 @@ public:
 			ReleaseSRWLockExclusive(&_lock);
 			HeapFree(GetProcessHeap(), 0, retired);
 		}
+		unsigned tombstones = 0;
+		for (unsigned i = 0; i < count; ++i)
+			if (fields[i].key.kind == Object && !fields[i].key.field && fields[i].size == 4 &&
+					fields[i].data && !R32(fields[i].data)) ++tombstones;
+		auto **retiredMeshes = tombstones ? static_cast<Blob **>(HeapAlloc(GetProcessHeap(), 0,
+				SIZE_T(tombstones) * 10 * sizeof(Blob *))) : nullptr;
+		if (tombstones && !retiredMeshes) return false;
+		unsigned retiredCount = 0;
 		auto **prepared =
 			static_cast<Blob **>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Blob *) * count));
 		if (!prepared)
+		{
+			if (retiredMeshes) HeapFree(GetProcessHeap(), 0, retiredMeshes);
 			return false;
+		}
 		bool ok = true;
 		for (unsigned i = 0; i < count; ++i)
 			if (!(prepared[i] = Blob::Make(fields[i].data, fields[i].size)))
@@ -338,6 +357,19 @@ public:
 					prepared[i] = retired;
 					changed = true;
 				}
+			// Keep tombstone/cheap object state, but not superseded vertex, UV or
+			// assignment buffers. In-flight Sent owns its independent references.
+			if (ok && tombstones)
+				for (unsigned i = 0; i < count; ++i)
+					if (fields[i].key.kind == Object && !fields[i].key.field &&
+							fields[i].size == 4 && fields[i].data && !R32(fields[i].data) && InactiveMesh(fields[i].key.id))
+						for (unsigned field = 1; field <= 5; ++field)
+						{
+							auto *slot = Find({ fields[i].key.id, Mesh, field });
+							if (!slot || !slot->key.id) continue;
+							if (slot->value) { retiredMeshes[retiredCount++] = slot->value; slot->value = nullptr; changed = true; }
+							if (slot->ack) { retiredMeshes[retiredCount++] = slot->ack; slot->ack = nullptr; }
+						}
 			if (changed)
 			{
 				InterlockedIncrement64(&_generation);
@@ -350,6 +382,8 @@ public:
 		for (unsigned i = 0; i < count; ++i)
 			Blob::Drop(prepared[i]);
 		HeapFree(GetProcessHeap(), 0, prepared);
+		for (unsigned i = 0; i < retiredCount; ++i) Blob::Drop(retiredMeshes[i]);
+		if (retiredMeshes) HeapFree(GetProcessHeap(), 0, retiredMeshes);
 		return ok;
 	}
 	bool SetQuality(const Quality& quality)
@@ -476,7 +510,8 @@ public:
 		for (unsigned i = 0; i < _capacity; ++i)
 		{
 			const Slot& slot = _slots[i];
-			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot))
+			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot) ||
+					(slot.key.kind == Mesh && InactiveMesh(slot.key.id)))
 				continue;
 			_sent[_sentCount++] = { slot.key, slot.value, slot.ack };
 			Blob::Keep(slot.value);
@@ -591,12 +626,14 @@ public:
 		for (unsigned i = 0; i < _sentCount; ++i)
 		{
 			Slot *slot = Find(_sent[i].key);
+			// Do not reattach a large old mesh ACK after the main thread has
+			// retired its entity. Sent releases those refs on the transport thread.
+			if (_sent[i].key.kind == Mesh && InactiveMesh(_sent[i].key.id)) continue;
 			Blob::Keep(_sent[i].value);
 			Blob *old = slot->ack;
 			slot->ack = _sent[i].value;
-			Blob *prior = _sent[i].ack;
+			_sent[i].retired = _sent[i].ack;
 			_sent[i].ack = old;
-			Blob::Drop(prior); // prior retained by old or slot; see release below.
 		}
 		ReleaseSRWLockExclusive(&_lock);
 		_scene = scene;

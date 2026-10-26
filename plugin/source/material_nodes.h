@@ -2,6 +2,11 @@
 #pragma once
 #include "c4d.h"
 #include "c4d_basematerial.h"
+#include "maxon/urlfile_cache.h"
+#include "maxon/job.h"
+#include "maxon/jobqueue.h"
+#include "maxon/iostreams.h"
+#include <atomic>
 
 namespace cinecycles
 {
@@ -22,14 +27,28 @@ struct MaterialImage
 };
 struct MaterialGraphData
 {
+	// Set only by explicit allowlist/input rejection, never by an SDK failure.
+	cinema::Bool inputRejected = false, pendingImages = false;
 	MaterialValues uniform;
 	maxon::BaseArray<cinema::UChar> structure;
 	maxon::BaseArray<MaterialImage> images;
+};
+// Result fields are immutable after ready.store(release); capture reads only
+// after acquire. StrongRef keeps the SDK file-cache entry alive for the IPR epoch.
+struct MaterialImageResolution
+{
+	maxon::Url source;
+	maxon::UrlFileCacheEntry cache;
+	maxon::String path;
+	maxon::Error failure;
+	std::atomic<bool> ready{false};
 };
 struct MaterialImagePath
 {
 	cinema::String source, document, resolved;
 	cinema::Bool relative = false;
+	cinema::UInt64 attemptMs = 0;
+	maxon::StrongRef<MaterialImageResolution> asset;
 };
 // Main-thread adapter. Paths and parameters only; image pixels stay in Cycles.
 maxon::Result<cinema::Bool> ReadCinecyclesGraph(cinema::BaseMaterial *material,

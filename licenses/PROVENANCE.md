@@ -321,3 +321,68 @@ release/datafiles/colormanagement/config.ocio sRGB entry; the worker reference
 space is linear Rec.709, so no Blender XYZ-reference matrix is copied.
 No upstream, SDK or Cinema installation file is modified. No build, test,
 Cinema launch, visual check or installed-binary replacement was performed.
+
+## Geometry auto-update .24 (2026-10-26, source only)
+
+This extends the already attributed LuxC4D/Cinecycles evaluated-cache exporter,
+not a second geometry translator. Public SDK2026.3 DIRTYFLAGS DATA/CACHE/MATRIX,
+GetCache/GetDeformCache and existing main-thread traversal are reused. No SDK
+implementation or third-party tree was changed. Per-root replacement, fresh IDs,
+tombstone buffer retirement and trace counters are original Cinecycles GPL-3.0-or-later
+glue. The existing worker paths use ready pinned Cycles Object/Mesh deletion,
+resize_mesh, tag_position_modified and tag_update for topology/attribute changes.
+Existing triangle winding, corner normals and Phong conversion are retained.
+No new BVH, deformation, cache-evaluation or rendering algorithm is implemented.
+No build, automatic test, Cinema launch, visual check or installation occurred.
+
+## Material capture isolation .27 (2026-10-26, source only)
+
+IPR reuses the attributed LuxC4D/SDK Exporter in references-only mode; no second
+geometry converter, Phong implementation or material precedence resolver is added.
+Ready MaterialDesc LegacyGraph/LegacyParameter, mailbox generation filtering and
+pinned Cycles Diffuse/Emission/AddClosure shaders provide the error placeholder.
+Existing Maxon GraphNode/Result, BaseArray move/resize and BaseLink mechanisms
+are reused. Explicit input-rejection marks, per-material staging, transition
+diagnostics and Clay material refresh are original Cinecycles GPL-3.0-or-later glue.
+No SDK/upstream/Cinema installation file or worker implementation was changed.
+Source review only: no compilation, automatic/host/render/UI test or installation.
+
+## Two Surface families and image URLs .28 (2026-10-26, source only)
+
+Standard Surface reuses our attributed Maxon example.nodes descriptions,
+CreateEmptyGraph/GraphTransaction/LoadTemplate and existing Principled-to-Cycles
+adapter. Its GUI groups follow the SDK example.main customgui GUI-description
+group/groupid/defaultopen format. Existing asset/port IDs are preserved.
+No Redshift implementation, renderer, license code or external node space is used.
+
+Virtual image paths use the ready public SDK2026.3 core.framework maxon/urlfile_cache.h
+FindOrCreateUrl/GetCacheUrl/GetSystemPath pattern, intended for libraries requiring
+a physical fopen path. SDK JobRef/StrongRef own the I/O work/cache lifetime; the
+bounded request queue and atomic publication are original Cinecycles GPL-3.0-or-later
+glue. Existing LuxC4D-style GenerateTexturePath handles ordinary files, while pinned
+Cycles ImageTextureNode/ImageManager/OIIO continue to handle pixels and filtering.
+Empty File bypasses an image link in our adapter; no Cycles sampler was modified.
+No SDK/vendor/Cinema installation file or worker was changed. Read-only source/scene
+inspection only; no build, automatic/host/render/UI test or installation in this slice.
+
+## Family UI names and native UVW transform .29 (2026-10-26, source only)
+
+Cycles B/C are display labels over the existing attributed own node assets; no
+Redshift implementation is used. Asset, command and socket IDs remain unchanged.
+LuxC4D src/luxtexturemapping.cpp::LuxUVMapping, Marcus Spranger (abstrax),
+GPL-3.0-or-later, revision 7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164, supplies
+the C4D GetParameter Offset/Tiles semantics: scale=Tiles, translation=-Offset*Tiles.
+
+Read-only CCSycles audit: mcneel/CCSycles b668554798df2545eae49e76a68669f015a12d5d,
+cycles submodule 492e2814a96ff7fbf35db3261c71321fd4926a09. Its C# MappingNode
+and C-API mapping setters demonstrate reuse of ready Cycles coordinate nodes.
+CCSycles wrapper copyright Robert McNeel and Associates, Apache-2.0; no C#/Rhino
+implementation or modified kernel was copied into Cinecycles.
+
+Worker uses the already linked pinned Cycles MappingNode (POINT), shader_nodes.cpp
+and kernel/svm/mapping_util.h, Blender Foundation Apache-2.0 notices retained.
+Signed scale and ready MappingNode do all sampling transformations; no sampler,
+projection kernel or normal conversion is reimplemented. Binding v2/capability,
+stable variant cache and invalid-input diagnostics are Cinecycles GPL-3.0-or-later glue.
+No vendor/SDK/Cinema installation files changed. Source preparation and reading only:
+no compilation, automatic/host/render/UI test, scene mutation or binary replacement.
