@@ -7,6 +7,7 @@ namespace cinecycles::delta
 {
 using U64 = unsigned long long;
 constexpr unsigned kFeature = 4096, kMagic = 0x324C4443;
+constexpr unsigned kFeatureCamera = 1u << 23;
 constexpr unsigned kFeatureUv = 1u << 13;
 constexpr unsigned kFeatureObjectProperties = 1u << 15;
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
@@ -93,7 +94,7 @@ ScalarSize(unsigned kind, unsigned field)
 	if (kind == Object)
 		return field == 1 ? 48 : (field >= 2 && field <= 7 ? 4 : 0);
 	if (kind == Camera)
-		return field == 1 ? 48 : ((field == 2 || field == 3) ? 4 : 0);
+		return field==1?48:((field==2||field==3)?4:(field==4?24:(field==5?20:(field==6?8:0))));
 	if (kind == Material)
 		return field <= 9 ? ((field == 2 || field == 3) ? 12 : 4) : 0;
 	if (kind == Light)
@@ -118,7 +119,12 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		if (key.field == 5) return R32(p) <= 32767; // Pass index.
 		return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1; // Terminator geometry/shading.
 	}
-	if (key.kind == Camera && key.field == 3)
+	if(key.kind==Camera && key.field==4)
+  return Finite(RF(p))&&Finite(RF(p+4))&&Finite(RF(p+8))&&Finite(RF(p+12))&&RF(p)<RF(p+4)&&RF(p+8)<RF(p+12)&&Finite(RF(p+16),1000)&&RF(p+16)>0&&R32(p+20)<=4;
+ if(key.kind==Camera && key.field==5)
+  return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>=0&&(R32(p+8)==0||(R32(p+8)>=3&&R32(p+8)<=128))&&Finite(RF(p+12))&&Finite(RF(p+16),1000)&&RF(p+16)>0;
+ if(key.kind==Camera && key.field==6)return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>0;
+ if (key.kind == Camera && key.field == 3)
 		return R32(p) <= 1;
 	if (key.kind == Material && key.field == 1)
 		return R32(p) <= 1;

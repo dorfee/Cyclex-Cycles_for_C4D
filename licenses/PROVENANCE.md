@@ -1,7 +1,154 @@
 # Происхождение заимствованного кода
 
+## 2026-10-31 — converter panel .45
+
+Own GPL-3.0-or-later UI/result-publication glue. Reuses existing attributed
+converter Fill/Plan/Undo and project Preview/Feedback CommandData ownership.
+Public Maxon SDK2026.3 AddRadioGroup/AddChild/ASYNC/RestoreLayout usage checked
+against c4d_gui.h and example.main/source/gui/gedialog_gadgets.cpp. No substantial
+new SDK implementation copied, no upstream/SDK source changed.
+[Scope](../docs/CONVERTER45_PANEL.md).
+
+
+## 2026-10-31 — P0 CUDA diagnostics .45
+
+Own GPL-3.0-or-later worker-only bounded event/JSON and Preview first-error glue.
+Reuses attributed project IPC/Feedback/lifecycle and pinned Cycles APIs at SHA
+a456b761034dda42c32eef9f4aae0fa5a5c9f604: device/cuda/device_impl.h public cuDevice,
+OptiXDevice CUDA inheritance, Session::wait/device error, existing CUEW dispatch.
+Optional NVML binding declarations checked against official NVIDIA go-nvml header
+and NVML Device/System Queries documentation; no NVML implementation/header copied,
+no NVIDIA DLL redistributed, trusted System32 runtime loaded only when available.
+Sources/limits: [diagnosis](../docs/CUDA45_DIAGNOSTICS.md). Upstream unmodified.
+
+
+## 2026-10-31 — material link retention / V1a source glue
+
+New glue GPL-3.0-or-later: bounded public graph/native-link traversal, labelled
+identity expressions, editable recovery roots, reconvert-to-copies option,
+detached RS exchange boundary command. Reuses existing attributed Maxon
+example.nodes lifecycle/graph transactions and existing native Cycles nodes.
+Public APIs checked in SDK2026.3 node_spaces.h, nodematerialexchange.h,
+previewimageprovider.h, datadictionaryobject.h and c4d_basematerial.h.
+RS asset/port identifiers read from the user's graph and cross-checked against
+local DunHouGo renderEngine AddSprite; no implementation copied or executed.
+Sprite semantics checked against Maxon help and public native description via
+GetBaseListForNode; retained raw diagnostic metadata is project evidence, not
+redistributed RS implementation. No upstream/vendor source changed.
+[Scope/status](../docs/MATERIAL_LINKS44_CHECKPOINT.md).
+
+## Viewport V0 diagnostics — 2026-10-31
+
+Own GPL-3.0-or-later inspection/metadata glue. Public API facts checked against
+Maxon SDK2026.3 node_spaces.h, nodematerialexchange.h, datadescription_node_bundles.h,
+c4d_basematerial.h and c4d_messagedata.h; existing example.nodes viewport lifecycle
+attribution remains. No new third-party implementation copied, dependency added,
+vendor edits, RS internals, graphics/decoder implementation or Python script run.
+The prior MCP inspection was read-only. [Scope](../docs/VIEWPORT_V0_CHECKPOINT.md).
+
+## Missing asset fallback .42 — 2026-10-30
+
+Own GPL-3.0-or-later boundary glue reuses public SDK2026.3 assets.h repository
+scope/dependency/FindLatestAsset, idandversion.h tuples and existing UrlFileCache.
+No foreign code copied, added dependency or vendor changes. Existing SDK example
+and resolver attributions remain. [Evidence](../docs/ASSET_IMAGE42_FIX.md).
+
+
+## .42 Office materials/Flat — 2026-10-30
+
+Own GPL-3.0-or-later glue extends binding, neutral Plan and converter paths.
+Flat convention adapted from LuxC4D src/luxtexturemapping.cpp::LuxPlanarMapping,
+SHA 7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164 (GPL-3.0-or-later): centered X/Y,
+native V down, offset/length; implemented through existing Cycles public nodes
+and inverse frame. Cycles SHA a456b761034dda42c32eef9f4aae0fa5a5c9f604
+(Apache-2.0) shader_nodes, transform and kernel closure APIs/domain handling
+remain unmodified; existing copyright notices retained. RS port identifiers and
+blend values checked in Maxon resources/docs and MatConverters renderEngine,
+Poliigon and TexToMatO snapshots; identifiers/API facts only, no copied or executed
+foreign Python or third-party code/new dependencies. No source license inferred
+for snapshots lacking metadata. [Scope/evidence](../docs/OFFICE_MATERIALS42_FIXES.md).
+
+
+## .42 light diagnostics L0 — 2026-10-30
+
+Own GPL-3.0-or-later glue in shared/worker_diagnostics.h, client/worker and SDK
+Feedback/incremental adapters. Existing LuxC4D parameter access provenance
+continues to apply; no change to that adapter or new foreign text copied.
+Public SDK2026.3 olight.h/orslight.h/ge_prepass.h/c4d_gedata.h and live C4D2027
+descriptions verify identifiers and signatures (raw header hashes in catalogue).
+worker/diagnostic_image_loader.h derives from public OIIOImageLoader in pinned
+Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 (Apache-2.0): API delegation only,
+no copied decoder, vendor edit or added dependency. Public ImageManager ownership
+and ImageLoader::equals semantics remain in use. Existing copyright notices stay.
+CCSycles/RhinoCycles logger interfaces and Blender light sync were read as
+references; no code copied from them or renderEngine. No rtow4d reuse claimed.
+This is source preparation, not permission to build/test or proof of host PASS.
+
+
+## .41 material reader corrections — 2026-10-29
+
+Own GPL-3.0-or-later adapter edits in material_reader_rs.inc/material_converter.inc:
+public SDK GetDataType/Get for Int64 and existing SourceImageReference using
+GenerateTexturePath. RS Standard port ID verified in the user's read-only C4D2027
+graph. Existing Plan/NormalMap/Bump/weight expressions reused; no new third-party
+text, shader implementation or dependency copied. SDK/reference repos unchanged.
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 worker and all IDs unchanged.
+
+## .40 scene tolerance glue — 2026-10-29
+
+Own GPL-3.0-or-later adapter edits in scene_export/scene_incremental/generated
+lights/motion/preview and material_converter_images/material_reader_graph reuse
+the existing LuxC4D exporter provenance (7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164)
+and public SDK2026.3 olight.h/orslight.h/GenerateTexturePath/Feedback API. No new
+third-party source text is copied. Light refusal classification/lifecycle and
+source-to-emitted-image identity are necessary C4D bridge glue. Existing Cycles
+a456b761034dda42c32eef9f4aae0fa5a5c9f604 worker/kernel, license notices, protocols
+and asset IDs stay unchanged. Read-only MCP evidence comes from the user's live
+scene; no rendering, scene mutation, tests or vendor edits were performed.
+
+## .39 source adaptation — 2026-10-29
+
+`plugin/source/material_viewport.inc`, declarations in material_nodes_components.h,
+and MaterialViewport registration adapt the lifecycle/bundle/output patterns of
+MAXON Computer GmbH `example.nodes/source/space/nodespaceviewportmaterial_impl.cpp`
+and `viewporttextureprovider_impl.cpp` in SDK2026.3. ImageTexture/profile/row handling
+uses public Image API and `example.image/source/examples_color_management.cpp`.
+Existing notices and `licenses/Maxon-Examples-Apache-2.0.txt` remain applicable.
+Official examples lineage previously pinned at `55bd2ff16df7e4ade24c5aed9aba8433dbfb5432`;
+the actual installed SDK example files used here are identified separately below
+(do not infer byte identity with that repository revision):
+
+| SDK2026.3 source | SHA256 |
+|---|---|
+| `plugins/example.nodes/source/space/nodespaceviewportmaterial_impl.cpp` | `e369f7b6d79762d21d74d83c7dfe778dac2b3e5760ceb8f89af36e9a79e556bd` |
+| `plugins/example.nodes/source/space/viewporttextureprovider_impl.cpp` | `30db0631c8cc2cb74f72d27bf012b3d8a8524e2081847bd0d3b7175b1fae5154` |
+| `plugins/example.image/source/examples_color_management.cpp` | `9d16cef2bf310a4aee52f0176bcf44f18a93bdaea97bf3a22d1b27f6d7ba407d` |
+
+New snapshot structs, channel lowering, bounded UV sampling/evaluation and
+Reflectance Layer Mask adapter are Cinecycles GPL-3.0-or-later glue. Source edits
+to GraphCapture preserve the ready IPR lowering and add only viewport-domain URL/UV
+mode. Existing LuxC4D CreatePhongNormals adapter/provenance and pinned Cycles
+`a456b761034dda42c32eef9f4aae0fa5a5c9f604` remain unchanged. Cycles `kernel/svm/convert.h`
+was read for color-to-scalar behavior only, not copied or modified. No third-party
+reference source, license, SDK framework, installed binary or worker code changed.
+The user-supplied notes are design input, not a license or SDK authority.
+[Status and limitations](../docs/VIEWPORT_TEXTURES_CHECKPOINT.md).
+
+## .37 extended source audit — 2026-10-28
+
+New glue in material_converter_texture_set.inc and observer changes is GPL-3.0-or-later.
+Public SDK 2026.3 ge_prepass.h/graph.h/CameraObject/BaseObject DescIDs are API references;
+existing LuxC4D provenance remains unchanged. Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604
+util/image_metadata.{h,cpp}, Mapping/NormalMap/Bump API are reused unchanged, Apache-2.0.
+Local CV-ConvertToPBR, AR scripts and TexToMatO were read for API/design facts; no source
+text or renderer code copied. No license grant inferred for local proprietary/unknown
+packages. No downloads, packages, archived binaries or reference sources modified/run.
+Detailed source paths and limitations: docs/IPR_UV_CAMERA37_CHECKPOINT.md.
+
 | Файлы в Cinecycles | Источник и SHA | Исходная лицензия | Изменения / уведомления |
 |---|---|---|---|
+| `plugin/source/scene_motion_capture.inc`, observer/buffer guards in scene_incremental/preview (.35) | Maxon SDK 2026.3 `c4d_general.h`, `c4d_baselist.h`, `ge_prepass.h`, `thread.h`/`threadservices.h`; existing Cinecycles CacheTree/SurfaceNode/LightFields/MoData, whose upstream provenance is retained below. | SDK API use; own glue GPL-3.0-or-later. | Reuse native dirty counters, matrices, thread barriers, redraw flags and existing capture paths. No vendor code, kernel, license file or reference repository modified; no new worker/IPC. Local .33 dump/PDB inspection supplies diagnostic evidence, not host test PASS. |
+| `plugin/source/material_image_export.inc`, `material_context_type.inc`, node resources; `shared/material_graph_wire.h`; `worker/delta_scene.h` (.34 M8a) | Pinned Cycles `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, `src/scene/shader_nodes.{h,cpp}`, `src/util/image_metadata.cpp`, `src/kernel/svm/image.h`; Maxon SDK 2026.3 `node_spaces.h`/datatype APIs. Blender `3894a0daa57f61a2c73c20156ef50817c1808170` shader.cpp and CCSycles `b668554798df2545eae49e76a68669f015a12d5d` ShaderNodes were inspected as mapping references only. | Cycles API/kernel source Apache-2.0 (existing vendor notices preserved); Maxon SDK example/API terms; own adapter GPL-3.0-or-later. | Reuse native MixNode BLEND, Math MULTIPLY, MixClosure, Transparent, ImageAlpha IGNORE/Clip and ImageManager. No upstream kernel/C# source copied or modified. Shader token adapts the existing Context datatype pattern; own bounded DAG/IPC allowlist and explicit-output resolver. Source-only; no build/render/test PASS claimed. |
 | `third_party/cgltf/cgltf.h` | `jkuhlmann/cgltf`, `85cd62382dfea638278962690cf515023f33ed00` | MIT | Скопирован без изменений; Copyright Johannes Kuhlmann 2018–2021. |
 | `third_party/cgltf/LICENSE` | Тот же источник и SHA | MIT | Скопирована исходная лицензия без изменений. |
 | `third_party/cycles/**` | `blender/cycles`, `a456b761034dda42c32eef9f4aae0fa5a5c9f604` | Apache-2.0 | Git-подмодуль; исходный код остаётся отдельным upstream checkout. |
@@ -386,3 +533,141 @@ projection kernel or normal conversion is reimplemented. Binding v2/capability,
 stable variant cache and invalid-input diagnostics are Cinecycles GPL-3.0-or-later glue.
 No vendor/SDK/Cinema installation files changed. Source preparation and reading only:
 no compilation, automatic/host/render/UI test, scene mutation or binary replacement.
+
+## UV Context M6a and Normal/Bump M7 .32 (2026-10-27, source only)
+
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Blender Foundation,
+Apache-2.0: ready scene/shader_nodes.{h,cpp} MappingNode/AttributeNode/NormalMapNode/
+BumpNode and ShaderGraph clone/connect; scene/geometry.cpp + scene/mesh.cpp reuse
+the bundled MikkTSpace tangent implementation for named corner UV attributes.
+Worker links these existing nodes; no sampling/projection/normal/tangent kernel
+is copied, modified or rewritten. Blender intern/cycles/blender/shader.cpp
+(3894a0daa57f61a2c73c20156ef50817c1808170) was read for API/parameter mapping.
+
+CCSycles b668554798df2545eae49e76a68669f015a12d5d, Robert McNeel and Associates,
+Apache-2.0: csycles/ShaderNodes/{MappingNode,NormalMapNode,BumpNode,ImageTextureNode}.cs
+and native ccycles setters were reviewed. No C#, Eto/Rhino API or modified old
+Cycles core is introduced. Existing LuxC4D GetParameter Offset/Tiles adapter and
+its GPL-3.0-or-later notices above remain the Passthrough source.
+
+Maxon SDK2026.3 example.nodes source/gui/hybriddatatype.{h,cpp} and core.framework
+datatype.h/dataserialize.h supply the native datatype registration/DescribeIO
+pattern, adapted for a connection-only UV Context token. Existing attributed
+node description/resource and GraphNode/transaction paths are reused. SDK
+example copyright/Apache-2.0 attribution already recorded above applies.
+
+Original Cinecycles GPL-3.0-or-later glue: bounded graph reader, effective local/
+global Context lowering into native allowlist nodes, portable MaterialDesc v3,
+capability bit19, absolute socket fields, UV-name resolution and stable Binding
+variant versions. New nodes work through the existing ImageManager/ACK/delta paths.
+Only own source/resources/docs are changed; upstream/SDK/Cinema files are not.
+No compilation, automatic/host/render/UI tests, application launch or install.
+
+## Material converter .33 (2026-10-27, source only)
+
+Original Cinecycles GPL-3.0-or-later glue:
+`plugin/source/material_converter{,_exchange}.inc`, options/report/Undo/menu wiring,
+portable MaterialDesc v4/capability bit20 and typed image-channel/color-adjust adapter.
+The Maxon SDK 2026.3 ready C++ `example.nodes/source/exchange/materialexport_command.cpp`
+export configuration/parameter iteration pattern is adapted (copyright MAXON Computer
+GmbH, SDK example Apache-2.0 terms, same SDK/example attribution as above).
+Native GraphNode/NodesLib/GraphTransaction/document Undo APIs are used directly.
+
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Blender Foundation,
+Apache-2.0: scene/shader_nodes.{h,cpp} SeparateColorNode RGB and VectorMathNode
+MULTIPLY_ADD reused through existing linked Cycles, ready ShaderGraph conversions.
+No kernels, pixel split algorithm or external Python renderer wrappers are copied.
+
+Reference-only downloads under E:/VIBECODE/MatConverters are not vendored/distributed
+with Cinecycles. All source URLs, exact SHAs and local files are recorded in
+DOWNLOADS.json/AUDIT.md. Read for concepts/API facts: renderEngine, TexToMatO,
+JV/AR scripts, DazToC4D (Apache-2.0), MMD Tool (GPL-3.0), fal generator (MIT),
+ColorToMaterial/ptrsuder/Maxon examples (Apache-2.0). No third-party module was imported,
+installed or run, and no source from these reference checkouts was copied into the bridge.
+FabLink's paid/restricted LICENSE prevents treating it as freely reusable; no code copied.
+Missing root licenses in several public repos were not treated as permission to copy.
+Motion-Synthesis contains a download-link README, not usable converter source.
+
+Only own source/resources/docs changed. Source preparation/read/diff only;
+no .33 build, automatic/render/host/UI/unit tests, application launch or installation.
+
+Release follow-up 2026-10-28: .33 compiled and installed with explicit user permission;
+native SDK API/macro corrections above, no new third-party code or dependencies.
+No automatic/unit/host/render/UI tests or application launch performed.
+
+## Converter source-image retention .36 — 2026-10-28
+
+Original Cinecycles GPL-3.0-or-later bounded glue in material_converter_images.inc
+and material_converter_classic.inc. Uses existing public SDK2026.3 GetAllAssets /
+AssetEntry, Material/ReflectionLayer/GetParameter, stored GraphNode values and
+native B/C Image/GraphTransaction/Undo. No new renderer, bitmap codec or baking.
+API facts/review: MatConverters TexToMatO/renderEngine, DazToC4D (Apache-2.0, SHA
+ba11ada8a1db, previous audit records full download identity), local user-supplied
+AR_Scripts_1.72 material/export scripts and existing pinned AR1.78 snapshot.
+No code from these Python scripts was copied or executed; missing license is not
+treated as permission. SDK example and Cycles attributions above remain applicable.
+User-authorized live material inspection via MCP was read-only. New converter
+source was not compiled or run; no tests, scene conversion, renderer or installation.
+
+## Converter .37 native-normal correction — 2026-10-28, source only
+
+Original Cinecycles GPL-3.0-or-later glue: native Normal enable/link gating,
+omission of no-op/unsupported normal chains, full SDK GetClone source backup for
+Add Space, reuse of existing Undo/publication. No new BSDF, shader evaluator or IPC.
+Reference-only read: local Poliigon importer (explicit proprietary LICENSE.txt;
+no code copied/executed), renderEngine material_maker role/valid-path rules,
+official Boghma/Poliigon pages and M-Jigar Megascans fix README. Public SDK APIs
+were used directly; third-party modules were not installed, copied or run.
+Read-only MCP scene diagnosis was user-requested. No scene edits, tests, build
+or installation in this source-preparation step. See CONVERTER37_CHECKPOINT.md.
+
+
+## 2026-10-29 — PLAN-16 automatic PBR / Feedback / camera (.38 source)
+
+Pinned references unchanged: Blender `3894a0daa57f61a2c73c20156ef50817c1808170`,
+Cycles `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, LuxC4D
+`7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`.
+
+- Blender `intern/cycles/blender/camera.cpp` (Apache-2.0 adapter): perspective
+  aperture-radius formula and analytic camera socket usage adapted to C4D units;
+  original Blender Foundation attribution retained in existing worker adapter.
+- LuxC4D `src/luxc4dcameratag.cpp`, GPL-3.0-or-later, Marcus Spranger: screen-window
+  film-offset arithmetic adapted alongside the already attributed scene_export.cpp.
+- Maxon public SDK `c4d_reflection.h`, `lib_layershader.h`, xslafilter/colorizer/fusion,
+  orscamera.h; example.main layershaderbrowser; example.nodes MaterialExport and
+  GeDialog/MessageData examples used as API references. No SDK implementation copied.
+- Local MatConverters Redshift helpers and saved public graph export used only
+  to verify asset/port identifiers (Standard/OpenPBR, texture, splitter/maker).
+  No third-party converter code, proprietary scripts or assets copied/executed.
+- New neutral material description/expression readers, independent BuildInfo,
+  Feedback journal/queue/dialog and wire glue: original Cinecycles GPL-3.0-or-later.
+  Renderer remains ready pinned Cycles nodes; no new BSDF/image/normal renderer.
+
+Status: source inspection and diff only, no build, runtime or tests.
+
+
+## .46 Render Settings / PV / NET adapter — 2026-10-31
+
+No upstream files changed. Existing pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604
+(Apache-2.0) supplies Session, BufferParams/OutputDriver, integrator/film, passes,
+Denoiser/RenderBuffers. Blender sync/session and CCSycles setting wrappers were
+consulted as API references; their existing notices/licenses remain unchanged.
+Public Maxon SDK 2026.3 DescriptionCustomGui/VideoPost/bitmap/NET APIs and example
+patterns are adapted under the existing SDK example terms; no private APIs or
+vendor renderer implementation was copied. New adapter/wire/task glue: GPL-3.0-or-later.
+Primary references: https://developers.maxon.net/forum/topic/11774/renderengine-showing-rendering-process/4
+and https://developers.maxon.net/docs/cpp/2026_3_0/page_overview_teamrender.html .
+Native Team PV command number 300002144 was observed in the original command
+enumeration https://gist.github.com/black1277/27f72d3f95f377d08b7a8dea0c5962ab ;
+only the numeric fact is used, not code. Runtime GetCommandName guards presence;
+the 2026.3/2027 launch requires host acceptance, not assumed compatibility.
+
+
+## .46.1 Cubic/final capture source adaptation (2026-10-31)
+
+Cubic uses Maxon public GenerateUVW/UVWTag on a detached native tag clone, then the
+existing corner/topology UV serializer and worker binding. Native geometry is not
+reimplemented; SDK code is called, not copied. New cache/publication/retry glue is
+Cinecycles GPL-3.0-or-later. The published opmg/texopmg contract and actual texture
+axis/offset behavior still require host acceptance. No upstream files were modified.
+[Details](E:/VIBECODE/Cinecycles/docs/FUNNY_FACE46_CAPTURE_CUBIC.md).

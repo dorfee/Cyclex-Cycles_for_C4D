@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Included by scene_export.cpp next to the incremental exporter. One-shot uses
+// the same capture primitives, not its mailbox, observer or editor evaluation.
+Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
+ const render::Job& job,Bytes& bytes,String& error,OcioConverter* ocio,void*& capture,Bool& pending){
+ iferr_scope_handler {error=String(err.ToString());return false;};
+ if(!document||!GeIsMainThreadAndNoDrawThread()||!render::Valid(settings)||!render::Valid(job)){
+  error="Final capture requires the owned render document on the main/no-draw thread."_s;return false;}
+ pending=false;
+ Bool initial=capture==nullptr;
+ if(initial)capture=NewObjClear(IncrementalScene);
+ if(!capture)return false;
+ auto& fresh=*static_cast<IncrementalScene*>(capture);
+ if(initial){fresh.document=document;fresh.width=Int32(job.fullWidth);fresh.height=Int32(job.fullHeight);
+ fresh.ocio=ocio;fresh.finalCamera=true;fresh.referenceOnly=false;fresh.offline=true;fresh.cycleStarted=GetTickCount64();
+ fresh.MaterialFields(nullptr,1) iferr_return;
+ fresh.Word(delta::Settings,1,0,1) iferr_return;fresh.Word(delta::Settings,1,1,0) iferr_return;
+ if(!fresh.Poll(true)){error=fresh.error.IsPopulated()?fresh.error:"Final scene capture failed."_s;return false;}
+ }
+ // IO jobs own URLs/cache entries only. Main-thread slices retain the capture
+ // and pin resolved assets until worker teardown, without blocking the UI on IO.
+ if(!initial){
+  // Each main-thread slice takes its own public draw barrier. The previous
+  // Poll already scheduled the matching redraw before returning to the UI.
+  fresh.viewsStopped=false;
+  finally {
+   if(fresh.viewsStopped)EventAdd(EVENT::FORCEREDRAW|EVENT::NO_PREPARE_SCENE|EVENT::NO_MANAGER_UPDATES);
+   fresh.viewsStopped=false;
+  };
+  // Retry only unresolved owned resources. Completed geometry is retained;
+  // no evaluation of the editor document or repeated full scene capture.
+  if(fresh.stats.pendingGeometry)
+   for(auto& item:fresh.roots)if(item.active&&item.waitingCache){fresh.CheckRoot(item) iferr_return;}
+  if(fresh.stats.pendingImages||fresh.stats.deferredMaterials)
+   for(auto& item:fresh.materials)if(item.active&&(item.imagePending||item.deferred)){
+    auto* source=static_cast<BaseMaterial*>(item.link->GetLink(document));
+    if(source){fresh.MaterialFields(source,item.id,&item) iferr_return;}
+   }
+ }
+ if(fresh.stats.pendingGeometry||fresh.stats.pendingImages||fresh.stats.deferredMaterials){
+  pending=true;
+  error=String("Waiting for final resources: geometry=")+String::IntToString(Int64(fresh.stats.pendingGeometry))+
+   String(" images=")+String::IntToString(Int64(fresh.stats.pendingImages))+
+   String(" deferred_materials=")+String::IntToString(Int64(fresh.stats.deferredMaterials));
+  for(const auto& item:fresh.roots)if(item.active&&item.waitingCache&&error.GetLength()<8000){
+   auto* source=static_cast<BaseObject*>(item.link->GetLink(document));
+   String path=source?source->GetName():String("<expired>");
+   for(auto* parent=source?source->GetUp():nullptr;parent&&path.GetLength()<4096;parent=parent->GetUp())path=parent->GetName()+String("/")+path;
+   error+=String("\ngeometry entity=")+String::IntToString(Int64(item.id))+String(" path=")+path;
+  }
+  for(const auto& item:fresh.materials)if(item.active&&(item.imagePending||item.deferred)&&error.GetLength()<12000){
+   auto* source=static_cast<BaseMaterial*>(item.link->GetLink(document));
+   error+=String("\nmaterial entity=")+String::IntToString(Int64(item.id))+String(" name=")+(source?source->GetName():String("<expired>"));
+  }
+  return true;
+ }
+ error=String();
+ UChar resolved[render::kBytes],window[render::kJobBytes];
+ if(!render::Encode(settings,resolved,sizeof(resolved))||!render::Encode(job,window,sizeof(window)))return false;
+ fresh.Add({1,delta::Settings,render::kSettingsField},resolved,sizeof(resolved)) iferr_return;
+ fresh.Add({1,delta::Settings,render::kJobField},window,sizeof(window)) iferr_return;
+ maxon::HashMap<UInt64,Int> latest;
+ for(Int i=0;i<fresh.updates.GetCount();++i){const auto key=fresh.updates[i].key;const UInt64 packed=(key.id<<24)|(UInt64(key.kind)<<16)|key.field;latest.Insert(packed,i) iferr_return;}
+ Int size=delta::kHeader;
+ for(const auto& e:latest)size+=delta::kOperation+fresh.updates[e.GetValue()].data.GetCount();
+ if(size>scene_limits::kMaxSnapshotBytes){error="Final scene exceeds the negotiated scene transport limit."_s;return false;}
+ bytes.Resize(size) iferr_return;auto* p=bytes.GetFirst();ClearMem(p,size);
+ delta::W64(p,1);delta::W32(p+8,job.width);delta::W32(p+12,job.height);delta::W32(p+16,unsigned(settings.i(render::Samples)));
+ auto* node=FindRenderSettings(document);delta::W32(p+20,node?unsigned(node->GetDataInstanceRef().GetInt32(CC_DEVICE,1)):1);
+ delta::W32(p+24,delta::kMagic);delta::W32(p+28,delta::kFull);delta::W64(p+32,1);delta::W64(p+48,1);delta::W32(p+56,UInt32(latest.GetCount()));
+ Int cursor=delta::kHeader;
+ for(const auto& e:latest){const auto& f=fresh.updates[e.GetValue()];delta::W32(p+cursor,f.key.kind|(f.key.field<<16));delta::W32(p+cursor+4,unsigned(f.data.GetCount()));delta::W64(p+cursor+8,f.key.id);cursor+=delta::kOperation;CopyMem(f.data.GetFirst(),p+cursor,f.data.GetCount());cursor+=f.data.GetCount();}
+ return true;
+}
+
+void FreeFinalSceneCapture(void* capture){auto* state=static_cast<IncrementalScene*>(capture);DeleteObj(state);}

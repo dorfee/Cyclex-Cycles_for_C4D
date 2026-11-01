@@ -1,4 +1,492 @@
+## 2026-10-31 — .46.1 собрана и установлена
+
+По команде пользователя установлен `2026.10.31.46.1-capture-cubic`: Final resource
+retry/classification/paths и SDK Cubic UV adapter. Release exit0, 2
+попытки; заменена одна DLL, сверены 22 runtime-файла.
+Worker .46 не менялся. Резервная .46: `E:\VIBECODE\Cinecycles\build\backups\20261031-222821-before461-capture-cubic`.
+Тесты/Cinema/worker/render не запускались. [Отчёт/хэши](BUILD_2026_10_31_46_1.md).
+
+## 2026-10-31 — .46.1 capture/Cubic prepared, not built
+
+Typed read-only MCP confirmed Funny Face cy.c4d Arm1 -> Wood, Cubic=3, effective
+ProjectionPending=2 causing worker magenta. Prepared SDK GenerateUVW private-map
+adapter plus Final pending-root retry/classification and entity/path diagnostics.
+The exact pending root from the earlier Final failure is unknown because .46 omitted
+its identity. Installed .46 is unchanged; no build/test/render/install occurred.
+[Evidence, changes and limits](FUNNY_FACE46_CAPTURE_CUBIC.md).
+
+## 2026-10-31 — .46 собрана и установлена
+
+По команде пользователя plugin `2026.10.31.46-render-settings-net` и worker
+`2026.10.31.worker-render-settings-net` собраны Release и заменены вместе с изменёнными ресурсами.
+Обе сборки exit 0; сверено 22 runtime-файлов, заменено
+4. Плоский путь `plugins/Cinecycles/Cinecycles.xdl64`.
+Предыдущая .45 сохранена: `E:\VIBECODE\Cinecycles\build\backups\20261031-214040-before46-render-settings`. Cinema/worker, тесты, IPR, Picture
+Viewer и Team Render не запускались; runtime-поддержка не подтверждена.
+[Отчёт, хэши и ограничения](BUILD_2026_10_31_46.md).
+
 # Состояние Cinecycles
+
+## 2026-10-31 — .45: второй hang, подтверждена host exception
+
+Сохранены native crash dump13:34:24 и живые stack/module dumps Cinema41384/
+worker59012. IsHungAppWindow подтверждает Main/Asset Browser hung, несмотря
+на sandbox Responding=true. Native exception c0000005 execute@0, thread2560,
+return tool_system+ce8ed, далее c4d_assetbrowser; Cinecycles в fault stack нет,
+косвенная причина не исключена. UI затем завис в crashhandler/message-loop.
+Worker rev177 wait вернулся/render joined: иной эпизод, не прежний wait-hang.
+Trigger/asset уточняется. Код/сборки/тесты/рендер/завершение от агента не выполнялись.
+[Доказательства/пределы](HANG_2026_10_31_45_HOST_CRASH.md).
+
+
+## 2026-10-31 — .45: сообщение о зависании, read-only разбор
+
+На момент проверки Cinema41384/MCP отвечают, worker отсутствует. Последний
+worker59252: rev3 frames1/3/5, User Stop, Cancel → session_wait_begin без return;
+host cleanup/controls ready спустя~3.06s. Рядом nvlddmkm153; TDR/root cause
+не доказаны. Найден пробел: JSON dump .45 только после done/join, hang wait
+его обходит. P0: cached partial snapshot до exit + явные Cleanup terminate events.
+Массовый material delta102graphs/6490ops отдельно требует причины. Логи сохранены.
+Код/сборки/установка/тесты/рендеры/Stop/kill от агента не выполнялись.
+[Факты/пределы/TODO](HANG_2026_10_31_45.md).
+
+
+## 2026-10-31 — .45 собрана и установлена: plugin + worker
+
+По явной команде пользователя установлены `2026.10.31.45-device-diagnostics` и
+`2026.10.31.worker-device-diagnostics`. Release plugin/worker exit0; попыток
+1/1, итоговых C/LNK warnings
+0/0. Сверены 22
+runtime-файлов; заменены DLL+worker, flat one DLL. .44 сохранена для отката.
+P0 диагностика/first-error и modeless converter/3Result включены. Причина CUDA
+не объявляется исправленной. Тестов/Cinema/worker/IPR/render/UI/NVML sampling
+не запускали; визуальная приёмка пользователя. [Хэши/логи/откат](BUILD_2026_10_31_45.md).
+
+
+## 2026-10-31 — та же .45: converter modeless panel / три Result
+
+Подготовлены штатные ASYNC GeDialog + RestoreLayout и радиогруппы Target,
+Materials, Result. Graph inside source без новых карточек, Copies only без
+изменения тегов, Copies+reassign только для готовых результатов. Единый Undo;
+источник берётся из активного документа при нажатии; images-only source skip
+вместо скрытой копии. Existing Cycles graphs не перезаписываются.
+P0 .45 сохранён; всё только в исходниках, сборок/запусков/установки нет.
+[Реализация/непройденная приёмка](CONVERTER45_PANEL.md).
+
+
+## 2026-10-31 — .45 P0 CUDA: исходники диагностики и fail-closed
+
+Кандидат plugin45-device-diagnostics + независимый worker-device-diagnostics:
+кольцо128/last20, NVML driver/device-wide VRAM before/after, Cancel/wait/join/
+delta/reset/ACK milestones, Temp JSON, первая ошибка и Reload без auto restart.
+Протокол1/Error1024 сохранён; полная структура в JSON. Не собраны/не установлены/
+не запущены, установленная .44 остаётся. Причина CUDA не устранена.
+Старый worker56948: сбой rev265 включает mesh/2assignments/2metadata, не доказанно
+light-only. Windows nvlddmkm153 два рядом, TDR/sharing не доказаны.
+[Подготовка/факты](CUDA45_DIAGNOSTICS.md), [отдельные будущие запуски](CUDA45_RUN_PLAN.md).
+
+
+## 2026-10-31 — смена фокуса: CC viewport сразу, CUDA44 P0
+
+Пользователь принимает чёрный RS-only viewport при Cycles; убрать этот сценарий
+из активной приёмки, V1a/V1/bridge не развивать ради него. Фокус: первая загрузка
+CC текстур, цвет IPR, Corn Plant MissingUv. Новый P0: CUDA illegal address
+copy_from_device/integrator_shade_surface/integrator_sorted_paths_array/prefix_sum,
+Untitled3 epoch10. Info света/повторы Mat не доказывают причину. CUDA и Feedback
+повторы записаны; код/сборки/запуски не менялись. [Очередь и факты](CUDA44_PRIORITIES_2026_10_31.md).
+
+## 2026-10-31 — .44: пользовательские наблюдения, проверки отложены
+
+RS/RS viewport10/10; Cinecycles IPR похож, но часть объектов высветлена.
+Cycles/RS viewport чёрный. Cycles/CC: текстуры хорошие, но появились лишь после
+добавления другой геометрии/материалов. Hydrangea по цвету выглядит нормальной.
+Corn Plant magenta: журнал указывает MissingUv в Cloner leaf bindings; причина
+потери UV ещё не установлена. Gamma2,2 — гипотеза по виду. Только MCP getters/
+чтение лога, без изменений кода/сцены и новых запусков. [Наблюдения/TODO](OBSERVATIONS_2026_10_31_44.md).
+
+## 2026-10-31 — .44 собрана и установлена
+
+По прямой команде пользователя установлена DLL `2026.10.31.44-material-links-v1a`,
+Release exit0, попыток 2; итоговых C/LNK warnings 0.
+Сверен 21 runtime-файл, заменена1 DLL; worker/resources/ini прежние,
+плоская установка. .43 сохранена для отката. Включены material wire retention,
+reconvert-to-copies и не запущенная V1a boundary command. Sprite/RaySwitch
+остаются приближениями. Тестов/Cinema/worker/IPR/V0/V1a/render не запускали.
+Визуальное восстановление материалов/viewport ещё не подтверждено.
+[Отчёт/хэши/откат](BUILD_2026_10_31_44.md).
+
+## 2026-10-31 — .44 source: связи изображений и V1a boundary candidate
+
+MCP после conversion: 9 Hydrangea flower/leaf CC-графов имеют6/7 images и0
+шейдинговых Surface wires; 3 branch/trunk подключены, исходные RS-графы сохранены.
+Подготовлены общий wrapper/one-input reader, подписанные identity пропуски,
+retained цепочки неоднозначных входов и явная reconvert-to-copies опция.
+Sprite opacity/front Ray Switch — маркированные приближения, не полная поддержка.
+V1a command проверяет публичный RS exchange на detached material copy, без
+provider execution. Не собрана/не установлена/не запущена; установленная .43
+и worker прежние. [Изменения, ограничения и приёмка](MATERIAL_LINKS44_CHECKPOINT.md).
+
+## 2026-10-31 — один разрешённый V0 запуск: нет вызовов нашего exchange
+
+Untitled 2/Cinecycles, 12 RS-only Hydrangea материалов; Cinecycles/RS exchange
+классы зарегистрированы. 60 015 мс, все callback-счётчики 0. Глобальный Node Space
+в begin оставался RS, B/C-контроля нет; причина чёрного viewport не доказана.
+Отдельно подтверждён пропуск Sprite -> Ray Switch -> OpenPBR общим reader IPR.
+V0 полная матрица/V1/bridge и оба визуальных исправления остаются открытыми.
+Сборки/установки/рендера не было; исходники без нового патча.
+[Факты, сохранённый журнал и TODO](VIEWPORT_V0_RUNTIME_2026_10_31.md).
+
+## 2026-10-31 — .43 V0 собрана и установлена
+
+По прямой команде пользователя собрана DLL `2026.10.31.43-viewport-v0`, Release
+exit0 после4 попыток/исправлений SDK типов. Установлена одна DLL, сверены21
+runtime-файлов; worker/ресурсы/ini не менялись. Резерв .42 сохранён, layout плоский.
+Transform43 source guard сохранён. Нет тестов, запуска Cinema/worker/IPR/V0.
+V0 готова к пользовательскому наблюдению; V1/bridge ждут его результатов.
+[Отчёт, хэши и откат](BUILD_2026_10_31_43.md).
+
+## 2026-10-31 — viewport V0 source instrumentation; V1/bridge gated
+
+User-approved revision replaces premature auto-bridge. MCP confirms twelve
+Hydrangea materials lack CC graph (HasSpace=false/GetGraph Invalid Space); RS end
+paths exist, default black color still unproven. Prepared optional read-only V0
+command/60s bounded passive hooks via existing deferred Feedback. Candidate
+`2026.10.31.43-viewport-v0` retains transform43; worker/protocol/assets unchanged.
+No new build/install/test/host/preview launch or scene mutation. V0 runtime evidence
+required before V1 delegation and conditional bridge. Last confirmed install .42.
+[Implementation and limits](VIEWPORT_V0_CHECKPOINT.md).
+
+## 2026-10-30 — .42 reaches worker; invalid Object matrix, .43 source guard
+
+Social_v7cy epoch9: asset fallback works at reader boundary; worker identity/
+handshake succeeds, then Object359 field1 is rejected (printed zero basis).
+MCP frame89 read198 source/cache nodes; none singular, exact offender not found.
+Source candidate .43 reuses shared Float32 validation before Surface export,
+retires only invalid surface and logs path/entity/frame/matrix; valid reappearance
+recaptures full state. Resource wait completion no longer says image ready.
+Installed .42 unchanged; no build/test/render or time/cache evaluation performed.
+[Evidence, limits and acceptance](TRANSFORM43_CHECKPOINT.md).
+
+
+## 2026-10-30 — .42 собрана и установлена, пользовательская приёмка впереди
+
+Прямая команда пользователя разрешила сборку/замену, 2027 выключена; работающая
+2024 оставлена в покое. Release DLL exit0 (2 попытки, исправлены два SDK DescID),
+worker exit0 (1). Обновлена пара: plugin `2026.10.30.42-materials-assets-l0`, worker
+`2026.10.30.worker-materials-flat-l0`. Сверены 22 runtime-файла, заменены2;
+плоская установка без вложенной папки, .41 сохранена для отката. Тестов/host/IPR/
+render не запускали. Проверка Social_v7, Office и новых возможностей — пользователю.
+[Отчёт/хэши/откат](BUILD_2026_10_30_42.md).
+
+
+## 2026-10-30 — missing LENS_IMG asset no longer blocks capture (source)
+
+MCP подтвердил отсутствие file_3bb2f80ecccebc51 в доступном asset repository;
+нормализация PSD URL воспроизводит epoch6 No asset found. У LENS_IMG есть RS/CC
+spaces. Подготовлен SDK preflight lookup и per-input fallback собственных CC
+Image Texture: warning/URL/node, остальные входы сохраняются, восстановление
+предусмотрено существующим retry. Ошибки памяти/состояния/протокола не скрываются.
+Candidate plugin `2026.10.30.42-materials-assets-l0`; worker source прежний .42.
+Установлена .41; сборки/установки/автотестов/render не было. Графовые связи через
+Python wrapper прочитать не удалось; отсутствие asset проверено отдельно.
+[Факты, изменения и приёмка](ASSET_IMAGE42_FIX.md).
+
+
+## 2026-10-30 — Cycles 4D manual archived and reviewed
+
+По просьбе пользователя скачано 795 файлов / 170 HTML (~71,9 МиБ) в
+E:/VIBECODE/cycles4d-manual. Три image URL возвращают 404, зафиксированы в manifest;
+HTML обход завершён. Составлен подробный конспект: Texture Tag/UV Context,
+Normal/UV IPR passes, существующий SDK viewport adapter, Alpha/Clip decals,
+Light Tag/IES/World/units, lifecycle и partial converter. Старые ограничения
+manual проверяем по pinned SDK/Cycles; новых функций этот обзор не реализует.
+Нет сборок, тестов или новых render/host запусков.
+[Архив, конспект и решения](CYCLES4D_MANUAL_REVIEW.md).
+
+
+## 2026-10-30 — .42 Office material fixes, source only
+
+По команде «так поправь» подготовлены Flat (матрица тега/наследование, signed Tiles,
+один V flip, metadata-hash invalidation), единая обработка finite scene-linear RGB
+без blanket clamp, общий RS Color Layer Normal/Add/Multiply + masks и bounded
+expression sharing. Конвертер явно разрешает применение guessed PBR, журналирует
+опции/исходы; pure images-only не назначает. Предыдущая L0 диагностика сохранена.
+Plugin candidate `2026.10.30.42-materials-flat-l0`, worker
+`2026.10.30.worker-materials-flat-l0`, paired capability bit26.
+Установлена .41; сборки/установки/tests/render не было. Точная причина растений
+и Printer всё ещё требует нового runtime evidence. Projected tangent Normal,
+C4D Layers/Tile Off/прочие проекции и полный RS compositing остаются открыты.
+[Правки, источники и приёмка](OFFICE_MATERIALS42_FIXES.md).
+
+
+## 2026-10-30 — merged PLAN-17; L0 source candidate .42
+
+Световая часть PLAN-16 объединена с пользовательской инструкцией PLAN-17:
+L0a/L0b -> отчёт/разрешённая проверка -> L1–L4. Untitled 2 прочитан по MCP,
+найдены все 8 RS типов (Orslight, не Olight). Сохранены 198 runtime-description
+строк и 495 SDK символов, unknown defaults/custom values не подменены.
+Подготовлены source-only .42: negotiated diagnostic packet19/capability bit25,
+worker binding flags/UV/recovery, наблюдение Cycles OIIO metadata/pixels/tiles,
+очередь/main-thread path registry, source GeData и actual native light values,
+отклонённые числовые параметры материала. Модель света не расширена этим срезом.
+Новые типы/группы тега — L1–L4; прежние Multiplier/Radius/Spread сохранены.
+Установлена .41; .42 не собрана/не установлена. Новых tests/render/IPR не было,
+сцены не менялись, визуальная и compile-приёмка впереди.
+[Отчёт/файлы/пределы](LIGHTS_L0_CHECKPOINT.md),
+[таблица](LIGHT_PARAMETERS.md),
+[единый план](E:/VIBECODE/plans/PLAN-17-lights.md).
+
+
+## 2026-10-29 — Office .41: повторная read-only диагностика
+
+Оба IPR используют .41. В текущей копии 478 материалов, 215 CC (96 назначены,
+119 без назначений). Converter сообщил 215 / 0 reassigned tags; AddSpace и
+images-only fallback имеют разные исходы. Monstera/Ficus/Cactus/Monitor fallback
+копии не назначены; пять исходных RS-графов совпадают, 17 файлов доступны.
+Строгий fallback/filename matching не меняет эти назначения. Flat и RS composition
+не реализованы .41. Printer имеет явный Invalid Base Color при допустимых исходных
+константах: нужны значения после перевода. Причина magenta растений не доказана:
+нет actual worker binding flags / image-load evidence. Нельзя объявлять исправленным.
+Сцены и C++ не менялись, новых сборок/тестов/render не было.
+[Факты, готовые решения и TODO](OFFICE_MATERIALS41_DIAGNOSIS.md).
+
+
+## 2026-10-29 — .41 RS reader fixes, установлена; host pending
+
+После read-only аудита .40 подготовлены Int64 enums, правильный Base Weight RS
+Standard и canonical comparison connected/loose image URLs. Один reader применяется
+к native IPR и новым conversion B/C. Существующие CC-графы не переписываются.
+**.41 собрана и установлена: Release exit0, попыток 1.**
+Сверены 22 runtime-файла, заменена одна DLL в плоском plugins/Cinecycles.
+Worker прежний; .40 сохранена для отката. [Отчёт/пути/SHA](BUILD_2026_10_29_41.md).
+Worker/IPC/asset IDs/геометрия прежние, Flat/RS composition остаются TODO.
+Тесты/host/render не запускались. [Срез и ручная приёмка](MATERIAL_READER41_CHECKPOINT.md).
+
+## 2026-10-29 — уточнение диагноза стены .40: проверены22 прямые ссылки
+
+GetMaterial/UniqueID подтверждены в обоих документах; wall и Steps ссылаются на
+один SDK-объект материала внутри каждого документа. CC-графы: 13 назначений без
+координатной зависимости, 9 с ней; !hasBindings обходит проверку flags, поэтому
+не все22 обязаны стать magenta. У стены Bump Int64=0, этот enum читается как0
+и не подтверждает вторую причину. Flat остаётся сильной гипотезой; принятых
+per-binding flags/итогового shader нет в старых логах. Прежний категоричный вывод
+исправлен. Скрипты читают все22, записи заглушек теперь группируются по(entity,path)
+и сохраняют все сообщения; epoch2 больше не теряет одну из двух записей.
+Сцены/C++/DLL не менялись; новых сборок/render/тестов не было.
+[Таблица/границы](OFFICE_MATERIALS40_BINDING_AUDIT.md), [уточнённый диагноз](OFFICE_MATERIALS40_DIAGNOSIS.md).
+
+## 2026-10-29 — офис native/converted: MCP-диагностика .40, код не менялся
+
+Два открытых документа: по 919 объектов, 1027 Material Tag, 263 материала.
+Иерархия/матрицы/назначения/параметры тегов и mesh counts совпали; buffers всех
+вершин/UV/нормалей не сравнивались. Обе сессии используют фактическую .40.
+Найдены конкретные reader bugs: Int64 enum Normal/Bump читается как fallback0,
+RS Standard Base Weight ищется под неверным port ID. CC Monstera подтверждает
+normal-image-as-height и потерю настоящей height-ветви. Справа Decoration Wall:
+Flat2, а binding export помечает любую не-UVW проекцию pending -> worker magenta.
+22 не-UVW и 10 Side/Seamless/Tile Off авторских тегов сохраняются после conversion.
+RS Color Layer/Noise/другие неподдержанные операции остаются константами/loose maps;
+исчезновение importer warnings у CC не означает правильную конвертацию.
+Монитор: файл есть и native connected, полная причина отличия принятого shader
+пока не доказана. Код/DLL/сцены не менялись, сборки/тесты/render не запускались.
+[Факты, ограничения, evidence и TODO](OFFICE_MATERIALS40_DIAGNOSIS.md).
+
+## 2026-10-29 — .40 scene tolerance, собрана и установлена; host pending
+
+Причина no-frame .39 доказана CSV/LOG: первоначальный capture прекращался
+на RS Area Light Retro03 с неподдержанной Mesh-формой до запуска worker.
+Read-only MCP подтвердил TYPE3/GEOMETRY4; сцены не изменялись. Пользователь выбрал
+пропуск такого источника с предупреждением. Подготовлены typed per-light skip/
+restore для обычных/generated lights, fatal Feedback для return false Start
+и исправление relative/absolute/asset image-status. Общий exporter/SDK и прежний
+worker/IPC используются без новых renderer kernels.
+[Доказательства, изменения и TODO](SCENE_TOLERANCE40_CHECKPOINT.md),
+[ручные сценарии NOT RUN](../tests/manual/scene-tolerance40.md).
+**.40 собрана и установлена: Release exit0, попыток 1.**
+Сверены 22 runtime-файла, заменена 1 DLL в плоской папке.
+Worker прежний, .39 сохранена для отката. Тесты/Cinema/worker/IPR/render агентом
+не запускались; ручная приёмка .40 впереди. [Отчёт/пути/SHA](BUILD_2026_10_29_40.md).
+«Всеядность» — изоляция известных неподдержанных элементов с явной диагностикой;
+RS lights/material nodes и прежняя host-приёмка продолжают расширяться.
+
+## 2026-10-29 — .39 собрана и установлена; ручная приёмка впереди
+
+Release DLL `2026.10.29.39-viewport-normals` exit0, 2 попытки; устранены два конфликта
+имён при компиляции. Worker .38 совместим, без пересборки/замены. 22 runtime-файла
+сверены по SHA256, изменён один — DLL в плоском plugins/Cinecycles/.
+До сборки сохранена рабочая .38.1. Тесты, Cinema/worker и render не запускались.
+Включены Phong/Normal Tag, Layer Mask approximation и native viewport B/C;
+загрузка и визуальное поведение ещё требуют проверки пользователем.
+[Пути, логи, SHA и откат](BUILD_2026_10_29_39.md),
+[ограничения/TODO](VIEWPORT_TEXTURES_CHECKPOINT.md).
+
+## 2026-10-29 — .39 viewport / Phong / native Layer Mask, только исходники
+
+Read-only MCP ранее показал одинаковые normals/Phong/геометрию у двух Porsche,
+но разные материалы; native reader пропускал conductor Layer Mask=50%.
+В исходниках: Normal Tag требует Phong, edge-break dirty участвует в observer,
+общий reader учитывает Layer Mask как предупреждённое PBR-приближение.
+Для B/C добавлен штатный Maxon MaterialExchange/PreviewImageProvider: изображения,
+простые цепочки и tangent Normal, snapshot без graph/doc в texture job/Configure.
+Максимально переиспользованы SDK examples/Image API, существующий GraphCapture,
+LuxC4D и Cycles; worker/IPC/asset IDs и .38.1 startup fix сохраняются.
+[Срез, доказательства, ограничения и TODO](VIEWPORT_TEXTURES_CHECKPOINT.md),
+[ручные сценарии, NOT RUN](../tests/manual/viewport39.md).
+**Не собрано и не установлено; стоит .38.1. Тесты/Cinema/render не запускались.**
+Правки проверены только чтением SDK/кода и diff. Пиксельная причина расхождения
+нормалей не доказана; прежние P0, C4D Layers/Tile Off и прочая приёмка открыты.
+
+## 2026-10-29 — .38.1 startup fix, установлена; ручная проверка впереди
+
+Пользователь подтвердил отказ загрузки .38: missing renderer/node assets. Убрано
+глобальное создание GeDialog до API Cinema; Feedback принадлежит CommandData.
+Регистрация вспомогательного Feedback не отклоняет весь PluginStart.
+DLL .38.1 собрана Release exit0 с первой попытки; worker .38 совместим и не
+пересобирался. 22 файла сверены, установка теперь plugins/Cinecycles/ без второго
+каталога. .38 сохранена для диагностики, рабочая .36 — для отката.
+Тесты/Cinema/worker не запускались; пользователь подтверждает загрузку вручную.
+[Пути, причина по коду/SDK и логи](BUILD_2026_10_29_38_1.md).
+
+## 2026-10-29 — .38 automatic PBR / Feedback / RS Camera, собрана и установлена
+
+Продолжение поверх .37: общий non-destructive reader для classic/RS Standard/OpenPBR
+и converter B/C, public shader links/Layer Shader API, дополнительные Coat/Sheen,
+MaterialDesc v6 с чтением v5, полный camera-only state с DOF/shift и dockable Feedback
+с JSONL. Worker сообщает независимый build ID после handshake; новые capabilities
+проверяются до передачи сцены. Известный RS читает stored values/links без вызова
+source exporter; Material Exchange остаётся fallback. Source/graph IDs сохранены.
+
+**.38 собрана и установлена: Release exit 0/0, 22 файла сверены по SHA256.**
+Plugin 7 попыток, worker 1; несовместимости SDK исправлены. .36 сохранена для отката.
+[Пути, логи и SHA256](BUILD_2026_10_29_38.md). Unit/host/UI/render и конвертер
+не запускались. Кейсы v5/v6/camera подготовлены, но не имеют PASS.
+[PBR38: изменения, ограничения и TODO/bugs](NATIVE_PBR38_CHECKPOINT.md),
+[ручная приёмка](../tests/manual/native-pbr38.md). P0 .30/.33, C4D Layers/Tile Off
+и offline adapter остаются открытыми. Backup .36 сохранён перед установкой .38.
+
+## 2026-10-28 — кандидат .37 расширен: UV / graph stamps / editor camera
+
+По MCP после подтверждения сеанса прочитан `mercedes.c4d`. Скрытая редакторская
+камера — Orscamera, ранее запрещённая resolver. У Monstera пять карт подключены
+по ролям, но Bump выход свободен; source RS содержит дополнительные curves/correction.
+В исходниках: native camera DescID fallback без неправильного downcast; одна Mapping
+V-конвенции на входе изображения; GetModificationStamp и приоритет выбранного
+материала; recovery-аудит назначений без принудительного экспорта вершин; kind70.
+Конвертер получил выключенную по умолчанию опцию approximate filename texture set,
+последовательный Normal+Bump и реальные подписи asset name. Прежняя .37 сохранена.
+[Доказательства MCP, latency старых CSV, исследование пяти папок, TODO](IPR_UV_CAMERA37_CHECKPOINT.md).
+**Не собрано/не установлено; .36 подтверждена хэшем. Сцена не менялась, автоматические
+и визуальные тесты не запускались. Изменение responsiveness пока не измерено.**
+
+## 2026-10-28 — .37, разбор .36 через MCP; только исходники
+
+В текущей Porsche-сцене подтверждены native назначения без Cinecycles (magenta)
+и отдельный converted кузов: PNG существует/подключён, но добавлена пустая
+Normal Map с (0,0,0), тогда как у native источника Normal OFF.
+Исправлен reader native Normal по enable+shader link; Add Space сохраняет полный
+source backup перед преобразованием; SKIP старых графов объяснён явно.
+Все найденные изображения/неподключённые ноды B/C сохранены. Сцена не изменялась.
+[Доказательства, повторное исследование источников, TODO](CONVERTER37_CHECKPOINT.md).
+**.37 не собрана/не установлена. Стоит .36. Тесты, render/IPR и конвертер агентом
+не запускались; разрешённое чтение по MCP не считается их приёмкой.**
+Существующие ошибочные графы автоматически не переписаны. Пиксельная причина
+чёрного результата ещё не подтверждена отдельным сравнением.
+
+## 2026-10-28 — .36, конвертер: собрана и установлена
+
+По MCP прочитан native Livery.2: Color OFF, BaseColor Bitmap в Lambertian
+Reflectance и отдельная Normal Bitmap. Рабочая сцена не менялась.
+Добавлены SDK asset inventory/owned Bitmaps/сохранённые graph URL, перенос известных
+входов и неподключённых карт для обоих B/C. При отказе шейдинга — отдельная
+images-only копия без переназначения оригинала. Путь каждого файла есть в отчёте.
+[Срез, источники, границы](MATERIAL_IMAGES36_CHECKPOINT.md),
+[ручная матрица](../tests/manual/material-images36.md).
+**.36 собрана и установлена, Release exit 0/0.** Plugin 2 попытки; worker актуален
+и совпадает с .35. Исправлены обращения к SDK, первый лог сохранён. 22 runtime-файла
+сверены по SHA256; .35 сохранена для отката. Тесты/конвертация/Cinema/worker агентом
+не запускались; ручная приёмка впереди. [Пути, логи, откат](BUILD_2026_10_28_36.md).
+Полная Reflectance эмуляция, C4D Layers и P0 стабильность не объявляются закрытыми.
+
+## 2026-10-28 — .35, кандидат исправления Preview/crash .33
+
+Сохранён dump .33; private PDB подтвердил одновременные viewport AV (null buffer)
+и Timer→UvStamp→GetName на generated UVW в главном потоке. Причинная связь неизвестна.
+Из Draw убран полный data/graph capture; оставлены камера/матрицы/известный свет.
+Data observer вне Draw защищает чтение изменённых cache/mesh/UVW публичным
+StopDrawViewsThread, без остановки потоков на обычном camera-only пути. Интервалы
+motion/data независимы; startup StopAllThreads перенесён перед GetClone.
+[Доказательства](CRASH_2026_10_28_33.md), [состав .35](STABILITY35_CHECKPOINT.md),
+[ручная приёмка](../tests/manual/preview-stability35.md).
+**Собрана и установлена общая пара .35, Release, exit 0/0 с первой попытки.**
+22 runtime-файла сверены по SHA256, .33 сохранена для отката. Тесты, Cinema
+и worker не запускались; пользователь проверяет вручную. Включена .34 (MaterialDesc v5,
+оба семейства). [Пути, логи, откат](BUILD_2026_10_28_35.md).
+P0 .30/.33 и смена документа остаются открыты до ручной проверки; Hydra закрыта.
+
+## 2026-10-28 — .34 M8a, только исходники
+
+Для обоих семейств B/C подготовлены общие Mix Color/Mask Multiply/Mix Shader,
+Transparent Shader/Material Output и независимый Image Coverage. Переносится весь
+поддержанный closure-граф, а не единственный Principled №1. Используются готовые
+узлы/Clip/ImageManager Cycles; MaterialDesc v5, capability bit21.
+[Срез и ограничения](NODE_DECALS34_CHECKPOINT.md),
+[ручная приёмка](../tests/manual/node-decals34.md).
+**Не собрано, не установлено, проверки не запускались.** Установлена .33.
+Исходники проверены чтением и `git diff --check` (exit 0); это не сборка и не тест.
+M8/M4b целиком и C4D Layers не закрыты; P0 crash .33 открыт. Hydra остаётся no-go.
+
+## 2026-10-28 — дешёвый H0, Hydra: early no-go по объёму
+
+Инвентаризация чтением: worker 1954 SLOC, incremental DeltaScene 1151;
+491 SLOC — валовая область возможного делегирования с обязательным USD authoring,
+373 SLOC — readback/validation. Чистая экономия кандидата не измерена.
+По условию пользователя эксперимент миграции нынешнего worker закрыт на раннем H0:
+ожидаемый выигрыш мал относительно дополнительного слоя. Direct сохранён.
+Cycles 5.3.0/a456b761; локальный USD 26.03, в Blender versions.cmake — 26.08;
+Hydra 1 render-delegate API со Scene Index, не pure Hydra-2 HdRenderer.
+[Инвентаризация, точные версии и основания](HYDRA_H0_INVENTORY.md).
+H1 не начат; source/build/config/tests/install не менялись. Полный H0 и G1–G10
+не объявляются пройденными/проваленными измерением. PLAN-16 и P0 crash .33 открыты.
+
+## 2026-10-28 — .33 собрана и установлена
+
+По разрешению «собери замени я проверю» установлена общая Release-пара
+`2026.10.27.33-material-converter`. Итоговые exit 0/0, plugin 3 попытки,
+worker 1; ошибки компиляции адаптера SDK исправлены, логи сохранены.
+22 runtime-файла сверены по SHA256, прежняя .32 сохранена для отката.
+Материалы B/C, Analyze, Selected/All и три режима оригиналов доступны в обоих меню.
+**Автоматические тесты/Cinema/worker агентом не запускались; ручная приёмка впереди.**
+[Пути, логи и откат](BUILD_2026_10_28_33.md),
+[срез](MATERIAL_CONVERTER33_CHECKPOINT.md).
+
+## 2026-10-27 — .33, конвертер B/C: только исходники
+
+Source ID `2026.10.27.33-material-converter`: одна команда в Cinecycles и
+Material Manager → Create → Cinecycles. Target B/C, Selected/All, Analyze;
+три выбранных пользователем варианта: копии+переназначение, новый граф внутри
+оригиналов либо только копии. Источники/графы сохраняются, публикация в одном Undo.
+Основа — готовый Maxon MaterialExportInterface (Standard Surface/ImageReference),
+готовые SeparateColor/VectorMath узлы Cycles; совместимость конкретных foreign
+exporters ещё не подтверждена. Strict skip по умолчанию, partial — явный выбор.
+MaterialDesc v4/capability bit20 требует общей сборки plugin/worker.
+Все 13 ссылок репозиториев скачаны в `E:/VIBECODE/MatConverters`; SHA/лицензии/ограничения
+записаны в DOWNLOADS.json и AUDIT.md, сторонние модули не запускались/не вендорились.
+**.33 не собрана, не установлена, тесты не запускались. Установлена .32.**
+[Чекпоинт](MATERIAL_CONVERTER33_CHECKPOINT.md), [ручная приёмка](../tests/manual/material-converter33.md).
+Полный PLAN-16 и прежняя ручная приёмка .31/.32 остаются открыты.
+
+## 2026-10-27 — .32, подготовлен M6a + M7 для B/C
+
+Source ID `2026.10.27.32-context-normal`: типизированные общий/local UV Context
+(Passthrough/именованный UVW), Mapping, Normal Map и Bump на готовых узлах Cycles,
+socket-дельты и стабильные Binding Shader slots. MaterialDesc v3, capability bit19,
+требуется общая сборка plugin/worker. Унаследованы исходники .31; crash .30 ещё не
+подтверждён устранённым. **Plugin/worker .32 собраны и установлены (оба exit 0, 22 файла сверены).**
+Тесты и запуск Cinema/worker агентом не выполнялись; ручная приёмка впереди.
+[Сборка, установка и откат](BUILD_2026_10_27_32.md).
+[Срез и ограничения](UV_CONTEXT_NORMAL32_CHECKPOINT.md),
+[ручная приёмка](../tests/manual/uv-context-normal32.md).
+M4b/расширенные проекции M6, M8-декали и C4D Layers остаются впереди.
 
 ## Progressive установлена; меню/теги отложены до следующей сборки — 2026-10-22
 
@@ -878,3 +1366,13 @@ camera/scene edits, explicit Reload/new epoch/new frame and Stop. This slice
 intentionally does not apply camera/parameter deltas. Next development remains
 registry + negotiated epoch/revisions/real ACK, then camera mailbox/trailing/
 settle and in-drag fresh-frame acceptance. Ask again before the next new build.
+
+
+## 2026-10-31: .46 Render Settings / native PV / NET — source only
+
+ 2026-10-31. **Исходники подготовлены; сборка, автоматические проверки,
+Cinema/worker, сеть и установка НЕ запускались. Установленная .45 не заменялась.**
+Ни один новый путь не имеет статуса host PASS.
+
+
+Details: RENDER_SETTINGS46_CHECKPOINT.md; RENDER46_COMPATIBILITY.json. No build/test/host/install was run.

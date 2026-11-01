@@ -12,6 +12,7 @@ struct IncrementalScene;
 struct IncrementalStats
 {
 	cinema::UInt64 checked = 0, geometry = 0, sweepMs = 0, polls = 0;
+	cinema::UInt64 motionPolls = 0, readBarriers = 0, materialCaptures = 0;
 	cinema::UInt64 cacheRebuilds = 0, retiredSurfaces = 0, topologyChanges = 0, pendingGeometry = 0;
 	cinema::UInt64 placeholderMaterials = 0, deferredMaterials = 0, pendingImages = 0;
 };
@@ -32,7 +33,7 @@ PollIncrementalScene(IncrementalScene *scene,
 										 cinema::Int32 width,
 										 cinema::Int32 height,
 										 cinema::Bool finalCamera,
-										 cinema::String& error);
+										 cinema::String& error, cinema::Bool motionOnly = false);
 cinema::Bool
 SetIncrementalClay(IncrementalScene *scene, cinema::Bool clay, cinema::String& error);
 cinema::Bool

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapter to the pinned public Cycles APIs; Blender sync/session and CCSycles
+// Integrator/Film supply the same settings. No new integrator or scheduler.
+#pragma once
+#include "shared/render_settings.h"
+#include "shared/scene_delta_model.h"
+#include "scene/integrator.h"
+#include "scene/film.h"
+#include "scene/background.h"
+#include "scene/scene.h"
+#include "session/session.h"
+namespace cinecycles::worker {
+inline render::Settings RenderSettings(const delta::Model* m,int samples){
+ render::Settings s;s.values[render::Samples]=float(samples);
+ if(m)if(const auto* b=m->Get(delta::Settings,1,render::kSettingsField))
+  if(!render::Decode(b->data(),unsigned(b->size()),s))throw std::runtime_error("Invalid render settings");
+ s.values[render::Samples]=float(samples);return s;
+}
+inline render::Job RenderJob(const delta::Model* m,int w,int h){
+ render::Job j;j.fullWidth=j.width=unsigned(w);j.fullHeight=j.height=unsigned(h);
+ if(m)if(const auto* b=m->Get(delta::Settings,1,render::kJobField))
+  if(!render::Decode(b->data(),unsigned(b->size()),j))throw std::runtime_error("Invalid render job");
+ if(j.width!=unsigned(w)||j.height!=unsigned(h))throw std::runtime_error("Render window differs from transport extent");
+ return j;
+}
+inline void SessionSettings(const render::Settings& s,ccl::SessionParams& p,ccl::SceneParams& q,bool final){
+ using namespace render;
+ if(s.i(Threads))p.threads=s.i(Threads);
+ p.time_limit=final?s.f(TimeLimit):0;p.use_auto_tile=final&&s.b(AutoTile);p.tile_size=s.i(TileSize);
+ p.use_sample_subset=s.b(Subset);p.sample_subset_offset=s.i(SubsetOffset);p.sample_subset_length=s.i(SubsetLength);
+ q.texture_resolution=1.0f/s.f(TextureResolution);q.texture_limit=s.i(TextureLimit);
+ q.use_texture_cache=s.b(TextureCache);q.auto_texture_cache=false;
+ q.use_bvh_spatial_split=s.b(SpatialSplit);q.use_bvh_compact_structure=s.b(CompactBvh);q.use_bvh_unaligned_nodes=s.b(UnalignedBvh);
+}
+inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
+ using namespace render;auto* i=scene.integrator;
+ i->set_min_bounce(s.i(MinBounce));i->set_max_bounce(s.i(MaxBounce));
+ i->set_max_diffuse_bounce(s.i(DiffuseBounce));i->set_max_glossy_bounce(s.i(GlossyBounce));i->set_max_transmission_bounce(s.i(TransmissionBounce));
+ i->set_transparent_min_bounce(s.i(TransparentMin));i->set_transparent_max_bounce(s.i(TransparentBounce));
+ i->set_sample_clamp_direct(s.f(ClampDirect));i->set_sample_clamp_indirect(s.f(ClampIndirect));i->set_filter_glossy(s.f(FilterGlossy));
+ i->set_caustics_reflective(s.b(ReflectCaustics));i->set_caustics_refractive(s.b(RefractCaustics));
+ i->set_seed(s.i(Seed));i->set_sampling_pattern(ccl::SamplingPattern(s.i(Pattern)));i->set_scrambling_distance(s.f(Scrambling));
+ i->set_aa_samples(s.i(Samples));i->set_use_sample_subset(s.b(Subset));i->set_sample_subset_offset(s.i(SubsetOffset));i->set_sample_subset_length(s.i(SubsetLength));
+ i->set_use_adaptive_sampling(s.b(Adaptive));i->set_adaptive_min_samples(s.i(MinSamples));i->set_adaptive_threshold(s.f(Noise));
+ i->set_use_light_tree(s.b(LightTree));i->set_light_sampling_threshold(s.f(LightThreshold));
+ i->set_use_direct_light(s.b(Direct));i->set_use_indirect_light(s.b(Indirect));i->set_use_diffuse(s.b(Diffuse));i->set_use_glossy(s.b(Glossy));i->set_use_transmission(s.b(Transmission));i->set_use_emission(s.b(Emission));
+ i->set_ao_bounces(s.i(AoBounces));i->set_ao_factor(s.f(AoFactor));i->set_ao_distance(s.f(AoDistance));i->set_ao_additive_factor(s.f(AoAdditive));
+ i->set_use_denoise(s.b(Denoise));i->set_denoiser_type(ccl::DENOISER_OPTIX);i->set_denoise_start_sample(s.i(DenoiseStart));
+ i->set_denoiser_passes(s.i(DenoiseInputs)==0?ccl::DENOISER_PASS_NONE:s.i(DenoiseInputs)==1?ccl::DENOISER_PASS_ALBEDO:ccl::DENOISER_PASS_ALBEDO|ccl::DENOISER_PASS_NORMAL);
+ i->tag_update(&scene,ccl::Integrator::UPDATE_NONE);
+ scene.film->set_exposure(s.f(Exposure));scene.film->set_filter_type(ccl::FilterType(s.i(Filter)));scene.film->set_filter_width(s.f(FilterWidth));
+ scene.background->set_transparent(s.b(Transparent));scene.background->set_transparent_glass(s.b(TransparentGlass));scene.background->set_transparent_roughness_threshold(s.f(TransparentRoughness));
+}
+} // namespace cinecycles::worker

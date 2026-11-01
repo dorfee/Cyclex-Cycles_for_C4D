@@ -2,6 +2,7 @@
 #pragma once
 // Worker/test side only. Never included by the SDK plugin.
 #include "shared/scene_delta_wire.h"
+#include "shared/render_settings.h"
 #include "shared/material_graph_wire.h"
 #include "shared/material_binding_wire.h"
 #include "shared/scene_limits.h"
@@ -70,7 +71,11 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 			return fail("Invalid or duplicate field");
 		if (!allowObjectProperties && key.kind == Object && key.field >= 3)
 			return fail("Object properties not negotiated");
-		if (key.kind == Mesh && key.field == 1)
+		if (key.kind == Settings && key.field == render::kSettingsField)
+        {render::Settings settings;if(!render::Decode(p+cursor,n,settings)){error="Invalid renderer settings";return false;}}
+        else if (key.kind == Settings && key.field == render::kJobField)
+        {render::Job job;if(!render::Decode(p+cursor,n,job)){error="Invalid render window/job";return false;}}
+        else if (key.kind == Mesh && key.field == 1)
 		{
 			if (!ValidMesh(p + cursor, n))
 				return fail("Invalid full mesh");
@@ -207,9 +212,11 @@ struct Model
 			error = "Camera incomplete";
 			return false;
 		}
-		for (const auto& [key, value] : fields)
-		{
-			if (key.kind == Object && key.field == 0 && R32(value->data()))
+		if ((Get(Camera,1,4)||Get(Camera,1,5)||Get(Camera,1,6)) && (!Get(Camera,1,4)||!Get(Camera,1,5)||!Get(Camera,1,6)))
+  { error="Extended camera incomplete";return false; }
+  for (const auto& [key, value] : fields)
+  {
+   if (key.kind == Object && key.field == 0 && R32(value->data()))
 			{
 				const auto *mesh = Get(Mesh, key.id, 1);
 				if (!mesh || !Get(Object, key.id, 1) || !Get(Object, key.id, 2))
@@ -294,6 +301,7 @@ struct Model
 							for (unsigned socket = 1; socket <= material::ParameterCount(type); ++socket)
 							{
 								const auto *v = Get(Material, key.id, material::Field(node, socket));
+								if (R32(p)==5 && type==material::Principled && socket>=10) {if(v){error="Extended socket in v5 material";return false;}continue;}
 								const bool unchanged = checkedStructure && previous->Get(Material, key.id, material::Field(node, socket)) == v;
 								if (!v || (!unchanged && !material::ValidParameter(type, socket, v->data(), unsigned(v->size()), R64(p + 16))))
 								{

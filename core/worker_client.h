@@ -12,9 +12,12 @@
 #include <stdio.h>
 #include <windows.h>
 #include "../shared/scene_limits.h"
+#include "../shared/build_identity.h"
+#include "../shared/worker_diagnostics.h"
 #include "../shared/scene_delta_wire.h"
 #include "../shared/material_graph_wire.h"
 #include "../shared/material_binding_wire.h"
+#include "../shared/render_settings.h"
 
 namespace cinecycles::client
 {
@@ -32,7 +35,12 @@ using Applied = bool (*)(void *, unsigned long long, unsigned long long, unsigne
 using SceneFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
 using Validated = bool (*)(void*, unsigned long long, unsigned long long, unsigned long long, bool, const char*,unsigned);
 using WaitChanges = void (*)(void *, unsigned);
+using Identity = void (*)(void *, const wchar_t *, const char *, unsigned, unsigned);
 using Error = void (*)(void *, unsigned, const char *, unsigned);
+using AuxFrame=bool (*)(void*,const float*,const float*,unsigned,unsigned);
+using EndRevision=bool (*)(void*);
+using Finished=bool (*)(void*);
+using Diagnostic = void (*)(void *, const unsigned char *, unsigned);
 struct Options
 {
 	const wchar_t *executable;
@@ -54,11 +62,18 @@ struct Options
 	RevisionFrame revision_frame = nullptr;
 	bool incremental = false;
 	unsigned message_type = 3;
+	unsigned required_features=0;
+	bool final_scene=false;
+	AuxFrame auxiliary=nullptr;
+	EndRevision end_revision=nullptr;
+	Finished finished=nullptr;
 	Applied applied = nullptr;
 	Validated validated = nullptr;
 	SceneFrame scene_frame = nullptr;
 	WaitChanges wait_changes = nullptr;
 	Error error = nullptr;
+	Identity identity = nullptr;
+	Diagnostic diagnostic = nullptr;
 };
 enum class Result
 {
@@ -258,7 +273,7 @@ Run(const Options& initial)
 					graceful.cancelled = nullptr;
 					unsigned char cancel[8];
 					Put64(cancel, options.revision);
-					Send(pipe.h, 6, 3, cancel, 8, graceful, GetTickCount64() + 200);
+					Send(pipe.h, 7, 3, cancel, 8, graceful, GetTickCount64() + 200);
 				}
 				CloseHandle(pipe.h);
 				pipe.h = nullptr;
@@ -298,6 +313,7 @@ Run(const Options& initial)
 		if (!Transfer(pipe.h, response, size, false, o, deadline))
 			return false;
 		received_packet = true;
+		deadline=GetTickCount64()+o.timeout_ms;
 		if (header[6] == 10 && size >= 8 && Get32(response + 4) == size - 8 && o.error)
 			o.error(o.context, unsigned(response[0]) | (unsigned(response[1]) << 8),
 				reinterpret_cast<const char *>(response + 8), size - 8);
@@ -305,8 +321,9 @@ Run(const Options& initial)
 	};
 	unsigned size = 0;
 	// Persistent IPR can change snapshot schema between revisions. Negotiate all current schemas.
-	if (persistent)
-		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv | delta::material::kFeature | delta::kFeatureObjectProperties | delta::binding::kFeature | delta::material::kImageFeature : 0));
+	if (persistent || o.final_scene)
+		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv | delta::material::kFeature | delta::kFeatureObjectProperties | delta::binding::kFeature | delta::binding::kNativeShadingFeature | delta::material::kImageFeature | delta::material::kContextFeature | delta::material::kChannelFeature | delta::material::kLayerFeature | delta::material::kPbrFeature | delta::kFeatureCamera : 0));
+	if(o.final_scene&&!persistent)Put32(handshake+4,Get32(handshake+4)&~1024u);
 	if (o.progressive)
 		handshake[4] |= 8;
 	const bool multi_light = o.payload_size >= 28 && Get32(o.payload + 24) == 2;
@@ -330,36 +347,62 @@ Run(const Options& initial)
 		(!o.incremental && o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
 	if (mapped_scene)
 		Put32(handshake + 4, Get32(handshake + 4) | scene_limits::kFeatureMappedScene);
+	Put32(handshake + 4, Get32(handshake + 4) | o.required_features | (o.final_scene?render::kFinalFeature:0));
+	Put32(handshake + 4, Get32(handshake + 4) | identity::kFeature | (o.diagnostic ? diagnostic::kFeature : 0));
 	if (!Send(pipe.h, 1, 1, handshake, 8, o, deadline) || !Receive(2, 1, size) || size != 8 ||
 			response[0] != 1 || response[1] || response[2] != 1 || response[3] || (Get32(response + 4) & 4) == 0)
 		return Cancel(o) ? Result::Cancelled
 										 : (GetTickCount64() >= deadline ? Result::Timeout : Result::ProtocolFailed);
-	if (multi_light && (Get32(response + 4) & 16) == 0)
+	const unsigned agreed = Get32(response + 4);
+ if(o.payload_size>=24&&!(agreed&(Get32(o.payload+20)==1?2u:1u))){const char text[]="Requested render device is unavailable in this worker; select an available backend explicitly.";if(o.error)o.error(o.context,6,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
+ if((agreed&o.required_features)!=o.required_features || (o.final_scene&&!(agreed&render::kFinalFeature)))
+ {const char text[]="Worker lacks required Render Settings / final scene / region capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
+ if (agreed & identity::kFeature)
+ {
+  if (!Receive(identity::kMessage,1,size) || !size || size>=sizeof(response) || response[size-1]!=0) return Result::ProtocolFailed;
+  if (o.identity) o.identity(o.context,o.executable,reinterpret_cast<const char*>(response),size-1,agreed);
+ }
+ else if (o.identity) o.identity(o.context,o.executable,"unknown",7,agreed);
+ if(o.diagnostic && !(agreed & diagnostic::kFeature))
+ {const char message[]="Worker lacks diagnostic capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;}
+ if (multi_light && (agreed & 16) == 0)
 		return Result::UnsupportedFeature;
-	if (render_tags && (Get32(response + 4) & 32) == 0)
+	if (render_tags && (agreed & 32) == 0)
 		return Result::UnsupportedFeature;
-	if (shading && (Get32(response + 4) & 64) == 0)
+	if (shading && (agreed & 64) == 0)
 		return Result::UnsupportedFeature;
-	if (principled && (Get32(response + 4) & 128) == 0)
+	if (principled && (agreed & 128) == 0)
 		return Result::UnsupportedFeature;
-	if (area_light && (Get32(response + 4) & 512u) == 0)
+	if (area_light && (agreed & 512u) == 0)
 		return Result::UnsupportedFeature;
-	if (mapped_scene && (Get32(response + 4) & scene_limits::kFeatureMappedScene) == 0)
+	if (mapped_scene && (agreed & scene_limits::kFeatureMappedScene) == 0)
 		return Result::UnsupportedFeature;
-	if (o.incremental && (Get32(response + 4) & delta::kFeature) == 0)
+	if (o.incremental && (agreed & delta::kFeature) == 0)
 		return Result::UnsupportedFeature;
-	if (o.incremental && (Get32(response + 4) & delta::kFeatureUv) == 0)
+	if (o.incremental && (agreed & delta::kFeatureUv) == 0)
 		return Result::UnsupportedFeature;
-	if (o.incremental && (Get32(response + 4) & delta::material::kFeature) == 0)
+	if (o.incremental && (agreed & delta::material::kFeature) == 0)
 		return Result::UnsupportedFeature;
-	if (o.incremental && (Get32(response + 4) & delta::kFeatureObjectProperties) == 0)
+	if (o.incremental && (agreed & delta::kFeatureObjectProperties) == 0)
 		return Result::UnsupportedFeature;
-	if (o.incremental && (Get32(response + 4) & delta::binding::kFeature) == 0)
+	if (o.incremental && (agreed & delta::binding::kFeature) == 0)
 		return Result::UnsupportedFeature;
-	if (o.incremental && (Get32(response + 4) & delta::material::kImageFeature) == 0)
+    if (o.incremental && !(agreed & delta::binding::kNativeShadingFeature))
+    { const char message[]="Worker lacks Flat / scene-linear RGB support. Update plugin and worker together.";
+      if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature; }
+	if (o.incremental && (agreed & delta::material::kImageFeature) == 0)
 		return Result::UnsupportedFeature;
-	const bool streaming = o.progressive && (Get32(response + 4) & 8) != 0;
-	if (persistent && (Get32(response + 4) & 2047u) != 2047u)
+	if (o.incremental && (agreed & delta::material::kContextFeature) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (agreed & delta::material::kChannelFeature) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (agreed & delta::material::kLayerFeature) == 0)
+		return Result::UnsupportedFeature;
+	if (o.incremental && (agreed & delta::material::kPbrFeature)==0)
+ { const char message[]="Worker lacks MaterialDesc v6 / extended PBR capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature; }
+	if(o.incremental && !(agreed&delta::kFeatureCamera)) {const char message[]="Worker lacks extended Perspective camera capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;}
+	const bool streaming = o.progressive && (agreed & 8) != 0;
+	if (persistent && (agreed & 2047u) != 2047u)
 		return Result::UnsupportedFeature;
 	unsigned long long previous_sequence = 0;
 	for (;;) // Many revisions, one process/device connection. Offline callers still render once.
@@ -459,6 +502,14 @@ Run(const Options& initial)
 			}
 			if (!Receive(9, 2, size))
 			{
+				if(received_packet && header[6]==diagnostic::kMessage)
+                {
+                    if(!(agreed&diagnostic::kFeature) || !diagnostic::Valid(response,size) || !o.diagnostic) return Result::ProtocolFailed;
+                    // Receive checked transport session/request. Late observations must not
+                    // change diagnostics for a newer in-flight render revision.
+                    if(Get64(response+32)!=o.revision)continue;
+                    o.diagnostic(o.context,response,size);continue;
+                }
 				if(o.incremental && received_packet && header[6]==delta::kValidated && size>=32 && size<=1056)
 				{
 					if(Get64(response+16)!=o.revision || Get32(response+24)>1 || Get32(response+28)!=size-32 || !o.validated ||
@@ -481,10 +532,12 @@ Run(const Options& initial)
 					break; // Worker has joined the old revision; its scene may now be updated.
 				return header[6] == 10 ? Result::WorkerFailed : Result::ProtocolFailed;
 			}
-			const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * 16;
+			const bool aux_frame=size>=40&&Get32(response+28)==2;
+            const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * (aux_frame?40:16);
+            if(aux_frame&&(!(agreed&render::kAuxFeature)||!o.auxiliary))return Result::ProtocolFailed;
 			if (size < 54 || Get64(response) != o.revision || Get64(response + 8) != previous_sequence + 1 ||
 					Get32(response + 16) != o.width || Get32(response + 20) != o.height ||
-					Get32(response + 24) != o.width * 16 || Get32(response + 28) != 1 ||
+					Get32(response + 24) != o.width * 16 || Get32(response + 28) != (aux_frame?2u:1u) ||
 					Get64(response + 32) != expected || Get32(response + 40) != 1)
 				return Result::ProtocolFailed;
 			const unsigned name_size = Get32(response + 44);
@@ -531,11 +584,15 @@ Run(const Options& initial)
 						: o.revision_frame
 						? o.revision_frame(o.context, static_cast<const float *>(pixels), o.width, o.height, o.revision)
 						: o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
-				UnmapViewOfFile(pixels);
+                bool aux_copied=true;
+                if(aux_frame&&o.auxiliary){const auto* rgba=static_cast<const float*>(pixels);const auto count=static_cast<unsigned long long>(o.width)*o.height;aux_copied=o.auxiliary(o.context,rgba+count*4,rgba+count*7,o.width,o.height);}
+                UnmapViewOfFile(pixels);
+                if(!aux_copied)return Result::FrameFailed;
 				if (!copied)
 					return Cancel(o) ? Result::Cancelled : Result::FrameFailed;
 			} // Client mapping/view are closed before acknowledgement permits worker reuse.
 			previous_sequence = Get64(response + 8);
+			if(final&&o.end_revision&&!o.end_revision(o.context))return Result::FrameFailed;
 			if (final && !persistent)
 				break;
 			unsigned char ack[16];
@@ -551,6 +608,7 @@ Run(const Options& initial)
 		const unsigned long long old_revision = o.revision;
 		while (!o.next(o.context, o))
 		{
+			if(o.finished&&o.finished(o.context))return Result::Ok;
 			if (Cancel(o))
 				return Result::Cancelled;
 			if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0)

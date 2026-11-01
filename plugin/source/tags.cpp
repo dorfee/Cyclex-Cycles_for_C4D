@@ -212,6 +212,31 @@ TagMenu(const String& title)
 		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(id));
 	return menu;
 }
+void
+EnsureConverterCommand(BaseContainer& parent, Int32 commandId = kCinecyclesConvertMaterialCommandId)
+{
+	const String command=String("PLUGIN_CMD_")+String::IntToString(commandId);
+	for (Int32 i=0;parent.GetIndexId(i)!=NOTOK;++i)
+	{
+		const GeData *entry=parent.GetIndexData(i);
+		if (!entry || entry->GetType()!=DA_CONTAINER)
+			continue;
+		BaseContainer menu=*entry->GetContainer();
+		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cinecycles"_s)
+			continue;
+		Bool found=false;
+		for (Int32 j=0;menu.GetIndexId(j)!=NOTOK;++j)
+		{
+			const GeData *item=menu.GetIndexData(j);
+			if (menu.GetIndexId(j)==MENURESOURCE_COMMAND && item && item->GetType()==DA_STRING && item->GetString()==command)
+				found=true;
+		}
+		if (!found)
+			menu.InsData(MENURESOURCE_COMMAND,command);
+		parent.SetIndexData(i,GeData(menu));
+		return;
+	}
+}
 Bool
 HasTitle(const BaseContainer& root, const String& title)
 {
@@ -281,6 +306,7 @@ BuildMenus()
 		menu.InsData(MENURESOURCE_SUBTITLE, "Cinecycles"_s);
 		menu.InsData(MENURESOURCE_COMMAND,
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
+		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesFeedbackCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, TagMenu("Tags"_s));
 		BaseContainer materials;
 		materials.InsData(MENURESOURCE_SUBTITLE, "Materials"_s);
@@ -291,7 +317,12 @@ BuildMenus()
 		menu.InsData(MENURESOURCE_SUBMENU, materials);
 		main->InsData(MENURESOURCE_SUBMENU, menu);
 	}
-	// Reuse the same creation command in Material Manager > Create.
+	EnsureConverterCommand(*main,kCinecyclesRenderCommandId);
+	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
+	EnsureConverterCommand(*main);
+	EnsureConverterCommand(*main, kCinecyclesViewportDiagnosticsCommandId);
+	EnsureConverterCommand(*main, kCinecyclesViewportProbeCommandId);
+	// Reuse creation/conversion commands in Material Manager > Create.
 	// Resource/subtitle read from the running C4D 2027, independent of UI language.
 	if (BaseContainer *materials = GetMenuResource("M_MATERIAL_MANAGER"_s))
 	{
@@ -312,8 +343,11 @@ BuildMenus()
 				menu.InsData(MENURESOURCE_COMMAND,
 					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
 				create.InsData(MENURESOURCE_SUBMENU, menu);
-				materials->SetIndexData(i, GeData(create));
 			}
+			EnsureConverterCommand(create);
+			EnsureConverterCommand(create, kCinecyclesViewportDiagnosticsCommandId);
+			EnsureConverterCommand(create, kCinecyclesViewportProbeCommandId);
+			materials->SetIndexData(i, GeData(create));
 			break;
 		}
 	}

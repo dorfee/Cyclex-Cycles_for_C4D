@@ -1,160 +1,568 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Included in material_nodes.cpp. Ready Maxon GraphNode connections/URLs;
-// portable description consumed by Cycles' ImageTextureNode, not a new sampler.
+// C4D graph capture only. Backend nodes are native pinned Cycles nodes.
+// Context expands to Attribute + Mapping; no coordinate or normal kernel here.
 namespace
 {
 const char *const kPrincipledInputs[] = { "base_color", "emission_color", "roughness", "metallic",
-	"ior", "specular", "transmission", "alpha", "emission_strength" };
+ "ior", "specular", "transmission", "alpha", "emission_strength", "normal", "coat", "coat_color", "coat_roughness", "coat_ior", "sheen", "sheen_color", "sheen_roughness" };
 maxon::Result<maxon::GraphNode> ImageSource(const maxon::GraphNode& input, Bool *rejected)
 {
-	iferr_scope;
-	maxon::GraphNode result;
-	input.GetConnections(maxon::PORT_DIR::INPUT,
-		[&](const maxon::GraphConnection& wire) -> maxon::Result<Bool>
-		{
-			// INHIBIT is the SDK's muted wire (example.nodes/create_node_material).
-			if (wire.second[maxon::Wires::INHIBIT] != maxon::WIRE_MODE::NONE) return true;
-			if (result.IsValid())
-				return RejectMaterialInput(rejected, "Multiple active material input wires."_s);
-			result = wire.first;
-			return true;
-		}) iferr_return;
-	return result;
+ iferr_scope;
+ maxon::GraphNode result;
+ if (!input.IsValid()) return result;
+ input.GetConnections(maxon::PORT_DIR::INPUT,
+  [&](const maxon::GraphConnection& wire) -> maxon::Result<Bool>
+  {
+   if (wire.second[maxon::Wires::INHIBIT] != maxon::WIRE_MODE::NONE) return true;
+   if (result.IsValid()) return RejectMaterialInput(rejected, "Multiple active input wires."_s);
+   result = wire.first; return true;
+  }) iferr_return;
+ return result;
 }
 maxon::Result<UInt32> ImageOption(const maxon::GraphNode& node, const char *port,
-	const char *const *choices, UInt32 count, Bool *rejected)
+ const char *const *choices, UInt32 count, Bool *rejected)
 {
-	iferr_scope;
-	const auto v = Value<maxon::InternedId>(node, port, false, rejected) iferr_return;
-	for (UInt32 i = 0; i < count; ++i) if (v == maxon::Id(choices[i])) return i;
-	return RejectMaterialInput(rejected, "Unsupported image option."_s);
+ iferr_scope;
+ const auto value = Value<maxon::InternedId>(node, port, false, rejected) iferr_return;
+ for (UInt32 i = 0; i < count; ++i) if (value == maxon::Id(choices[i])) return i;
+ return RejectMaterialInput(rejected, "Unsupported node option."_s);
 }
-}
-maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material, BaseDocument *doc,
-	MaterialGraphData& result, String& error, maxon::BaseArray<MaterialImagePath> *paths)
+struct GraphCapture
 {
-	iferr_scope_handler
-	{
-		error = String("Material '") + (material ? material->GetName() : String("<missing>")) +
-			String("': ") + String(err.ToString());
-		return err;
-	};
-	if (!GeIsMainThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,
-		"Cinecycles material graph/path capture requires the C4D main thread."_s);
-	if (!material) return false;
-	auto *nm = static_cast<NodeMaterial *>(material);
-	if (!nm->HasSpace(kSpace)) return false;
-	const auto& graph = nm->GetGraph(kSpace) iferr_return;
-	maxon::NodePath endPath;
-	nm->GetMaterialNodePath(kSpace, endPath) iferr_return;
-	if (endPath.IsEmpty()) return RejectMaterialInput(&result.inputRejected, "No Cinecycles surface."_s);
-	const auto end = graph.GetNode(endPath);
-	const auto asset = end.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
-	if (!IsCinecyclesSurface(asset.Get<0>()))
-		return RejectMaterialInput(&result.inputRejected, "Unsupported Cinecycles surface."_s);
-	result.uniform = ReadNode(end, true, &result.inputRejected) iferr_return;
-	maxon::BaseArray<maxon::GraphNode> sources;
-	struct Link { UInt32 from, output, socket, target = 1; };
-	maxon::BaseArray<Link> links;
-	for (UInt32 socket = 1; socket <= 9; ++socket)
-	{
-		const auto input = end.GetInputs().FindChild(maxon::Id(kPrincipledInputs[socket - 1])) iferr_return;
-		const auto upstream = ImageSource(input, &result.inputRejected) iferr_return;
-		if (!upstream.IsValid()) continue;
-		const auto node = upstream.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
-		const auto id = node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
-		if (id.Get<0>() != maxon::Id("org.cinecycles.node.image"))
-		{
-			// Retain ready SDK constant-node evaluation. Varying graphs outside the
-			// allowlist fail explicitly; no silent substitution with socket defaults.
-			if (socket <= 2)
-			{
-				const auto c = Value<maxon::Color>(end, kPrincipledInputs[socket - 1], false, &result.inputRejected) iferr_return;
-				(socket == 1 ? result.uniform.color : result.uniform.emission) = Vector(c.r, c.g, c.b);
-			}
-			else
-			{
-				const Float v = Value<Float>(end, kPrincipledInputs[socket - 1], false, &result.inputRejected) iferr_return;
-				Float *parameters[] = { &result.uniform.roughness, &result.uniform.metallic, &result.uniform.ior,
-					&result.uniform.specular, &result.uniform.transmission, &result.uniform.alpha, &result.uniform.emissionStrength };
-				*parameters[socket - 3] = v;
-			}
-			continue;
-		}
-		String filename;
-		const auto url = Value<maxon::Url>(node, "filename", false, &result.inputRejected) iferr_return;
-		const Bool ready = ResolveImagePath(url, doc, paths, filename, &result.inputRejected) iferr_return;
-		if (!ready) { result.pendingImages = true; return true; }
-		if (filename.IsEmpty()) continue;
-		UInt32 index = 0;
-		while (index < UInt32(sources.GetCount()) && sources[index] != node) ++index;
-		if (index == UInt32(sources.GetCount()))
-		{
-			if (sources.GetCount() >= delta::material::kMaxNodes - 1)
-				return RejectMaterialInput(&result.inputRejected, "Too many image nodes."_s);
-			sources.Append(node) iferr_return;
-			auto& image = result.images.Append() iferr_return;
-			image.id = index + 2;
-			image.filename = filename;
-			const char *colors[] = { "auto", "srgb", "non_color", "linear_srgb" };
-			const char *filters[] = { "closest", "linear", "cubic", "smart" };
-			const char *extend[] = { "repeat", "extend", "clip", "mirror" };
-			const char *alpha[] = { "auto", "straight", "premultiplied", "channel_packed", "ignore" };
-			image.colorspace = ImageOption(node, "colorspace", colors, 4, &result.inputRejected) iferr_return;
-			image.interpolation = ImageOption(node, "interpolation", filters, 4, &result.inputRejected) iferr_return;
-			image.extension = ImageOption(node, "extension", extend, 4, &result.inputRejected) iferr_return;
-			image.alpha = ImageOption(node, "alpha_mode", alpha, 5, &result.inputRejected) iferr_return;
-		}
-		UInt32 output = 0;
-		if (upstream.GetId() == maxon::Id("alpha")) output = 1;
-		else if (upstream.GetId() == maxon::Id("value")) output = 2;
-		else if (upstream.GetId() != maxon::Id("color"))
-			return RejectMaterialInput(&result.inputRejected, "Unsupported Image Texture output."_s);
-		links.Append(Link{ index + 2, output, socket }) iferr_return;
-	}
-	// Auto is role-based. An image shared between color and data sockets needs
-	// an explicit user choice (or two nodes); never silently reinterpret it.
-	for (auto& image : result.images)
-		if (!image.colorspace)
-		{
-			Bool color = false, data = false;
-			for (const auto& link : links) if (link.from == image.id && link.output != 1)
-				(link.socket <= 2 ? color : data) = true;
-			if (color && data) return RejectMaterialInput(&result.inputRejected,
-				"One Auto image feeds color and data channels. Choose Color Space explicitly or use two Image Texture nodes."_s);
-			// Color Auto is resolved by ready Cycles/OIIO metadata and bit depth,
-			// not guessed from the file extension. Numeric slots always use Data.
-			image.colorspace = data || !color ? 2 : 0;
-		}
-	namespace m = delta::material;
-	const UInt32 authoredNodes = UInt32(sources.GetCount()) + 1;
-	UInt32 nodes = authoredNodes;
-	for (auto& image : result.images)
-	{
-		for (auto& link : links) if (link.from == image.id && link.output == 2)
-		{
-			if (!image.valueNode) image.valueNode = ++nodes;
-			link.from = image.valueNode; link.output = 0;
-		}
-		if (image.valueNode) links.Append(Link{ image.id, 0, 1, image.valueNode }) iferr_return;
-	}
-	if (nodes > m::kMaxNodes) return RejectMaterialInput(&result.inputRejected, "Too many texture/value nodes."_s);
-	const UInt32 count = UInt32(links.GetCount());
-	result.structure.Resize(m::kHeader + nodes * m::kNode + count * m::kLink) iferr_return;
-	auto *p = result.structure.GetFirst();
-	ClearMem(p, result.structure.GetCount());
-	delta::W32(p, m::kVersion); delta::W32(p + 4, nodes); delta::W32(p + 8, count); delta::W32(p + 12, 1);
-	for (UInt32 i = 0; i < nodes; ++i)
-	{
-		delta::W32(p + m::kHeader + i * m::kNode, i + 1);
-		delta::W32(p + m::kHeader + i * m::kNode + 4, i ? (i < authoredNodes ? m::ImageTexture : m::RgbToBw) : m::Principled);
-	}
-	for (UInt32 i = 0; i < count; ++i)
-	{
-		auto *link = p + m::kHeader + nodes * m::kNode + i * m::kLink;
-		delta::W32(link, links[i].from); delta::W32(link + 4, links[i].output);
-		delta::W32(link + 8, links[i].target); delta::W32(link + 12, links[i].socket);
-	}
-	delta::W64(p + 16, m::StructureHash(p, UInt32(result.structure.GetCount())));
-	return true;
+ struct Spec { UInt32 id = 0, type = 0; };
+ struct Link { UInt32 from = 0, output = 0, target = 0, socket = 0; };
+ struct Entry
+ {
+  maxon::GraphNode node, context;
+  UInt32 id = 0, type = 0, role = 0, valueNode = 0, splitNode = 0, coverageNode = 0;
+  Int image = -1;
+  Bool building = true;
+ };
+ struct ContextEntry { maxon::GraphNode node; UInt32 mapped = 0; };
+ MaterialGraphData& result;
+ BaseDocument *document = nullptr;
+ Bool viewport = false; // Snapshot URLs; no IPR resource jobs or OIIO row conversion.
+ maxon::BaseArray<MaterialImagePath> *paths = nullptr;
+ maxon::GraphNode global;
+ maxon::BaseArray<Spec> nodes;
+ maxon::BaseArray<Link> links;
+ maxon::BaseArray<Entry> entries;
+ maxon::BaseArray<ContextEntry> contexts;
+ explicit GraphCapture(MaterialGraphData& value) : result(value) {}
+ static UInt32 NodeType(const maxon::Id& asset)
+ {
+  if (IsCinecyclesSurface(asset)) return delta::material::Principled;
+  if (asset == maxon::Id("org.cinecycles.node.image")) return delta::material::ImageTexture;
+  if (asset == maxon::Id("org.cinecycles.node.normal_map")) return delta::material::NormalMap;
+  if (asset == maxon::Id("org.cinecycles.node.bump")) return delta::material::Bump;
+  if (asset == maxon::Id("org.cinecycles.node.color_adjust")) return delta::material::ColorAdjust;
+  if (asset == maxon::Id("org.cinecycles.node.mix_color")) return delta::material::MixColor;
+  if (asset == maxon::Id("org.cinecycles.node.mask_multiply")) return delta::material::MaskMultiply;
+  if (asset == maxon::Id("org.cinecycles.node.mix_shader")) return delta::material::MixClosure;
+  if (asset == maxon::Id("org.cinecycles.node.transparent")) return delta::material::Transparent;
+  return 0;
+ }
+ maxon::Result<UInt32> AddNode(UInt32 type)
+ {
+  iferr_scope;
+  if (nodes.GetCount() >= delta::material::kMaxNodes)
+   return RejectMaterialInput(&result.inputRejected, "Material exceeds 255 translated nodes."_s);
+  const UInt32 id = UInt32(nodes.GetCount()) + 1;
+  nodes.Append(Spec{ id, type }) iferr_return; return id;
+ }
+ maxon::Result<void> LinkTo(UInt32 from, UInt32 output, UInt32 target, UInt32 socket)
+ {
+  iferr_scope;
+  if (links.GetCount() >= delta::material::kMaxLinks)
+   return RejectMaterialInput(&result.inputRejected, "Material exceeds 1024 translated links."_s);
+  const UInt32 a = delta::material::OutputType(nodes[from - 1].type, output);
+  const UInt32 b = delta::material::InputType(nodes[target - 1].type, socket);
+  const Bool numeric = (a == delta::material::Scalar || a == delta::material::Color3) &&
+   (b == delta::material::Scalar || b == delta::material::Color3);
+  if (!a || !b || (a != b && !numeric))
+   return RejectMaterialInput(&result.inputRejected, "Incompatible input: connect Normal Map/Bump to Normal, images to color or value inputs."_s);
+  links.Append(Link{ from, output, target, socket }) iferr_return; return maxon::OK;
+ }
+ maxon::Result<void> Parameter(UInt32 node, UInt32 socket, UInt32 type, const UChar *p, Int size)
+ {
+  iferr_scope;
+  Int index = 0;
+  while (index < result.parameters.GetCount() &&
+   (result.parameters[index].node != node || result.parameters[index].socket != socket)) ++index;
+  if (index == result.parameters.GetCount()) { result.parameters.Append() iferr_return; }
+  auto& value = result.parameters[index]; value.node = node; value.socket = socket; value.type = type;
+  value.bytes.Resize(size) iferr_return; CopyMem(p, value.bytes.GetFirst(), size); return maxon::OK;
+ }
+ maxon::Result<void> Scalar(UInt32 id, UInt32 socket, Float v)
+ { UChar p[4]; delta::WF(p, Float32(v)); return Parameter(id, socket, delta::material::Scalar, p, 4); }
+ maxon::Result<void> Word(UInt32 id, UInt32 socket, UInt32 v)
+ { UChar p[4]; delta::W32(p, v); return Parameter(id, socket, delta::material::Word, p, 4); }
+ maxon::Result<void> VectorValue(UInt32 id, UInt32 socket, const Vector& v, UInt32 type = delta::material::Vector3)
+ { UChar p[12]; delta::WF(p, Float32(v.x)); delta::WF(p + 4, Float32(v.y)); delta::WF(p + 8, Float32(v.z)); return Parameter(id, socket, type, p, 12); }
+ maxon::Result<void> Text(UInt32 id, UInt32 socket, const String& value)
+ {
+  iferr_scope;
+  const Int size = value.GetCStringLen(STRINGENCODING::UTF8) + 1;
+  if (size < 1 || size > 32768) return RejectMaterialInput(&result.inputRejected, "UV map name too long."_s);
+  maxon::BaseArray<UChar> p; p.Resize(size) iferr_return;
+  value.GetCString(reinterpret_cast<Char *>(p.GetFirst()), size, STRINGENCODING::UTF8);
+  return Parameter(id, socket, delta::material::Utf8, p.GetFirst(), size);
+ }
+ maxon::Result<maxon::Id> Asset(const maxon::GraphNode& node)
+ {
+  iferr_scope;
+  const auto value = node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+  return value.Get<0>();
+ }
+ maxon::Result<maxon::GraphNode> EffectiveContext(const maxon::GraphNode& node, const maxon::GraphNode& fallback)
+ {
+  iferr_scope;
+  const auto input = node.GetInputs().FindChild(maxon::Id("context")) iferr_return;
+  const auto source = ImageSource(input, &result.inputRejected) iferr_return;
+  if (!source.IsValid()) return fallback;
+  const auto owner = source.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+  const auto asset = Asset(owner) iferr_return;
+  if (asset != maxon::Id("org.cinecycles.node.uv_context") || source.GetId() != maxon::Id("context"))
+   return RejectMaterialInput(&result.inputRejected, "Context requires a Cinecycles UV Context output."_s);
+  return owner;
+ }
+ maxon::Result<maxon::GraphNode> NormalContext(const maxon::GraphNode& wire, const maxon::GraphNode& fallback, UInt32 depth=0, Bool *found=nullptr)
+ {
+  iferr_scope;
+  if (!wire.IsValid()) return fallback;
+  if (depth>=delta::material::kMaxNodes) return RejectMaterialInput(&result.inputRejected,"Normal source is cyclic or exceeds graph limit."_s);
+  const auto node=wire.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+  const auto asset=Asset(node) iferr_return;
+  if (asset==maxon::Id("org.cinecycles.node.image"))
+  { if (found) *found=true; return EffectiveContext(node,fallback); }
+  if (asset==maxon::Id("org.cinecycles.node.color_adjust"))
+  {
+   const auto input=node.GetInputs().FindChild(maxon::Id("input")) iferr_return;
+   const auto source=ImageSource(input,&result.inputRejected) iferr_return;
+   return NormalContext(source,fallback,depth+1,found);
+  }
+  if (asset==maxon::Id("org.cinecycles.node.mix_color"))
+  {
+   maxon::GraphNode selected=fallback; Bool selectedImage=false;
+   for (const char *port : { "base", "layer" })
+   {
+    const auto input=node.GetInputs().FindChild(maxon::Id(port)) iferr_return;
+    const auto source=ImageSource(input,&result.inputRejected) iferr_return;
+    Bool hasImage=false;
+    const auto context=NormalContext(source,fallback,depth+1,&hasImage) iferr_return;
+    if (!hasImage) continue; // A constant normal color does not choose a UV map.
+    if (selectedImage)
+    {
+     const auto a=ContextName(selected) iferr_return;
+     const auto b=ContextName(context) iferr_return;
+     if (a!=b) return RejectMaterialInput(&result.inputRejected,"Mixed normal colors use different UV maps. Set Normal Map UV Map explicitly."_s);
+    }
+    selected=context; selectedImage=true;
+   }
+   if (found) *found=selectedImage;
+   return selected;
+  }
+  return fallback;
+ }
+ maxon::Result<String> ContextName(const maxon::GraphNode& context)
+ {
+  iferr_scope;
+  if (!context.IsValid()) return String();
+  const char *modes[] = { "passthrough", "uv_map" };
+  const UInt32 mode = ImageOption(context, "source", modes, 2, &result.inputRejected) iferr_return;
+  if (!mode) return String();
+  const auto value = Value<maxon::String>(context, "uv_map", false, &result.inputRejected) iferr_return;
+  if (value.IsEmpty()) return RejectMaterialInput(&result.inputRejected, "UV Map source requires a UVW tag name."_s);
+  return String(value);
+ }
+ maxon::Result<UInt32> Coordinates(const maxon::GraphNode& context)
+ {
+  iferr_scope;
+  for (const auto& old : contexts) if (old.node == context) return old.mapped;
+  const String name = ContextName(context) iferr_return;
+  const UInt32 uv = AddNode(delta::material::UvMap) iferr_return;
+  const UInt32 mapping = AddNode(delta::material::Mapping) iferr_return;
+  Text(uv, 1, name) iferr_return;
+  Vector scale(1), offset(0), rotation(0), tiling(1);
+  if (context.IsValid())
+  {
+   scale = Value<Vector>(context, "scale", false, &result.inputRejected) iferr_return;
+   offset = Value<Vector>(context, "offset", false, &result.inputRejected) iferr_return;
+   rotation = Value<Vector>(context, "rotation", false, &result.inputRejected) iferr_return;
+   tiling = Value<Vector>(context, "tiling", false, &result.inputRejected) iferr_return;
+  }
+  VectorValue(mapping, 1, offset) iferr_return;
+  VectorValue(mapping, 2, rotation * (3.141592653589793 / 180.0)) iferr_return;
+  VectorValue(mapping, 3, Vector(scale.x * tiling.x, scale.y * tiling.y, scale.z * tiling.z)) iferr_return;
+  LinkTo(uv, 0, mapping, 4) iferr_return;
+  if (viewport) { contexts.Append(ContextEntry{ context, mapping }) iferr_return; return mapping; }
+  // Preserve C4D UVs and tangent frames. The pinned Cycles OIIO loader flips
+  // pixel rows; convert the fully mapped C4D image coordinates exactly once.
+  // Tag coverage/axes and UV Context stay in the original C4D domain.
+  const UInt32 imageCoordinates = AddNode(delta::material::Mapping) iferr_return;
+  VectorValue(imageCoordinates, 1, Vector(0, 1, 0)) iferr_return;
+  VectorValue(imageCoordinates, 2, Vector(0)) iferr_return;
+  VectorValue(imageCoordinates, 3, Vector(1, -1, 1)) iferr_return;
+  LinkTo(mapping, 0, imageCoordinates, 4) iferr_return;
+  contexts.Append(ContextEntry{ context, imageCoordinates }) iferr_return; return imageCoordinates;
+ }
+ maxon::Result<Bool> ImagePath(const maxon::GraphNode& node,const maxon::Url& url,String& filename)
+ {
+  iferr_scope;
+  Bool rejected=false,ready=false;
+  iferr(ready=ResolveImagePath(url,document,paths,filename,&rejected))
+  {
+   if(!rejected || !err.IsInstanceOf<maxon::IllegalArgumentError>() ||
+      err.IsInstanceOf<maxon::NullptrError>() || err.IsInstanceOf<maxon::OutOfMemoryError>())return err;
+   auto& issue=result.imageIssues.Append() iferr_return;
+   issue.source=String(url.GetUrl());issue.path=String(node.GetPath().ToString());issue.detail=String(err.ToString());
+   filename=String();return true; // Omit this sampler; each consumer keeps its own stored input.
+  }
+  return ready;
+ }
+ maxon::Result<void> Input(const maxon::GraphNode& node, const char *port, UInt32 id, UInt32 socket,
+  UInt32 expected, UInt32 role, const maxon::GraphNode& context, Float multiplier = 1)
+ {
+  iferr_scope;
+  if (result.pendingImages) return maxon::OK;
+  const auto input = node.GetInputs().FindChild(maxon::Id(port)) iferr_return;
+  const auto source = ImageSource(input, &result.inputRejected) iferr_return;
+  if (!source.IsValid()) return maxon::OK;
+  const auto upstream = source.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+  const auto asset = Asset(upstream) iferr_return;
+  if (NodeType(asset))
+  {
+   const auto from = Visit(source, context, role) iferr_return;
+   if (from.id) { LinkTo(from.id, from.type, id, socket) iferr_return; }
+   return maxon::OK;
+  }
+  if (expected == delta::material::Scalar)
+  { const Float v = Value<Float>(node, port, false, &result.inputRejected) iferr_return; return Scalar(id, socket, v * multiplier); }
+  if (expected == delta::material::Color3)
+  { const auto v = Value<maxon::Color>(node, port, false, &result.inputRejected) iferr_return; return VectorValue(id, socket, Vector(v.r,v.g,v.b), expected); }
+  return RejectMaterialInput(&result.inputRejected, "Unsupported input: use compatible Cinecycles color, mask, normal or shader nodes."_s);
+ }
+ // Capture surface defaults separately so all B/C branches keep working-space
+ // conversion in the scene adapter, rather than assuming the root is node 1.
+ maxon::Result<void> Surface(const maxon::GraphNode& node, UInt32 id, const maxon::GraphNode& context)
+ {
+  iferr_scope;
+  auto values=ReadNode(node,true,&result.inputRejected) iferr_return;
+  for (UInt32 socket=1;socket<=9;++socket)
+  {
+   if (result.pendingImages) return maxon::OK;
+   const char *port=kPrincipledInputs[socket-1];
+   const auto input=node.GetInputs().FindChild(maxon::Id(port)) iferr_return;
+   const auto source=ImageSource(input,&result.inputRejected) iferr_return;
+   if (!source.IsValid()) continue;
+   const auto upstream=source.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+   const auto upstreamAsset=Asset(upstream) iferr_return;
+   const auto type=NodeType(upstreamAsset);
+   if (type)
+   { Input(node,port,id,socket,delta::material::ParameterType(delta::material::Principled,socket),socket<=2?1:2,context) iferr_return; }
+   else { if (socket<=2)
+   { const auto color=Value<maxon::Color>(node,port,false,&result.inputRejected) iferr_return; (socket==1?values.color:values.emission)=Vector(color.r,color.g,color.b); }
+   else
+   {
+    const Float v=Value<Float>(node,port,false,&result.inputRejected) iferr_return;
+    Float *parameters[]={&values.roughness,&values.metallic,&values.ior,&values.specular,&values.transmission,&values.alpha,&values.emissionStrength};
+    *parameters[socket-3]=v;
+   } }
+  }
+  if (result.pendingImages) return maxon::OK;
+  Input(node,"normal",id,10,delta::material::Vector3,2,context) iferr_return;
+  VectorValue(id,10,Vector(0)) iferr_return;
+  const Float extra[]={values.coat,0,values.coatRoughness,values.coatIor,values.sheen,0,values.sheenRoughness};
+  for(UInt32 socket=11;socket<=17;++socket)
+  {
+   const Bool color=socket==12||socket==16;
+   if(color) { VectorValue(id,socket,socket==12?values.coatColor:values.sheenColor,delta::material::Color3) iferr_return; }
+   else { Scalar(id,socket,extra[socket-11]) iferr_return; }
+   const auto port=node.GetInputs().FindChild(maxon::Id(kPrincipledInputs[socket-1])) iferr_return;
+   if(port.IsValid()) { Input(node,kPrincipledInputs[socket-1],id,socket,delta::material::ParameterType(delta::material::Principled,socket),color?1:2,context) iferr_return; }
+  }
+  if (result.pendingImages) return maxon::OK;
+  if (result.surfaces.GetCount()==0) result.uniform=values;
+  result.surfaces.Append(MaterialSurface{id,values}) iferr_return;
+  return maxon::OK;
+ }
+ // Returned type carries the output index, not NodeType.
+ maxon::Result<Spec> Visit(const maxon::GraphNode& output, const maxon::GraphNode& inherited, UInt32 role)
+ {
+  iferr_scope;
+  const auto node=output.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+  return VisitNode(node,static_cast<const maxon::Id&>(output.GetId()),inherited,role);
+ }
+ maxon::Result<Spec> VisitNode(const maxon::GraphNode& node, const maxon::Id& outputId,
+  const maxon::GraphNode& inherited, UInt32 role)
+ {
+  iferr_scope;
+  if (result.pendingImages) return Spec{};
+  const auto asset = Asset(node) iferr_return;
+  const UInt32 type = NodeType(asset);
+  if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
+  maxon::GraphNode context = inherited;
+  if (type == delta::material::ImageTexture || type == delta::material::Principled)
+   { context = EffectiveContext(node, inherited) iferr_return; }
+  const UInt32 usage = type == delta::material::ImageTexture && outputId == maxon::Id("alpha") ? 0u : role;
+  Int index = 0;
+  while (index < entries.GetCount() && (entries[index].node != node || entries[index].context != context)) ++index;
+  UInt32 id = 0;
+  if (index < entries.GetCount())
+  {
+   if (entries[index].building) return RejectMaterialInput(&result.inputRejected, "Cycle in material graph."_s);
+   entries[index].role |= usage; id = entries[index].id;
+  }
+  else
+  {
+   id = AddNode(type) iferr_return;
+   entries.Append(Entry{node,context,id,type,usage,0,0,0,-1,true}) iferr_return;
+   if (type == delta::material::Principled)
+   { Surface(node,id,context) iferr_return; }
+   else { if (type == delta::material::MixColor || type == delta::material::MaskMultiply ||
+    type == delta::material::MixClosure || type == delta::material::Transparent)
+   {
+    const char *ports[]={"factor","base","layer"};
+    if (type==delta::material::MaskMultiply) { ports[0]="mask"; ports[1]="strength"; }
+    if (type==delta::material::Transparent) ports[0]="color";
+    for (UInt32 socket=1;socket<=delta::material::ParameterCount(type);++socket)
+    {
+     const UInt32 expected=delta::material::ParameterType(type,socket);
+     if (expected==delta::material::Scalar)
+     { const Float v=Value<Float>(node,ports[socket-1],true,&result.inputRejected) iferr_return; Scalar(id,socket,v) iferr_return; }
+     else
+     { const auto v=Value<maxon::Color>(node,ports[socket-1],true,&result.inputRejected) iferr_return; VectorValue(id,socket,Vector(v.r,v.g,v.b),expected) iferr_return; }
+     Input(node,ports[socket-1],id,socket,expected,socket==1 || type==delta::material::MaskMultiply?2:role,context) iferr_return;
+     if (result.pendingImages) return Spec{};
+    }
+    if (type==delta::material::MixClosure)
+    {
+     for (UInt32 socket=2;socket<=3;++socket)
+     {
+      const auto input=node.GetInputs().FindChild(maxon::Id(socket==2?"base":"layer")) iferr_return;
+      const auto wire=ImageSource(input,&result.inputRejected) iferr_return;
+      if (!wire.IsValid()) return RejectMaterialInput(&result.inputRejected,"Mix Shader needs both Base and Layer; use Transparent Shader for a transparent branch."_s);
+      const auto from=Visit(wire,context,1) iferr_return;
+      if (result.pendingImages) return Spec{};
+      if (from.id) { LinkTo(from.id,from.type,id,socket) iferr_return; }
+     }
+    }
+   }
+   else { if (type == delta::material::ImageTexture)
+   {
+    String filename;
+    const auto url = Value<maxon::Url>(node,"filename",false,&result.inputRejected) iferr_return;
+    Bool ready = true;
+    if (viewport)
+    {
+     if (url.GetScheme() == maxon::URLSCHEME_RELATIVE)
+     {
+      // Relative authoring paths need a document directory. Do not resolve
+      // them by touching a scene from a draw/texture-provider thread.
+      if (!document) return RejectMaterialInput(&result.inputRejected, "Viewport relative image requires a resolved document path."_s);
+      String local;
+      ready = ResolveImagePath(url,document,nullptr,local,&result.inputRejected) iferr_return;
+      if (local.IsPopulated()) filename = String(cinema::MaxonConvert(Filename(local),MAXONCONVERTMODE::NONE).GetUrl());
+     }
+     else if (url.IsPopulated()) filename = String(url.GetUrl());
+    }
+    else { ready = ImagePath(node,url,filename) iferr_return; }
+    if (!ready) { result.pendingImages = true; return Spec{}; }
+    if (filename.IsEmpty()) { nodes.Erase(nodes.GetCount()-1) iferr_return; entries.Erase(entries.GetCount()-1) iferr_return; return Spec{}; } // Empty image leaves the input constant.
+    entries[index].image = result.images.GetCount();
+    auto& image = result.images.Append() iferr_return; image.id = id; image.filename = filename;
+    const char *colors[]={"auto","srgb","non_color","linear_srgb"}, *filters[]={"closest","linear","cubic","smart"};
+    const char *extend[]={"repeat","extend","clip","mirror"}, *alpha[]={"auto","straight","premultiplied","channel_packed","ignore"};
+    image.colorspace=ImageOption(node,"colorspace",colors,4,&result.inputRejected) iferr_return;
+    image.interpolation=ImageOption(node,"interpolation",filters,4,&result.inputRejected) iferr_return;
+    image.extension=ImageOption(node,"extension",extend,4,&result.inputRejected) iferr_return;
+    image.alpha=ImageOption(node,"alpha_mode",alpha,5,&result.inputRejected) iferr_return;
+    const UInt32 coordinates=Coordinates(context) iferr_return;
+    LinkTo(coordinates,0,id,6) iferr_return;
+   }
+   else { if (type == delta::material::NormalMap)
+   {
+    const Float strength=Value<Float>(node,"strength",true,&result.inputRejected) iferr_return;
+    const auto color=Value<maxon::Color>(node,"color",true,&result.inputRejected) iferr_return;
+    const char *spaces[]={"tangent","object","world"}, *conventions[]={"opengl","directx"};
+    const UInt32 space=ImageOption(node,"space",spaces,3,&result.inputRejected) iferr_return;
+    const UInt32 convention=ImageOption(node,"convention",conventions,2,&result.inputRejected) iferr_return;
+    const auto explicitUv=Value<maxon::String>(node,"uv_map",false,&result.inputRejected) iferr_return;
+    String uv(explicitUv);
+    if (uv.IsEmpty() && !space)
+    {
+     maxon::GraphNode normalContext=context;
+     const auto colorInput=node.GetInputs().FindChild(maxon::Id("color")) iferr_return;
+     const auto wire=ImageSource(colorInput,&result.inputRejected) iferr_return;
+     normalContext=NormalContext(wire,context) iferr_return;
+     uv=ContextName(normalContext) iferr_return;
+    }
+    Scalar(id,1,strength) iferr_return; Word(id,2,space) iferr_return; Text(id,3,uv) iferr_return;
+    Word(id,4,convention) iferr_return; VectorValue(id,5,Vector(color.r,color.g,color.b),delta::material::Color3) iferr_return;
+    Input(node,"strength",id,1,delta::material::Scalar,2,context) iferr_return;
+    Input(node,"color",id,5,delta::material::Color3,2,context) iferr_return;
+   }
+   else { if (type == delta::material::ColorAdjust)
+   {
+    const char *ports[]={"input","multiplier","offset"};
+    for (UInt32 socket=1;socket<=3;++socket)
+    {
+     const auto value=Value<maxon::Color>(node,ports[socket-1],true,&result.inputRejected) iferr_return;
+     VectorValue(id,socket,Vector(value.r,value.g,value.b),delta::material::Color3) iferr_return;
+     Input(node,ports[socket-1],id,socket,delta::material::Color3,socket==1?role:2,context) iferr_return;
+    }
+   }
+   else { if (type == delta::material::Bump)
+   {
+    const Float strength=Value<Float>(node,"strength",true,&result.inputRejected) iferr_return;
+    const Float distance=Value<Float>(node,"distance",false,&result.inputRejected) iferr_return;
+    const Float height=Value<Float>(node,"height",true,&result.inputRejected) iferr_return;
+    const Float filter=Value<Float>(node,"filter_width",false,&result.inputRejected) iferr_return;
+    const Bool invert=Value<Bool>(node,"invert",false,&result.inputRejected) iferr_return;
+    Scalar(id,1,strength) iferr_return; Scalar(id,2,distance*0.01) iferr_return; Word(id,3,invert?1:0) iferr_return;
+    Scalar(id,4,height) iferr_return; Scalar(id,5,filter) iferr_return;
+    Input(node,"strength",id,1,delta::material::Scalar,2,context) iferr_return;
+    Input(node,"height",id,4,delta::material::Scalar,2,context) iferr_return;
+    Input(node,"base_normal",id,6,delta::material::Vector3,2,context) iferr_return;
+   } } } } } }
+   entries[index].building=false;
+  }
+  UInt32 out=0;
+  if (type==delta::material::ImageTexture)
+  {
+   if (outputId==maxon::Id("coverage"))
+   {
+    if (!entries[index].coverageNode)
+    {
+     const UInt32 coverage=AddNode(delta::material::ImageTexture) iferr_return;
+     // Reuse the native image sampler/extension/filter. IGNORE sets alpha to 1
+     // in the image buffer, so Clip still filters domain coverage independently.
+     const auto original=result.images[entries[index].image];
+     auto& image=result.images.Append() iferr_return;
+     image.id=coverage; image.filename=original.filename; image.colorspace=2;
+     image.interpolation=original.interpolation; image.extension=original.extension; image.alpha=4;
+     const UInt32 coordinates=Coordinates(context) iferr_return;
+     LinkTo(coordinates,0,coverage,6) iferr_return;
+     entries[index].coverageNode=coverage;
+    }
+    return Spec{entries[index].coverageNode,1};
+   }
+   if (outputId==maxon::Id("alpha")) out=1;
+   else { if (outputId==maxon::Id("value"))
+   {
+    if (!entries[index].valueNode)
+    {
+     const UInt32 value=AddNode(delta::material::RgbToBw) iferr_return;
+     entries[index].valueNode=value; LinkTo(id,0,value,1) iferr_return;
+    }
+    id=entries[index].valueNode;
+   }
+   else { if (outputId==maxon::Id("red") || outputId==maxon::Id("green") || outputId==maxon::Id("blue"))
+   {
+    if (!entries[index].splitNode)
+    {
+     const UInt32 split=AddNode(delta::material::RgbSplit) iferr_return;
+     entries[index].splitNode=split; LinkTo(id,0,split,1) iferr_return;
+    }
+    id=entries[index].splitNode;
+    out=outputId==maxon::Id("red")?0:(outputId==maxon::Id("green")?1:2);
+   }
+   else if (outputId!=maxon::Id("color")) return RejectMaterialInput(&result.inputRejected,"Unsupported image output."_s); } }
+  }
+  else if (type==delta::material::MixClosure || type==delta::material::Transparent || type==delta::material::Principled)
+  { if (outputId!=maxon::Id("shader")) return RejectMaterialInput(&result.inputRejected,"Expected Shader output."_s); }
+  else if (type==delta::material::MaskMultiply)
+  { if (outputId!=maxon::Id("value")) return RejectMaterialInput(&result.inputRejected,"Expected Mask Multiply Value output."_s); }
+  else if (type==delta::material::ColorAdjust || type==delta::material::MixColor)
+  { if (outputId!=maxon::Id("color")) return RejectMaterialInput(&result.inputRejected,"Expected Color Adjust Color output."_s); }
+  else if (outputId!=maxon::Id("normal")) return RejectMaterialInput(&result.inputRejected,"Expected Normal output."_s);
+  return Spec{id,out};
+ }
+ void MarkRole(UInt32 id, UInt32 output, UInt32 role, UInt32 *visited)
+ {
+  if (visited[id]&role) return;
+  const UInt32 type=nodes[id-1].type;
+  if (type==delta::material::ImageTexture && output==1) return; // Alpha is independent of RGB color management.
+  visited[id]|=role;
+  for (auto& entry:entries) if (entry.id==id && entry.image>=0) entry.role|=role;
+  for (const auto& link:links) if (link.target==id)
+  {
+   const UInt32 inputRole=(type==delta::material::NormalMap || type==delta::material::Bump ||
+    (type==delta::material::ColorAdjust && link.socket!=1) ||
+    type==delta::material::MaskMultiply || (type==delta::material::MixColor && link.socket==1) ||
+    (type==delta::material::MixClosure && link.socket==1))?2:
+    (type==delta::material::Principled?((link.socket<=2 || link.socket==12 || link.socket==16)?1:2):role);
+   MarkRole(link.from,link.output,inputRole,visited);
+  }
+ }
+ maxon::Result<void> Finish(UInt32 surface)
+ {
+  iferr_scope;
+  for (auto& entry:entries) entry.role=0;
+  UInt32 visited[delta::material::kMaxId+1]{};
+  MarkRole(surface,0,1,visited);
+  for (const auto& entry : entries) if (entry.image>=0)
+  {
+   auto& image=result.images[entry.image];
+   if (!image.colorspace)
+   {
+    if (entry.role==3) return RejectMaterialInput(&result.inputRejected,"One Auto image feeds color and data. Choose Color Space explicitly or use two Image Texture nodes."_s);
+    if (entry.role!=1) image.colorspace=2;
+   }
+  }
+  // Coverage-only use may leave the RGB sampler unused. Keep canonical IDs but
+  // omit unreachable nodes, values and paths from the accepted portable graph.
+  Bool live[delta::material::kMaxId+1]{}; live[surface]=true;
+  for (Int pass=0;pass<nodes.GetCount();++pass)
+   for (const auto& link:links) if (live[link.target]) live[link.from]=true;
+  for (Int i=links.GetCount()-1;i>=0;--i) { if (!live[links[i].target]) { links.Erase(i) iferr_return; } }
+  for (Int i=result.parameters.GetCount()-1;i>=0;--i) { if (!live[result.parameters[i].node]) { result.parameters.Erase(i) iferr_return; } }
+  for (Int i=result.images.GetCount()-1;i>=0;--i) { if (!live[result.images[i].id]) { result.images.Erase(i) iferr_return; } }
+  for (Int i=nodes.GetCount()-1;i>=0;--i) { if (!live[nodes[i].id]) { nodes.Erase(i) iferr_return; } }
+  // Canonical bounded insertion sort; IDs and socket order ignore node positions.
+  for (Int i=1;i<links.GetCount();++i)
+   for (Int j=i;j>0 && delta::material::Field(links[j].target,links[j].socket)<delta::material::Field(links[j-1].target,links[j-1].socket);--j)
+    maxon::Swap(links[j],links[j-1]);
+  namespace m=delta::material;
+  result.structure.Resize(m::kHeader+nodes.GetCount()*m::kNode+links.GetCount()*m::kLink) iferr_return;
+  auto *p=result.structure.GetFirst(); ClearMem(p,result.structure.GetCount());
+  delta::W32(p,m::kVersion); delta::W32(p+4,UInt32(nodes.GetCount())); delta::W32(p+8,UInt32(links.GetCount())); delta::W32(p+12,surface);
+  for (Int i=0;i<nodes.GetCount();++i) { auto *n=p+m::kHeader+i*m::kNode; delta::W32(n,nodes[i].id); delta::W32(n+4,nodes[i].type); }
+  for (Int i=0;i<links.GetCount();++i) { auto *l=p+m::kHeader+nodes.GetCount()*m::kNode+i*m::kLink; delta::W32(l,links[i].from); delta::W32(l+4,links[i].output); delta::W32(l+8,links[i].target); delta::W32(l+12,links[i].socket); }
+  delta::W64(p+16,m::StructureHash(p,UInt32(result.structure.GetCount()))); return maxon::OK;
+ }
+};
+}
+maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc,
+ MaterialGraphData& result,String& error,maxon::BaseArray<MaterialImagePath> *paths)
+{
+ iferr_scope_handler { error=String("Material '")+(material?material->GetName():String("<missing>"))+String("': ")+String(err.ToString()); return err; };
+ if (!GeIsMainThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Material capture requires the main thread."_s);
+ if (!material) return false;
+ auto *owner=static_cast<NodeMaterial *>(material); if (!owner->HasSpace(kSpace)) return false;
+ const auto& graph=owner->GetGraph(kSpace) iferr_return;
+ const auto end=ResolveCinecyclesEnd(owner,graph,&result.inputRejected) iferr_return;
+ GraphCapture capture(result); capture.document=doc; capture.paths=paths;
+ const auto asset=capture.Asset(end) iferr_return;
+ capture.global=capture.EffectiveContext(end,maxon::GraphNode()) iferr_return;
+ UInt32 surface=0;
+ if (asset==kMaterialOutput)
+ {
+  const auto input=end.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+  const auto wire=ImageSource(input,&result.inputRejected) iferr_return;
+  if (!wire.IsValid()) return RejectMaterialInput(&result.inputRejected,"Material Output requires a Surface connection."_s);
+  const auto from=capture.Visit(wire,capture.global,1) iferr_return;
+  if (result.pendingImages) return true;
+  if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
+   return RejectMaterialInput(&result.inputRejected,"Connect a B/C Surface, Mix Shader or Transparent Shader to Material Output."_s);
+  surface=from.id;
+ }
+ else
+ {
+  if (!IsCinecyclesSurface(asset)) return RejectMaterialInput(&result.inputRejected,"Unsupported Cinecycles surface."_s);
+  const auto from=capture.VisitNode(end,maxon::Id("shader"),capture.global,1) iferr_return;
+  if (result.pendingImages) return true;
+  surface=from.id;
+ }
+ capture.Finish(surface) iferr_return; return true;
 }

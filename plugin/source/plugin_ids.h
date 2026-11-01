@@ -13,3 +13,17 @@ inline constexpr cinema::Int32 kCinecyclesLightCommandId = 1987654341;
 inline constexpr cinema::Int32 kCinecyclesObjectCommandId = 1987654342;
 inline constexpr cinema::Int32 kCinecyclesMaterialCommandId = 1987654350;
 inline constexpr cinema::Int32 kCinecyclesStandardMaterialCommandId = 1987654351;
+inline constexpr cinema::Int32 kCinecyclesConvertMaterialCommandId = 1987654352;
+
+inline constexpr cinema::Int32 kCinecyclesFeedbackCommandId = 1987654353;
+inline constexpr cinema::Int32 kCinecyclesFeedbackEventId = 1987654354;
+
+inline constexpr cinema::Int32 kCinecyclesViewportDiagnosticsCommandId = 1987654355;
+inline constexpr cinema::Int32 kCinecyclesViewportDiagnosticsEventId = 1987654356;
+
+inline constexpr cinema::Int32 kCinecyclesViewportProbeCommandId = 1987654357;
+
+inline constexpr cinema::Int32 kCinecyclesRenderCommandId=1987654358;
+inline constexpr cinema::Int32 kCinecyclesAdvancedCommandId=1987654359;
+// Private completion notification, not a command or a worker protocol ID.
+inline constexpr cinema::Int32 kCinecyclesPreviewEventId = 1987654334;

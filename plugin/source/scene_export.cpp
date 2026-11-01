@@ -32,6 +32,9 @@
  * See licenses/PROVENANCE.md for pinned source and adaptations.
  */
 #include "c4d_basedraw.h"
+#include "orslight.h"
+#include "c4d_baseeffectordata.h"
+#include "lib_instanceobject.h"
 #include "c4d_basematerial.h"
 #include "../../core/light_radiance.h"
 #include "c4d_basetag.h"
@@ -39,10 +42,13 @@
 #include "ddoc.h"
 #include "mmaterial.h"
 #include "ocamera.h"
+#include "orscamera.h"
+#include "feedback.h"
 #include "olight.h"
 #include "ostage.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"
+#include "render_settings.h"
 #include "object_settings.h"
 #include "tcompositing.h"
 #include "../../shared/material_graph_wire.h"
@@ -184,6 +190,9 @@ public:
 	Bool clay = false;
 	Bool readonly = false;
 	Bool includeHidden = false;
+	Bool unsupportedLight = false;
+	Int32 unsupportedLightParameter = 0;
+	Int32 unsupportedLightValue = 0;
 	String error;
 	Vector diffuse = Vector(0.8);
 	maxon::BaseArray<PointLight> lights;
@@ -206,6 +215,15 @@ public:
 	{
 		error = text;
 		return false;
+	}
+	Bool UnsupportedLight(Int32 parameter, Int32 value, const String& reason)
+	{
+		// A typed capability refusal, distinct from bad data/allocation failures.
+		unsupportedLight = true;
+		unsupportedLightParameter = parameter;
+		unsupportedLightValue = value;
+		return Fail(reason + String(" parameter[") + String::IntToString(parameter) +
+			String("]=") + String::IntToString(value));
 	}
 	Vector Linear(const Vector& color) const
 	{
@@ -238,7 +256,7 @@ public:
 				if (source->IsNodeBased() || !source->IsInstanceOf(Mmaterial) || source->GetFirstShader())
 				{
 					Fail(
-						"Use Cycles B, Cycles C or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter."_s);
+						String("Use Cycles B, Cycles C or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter. ") + DescribeMaterialSource(source));
 					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 				}
 				value.color = lux::Integer(*source, MATERIAL_USE_COLOR) != 0
@@ -452,7 +470,7 @@ public:
 				return true;
 			const Int32 lightType = lux::Integer(*object, LIGHT_TYPE);
 			if (lightType != LIGHT_TYPE_OMNI && lightType != LIGHT_TYPE_AREA)
-				return Fail("Use native Omni or Area Rectangle/Disc lights; Spot/Sun are not connected yet."_s);
+				return UnsupportedLight(LIGHT_TYPE, lightType, "Use native Omni or Area Rectangle/Disc lights; this light type is not translated yet."_s);
 			if (lights.GetCount() >= 4096)
 				return Fail("Scene exceeds 4096 lights."_s);
 			PointLight light;
@@ -467,7 +485,7 @@ public:
 			{
 				const Int32 shape = lux::Integer(*object, LIGHT_AREADETAILS_SHAPE);
 				if (shape != LIGHT_AREADETAILS_SHAPE_RECTANGLE && shape != LIGHT_AREADETAILS_SHAPE_DISC)
-					return Fail(String("Unsupported Area shape on '") + object->GetName() +
+					return UnsupportedLight(LIGHT_AREADETAILS_SHAPE, shape, String("Unsupported Area shape on '") + object->GetName() +
 											String("'. Use Rectangle or Disc."));
 				light.type = shape == LIGHT_AREADETAILS_SHAPE_DISC ? 2 : 1;
 				const Float sx = mg.sqmat.v1.GetLength(), sy = mg.sqmat.v2.GetLength();
@@ -525,8 +543,10 @@ public:
 		// One shared assignment path for full export and incremental cache meshes.
 		maxon::BaseArray<UInt32> faceMaterials;
 		FaceMaterials(mesh, state, faceMaterials) iferr_return;
-		// LuxC4D's ready CreatePhongNormals path; explicit NormalTag has priority.
-		auto *normalTag = static_cast<NormalTag *>(FindRenderTag(object, Tnormal));
+		// Cinema's Normal tag is evaluated only when a Phong tag is present.
+		// Keep authored corner normals; never force every corner into Ng's hemisphere.
+		BaseTag *phongTag = FindRenderTag(object, Tphong);
+		auto *normalTag = phongTag ? static_cast<NormalTag *>(FindRenderTag(object, Tnormal)) : nullptr;
 		if (normalTag && normalTag->GetDataCount() != faces)
 			return Fail("NormalTag polygon count does not match evaluated geometry."_s);
 		Vector32 *phong = nullptr;
@@ -536,7 +556,7 @@ public:
 			DeleteMem(phong);
 			BaseObject::Free(normalClone);
 		};
-		if (!normalTag && FindRenderTag(object, Tphong))
+		if (!normalTag && phongTag)
 		{
 			if (!object->GetTag(Tphong))
 			{
@@ -550,7 +570,7 @@ public:
 					target = normalClone;
 				}
 				BaseTag *copy =
-					static_cast<BaseTag *>(FindRenderTag(object, Tphong)->GetClone(COPYFLAGS::NONE, nullptr));
+					static_cast<BaseTag *>(phongTag->GetClone(COPYFLAGS::NONE, nullptr));
 				if (!copy)
 					return Fail("Could not copy Phong settings onto the evaluated cache."_s);
 				target->InsertTag(copy);
@@ -759,54 +779,155 @@ WriteLight(UChar *record, const PointLight& light)
 	PutFloat(record + 76, light.spread);
 	Put32(record + 80, light.visible ? 1 : 0);
 }
-CameraObject *
-RenderCamera(BaseDocument *document, Bool useStageCamera = true)
+BaseObject *
+RenderCamera(BaseDocument *document, Bool useStageCamera = true,
+	String *label = nullptr, BaseDraw **sourceView = nullptr, String *reason = nullptr)
 {
-	CameraObject *camera = nullptr;
+	if (!document) return nullptr;
+	BaseObject *camera = nullptr;
+	BaseDraw *view = document->GetRenderBaseDraw();
+	const Bool activeFallback = !view;
+	if (!view) view = document->GetActiveBaseDraw();
+	const char *origin = "unavailable";
 	if (useStageCamera)
 	{
 		BaseObject *stage = document->GetHighest(Ostage, false);
 		if (stage && stage->GetDeformMode())
-			camera = static_cast<CameraObject *>(
-				stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Ocamera));
+			camera = static_cast<BaseObject *>(stage->GetDataInstanceRef().GetLink(STAGEOBJECT_CLINK, document, Obase));
+		if (camera) origin = "Stage";
 	}
-	BaseDraw *view = document->GetRenderBaseDraw();
 	if (!camera && view)
-		camera = static_cast<CameraObject *>(view->GetSceneCamera(document));
-	if (!camera && view)
-		camera = static_cast<CameraObject *>(view->GetEditorCamera());
-	return camera && camera->IsInstanceOf(Ocamera) ? camera : nullptr;
+	{
+		camera = view->GetSceneCamera(document);
+		if (!camera) camera = view->GetEditorCamera();
+		const Bool editor = camera && camera == view->GetEditorCamera();
+		origin = editor ? (activeFallback ? "Active View fallback: editor camera" : "Render View: editor camera") :
+			(activeFallback ? "Active View fallback: scene camera" : "Render View: scene camera");
+	}
+	if (sourceView) *sourceView = view;
+	if (label)
+	{
+		Int32 index = -1;
+		for (Int32 i = 0; i < document->GetBaseDrawCount(); ++i)
+			if (document->GetBaseDraw(i) == view) index = i;
+		*label = String(origin) + String(" | view ") + String::IntToString(index + 1);
+		if (camera) *label += String(" | ") + camera->GetName() + String(" | type ") + String::IntToString(camera->GetType());
+	}
+	if (!camera)
+	{
+		if (reason) *reason = String("No camera is available from ") + String(origin) + String(".");
+		return nullptr;
+	}
+	// C4D 2027 can own an Orscamera as its hidden editor camera. It exposes
+	// the standard camera DescIDs but is not a CameraObject: never downcast it.
+	const Bool rsCamera = camera->IsInstanceOf(Orscamera);
+	if (!camera->IsInstanceOf(Ocamera) && !rsCamera)
+	{
+		if (reason) *reason = String("Unsupported camera type ") + String::IntToString(camera->GetType()) +
+			String(" ('") + camera->GetName() + String("') from ") + String(origin) +
+			String(". Select a Cinema or RS Perspective camera; no automatic substitution was made.");
+		return nullptr;
+	}
+	return camera;
 }
 }
 
 Bool
-ReadPreviewCameraState(BaseDocument *document,
-											 Int32 width,
-											 Int32 height,
-											 UChar (&values)[56],
-											 UInt64& identity,
-											 Bool useStageCamera)
+ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
+	UChar (&values)[kPreviewCameraBytes], UInt64& identity, Bool useStageCamera,
+	String *error, String *label, BaseDraw **sourceView, String *warning)
 {
+	auto fail = [&](const String& reason) -> Bool
+	{
+		if (error) *error = reason;
+		return false;
+	};
 	if (!GeIsMainThread() || !document || width <= 0 || height <= 0)
-		return false;
-	CameraObject *camera = RenderCamera(document, useStageCamera);
-	if (!camera)
-		return false;
+		return fail("Camera capture requires a main-thread document and positive resolution."_s);
+	String selected, resolutionError;
+	BaseObject *camera = RenderCamera(document, useStageCamera, &selected, sourceView, &resolutionError);
+	if (label) *label = selected;
+	if (!camera) return fail(resolutionError + String(" | ") + selected);
 	Int32 projection = 0;
 	if (BaseTag *tag = FindRenderTag(camera, kCinecyclesCameraTagId))
 		if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED))
 			projection = tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
-	const Float aperture = lux::Real(*camera, CAMERAOBJECT_APERTURE), focal = lux::Real(*camera, CAMERA_FOCUS);
-	if (projection < 0 || projection > 1 ||
-			(projection == 0 && lux::Integer(*camera, CAMERA_PROJECTION) != Pperspective) ||
-			lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X) != 0 ||
-			lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y) != 0 || !(aperture > 0 && focal > 0))
-		return false;
+	// These native CameraObject getters also work for BaseDraw-owned editor
+	// cameras whose virtual values need not live in an authored BaseContainer.
+	const Bool native = camera->IsInstanceOf(Ocamera);
+	const Int32 nativeProjection = native ? static_cast<CameraObject *>(camera)->GetProjection() :
+		lux::Integer(*camera, CAMERA_PROJECTION, -1);
+	const Float aperture = native ? static_cast<CameraObject *>(camera)->GetAperture() : lux::Real(*camera, CAMERAOBJECT_APERTURE);
+	const Float focal = native ? static_cast<CameraObject *>(camera)->GetFocus() : lux::Real(*camera, CAMERA_FOCUS);
+	const Float shiftX = lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X);
+	const Float shiftY = lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y);
+	const String context = selected + String(" projection=") + String::IntToString(nativeProjection) +
+		String(" aperture=") + String::FloatToString(aperture) + String(" focal=") + String::FloatToString(focal) +
+		String(" shiftX=") + String::FloatToString(shiftX) + String(" shiftY=") + String::FloatToString(shiftY);
+	if (projection < 0 || projection > 1) return fail(String("Unsupported Cinecycles camera projection. ") + context);
+	if (projection == 0 && nativeProjection != Pperspective)
+		return fail(String("Only Perspective is supported in this camera mode. ") + context);
+
+	if (!(aperture > 0 && aperture < 1e9 && focal > 0 && focal < 1e9))
+		return fail(String("Camera aperture/focal length is invalid. ") + context);
 	PutMatrix(values, camera->GetMgn());
-	const Float correction = width >= height ? Float(height) / Float(width) : 1.0;
-	PutFloat(values + 48, 2.0 * ATan(0.5 * aperture * correction / focal));
-	Put32(values + 52, UInt32(projection));
-	identity = UInt64(reinterpret_cast<UInt>(camera)); // Diagnostic identity, never dereferenced off-main.
+ const Bool rs=camera->IsInstanceOf(Orscamera);
+ Float pixelAspect=1;
+ if(auto *data=document->GetActiveRenderData()) pixelAspect=lux::Real(*data,RDATA_PIXELASPECT,1);
+ if(!(pixelAspect>0 && pixelAspect<=1000))return fail(String("Invalid Render Settings pixel aspect: ")+String::FloatToString(pixelAspect));
+ const Float ratio=Float(width)*pixelAspect/Float(height);
+ const Float ax=ratio>=1?ratio:1,ay=ratio>=1?1:1/ratio;
+ const Float correction=ratio>=1?1/ratio:1;
+ Float fov=2*ATan(.5*aperture*correction/focal);
+ const Int32 fit=rs?lux::Integer(*camera,RSCAMERAOBJECT_SENSOR_SIZE_FIT_MODE,RSCAMERAOBJECT_SENSOR_SIZE_FIT_MODE_HORIZONTAL):1;
+ // Public RS virtual FOV getters implement its sensor-fit model. Reuse them,
+ // rather than guessing sensor-vector storage or copying private RS formulas.
+ Bool fitFallback=false;
+ if(rs) {const Float computed=lux::Real(*camera,ratio>=1?RSCAMERAOBJECT_FOV_VERTICAL:RSCAMERAOBJECT_FOV_HORIZONTAL,fov);if(computed>0 && computed<3.141592653589793)fov=computed;else fitFallback=true;}
+ if(!(fov>0 && fov<3.141592653589793))return fail(String("Invalid computed camera FOV. ")+context);
+ if(!(shiftX>=-1e6 && shiftX<=1e6 && shiftY>=-1e6 && shiftY<=1e6))return fail(String("Invalid camera lens shift. ")+context);
+ PutFloat(values+48,fov);Put32(values+52,UInt32(projection));
+ // Adapted LuxC4D screen-window offsets: positive film Y offsets the window down.
+ PutFloat(values+56,-ax+2*ax*shiftX);PutFloat(values+60,ax+2*ax*shiftX);
+ PutFloat(values+64,-ay-2*ay*shiftY);PutFloat(values+68,ay-2*ay*shiftY);
+ PutFloat(values+72,pixelAspect);Put32(values+76,UInt32(Max(0,Min(4,fit))));
+ Float distance=lux::Real(*camera,rs?RSCAMERAOBJECT_FOCUS_DISTANCE:CAMERAOBJECT_TARGETDISTANCE,2000);
+ const Float offset=rs?lux::Real(*camera,RSCAMERAOBJECT_FOCUS_OFFSET,0):0;
+ GeData target;
+ if(camera->GetParameter(CreateDescID(DescLevel(rs?RSCAMERAOBJECT_TARGETOBJECT:CAMERAOBJECT_TARGETOBJECT)),target,DESCFLAGS_GET::NONE) && target.GetType()==DA_ALIASLINK)
+ {
+  auto *linked=target.GetLink(document);
+  if(linked && linked->IsInstanceOf(Obase))
+  {
+   const Matrix m=camera->GetMgn();const Vector forward=m.sqmat.v3;
+   const Float length=Sqrt(Dot(forward,forward));
+   if(length>0)distance=Abs(Dot(static_cast<BaseObject*>(linked)->GetMgn().off-m.off,forward/length));
+  }
+ }
+ distance=(distance+offset)*kScale;
+ const Bool dof=rs && lux::Integer(*camera,RSCAMERAOBJECT_BOKEH_ENABLED,0)!=0 && projection==0;
+ Float fnumber=lux::Real(*camera,rs?RSCAMERAOBJECT_FNUMBER_VALUE:CAMERAOBJECT_FNUMBER_VALUE,8);
+ if(!dof) {if(!(distance>0 && distance<=1e9))distance=10;if(!(fnumber>0 && fnumber<=1e9))fnumber=8;}
+ if(!(distance>0 && distance<=1e9 && fnumber>0 && fnumber<=1e9))return fail(String("Invalid focus distance/f-number. ")+context+String(" focus=")+String::FloatToString(distance)+String(" f-number=")+String::FloatToString(fnumber));
+ const Int32 shape=rs?lux::Integer(*camera,RSCAMERAOBJECT_APERTURE_SHAPE,RSCAMERAOBJECT_APERTURE_SHAPE_CIRCULAR):0;
+ const UInt32 blades=dof && shape==RSCAMERAOBJECT_APERTURE_SHAPE_BLADED?UInt32(lux::Integer(*camera,RSCAMERAOBJECT_APERTURE_BLADES,6)):0;
+ Float angle=rs?lux::Real(*camera,RSCAMERAOBJECT_APERTURE_ANGLE,0):0;
+ Float aspect=rs?lux::Real(*camera,RSCAMERAOBJECT_APERTURE_ASPECT,1):1;
+ if(!dof) {if(!(aspect>0 && aspect<=1000))aspect=1;if(!(angle>=-1e9 && angle<=1e9))angle=0;}
+ if((blades && (blades<3||blades>128)) || !(aspect>0 && aspect<=1000) || !(angle>=-1e9 && angle<=1e9))return fail(String("Invalid analytic bokeh parameters. ")+context);
+ // Blender/Cycles perspective aperture radius = lens(mm)*1e-3/(2*f-stop).
+ PutFloat(values+80,distance);PutFloat(values+84,dof?focal*.001/(2*fnumber):0);
+ Put32(values+88,blades);PutFloat(values+92,angle);PutFloat(values+96,aspect);
+ PutFloat(values+100,focal);PutFloat(values+104,fnumber);
+ if(warning)
+ {
+  *warning=String();
+  if(rs) *warning="RS focus uses saved manual distance or linked target; autofocus is not evaluated. Exposure/post effects are not translated."_s;
+  if(fitFallback)*warning+=" RS virtual sensor-fit FOV was unavailable; aperture/focal-length fallback used."_s;
+  if(rs && shape==RSCAMERAOBJECT_APERTURE_SHAPE_IMAGE)*warning+=" Image bokeh uses a circular aperture."_s;
+  if(rs && lux::Integer(*camera,RSCAMERAOBJECT_LENS_DISTORTION_ENABLED,0))*warning+=" Lens distortion is not translated."_s;
+ }
+	identity = UInt64(reinterpret_cast<UInt>(camera)); // Main-thread identity only.
 	return true;
 }
 
@@ -923,7 +1044,7 @@ RefreshPreviewSnapshot(PreviewSceneCache *cache,
 	}
 	if (index != cache->sourceMaterials.GetCount())
 		return false;
-	CameraObject *camera = RenderCamera(source);
+	BaseObject *camera = RenderCamera(source);
 	if (!camera || width <= 0 || height <= 0)
 		return false;
 	Int32 projection = 0;
@@ -1067,8 +1188,8 @@ ExportSnapshot(BaseDocument *document,
 		converter = OcioConverter::Init(document) iferr_return;
 		exporter.ocio = converter;
 	}
-	CameraObject *camera = RenderCamera(document, options.useStageCamera);
-	if (!camera || !camera->IsInstanceOf(Ocamera))
+	BaseObject *camera = RenderCamera(document, options.useStageCamera);
+	if (!camera)
 	{
 		error = "No render camera is available."_s;
 		return false;
@@ -1295,8 +1416,9 @@ ExportSnapshot(BaseDocument *document,
 		}
 	}
 	GePrint(
-		"Cinecycles snapshot: uniform Principled, native diffuse/emission and Polygon Selection. Image Texture is supported by incremental IPR; legacy offline snapshots, native reflection layers and other varying graphs still need adapters. Point-light intensity remains approximate."_s);
+		"Cinecycles snapshot: uniform Principled, native diffuse/emission and Polygon Selection. Image Texture is supported by incremental IPR; legacy offline snapshots still need the separate material adapter. Automatic PBR/Reflectance applies to incremental IPR. Point-light intensity remains approximate."_s);
 	return true;
 }
 #include "scene_incremental.inc"
+#include "final_capture.inc"
 }

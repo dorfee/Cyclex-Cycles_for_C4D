@@ -19,6 +19,9 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
 	if (url.IsEmpty()) return true; // Deliberately empty input, not a missing file.
 	const Bool relative = url.GetScheme() == maxon::URLSCHEME_RELATIVE;
 	const Bool local = url.GetScheme() == maxon::URLSCHEME_FILESYSTEM || relative;
+ auto* netContext=document?document->GetNetRenderDocumentContext():nullptr;
+ NetRenderService* netService=netContext?netContext->_service:nullptr;
+ Bool netMissing=false;
 	const String key(url.GetUrl());
 	const Filename directory = document ? document->GetDocumentPath() : Filename();
 	MaterialImagePath *entry = nullptr;
@@ -45,11 +48,12 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
 		else if (!relative) filename = source.GetString();
 		else if (directory.IsPopulated()) filename = (directory + source).GetString();
 		else return RejectMaterialInput(rejected, "Cannot resolve relative image in an unsaved document. Choose an absolute file path."_s);
-		if (entry) entry->resolved = filename;
-		return true;
+        netMissing=netService&&!GeFExist(Filename(filename));
+        if(!netMissing){if(entry)entry->resolved=filename;return true;}
+        filename=String();
 	}
 	const auto scheme = url.GetScheme();
-	if (scheme != maxon::Id("asset") && scheme != maxon::Id("preset") && scheme != maxon::Id("ramdisk"))
+	if (!netMissing && scheme != maxon::Id("asset") && scheme != maxon::Id("preset") && scheme != maxon::Id("ramdisk"))
 		return RejectMaterialInput(rejected, "Unsupported image URL scheme. Choose a disk file or an Asset Browser file (asset URL)."_s);
 	if (!entry)
 		return RejectMaterialInput(rejected, "Asset images require the incremental IPR resource cache."_s);
@@ -68,20 +72,51 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
 		if (g_imageJobs.GetCount() >= 4) return false;
 		maxon::StrongRef<MaterialImageResolution> request = NewObj(MaterialImageResolution) iferr_return;
 		request->source = url;
-		maxon::JobRef job = maxon::JobRef::Create([request]() -> maxon::Result<void>
+		maxon::JobRef job = maxon::JobRef::Create([request,netService]() -> maxon::Result<void>
 		{
 			iferr_scope_handler
 			{
 				request->failure = err;
-				request->ready.store(true, std::memory_order_release);
-				return maxon::OK;
-			};
+                return maxon::OK;
+            };
+            // Publish every SDK return path, including an explicit missing-asset
+            // result below. Owned data becomes visible only after release.
+            finally { request->ready.store(true,std::memory_order_release); };
+            if(netService){
+                Filename downloaded;
+                iferr(NetRenderGetAssetFromServer(netService,cinema::MaxonConvert(request->source),downloaded,SERVERMESSAGE::WARNING,const_cast<maxon::ThreadInterface*>(maxon::ThreadInterface::GetCurrentThread())))
+                {if(err.IsInstanceOf<maxon::OutOfMemoryError>()){iferr_throw(err);}}
+                else if(downloaded.IsPopulated()&&GeFExist(downloaded)){request->path=downloaded.GetString();return maxon::OK;}
+            }
+            if(request->source.GetScheme()==maxon::URLSCHEME_ASSET)
+            {
+                // Parse by public SDK, retaining repository scope and version.
+                // The URL name/db query is diagnostic metadata, not a disk path.
+                const auto dependency=maxon::AssetInterface::GetDependencyFromAssetUrl(request->source) iferr_return;
+                auto repository=maxon::AssetInterface::GetRepositoryScope(request->source) iferr_return;
+                if(!repository)repository=maxon::AssetInterface::GetUserPrefsRepository();
+                if(!repository)
+                {
+                    request->failure=maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Image asset repository unavailable."_s);
+                    return maxon::OK;
+                }
+                const auto type=dependency.assetTypeId.IsEmpty()?maxon::AssetTypes::File().GetId():dependency.assetTypeId;
+                const auto asset=repository.FindLatestAsset(type,dependency.assetIdAndVersion.Get<0>(),
+                    dependency.assetIdAndVersion.Get<1>(),maxon::ASSET_FIND_MODE::NONE) iferr_return;
+                if(!asset)
+                {
+                    // A null lookup is documented absence, not an arbitrary SDK
+                    // exception. Convert just this case to recoverable input rejection.
+                    request->failure=maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
+                        "Image asset not found in available repositories: "_s+request->source.GetUrl());
+                    return maxon::OK;
+                }
+            }
 			// Reuse the SDK cache, including its I/O handlers for asset/preset URLs.
 			// It preserves access while the scene's entry retains this handle.
 			request->cache = maxon::UrlFileCacheInterface::FindOrCreateUrl(request->source) iferr_return;
 			request->path = request->cache.GetCacheUrl().GetSystemPath() iferr_return;
-			request->ready.store(true, std::memory_order_release);
-			return maxon::OK;
+            return maxon::OK;
 		}) iferr_return;
 		auto& tracked = g_imageJobs.Append() iferr_return;
 		tracked.job = job;

@@ -30,6 +30,10 @@
 #include "c4d_tools.h"
 #include "plugin_ids.h"
 #include "scene_bridge.h"
+#include "render_settings.h"
+#include "material_nodes.h"
+#include "render_commands.inc"
+#include "team_render_server.inc"
 #include "../res/description/vpcinecycles.h"
 #include "../res/description/cc_future_ids.h"
 
@@ -40,6 +44,12 @@ class CinecyclesRenderer final : public cinema::VideoPostData
 	INSTANCEOF(CinecyclesRenderer, cinema::VideoPostData)
 
 public:
+    cinecycles::TeamFrame* _teamFrame=nullptr;
+    void Free(cinema::GeListNode* node) override {cinecycles::EndTeamFrame(_teamFrame);SUPER::Free(node);}
+    cinema::Bool NetFrameInit(cinema::BaseVideoPost* node,cinema::BaseDocument* doc,cinema::RenderJob* job,cinema::Int32,const cinema::NetRenderData* data,cinema::MultipassBitmap* bitmap,cinema::BaseThread* thread,cinema::Int32& depth) override{return cinecycles::BeginTeamFrame(_teamFrame,node,doc,job,data,bitmap,thread,depth);}
+    void NetFrameFree(cinema::BaseVideoPost*) override{cinecycles::EndTeamFrame(_teamFrame);}
+    cinema::Bool NetFrameMessage(cinema::BaseVideoPost*,const cinema::C4DUuid& remote,const cinema::NetRenderBuffer& data,cinema::NetRenderBuffer* result) override{return cinecycles::TeamFrameMessage(_teamFrame,remote,data,result);}
+    cinema::Bool NetCreateBuffer(cinema::BaseVideoPost*,cinema::VideoPostStruct*,cinema::Int32,cinema::Int32,cinema::Int32,cinema::Int32,cinema::Int32& id,cinema::Int32& subid) override{id=VPBUFFER_RGBA;subid=NOTOK;return true;}
 	static cinema::NodeData *Alloc()
 	{
 		return NewObjClear(CinecyclesRenderer);
@@ -54,22 +64,28 @@ public:
 		if (isCloneInit)
 			return true;
 		cinema::BaseContainer& data = static_cast<cinema::BaseVideoPost *>(node)->GetDataInstanceRef();
-		data.SetInt32(CC_FINAL_SAMPLES, 256);
-		data.SetInt32(CC_PREVIEW_SAMPLES, 64);
-		data.SetInt32(CC_PREVIEW_SCALE, 50);
-		data.SetInt32(CC_MAX_BOUNCES, 12);
-		data.SetInt32(CC_DEVICE, 1);
+		cinecycles::InitRenderSettings(data);
 		return true;
 	}
 
+    cinema::Bool Read(cinema::GeListNode* node,cinema::HyperFile* hf,cinema::Int32 level) override
+    {
+      if(!node||!hf||!SUPER::Read(node,hf,level))return false;
+      if(level>=1){cinema::Int32 version=0;return hf->ReadInt32(&version)&&version==1;}
+      auto& bc=static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
+      for(unsigned profile=0;profile<2;++profile)for(unsigned f=1;f<cinecycles::render::Count;++f)bc.RemoveData(cinecycles::SettingId(cinecycles::render::Field(f),profile!=0));
+      bc.SetInt32(cinecycles::kSettingsSchemaId,0);bc.SetInt32(CC_PREVIEW_SAMPLES,32);bc.SetInt32(CC_PREVIEW_SCALE,100);
+      return true;
+    }
+    cinema::Bool Write(const cinema::GeListNode* node,cinema::HyperFile* hf) const override
+    {return hf&&SUPER::Write(node,hf)&&hf->WriteInt32(1);}
+    cinema::Bool CopyTo(cinema::NodeData* destination,const cinema::GeListNode* source,cinema::GeListNode* target,cinema::COPYFLAGS flags,cinema::AliasTrans* trans) const override
+    {return SUPER::CopyTo(destination,source,target,flags,trans);}
 	cinema::Bool GetDDescription(const cinema::GeListNode *node,
 															 cinema::Description *description,
 															 cinema::DESCFLAGS_DESC& flags) const override
 	{
-		if (!node || !description || !description->LoadDescription(node->GetType()))
-			return false;
-		flags |= cinema::DESCFLAGS_DESC::LOADED;
-		return SUPER::GetDDescription(node, description, flags);
+		return cinecycles::BuildRenderDescription(node,description,flags);
 	}
 
 	cinema::Bool GetDEnabling(const cinema::GeListNode *node,
@@ -81,23 +97,56 @@ public:
 		if (!node)
 			return false;
 		const cinema::Int32 parameter = id[0].id;
-		// These old prototype fields were never read by the renderer/Preview.
-		if (IsCinecyclesPlaceholder(parameter) || parameter == CC_MAX_BOUNCES ||
-				parameter == CC_PREVIEW_SAMPLES || parameter == CC_PREVIEW_SCALE)
-			return false;
-		return SUPER::GetDEnabling(node, id, value, flags, description);
+        if(parameter==cinecycles::kUnsupportedText)return false;
+        const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
+        for(unsigned profile=0;profile<2;++profile)for(unsigned f=0;f<cinecycles::render::Count;++f)
+          if(parameter==cinecycles::SettingId(cinecycles::render::Field(f),profile!=0)){
+            cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(bc,profile!=0,0,settings);
+            if(f==cinecycles::render::Noise||f==cinecycles::render::MinSamples)return settings.b(cinecycles::render::Adaptive);
+            if(f==cinecycles::render::SubsetOffset||f==cinecycles::render::SubsetLength)return settings.b(cinecycles::render::Subset);
+            if(f==cinecycles::render::LightThreshold)return !settings.b(cinecycles::render::LightTree);
+            if(f==cinecycles::render::TimeLimit||f==cinecycles::render::AutoTile)return profile==0;
+            if(f==cinecycles::render::TileSize)return profile==0&&settings.b(cinecycles::render::AutoTile);
+            if(f==cinecycles::render::Denoise)return bc.GetInt32(CC_DEVICE,1)==1||settings.b(cinecycles::render::Denoise);
+            if(f==cinecycles::render::DenoiseStart||f==cinecycles::render::DenoiseInputs)return settings.b(cinecycles::render::Denoise);
+            return true;
+          }
+        return SUPER::GetDEnabling(node,id,value,flags,description);
 	}
+
+
+    cinema::Bool Message(cinema::GeListNode* node,cinema::Int32 type,void* data) override
+    {
+      if(type==MSG_GETALLASSETS&&node&&data)return cinecycles::CollectRenderAssets(node->GetDocument(),static_cast<cinema::AssetData*>(data));
+      if(type==MSG_DESCRIPTION_COMMAND && node && data){const auto* command=static_cast<cinema::DescriptionCommand*>(data);const cinema::Int32 id=command->_descId[0].id;
+        if(id==cinecycles::kRenderPvButton)return cinecycles::RequestPictureViewer(node->GetDocument());
+        if(id==cinecycles::kAdvancedButton){cinema::CallCommand(kCinecyclesAdvancedCommandId);return true;}
+        if(id==cinecycles::kTeamButton)return cinecycles::RequestTeamRender(node->GetDocument());
+      }
+      if(type==MSG_DESCRIPTION_POSTSETPARAMETER && node)static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef().SetInt32(cinecycles::kSettingsSchemaId,1);
+      return SUPER::Message(node,type,data);
+    }
+    cinema::Bool GetDParameter(const cinema::GeListNode* node,const cinema::DescID& id,cinema::GeData& value,cinema::DESCFLAGS_GET& flags) const override
+    {
+      const auto* p=static_cast<const cinema::BaseVideoPost*>(node);
+      if(p && !p->GetDataInstanceRef().GetDataPointer(id[0].id))
+        for(unsigned profile=0;profile<2;++profile)for(unsigned f=0;f<cinecycles::render::Count;++f)
+          if(id[0].id==cinecycles::SettingId(cinecycles::render::Field(f),profile!=0)){
+            cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(p->GetDataInstanceRef(),profile!=0,0,settings);
+            const auto kind=cinecycles::render::definitions[f].type;
+            if(kind==cinecycles::render::F)value.SetFloat(settings.values[f]);else if(kind==cinecycles::render::B)value.SetInt32(cinema::Int32(settings.values[f]!=0));else value.SetInt32(cinema::Int32(settings.values[f]));
+            flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
+          }
+      return SUPER::GetDParameter(node,id,value,flags);
+    }
 
 	cinema::Bool RenderEngineCheck(const cinema::BaseVideoPost *, cinema::Int32 id) const override
 	{
 		// Official SDK renderer callback: only render-settings tabs, not foreign commands.
 		switch (id)
 		{
-			case RENDERSETTING_STATICTAB_MULTIPASS:
 			case RENDERSETTING_STATICTAB_ANTIALIASING:
 			case RENDERSETTING_STATICTAB_OPTIONS:
-			case RENDERSETTING_STATICTAB_STEREO:
-			case RENDERSETTING_STATICTAB_NET:
 			case RENDERSETTING_STATICTAB_OVERRIDEMAT:
 				return false;
 			default:
@@ -105,6 +154,9 @@ public:
 		}
 	}
 
+    cinema::VIDEOPOSTINFO GetRenderInfo(cinema::BaseVideoPost*) override{return cinema::VIDEOPOSTINFO::NETFRAME;}
+    void AllocateBuffers(cinema::BaseVideoPost*,cinema::Render* render,cinema::BaseDocument*) override
+    {if(render)render->AllocateBuffer(VPBUFFER_ALPHA,0,32,false);}
 	cinema::RENDERRESULT Execute(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps) override
 	{
 		if (!vps)
@@ -129,7 +181,7 @@ public:
 		}
 
 		// SDK objects remain local to this synchronous render callback.
-		const cinema::RENDERRESULT result = cinecycles::RenderWithWorker(node, vps);
+		const cinema::RENDERRESULT result = cinecycles::IsTeamSingleFrame(vps)?cinecycles::RenderTeamWithWorker(node,vps,_teamFrame):cinecycles::RenderWithWorker(node,vps);
 		if (vps->error && result != cinema::RENDERRESULT::OK)
 			*vps->error = result;
 		return result;
@@ -142,9 +194,9 @@ RegisterCinecyclesRenderer()
 {
 	return cinema::RegisterVideoPostPlugin(kCinecyclesRendererId,
 																				 "Cinecycles (Prototype)"_s,
-																				 PLUGINFLAG_VIDEOPOST_ISRENDERER,
+																				 PLUGINFLAG_VIDEOPOST_ISRENDERER | PLUGINFLAG_VIDEOPOST_ISRENDERER_NET,
 																				 CinecyclesRenderer::Alloc,
 																				 "vpcinecycles"_s,
-																				 0,
+																				 1,
 																				 0);
 }

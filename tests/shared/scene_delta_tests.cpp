@@ -74,6 +74,44 @@ static Fields GraphMaterial(unsigned type)
 	}
 	return fields;
 }
+// Prepared v6/v5 compatibility and camera wire cases. Not executed here.
+static void ExtendedPbrCameraContract()
+{
+ namespace m=d::material;
+ auto graphFields=GraphMaterial(1);
+ auto graph=graphFields.at({1,d::Material,m::kGraphField});
+ auto old=graph;d::W32(old.data(),5);d::W64(old.data()+16,m::StructureHash(old.data(),unsigned(old.size())));
+ Require(m::ValidGraph(old.data(),unsigned(old.size())),"v5 graph reader was removed");
+ const auto oldGeneration=d::R64(old.data()+16);
+ d::Model model;
+ for(const auto& [key,value]:Fixture())model.fields[key]=std::make_shared<const d::Bytes>(value);
+ for(auto [key,value]:graphFields)
+ {
+  if(key.field==m::kGraphField)value=old;
+  if(m::IsSocketField(key.field))
+  {
+   if(m::FieldSocket(key.field)>=10)continue;
+   d::W64(value.data(),oldGeneration);
+  }
+  model.fields[key]=std::make_shared<const d::Bytes>(value);
+ }
+ std::string error;Require(model.Validate(error),"v5 material requires new v6 sockets");
+ model.fields[{1,d::Material,m::kGraphField}]=std::make_shared<const d::Bytes>(graph);
+ for(const auto& [key,value]:graphFields)if(m::IsSocketField(key.field) && m::FieldSocket(key.field)<10)model.fields[key]=std::make_shared<const d::Bytes>(value);
+ Require(!model.Validate(error),"v6 accepts incomplete extended sockets");
+ const auto& coat=graphFields.at({1,d::Material,m::Field(1,14)});
+ Require(m::ValidParameter(m::Principled,14,coat.data(),unsigned(coat.size()),d::R64(graph.data()+16)),"default Coat IOR rejected");
+ auto invalid=coat;d::WF(invalid.data()+m::kValueHeader,.9f);
+ Require(!m::ValidParameter(m::Principled,14,invalid.data(),unsigned(invalid.size()),d::R64(graph.data()+16)),"Coat IOR below one accepted");
+ auto view=Floats({-1,1,-1,1,1,0});d::W32(view.data()+20,1);
+ Require(d::ValidScalar({1,d::Camera,4},view.data(),unsigned(view.size())),"extended viewplane rejected");
+ d::WF(view.data()+4,-2);
+ Require(!d::ValidScalar({1,d::Camera,4},view.data(),unsigned(view.size())),"inverted viewplane accepted");
+ auto dof=Floats({10,.002f,0,0,1});d::W32(dof.data()+8,6);
+ Require(d::ValidScalar({1,d::Camera,5},dof.data(),unsigned(dof.size())),"analytic DOF rejected");
+ d::W32(dof.data()+8,2);
+ Require(!d::ValidScalar({1,d::Camera,5},dof.data(),unsigned(dof.size())),"two-blade aperture accepted");
+}
 static void MaterialContract()
 {
 	const auto principal=GraphMaterial(1),diffuse=GraphMaterial(0);
@@ -239,6 +277,123 @@ static void BindingContract()
 	reassigned[{2,d::Mesh,b::kMapField}]=selected;now+=200;Require(Publish(box,reassigned)&&box.Next(),"reassignment plus material removal");
 	model=Apply(model,Packet(box));Require(model.Get(d::Mesh,2,1)==mesh&&!model.Present(d::Material,1),"legacy IDs forced geometry rewrite or material retention");
 }
+// M6a/M7 wire regression cases, prepared only; execution requires permission.
+static void ContextNormalContract()
+{
+ namespace m=d::material;
+ const unsigned types[]={m::Principled,m::UvMap,m::Mapping,m::ImageTexture,m::NormalMap,m::Bump};
+ // Normal -> Bump -> Surface, image color -> Normal and alpha -> height.
+ const unsigned wires[][4]={{6,0,1,10},{2,0,3,4},{3,0,4,6},{4,0,5,5},{4,1,6,4},{5,0,6,6}};
+ d::Bytes graph(m::kHeader+6*m::kNode+6*m::kLink);
+ d::W32(graph.data(),m::kVersion);d::W32(graph.data()+4,6);d::W32(graph.data()+8,6);d::W32(graph.data()+12,1);
+ for(unsigned i=0;i<6;++i){d::W32(graph.data()+m::kHeader+i*m::kNode,i+1);d::W32(graph.data()+m::kHeader+i*m::kNode+4,types[i]);}
+ for(unsigned i=0;i<6;++i)for(unsigned j=0;j<4;++j)d::W32(graph.data()+m::kHeader+6*m::kNode+i*m::kLink+j*4,wires[i][j]);
+ d::W64(graph.data()+16,m::StructureHash(graph.data(),unsigned(graph.size())));
+ Require(m::ValidGraph(graph.data(),unsigned(graph.size()))&&m::NeedsBinding(graph.data()),"normal/bump/context graph rejected");
+ auto wrong=graph;d::W32(wrong.data()+m::kHeader+6*m::kNode,4); // RGB -> Normal, never an implicit vector conversion.
+ d::W64(wrong.data()+16,m::StructureHash(wrong.data(),unsigned(wrong.size())));
+ Require(!m::ValidGraph(wrong.data(),unsigned(wrong.size())),"color accepted as a surface normal");
+ wrong=graph;d::W32(wrong.data(),2);Require(!m::ValidGraph(wrong.data(),unsigned(wrong.size())),"old material schema accepted");
+ const d::U64 generation=d::R64(graph.data()+16);
+ auto parameter=[&](unsigned type,const d::Bytes& payload){d::Bytes out(m::kValueHeader+payload.size());d::W64(out.data(),generation);d::W32(out.data()+8,type);std::memcpy(out.data()+m::kValueHeader,payload.data(),payload.size());return out;};
+ auto scale=parameter(m::Vector3,Floats({-1,2,1}));
+ Require(m::ValidParameter(m::Mapping,3,scale.data(),unsigned(scale.size()),generation),"signed context scale rejected");
+ d::WF(scale.data()+m::kValueHeader,0);
+ Require(!m::ValidParameter(m::Mapping,3,scale.data(),unsigned(scale.size()),generation),"zero context scale accepted");
+ auto convention=parameter(m::Word,Word(1));
+ Require(m::ValidParameter(m::NormalMap,4,convention.data(),unsigned(convention.size()),generation),"DirectX convention rejected");
+ d::W32(convention.data()+m::kValueHeader,2);
+ Require(!m::ValidParameter(m::NormalMap,4,convention.data(),unsigned(convention.size()),generation),"unknown convention accepted");
+ auto height=parameter(m::Scalar,Floats({-.25f}));
+ Require(m::ValidParameter(m::Bump,4,height.data(),unsigned(height.size()),generation),"signed bump height rejected");
+ Require(!m::ValidParameter(m::Bump,2,height.data(),unsigned(height.size()),generation),"negative bump distance accepted");
+ auto name=parameter(m::Utf8,d::Bytes{0});
+ Require(m::ValidParameter(m::UvMap,1,name.data(),unsigned(name.size()),generation),"implicit passthrough UV name rejected");
+ // Native/host acceptance also verifies coalescing and delta-versus-full state.
+}
+// Converter v4: packed channels remain distinct, and native color arithmetic
+// accepts signed affine coefficients without weakening normal/vector typing.
+// Prepared source cases; no execution without separate user permission.
+static void ConverterChannelContract()
+{
+ namespace m=d::material;
+ const unsigned types[]={m::Principled,m::ImageTexture,m::RgbSplit,m::ColorAdjust};
+ const unsigned wires[][4]={{4,0,1,1},{3,1,1,3},{3,2,1,4},{2,0,3,1},{2,0,4,1}};
+ d::Bytes graph(m::kHeader+4*m::kNode+5*m::kLink);
+ d::W32(graph.data(),m::kVersion);d::W32(graph.data()+4,4);d::W32(graph.data()+8,5);d::W32(graph.data()+12,1);
+ for(unsigned i=0;i<4;++i){d::W32(graph.data()+m::kHeader+i*m::kNode,i+1);d::W32(graph.data()+m::kHeader+i*m::kNode+4,types[i]);}
+ for(unsigned i=0;i<5;++i)for(unsigned j=0;j<4;++j)d::W32(graph.data()+m::kHeader+4*m::kNode+i*m::kLink+j*4,wires[i][j]);
+ d::W64(graph.data()+16,m::StructureHash(graph.data(),unsigned(graph.size())));
+ Require(m::ValidGraph(graph.data(),unsigned(graph.size())),"packed G roughness/B metallic graph rejected");
+ auto invalid=graph;d::W32(invalid.data()+m::kHeader+4*m::kNode+m::kLink+4,3);
+ d::W64(invalid.data()+16,m::StructureHash(invalid.data(),unsigned(invalid.size())));
+ Require(!m::ValidGraph(invalid.data(),unsigned(invalid.size())),"fourth RGB splitter output accepted");
+ invalid=graph;d::W32(invalid.data(),3);
+ Require(!m::ValidGraph(invalid.data(),unsigned(invalid.size())),"v3 graph accepted by current contract");
+ d::Bytes coefficient(m::kValueHeader+12);d::W64(coefficient.data(),d::R64(graph.data()+16));d::W32(coefficient.data()+8,m::Color3);
+ for(unsigned i=0;i<3;++i)d::WF(coefficient.data()+m::kValueHeader+i*4,-1);
+ Require(m::ValidParameter(m::ColorAdjust,2,coefficient.data(),unsigned(coefficient.size()),d::R64(graph.data()+16)),"affine inversion coefficient rejected");
+ d::WF(coefficient.data()+m::kValueHeader,std::numeric_limits<float>::infinity());
+ Require(!m::ValidParameter(m::ColorAdjust,2,coefficient.data(),unsigned(coefficient.size()),d::R64(graph.data()+16)),"infinite color coefficient accepted");
+}
+// M8a portable contract cases. Prepared only; execution needs separate approval.
+static void NodeLayerContract()
+{
+ namespace m=d::material;
+ const unsigned types[]={m::MixClosure,m::Principled,m::Transparent,m::MaskMultiply,m::MixColor};
+ const unsigned wires[][4]={{4,0,1,1},{2,0,1,2},{3,0,1,3},{5,0,2,1}};
+ d::Bytes graph(m::kHeader+5*m::kNode+4*m::kLink);
+ d::W32(graph.data(),m::kVersion);d::W32(graph.data()+4,5);d::W32(graph.data()+8,4);d::W32(graph.data()+12,1);
+ for(unsigned i=0;i<5;++i){d::W32(graph.data()+m::kHeader+i*m::kNode,i+1);d::W32(graph.data()+m::kHeader+i*m::kNode+4,types[i]);}
+ for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)d::W32(graph.data()+m::kHeader+5*m::kNode+i*m::kLink+j*4,wires[i][j]);
+ const auto rehash=[](d::Bytes& value){d::W64(value.data()+16,m::StructureHash(value.data(),unsigned(value.size())));};
+ rehash(graph);
+ Require(m::ValidGraph(graph.data(),unsigned(graph.size())),"mixed shader root with non-root Principled rejected");
+ auto missing=graph;
+ missing.erase(missing.begin()+m::kHeader+5*m::kNode+m::kLink,missing.begin()+m::kHeader+5*m::kNode+2*m::kLink);
+ d::W32(missing.data()+8,3);rehash(missing);
+ Require(!m::ValidGraph(missing.data(),unsigned(missing.size())),"Mix Shader with missing closure accepted");
+ auto old=graph;d::W32(old.data(),4);rehash(old);
+ Require(!m::ValidGraph(old.data(),unsigned(old.size())),"old graph version accepted for layered nodes");
+ const auto generation=d::R64(graph.data()+16);
+ const auto parameter=[&](unsigned type,const d::Bytes& payload)
+ {
+  d::Bytes value(m::kValueHeader+payload.size());d::W64(value.data(),generation);d::W32(value.data()+8,type);
+  std::memcpy(value.data()+m::kValueHeader,payload.data(),payload.size());return value;
+ };
+ Fields fields=Fixture();for(unsigned socket=1;socket<=9;++socket)fields.erase({1,d::Material,socket});
+ fields[{1,d::Material,m::kGraphField}]=graph;
+ const auto principal=GraphMaterial(1);
+ for(unsigned socket=1;socket<=m::ParameterCount(m::Principled);++socket)
+ {
+  auto value=principal.at({1,d::Material,m::Field(1,socket)});d::W64(value.data(),generation);
+  fields[{1,d::Material,m::Field(2,socket)}]=value;
+ }
+ fields[{1,d::Material,m::Field(1,1)}]=parameter(m::Scalar,Floats({.5f}));
+ fields[{1,d::Material,m::Field(3,1)}]=parameter(m::Color3,Floats({1,1,1}));
+ fields[{1,d::Material,m::Field(4,1)}]=parameter(m::Scalar,Floats({1}));
+ fields[{1,d::Material,m::Field(4,2)}]=parameter(m::Scalar,Floats({.75f}));
+ fields[{1,d::Material,m::Field(5,1)}]=parameter(m::Scalar,Floats({.5f}));
+ fields[{1,d::Material,m::Field(5,2)}]=parameter(m::Color3,Floats({.1f,.2f,.3f}));
+ fields[{1,d::Material,m::Field(5,3)}]=parameter(m::Color3,Floats({2,4,8}));
+ const auto& hdr=fields.at({1,d::Material,m::Field(5,3)});
+ Require(m::ValidParameter(m::MixColor,3,hdr.data(),unsigned(hdr.size()),generation),"Mix Color clamped HDR inputs");
+ auto invalid=fields.at({1,d::Material,m::Field(1,1)});d::WF(invalid.data()+m::kValueHeader,1.01f);
+ Require(!m::ValidParameter(m::MixClosure,1,invalid.data(),unsigned(invalid.size()),generation),"invalid stored closure factor accepted");
+ d::Quality quality;quality.width=640;quality.height=400;
+ d::Mailbox box(Clock);now+=1000;
+ Require(box.Begin(340,quality)&&Publish(box,fields)&&box.Next(),"layered full scene publication");
+ const auto full=Packet(box);auto state=Apply({},full);Ack(box,full);
+ Fields edit;edit[{1,d::Material,m::Field(4,2)}]=parameter(m::Scalar,Floats({.25f}));
+ now+=1000;Require(Publish(box,edit)&&box.Next(),"mask strength delta missing");
+ const auto changed=Packet(box);
+ Require(changed.operations.size()==1&&changed.operations[0].key==edit.begin()->first,"mask edit changed graph or geometry");
+ state=Apply(state,changed);Ack(box,changed);
+ fields[edit.begin()->first]=edit.begin()->second;
+ d::Mailbox fresh(Clock);Require(fresh.Begin(341,quality)&&Publish(fresh,fields)&&fresh.Next(),"independent layered full export missing");
+ const auto independent=Apply({},Packet(fresh));
+ Require(Same(state,independent),"layered delta differs from independent full state");
+}
 int main()
 {
 	const auto fixture=Fixture();d::Quality q;q.width=640;q.height=400;
@@ -302,7 +457,11 @@ int main()
 	Require(cinecycles::LightColor(red,green,blue)&&red==1.3&&green==.2&&blue==0,"gamut clamp destroyed HDR or retained negative radiance");
 	red=std::numeric_limits<double>::quiet_NaN();Require(!cinecycles::LightColor(red,green,blue),"nonfinite color accepted");
 	red=1.;green=std::numeric_limits<double>::infinity();Require(!cinecycles::LightColor(red,green,blue),"infinite color accepted");
+	ExtendedPbrCameraContract();
 	MaterialContract();
+	ContextNormalContract();
+	ConverterChannelContract();
+	NodeLayerContract();
 	ObjectContract();
 	BindingContract();
 	std::cout<<checks<<" incremental model/mailbox checks passed\n";

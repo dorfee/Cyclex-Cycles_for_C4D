@@ -6,6 +6,8 @@
 #include "c4d.h"
 #include "plugin_ids.h"
 #include "material_nodes.h"
+#include "feedback.h"
+#include "render_settings.h"
 
 cinema::Bool
 RegisterCinecyclesRenderer();
@@ -27,14 +29,27 @@ BuildMenus();
 cinema::Bool
 cinema::PluginStart()
 {
-	return RegisterCinecyclesRenderer() && cinecycles::RegisterPreview() && cinecycles::RegisterEditorProbe() && cinecycles::RegisterTags() &&
-				 cinecycles::RegisterMaterialCommands();
+	if (!RegisterCinecyclesRenderer() || !cinecycles::RegisterPreview() ||
+		!cinecycles::RegisterEditorProbe() || !cinecycles::RegisterTags() ||
+		!cinecycles::RegisterMaterialCommands() || !cinecycles::RegisterRenderCommands())
+		return false;
+	// Auxiliary diagnostics must not remove the renderer and all node assets
+	// when registration of its optional command/pump fails.
+	if (!cinecycles::RegisterFeedback())
+		cinema::GePrint("Cinecycles: Feedback registration failed; renderer remains available."_s);
+	if (!cinecycles::RegisterViewportDiagnostics())
+		cinema::GePrint("Cinecycles: optional viewport diagnostics unavailable; renderer remains available."_s);
+	if (!cinecycles::RegisterViewportProbe())
+		cinema::GePrint("Cinecycles: optional RS viewport boundary probe unavailable."_s);
+	return true;
 }
 
 void
 cinema::PluginEnd()
 {
 	cinecycles::ShutdownPreview();
+	cinecycles::ShutdownViewportDiagnostics();
+	cinecycles::FeedbackShutdown();
 }
 
 cinema::Bool
@@ -44,6 +59,8 @@ cinema::PluginMessage(cinema::Int32 id, void *)
 	if (id == C4DPL_ENDACTIVITY || id == C4DPL_SHUTDOWNTHREADS)
 	{
 		cinecycles::ShutdownPreview();
+		cinecycles::ShutdownViewportDiagnostics();
+		cinecycles::FeedbackShutdown();
 		return true;
 	}
 	if (id == C4DPL_BUILDMENU)

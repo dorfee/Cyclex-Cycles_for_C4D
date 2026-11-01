@@ -80,3 +80,10 @@ if(WIN32)
   target_compile_features(delta_client_tests PRIVATE cxx_std_20)
   target_compile_options(delta_client_tests PRIVATE /W4 /WX /permissive- /EHsc)
 endif()
+
+# Prepared Render Settings wire boundary checks. Execution requires a separate user command.
+add_executable(render_settings_tests tests/shared/render_settings_tests.cpp)
+target_include_directories(render_settings_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(render_settings_tests PRIVATE cxx_std_20)
+set_target_properties(render_settings_tests PROPERTIES CXX_EXTENSIONS OFF)
+add_test(NAME render_settings COMMAND render_settings_tests)

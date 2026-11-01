@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Viewport lifecycle adapted from Maxon SDK2026.3 example.nodes/source/space/
+// {nodespaceviewportmaterial,viewporttextureprovider}_impl.cpp.
+// Copyright MAXON Computer GmbH. SDK example Apache-2.0 attribution applies.
+// Pixel decoding/profile conversion: ready example.image / ImageTexture API.
+// No document mutation, hidden materials, render session or new Cycles node.
+namespace viewport39
+{
+namespace View = maxon::NODESPACE::EXCHANGE::BUNDLE::VIEWPORTMATERIAL;
+namespace Wire = delta::material;
+using Sample = maxon::nodes::SampleFloat32;
+const maxon::Id kPlan("org.cinecycles.viewport.snapshot");
+const maxon::Id kNodes("nodes"), kParams("params"), kLinks("links");
+const maxon::Id kType("type"), kRoot("root"), kSocket("socket"), kOutput("output");
+const maxon::Id kFallback("fallback"), kDynamic("dynamic"), kCount("count");
+const maxon::Id kUrl("url"), kSpace("colorspace"), kFilter("filter"), kExtension("extension"), kAlpha("alpha");
+const maxon::Id kOperation("operation"), kFactor("factor");
+const maxon::Id kPresentedFallback("presentedfallback"), kScalar("scalar");
+
+Sample Pixel(const Vector& v, Float a=1)
+{
+	return Sample(Float32(v.x), Float32(v.y), Float32(v.z), Float32(a));
+}
+Vector SampleRgb(const Sample& s) { return Vector(s.x,s.y,s.z); }
+Float Grey(const Sample& s) { return .2126*s.x+.7152*s.y+.0722*s.z; }
+Float Unit(Float v) { return Max(0.0,Min(1.0,v)); }
+Sample Blend(const Sample& a,const Sample& b,Float t)
+{
+	return Sample(Float32(a.x+(b.x-a.x)*t),Float32(a.y+(b.y-a.y)*t),
+		Float32(a.z+(b.z-a.z)*t),Float32(a.w+(b.w-a.w)*t));
+}
+Bool Enabled()
+{
+	Char value[8]{};
+	return GetEnvironmentVariableA("CINECYCLES_VIEWPORT_TEXTURES",value,8)==0 || value[0]!='0';
+}
+void Hash(UInt64& h,const void *bytes,Int count)
+{
+	const UChar *p=static_cast<const UChar *>(bytes);
+	for(Int i=0;i<count;++i) h=(h^p[i])*1099511628211ull;
+}
+void HashVector(UInt64& h,const Vector& v)
+{
+	const Float values[]={v.x,v.y,v.z};Hash(h,values,sizeof(values));
+}
+maxon::Result<maxon::DataDictionary> Snapshot(GraphCapture& capture,UInt32 root,
+	UInt32 socket,UInt32 output,const Vector& fallback,UInt64& hash)
+{
+	iferr_scope;
+	capture.Finish(root) iferr_return;
+	maxon::DataDictionary program,nodes;
+	UInt32 last=0;
+	for(const auto& entry:capture.nodes)
+	{
+		last=Max(last,entry.id);maxon::DataDictionary node,parameters,links;
+		node.Set(kType,Int32(entry.type)) iferr_return;
+		for(const auto& p:capture.result.parameters)
+		{
+			if(p.node!=entry.id) continue;
+			if(p.type==Wire::Utf8)
+			{
+				// Native viewport texture exchange does not carry an object UV-map
+				// selection. Never silently substitute the first UV for a named one.
+				if(p.bytes.GetCount()>1) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Named UV maps need a viewport assignment adapter."_s);
+				continue;
+			}
+			Vector v;
+			if(p.type==Wire::Word) v=Vector(delta::R32(p.bytes.GetFirst()));
+			else if(p.type==Wire::Scalar) v=Vector(delta::RF(p.bytes.GetFirst()));
+			else if(p.bytes.GetCount()==12) v=Vector(delta::RF(p.bytes.GetFirst()),delta::RF(p.bytes.GetFirst()+4),delta::RF(p.bytes.GetFirst()+8));
+			else return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid viewport parameter snapshot."_s);
+			if(entry.type==Wire::NormalMap && p.socket==2 && v.x!=0)
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Viewport normal maps require tangent space."_s);
+			parameters.Set(Int32(p.socket),maxon::Vector(v)) iferr_return;
+			Hash(hash,&p.socket,sizeof(p.socket));HashVector(hash,v);
+		}
+		for(const auto& link:capture.links) if(link.target==entry.id)
+		{
+			links.Set(Int32(link.socket),maxon::IntVector2d(link.from,link.output)) iferr_return;
+		}
+		for(const auto& image:capture.result.images) if(image.id==entry.id)
+		{
+			maxon::Url url;url.SetUrl(maxon::String(image.filename),true) iferr_return;
+			node.Set(kUrl,url) iferr_return;
+			node.Set(kSpace,Int32(image.colorspace)) iferr_return;
+			node.Set(kFilter,Int32(image.interpolation)) iferr_return;
+			node.Set(kExtension,Int32(image.extension)) iferr_return;
+			node.Set(kAlpha,Int32(image.alpha)) iferr_return;
+			const UInt64 pathHash=UInt64(url.GetHashCode());Hash(hash,&pathHash,sizeof(pathHash));
+			if(url.GetScheme()==maxon::URLSCHEME_FILESYSTEM)
+			{
+				// File metadata only; pixel decoding remains in ComputeIteration.
+				// A later exchange query notices replacement at the same filename.
+				iferr(const auto modified=url.IoGetTime(maxon::IOTIMEMODE::MODIFIED)) {}
+				else {const UInt64 time=modified.GetUnixTimestamp();Hash(hash,&time,sizeof(time));}
+			}
+			const UInt32 options[]={image.colorspace,image.interpolation,image.extension,image.alpha};Hash(hash,options,sizeof(options));
+		}
+		node.Set(kParams,parameters) iferr_return;node.Set(kLinks,links) iferr_return;
+		nodes.Set(Int32(entry.id),node) iferr_return;
+	}
+	Hash(hash,capture.result.structure.GetFirst(),capture.result.structure.GetCount());
+	Hash(hash,&socket,sizeof(socket));Hash(hash,&output,sizeof(output));HashVector(hash,fallback);
+	program.Set(kNodes,nodes) iferr_return;program.Set(kCount,Int32(last+1)) iferr_return;
+	program.Set(kRoot,Int32(root)) iferr_return;program.Set(kSocket,Int32(socket)) iferr_return;
+	program.Set(kOutput,Int32(output)) iferr_return;program.Set(kFallback,maxon::Vector(fallback)) iferr_return;
+	program.Set(kDynamic,capture.nodes.GetCount()>1 || socket==0) iferr_return;
+	return program;
+}
+maxon::Result<maxon::DataDictionary> ConstantProgram(const Vector& fallback,UInt64& hash)
+{
+	iferr_scope;
+	maxon::DataDictionary constant;
+	constant.Set(kFallback,maxon::Vector(fallback)) iferr_return;
+	constant.Set(kDynamic,false) iferr_return;HashVector(hash,fallback);return constant;
+}
+maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode& surface,
+	const char *port,UInt32 socket,const Vector& fallback,UInt64& hash,Bool enabled,BaseDocument *document)
+{
+	iferr_scope_handler
+	{
+		// Per-channel fallback: an unsupported Normal input must not erase a
+		// valid Base Color image. Unknown varying inputs use their stored default.
+		return ConstantProgram(fallback,hash);
+	};
+	const auto constant=ConstantProgram(fallback,hash) iferr_return;
+	if(!enabled) return constant;
+	MaterialGraphData data;GraphCapture capture(data);capture.viewport=true;
+	capture.document=document;
+	capture.global=capture.EffectiveContext(surface,maxon::GraphNode()) iferr_return;
+	const auto input=surface.GetInputs().FindChild(maxon::Id(port)) iferr_return;
+	const auto source=ImageSource(input,&data.inputRejected) iferr_return;
+	if(!source.IsValid()) return constant;
+	const UInt32 root=capture.AddNode(Wire::Principled) iferr_return;
+	const UInt32 type=Wire::ParameterType(Wire::Principled,socket);
+	if(type==Wire::Scalar) { capture.Scalar(root,socket,fallback.x) iferr_return; }
+	else { capture.VectorValue(root,socket,fallback,type) iferr_return; }
+	capture.Input(surface,port,root,socket,type,socket==1||socket==2?1:2,capture.global) iferr_return;
+	// Input also resolves SDK constant/math nodes through its established
+	// effective-value path. Keep those values instead of stale stored defaults.
+	Vector effective=fallback;
+	for(const auto& p:data.parameters) if(p.node==root && p.socket==socket)
+	{
+		if(p.type==Wire::Scalar) effective=Vector(delta::RF(p.bytes.GetFirst()));
+		else if(p.bytes.GetCount()==12) effective=Vector(delta::RF(p.bytes.GetFirst()),delta::RF(p.bytes.GetFirst()+4),delta::RF(p.bytes.GetFirst()+8));
+	}
+	return Snapshot(capture,root,socket,0,effective,hash);
+}
+template<typename KEY>
+maxon::Result<void> ColorChannel(maxon::DataDictionary& parameters,ViewportBakePlan& plan,
+	KEY&& key,const maxon::DataDictionary& program,UInt stamp)
+{
+	iferr_scope;
+	auto v=program.Get(kPresentedFallback,program.Get(kFallback,maxon::Vector(0)));
+	if(!(v.x>=-1e30 && v.x<=1e30 && v.y>=-1e30 && v.y<=1e30 && v.z>=-1e30 && v.z<=1e30)) v=maxon::Vector(.8);
+	const Bool dynamic=program.Get(kDynamic,false);
+	maxon::nodes::MaterialExchangeInterface::Insert(parameters,key,maxon::Color(v.x,v.y,v.z),!dynamic,stamp) iferr_return;
+	if(dynamic)
+	{
+		maxon::DataDictionary copy=program;copy.Set(kPresentedFallback,v) iferr_return;
+		plan.channels.Set(maxon::Id(key.Get()),copy) iferr_return;
+	}
+	return maxon::OK;
+}
+template<typename KEY>
+maxon::Result<void> ScalarChannel(maxon::DataDictionary& parameters,ViewportBakePlan& plan,
+	KEY&& key,const maxon::DataDictionary& program,Float fallback,UInt stamp,Int operation=0,Float factor=1)
+{
+	iferr_scope;
+	const Bool dynamic=program.Get(kDynamic,false);
+	const auto constant=program.Get(kFallback,maxon::Vector(fallback));
+	fallback=.2126*constant.x+.7152*constant.y+.0722*constant.z;
+	if(operation==1) fallback=1-Unit(fallback);
+	else if(operation==2) {const Float metal=Unit(fallback);fallback=(1-metal)*factor+metal;}
+	if(!(fallback>=-1e30 && fallback<=1e30)) fallback=0;
+	maxon::nodes::MaterialExchangeInterface::Insert(parameters,key,fallback,!dynamic,stamp) iferr_return;
+	if(dynamic)
+	{
+		maxon::DataDictionary copy=program;
+		copy.Set(kPresentedFallback,maxon::Vector(fallback)) iferr_return;
+		copy.Set(kScalar,true) iferr_return;
+		copy.Set(kOperation,Int32(operation)) iferr_return;copy.Set(kFactor,factor) iferr_return;
+		plan.channels.Set(maxon::Id(key.Get()),copy) iferr_return;
+	}
+	return maxon::OK;
+}
+}
+
+MAXON_METHOD maxon::Result<void> MaterialViewport::Initialize(const maxon::Id& intent,
+	const maxon::Id& type,const maxon::nodes::NodesGraphModelRef& graph,
+	const maxon::NodePath& end,const maxon::NodePath& solo)
+{
+	_type=type;_intent=intent;_graph=graph;_end=end;_solo=solo;
+	_diagnosticId=viewportdiag43::NewId();_diagnosticContext=FeedbackContext();
+	// Owner access is restricted to the safe main context; never infer it from
+	// whichever document is active while a job or Draw callback is running.
+	viewportdiag43::Owner(graph,_diagnosticContext);
+	if(viewportdiag43::Enabled()) viewportdiag43::Record(viewportdiag43::ExchangeInit,_diagnosticId,
+		String("intent=")+String(intent.ToString())+String(" type=")+String(type.ToString())+String(" end=")+String(end.ToString())+String(" solo=")+String(solo.ToString()),_diagnosticContext);
+	return maxon::OK;
+}
+MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialParameters()
+{
+	iferr_scope_handler
+	{
+		viewportdiag43::Error(_diagnosticId,"GetMaterialParameters",err,_diagnosticContext);
+		_planLock.Lock();_plan=ViewportBakePlan();_planLock.Unlock();
+		return maxon::nodes::MaterialExchangeInterface::LoadMaterialDefaults(_type);
+	};
+	namespace v=viewport39;
+	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Query,_diagnosticId,"GetMaterialParameters entered"_s,_diagnosticContext);
+	const auto defaults=[&](const char *reason)->maxon::Result<maxon::DataDictionary>
+	{
+		iferr_scope;
+		if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Defaults,_diagnosticId,String(reason),_diagnosticContext);
+		const auto parameters=maxon::nodes::MaterialExchangeInterface::LoadMaterialDefaults(_type) iferr_return;
+		if(viewportdiag43::Enabled())viewportdiag43::ParametersSnapshot(_diagnosticId,parameters,0,_diagnosticContext);
+		return parameters;
+	};
+	_planLock.Lock();_plan=ViewportBakePlan();_planLock.Unlock();
+	if(_type!=v::View::GetId() || (_end.IsEmpty() && _solo.IsEmpty()))
+		return defaults("unsupported bundle or missing end/solo");
+	const Bool enabled=v::Enabled();
+	const auto subject=_graph.GetNode(_solo.IsPopulated()?_solo:_end);
+	MaterialGraphData query;GraphCapture inspect(query);inspect.viewport=true;
+	const auto asset=inspect.Asset(subject) iferr_return;
+	maxon::GraphNode surface=subject;
+	if(asset==kMaterialOutput)
+	{
+		const auto input=subject.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+		const auto source=ImageSource(input,&query.inputRejected) iferr_return;
+		if(!source.IsValid()) return defaults("material output has no recognized source");
+		surface=source.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+	}
+	const auto surfaceAsset=inspect.Asset(surface) iferr_return;
+	ViewportBakePlan plan;maxon::DataDictionary parameters;UInt64 hash=14695981039346656037ull;
+	if(!IsCinecyclesSurface(surfaceAsset))
+	{
+		// Solo is explicitly unlit. Only known portable outputs are evaluated;
+		// a closure mixture is not advertised as an exact viewport BRDF.
+		if(_solo.IsEmpty()) return defaults("end source is not a B/C surface");
+		const UInt32 type=GraphCapture::NodeType(surfaceAsset);
+		const char *output=type==v::Wire::ImageTexture?"color":type==v::Wire::MaskMultiply?"value":
+			type==v::Wire::NormalMap||type==v::Wire::Bump?"normal":"color";
+		maxon::DataDictionary program;
+		program.Set(v::kFallback,maxon::Vector(.8)) iferr_return;program.Set(v::kDynamic,false) iferr_return;
+		if(enabled && type && type!=v::Wire::MixClosure && type!=v::Wire::Transparent)
+		{
+			if(_end.IsPopulated())
+			{
+				const auto endNode=_graph.GetNode(_end);
+				if(endNode.IsValid()) {inspect.global=inspect.EffectiveContext(endNode,maxon::GraphNode()) iferr_return;}
+			}
+			iferr(const auto from=inspect.VisitNode(surface,maxon::Id(output),inspect.global,1)) {}
+			else {if(from.id) {program=v::Snapshot(inspect,from.id,0,from.type,Vector(.8),hash) iferr_return;}}
+		}
+		plan.stamp=UInt(hash^(hash>>32));
+		maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::TYPE,v::View::TYPE_ENUM_CONSTANT,true,0) iferr_return;
+		v::ColorChannel(parameters,plan,v::View::EMISSION_COLOR,program,plan.stamp) iferr_return;
+		maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::EMISSION_COLOR_WEIGHT,1.0,true,0) iferr_return;
+	}
+	else
+	{
+		auto value=ReadNode(surface,true) iferr_return;
+		// Preserve the former viewport's SDK effective-constant Specular input.
+		// A varying Specular map remains a documented constant approximation.
+		iferr(const auto effectiveSpecular=Value<Float>(surface,"specular",false)) {}
+		else {value.specular=effectiveSpecular;}
+		BaseDocument *document=nullptr;
+		if(GeIsMainThreadAndNoDrawThread())
+		{
+			auto *owner=NodeMaterial::GetMaterial(_graph);if(owner) document=owner->GetDocument();
+		}
+		v::Hash(hash,&value.specular,sizeof(value.specular));
+		const auto base=v::SurfaceInput(surface,"base_color",1,value.color,hash,enabled,document) iferr_return;
+		const auto rough=v::SurfaceInput(surface,"roughness",3,Vector(value.roughness),hash,enabled,document) iferr_return;
+		const auto alpha=v::SurfaceInput(surface,"alpha",8,Vector(value.alpha),hash,enabled,document) iferr_return;
+		const auto emission=v::SurfaceInput(surface,"emission_color",2,value.emission,hash,enabled,document) iferr_return;
+		const auto strength=v::SurfaceInput(surface,"emission_strength",9,Vector(value.emissionStrength),hash,enabled,document) iferr_return;
+		const auto metal=v::SurfaceInput(surface,"metallic",4,Vector(value.metallic),hash,enabled,document) iferr_return;
+		const auto ior=v::SurfaceInput(surface,"ior",5,Vector(value.ior),hash,enabled,document) iferr_return;
+		const auto transmission=v::SurfaceInput(surface,"transmission",7,Vector(value.transmission),hash,enabled,document) iferr_return;
+		const auto normal=v::SurfaceInput(surface,"normal",10,Vector(.5,.5,1),hash,enabled,document) iferr_return;
+		const Float metallic=metal.Get(v::kFallback,maxon::Vector(value.metallic)).x;
+		const auto baseColor=base.Get(v::kFallback,maxon::Vector(value.color));
+		plan.stamp=UInt(hash^(hash>>32));if(!plan.stamp) plan.stamp=1;
+		if(metallic>=.5)
+		{maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::TYPE,v::View::TYPE_ENUM_METAL,true,0) iferr_return;}
+		else
+		{maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::TYPE,v::View::TYPE_ENUM_DIELECTRIC,true,0) iferr_return;}
+		v::ColorChannel(parameters,plan,v::View::BASE_COLOR,base,plan.stamp) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::BASE_COLOR_WEIGHT,metal,1-value.metallic,plan.stamp,1) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::SPECULAR_ROUGHNESS,rough,value.roughness,plan.stamp) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::SPECULAR_IOR,ior,value.ior,plan.stamp) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::SPECULAR_COLOR_WEIGHT,metal,
+			(1-value.metallic)*value.specular+value.metallic,plan.stamp,2,value.specular) iferr_return;
+		maxon::DataDictionary specular=base;
+		if(metallic==0) {specular.Set(v::kDynamic,false) iferr_return;}
+		specular.Set(v::kOperation,Int32(3)) iferr_return;specular.Set(v::kFactor,metallic) iferr_return;
+		specular.Set(v::kPresentedFallback,maxon::Vector(Vector(1-metallic)+Vector(baseColor)*metallic)) iferr_return;
+		v::ColorChannel(parameters,plan,v::View::SPECULAR_COLOR,specular,plan.stamp) iferr_return;
+		v::ColorChannel(parameters,plan,v::View::EMISSION_COLOR,emission,plan.stamp) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::EMISSION_COLOR_WEIGHT,strength,value.emissionStrength,plan.stamp) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::ALPHA,alpha,value.alpha,plan.stamp) iferr_return;
+		v::ScalarChannel(parameters,plan,v::View::TRANSMISSIVITY,transmission,value.transmission,plan.stamp) iferr_return;
+		const auto n=normal.Get(v::kFallback,maxon::Vector(.5,.5,1));const Bool dynamic=normal.Get(v::kDynamic,false);
+		maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::BASE_NORMAL,n,!dynamic,plan.stamp) iferr_return;
+		maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::SPECULAR_NORMAL,n,!dynamic,plan.stamp) iferr_return;
+		maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::BASE_NORMAL_WEIGHT,dynamic?1.0:0.0,true,0) iferr_return;
+		maxon::nodes::MaterialExchangeInterface::Insert(parameters,v::View::SPECULAR_NORMAL_WEIGHT,dynamic?1.0:0.0,true,0) iferr_return;
+		if(dynamic)
+		{
+			plan.channels.Set(maxon::Id(v::View::BASE_NORMAL.Get()),normal) iferr_return;
+			plan.channels.Set(maxon::Id(v::View::SPECULAR_NORMAL.Get()),normal) iferr_return;
+		}
+	}
+	// Copy-on-write dictionaries pin a complete generation, never mutable graph
+	// nodes. Configure may be called from another thread after this publication.
+	_planLock.Lock();_plan=plan;_planLock.Unlock();
+	if(viewportdiag43::Enabled())viewportdiag43::ParametersSnapshot(_diagnosticId,parameters,plan.stamp,_diagnosticContext);
+	return parameters;
+}
+MAXON_METHOD maxon::Result<void> MaterialViewport::ConfigureTextureProviderRequest(maxon::DataDictionaryObjectRef request)
+{
+	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"ConfigureTextureProviderRequest",err,_diagnosticContext);return err;};
+	_planLock.Lock();const maxon::DataDictionary snapshot=_plan.channels;_planLock.Unlock();
+	if(viewportdiag43::Enabled())
+	{
+		viewportdiag43::Record(viewportdiag43::Configure,_diagnosticId,String("dynamic_channels=")+String::IntToString(snapshot.GetCount()),_diagnosticContext);
+		// Diagnostic metadata is optional. An allocation failure must not reject
+		// an otherwise valid texture request.
+		iferr(request.Set(viewportdiag43::kTraceId,_diagnosticId)) {viewportdiag43::Error(_diagnosticId,"trace ID",err,_diagnosticContext);}
+		iferr(request.Set(viewportdiag43::kTraceDocument,static_cast<const maxon::String&>(_diagnosticContext.document))) {viewportdiag43::Error(_diagnosticId,"trace document",err,_diagnosticContext);}
+		iferr(request.Set(viewportdiag43::kTraceMaterial,static_cast<const maxon::String&>(_diagnosticContext.path))) {viewportdiag43::Error(_diagnosticId,"trace material",err,_diagnosticContext);}
+	}
+	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,ViewportTextureProvider::GetClass()) iferr_return;
+	request.Set(viewport39::kPlan,snapshot) iferr_return;return maxon::OK;
+}
+
+MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::DataDictionaryObjectRef request,maxon::Int)
+{
+	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"Provider Initialize",err,_diagnosticContext); _programs.Reset();return maxon::OK; };
+	namespace v=viewport39;
+	_diagnosticId=request.Get(viewportdiag43::kTraceId,UInt64(0));
+	_diagnosticContext=FeedbackContext();
+	_diagnosticContext.document=String(request.Get(viewportdiag43::kTraceDocument,maxon::String()));
+	_diagnosticContext.path=String(request.Get(viewportdiag43::kTraceMaterial,maxon::String()));
+	_programs.Reset();_images.Reset();_resolutions.Reset();_pending.Reset();_last=-1;_prepared=false;
+	const auto channels=request.Get(v::kPlan,maxon::DataDictionary());
+	const auto ids=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTUREIDS,maxon::Array<maxon::Id>());
+	_requested=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURESIZE,maxon::IntVector2d(256,256));
+	_requested.x=Max(Int(1),Min(Int(2048),_requested.x));_requested.y=Max(Int(1),Min(Int(2048),_requested.y));
+	_resize=Int(request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURE_RESIZE,maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::ALWAYS));
+	_progressive=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::PROGRESSIONTHRESHOLD,Int(1))!=0;
+	for(const auto& id:ids)
+	{
+		const auto source=channels.Get(id,maxon::DataDictionary());
+		if(!source.Get(v::kDynamic,false)) continue;
+		auto& program=_programs.Append() iferr_return;program.id=id;
+		program.root=UInt32(source.Get(v::kRoot,Int32(0)));program.socket=UInt32(source.Get(v::kSocket,Int32(0)));
+		program.output=UInt32(source.Get(v::kOutput,Int32(0)));program.fallback=source.Get(v::kFallback,maxon::Vector(0));
+		program.presentedFallback=source.Get(v::kPresentedFallback,maxon::Vector(program.fallback));
+		program.scalar=source.Get(v::kScalar,false);
+		program.operation=source.Get(v::kOperation,Int32(0));program.factor=source.Get(v::kFactor,Float(1));
+		const Int count=source.Get(v::kCount,Int32(0));
+		if(count<2 || count>256 || program.root==0 || program.root>=UInt32(count) || program.socket>=18)
+			{if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Invalid program count/root/socket"_s,_diagnosticContext);program.ready=false;continue;}
+		program.nodes.Resize(count) iferr_return;
+		const auto nodes=source.Get(v::kNodes,maxon::DataDictionary());
+		for(Int i=1;i<count;++i)
+		{
+			const auto record=nodes.Get(Int32(i),maxon::DataDictionary());auto& node=program.nodes[i];
+			node.type=UInt32(record.Get(v::kType,Int32(0)));
+			const auto params=record.Get(v::kParams,maxon::DataDictionary()),links=record.Get(v::kLinks,maxon::DataDictionary());
+			for(Int32 socket=1;socket<18;++socket)
+			{
+				node.values[socket]=params.Get(socket,maxon::Vector(0));
+				const auto link=links.Get(socket,maxon::IntVector2d(0));
+				if(link.x<0 || link.x>=count || link.y<0 || link.y>2){if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Invalid program link"_s,_diagnosticContext);program.ready=false;continue;}
+				node.from[socket]=UInt32(link.x);node.outputs[socket]=UInt32(link.y);
+			}
+			if(node.type!=v::Wire::ImageTexture) continue;
+			const auto url=record.Get(v::kUrl,maxon::Url());const UInt32 space=UInt32(record.Get(v::kSpace,Int32(0)));
+			Int index=0;while(index<_images.GetCount() && (_images[index].url!=url || _images[index].colorspace!=space)) ++index;
+			if(index==_images.GetCount())
+			{
+				if(index>=8){if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Per-request eight-image bound reached"_s,_diagnosticContext);program.ready=false;continue;}
+				auto& image=_images.Append() iferr_return;image.url=url;image.colorspace=space;
+			}
+			node.image=index;node.interpolation=UInt32(record.Get(v::kFilter,Int32(1)));
+			node.extension=UInt32(record.Get(v::kExtension,Int32(0)));node.alpha=UInt32(record.Get(v::kAlpha,Int32(0)));
+		}
+	}
+	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::ProviderInit,_diagnosticId,
+		String("requested_channels=")+String::IntToString(ids.GetCount())+String(" programs=")+String::IntToString(_programs.GetCount())+
+		String(" images=")+String::IntToString(_images.GetCount())+String(" requested=")+String::IntToString(_requested.x)+String("x")+String::IntToString(_requested.y),_diagnosticContext);
+	return maxon::OK;
+}
+
+maxon::Result<void> ViewportTextureProvider::Decode(ViewportDecodedImage& image,const maxon::JobRef& parent)
+{
+	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"Decode",err,_diagnosticContext); image.pixels=nullptr;image.loaded=false;return maxon::OK; };
+	if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"Decode entry"_s,_diagnosticContext);return maxon::OK;}
+	if(image.url.IsEmpty()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Empty image URL"_s,_diagnosticContext);return maxon::OK;}
+	// URL cache handles asset/preset I/O without a C4D document or scene graph.
+	const auto pin=maxon::UrlFileCacheInterface::FindOrCreateUrl(image.url) iferr_return;
+	const auto texture=maxon::ImageTextureInterface::LoadTexture(pin.GetCacheUrl()) iferr_return;
+	const Int width=texture.GetWidth(),height=texture.GetHeight();
+	if(width<1 || height<1 || width>65536 || height>65536) return maxon::OK;
+	const Float reduction=Min(1.0,1024.0/Float(Max(width,height)));
+	image.size=maxon::IntVector2d(Max(Int(1),Int(width*reduction)),Max(Int(1),Int(height*reduction)));
+	const auto format=maxon::PixelFormats::RGBA::F32();
+	const auto original=texture.Get(maxon::IMAGEPROPERTIES::IMAGE::COLORPROFILE,texture.GetPixelFormat().GetDefaultColorProfile());
+	const Bool color=image.colorspace==0 || image.colorspace==1;
+	const auto profile=color?maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile():original;
+	const auto flags=color?maxon::GETPIXELHANDLERFLAGS::FORCECOLORPROFILECONVERSION:maxon::GETPIXELHANDLERFLAGS::NONE;
+	const auto reader=texture.GetPixelHandler(format,format.GetChannelOffsets(),profile,flags,nullptr) iferr_return;
+	maxon::BaseArray<Float32> row;row.Resize(width*4) iferr_return;
+	auto pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
+	pixels->Resize(image.size.x*image.size.y) iferr_return;
+	for(Int y=0;y<image.size.y;++y)
+	{
+		if(parent.IsCancelled()) return maxon::OK;
+		const Int sourceY=Min(height-1,Int((Float(y)+.5)*height/image.size.y));
+		maxon::ImageMutableBuffer target(reinterpret_cast<maxon::Pix *>(row.GetFirst()),format.GetBitsPerPixel(),format.GetChannelOffsets(),format);
+		reader.GetPixel(maxon::ImagePos(0,sourceY,width),target,maxon::GETPIXELFLAGS::NONE) iferr_return;
+		for(Int x=0;x<image.size.x;++x)
+		{
+			const Int sx=Min(width-1,Int((Float(x)+.5)*width/image.size.x))*4;
+			(*pixels)[y*image.size.x+x]=viewport39::Sample(row[sx],row[sx+1],row[sx+2],row[sx+3]);
+		}
+	}
+	image.pixels=pixels;image.loaded=true;
+	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Decode,_diagnosticId,String(image.url.ToString())+String(" size=")+String::IntToString(image.size.x)+String("x")+String::IntToString(image.size.y),_diagnosticContext);
+	return maxon::OK;
+}
+maxon::Result<void> ViewportTextureProvider::Prepare(const maxon::JobRef& parent)
+{
+	iferr_scope;
+	for(auto& image:_images) {Decode(image,parent) iferr_return;if(parent.IsCancelled()) return maxon::OK;}
+	for(auto& program:_programs) for(const auto& node:program.nodes)
+		if(node.type==delta::material::ImageTexture && (node.image<0 || node.image>=_images.GetCount() || !_images[node.image].loaded))
+		{if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,String("Image unavailable for channel ")+String(program.id.ToString()),_diagnosticContext);program.ready=false;}
+	Int width=1,height=1;for(const auto& image:_images) if(image.loaded){width=Max(width,image.size.x);height=Max(height,image.size.y);}
+	maxon::IntVector2d size=_requested;
+	if(_resize==Int(maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::OFF)) size=maxon::IntVector2d(width,height);
+	else if(_resize==Int(maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::DONT_ENLARGE)) size=maxon::IntVector2d(Min(size.x,width),Min(size.y,height));
+	// Source cache <= 8 * 1024^2 RGBA floats; pending output <= 128 MiB.
+	const Float outputBytes=Float(size.x)*size.y*16*Max(Int(1),_programs.GetCount());
+	if(outputBytes>128.0*1024*1024)
+	{
+		const Float scale=Sqrt((128.0*1024*1024)/outputBytes);
+		size=maxon::IntVector2d(Max(Int(1),Int(size.x*scale)),Max(Int(1),Int(size.y*scale)));
+	}
+	maxon::BaseArray<maxon::IntVector2d> reversed;
+	reversed.Append(size) iferr_return;
+	while(_progressive && size.x>64 && size.y>64)
+	{
+		size=maxon::IntVector2d(Max(Int(1),size.x/2),Max(Int(1),size.y/2));reversed.Append(size) iferr_return;
+	}
+	while(reversed.Pop(&size)) {_resolutions.Append(size) iferr_return;}
+	_prepared=true;return maxon::OK;
+}
+
+maxon::nodes::SampleFloat32 ViewportTextureProvider::Input(const ViewportChannelProgram& p,UInt32 id,
+	UInt32 socket,Float u,Float v,UInt32 depth,ViewportEvaluation& cache) const
+{
+	if(id>=UInt32(p.nodes.GetCount()) || socket>=18) return viewport39::Pixel(Vector(0));
+	const auto& node=p.nodes[id];
+	return node.from[socket]?Evaluate(p,node.from[socket],node.outputs[socket],u,v,depth+1,cache):viewport39::Pixel(node.values[socket]);
+}
+maxon::nodes::SampleFloat32 ViewportTextureProvider::Evaluate(const ViewportChannelProgram& p,UInt32 id,
+	UInt32 output,Float u,Float v,UInt32 depth,ViewportEvaluation& cache) const
+{
+	if(!id || id>=UInt32(p.nodes.GetCount()) || output>=3 || depth>32) return viewport39::Pixel(p.fallback);
+	// Shared DAG branches are evaluated once per output and texel. Repeated
+	// Mix/Multiply references must not expand into exponential recursive work.
+	if(cache.stamps[id][output]==cache.generation) return cache.samples[id][output];
+	const auto sample=EvaluateNode(p,id,output,u,v,depth,cache);
+	cache.samples[id][output]=sample;cache.stamps[id][output]=cache.generation;return sample;
+}
+maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const ViewportChannelProgram& p,UInt32 id,
+	UInt32 output,Float u,Float v,UInt32 depth,ViewportEvaluation& cache) const
+{
+	namespace q=viewport39;namespace m=delta::material;
+	if(!id || id>=UInt32(p.nodes.GetCount()) || depth>32) return q::Pixel(p.fallback);
+	const auto& n=p.nodes[id];
+	if(n.type==m::UvMap) return q::Sample(Float32(u),Float32(v),0,1);
+	if(n.type==m::Mapping)
+	{
+		const auto source=n.from[4]?Input(p,id,4,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
+		const Vector scale=n.values[3],r=n.values[2];
+		const Vector scaled(source.x*scale.x,source.y*scale.y,source.z*scale.z);
+		return q::Pixel((MatrixRotZ(r.z)*MatrixRotY(r.y)*MatrixRotX(r.x))*scaled+n.values[1]);
+	}
+	if(n.type==m::ImageTexture)
+	{
+		if(n.image<0 || n.image>=_images.GetCount() || !_images[n.image].loaded) return q::Pixel(p.fallback);
+		const auto& image=_images[n.image];
+		const auto source=n.from[6]?Input(p,id,6,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
+		Float x=source.x,y=source.y;
+		if(!(x>=-1e12 && x<=1e12 && y>=-1e12 && y<=1e12)) return q::Pixel(p.fallback);
+		if(n.extension==2 && (x<0 || x>1 || y<0 || y>1)) return q::Sample(0,0,0,0);
+		auto wrap=[&](Float a)->Float
+		{
+			if(n.extension==1 || n.extension==2) return q::Unit(a);
+			const Float tile=Floor(a),fraction=a-tile;
+			return n.extension==3 && (Int64(tile)&1)?1-fraction:fraction;
+		};
+		x=wrap(x)*image.size.x-.5;y=wrap(y)*image.size.y-.5;
+		auto texel=[&](Int a,Int b)->q::Sample
+		{
+			if(n.extension==2 && (a<0 || b<0 || a>=image.size.x || b>=image.size.y)) return q::Sample(0,0,0,0);
+			auto index=[&](Int i,Int count)->Int
+			{
+				if(n.extension==0) {i%=count;return i<0?i+count:i;}
+				return Max(Int(0),Min(count-1,i));
+			};
+			auto value=(*image.pixels)[index(b,image.size.y)*image.size.x+index(a,image.size.x)];
+			if(n.alpha==4) value.w=1; // Ignore file alpha before Clip filtering.
+			return value;
+		};
+		q::Sample sample;
+		if(n.interpolation==0) sample=texel(Int(Floor(x+.5)),Int(Floor(y+.5)));
+		else
+		{
+			const Int a=Int(Floor(x)),b=Int(Floor(y));
+			sample=q::Blend(q::Blend(texel(a,b),texel(a+1,b),x-a),q::Blend(texel(a,b+1),texel(a+1,b+1),x-a),y-b);
+		}
+		// The Image API supplies its decoded alpha. Explicit premultiplied mode
+		// is unassociated here; auto follows SDK decoding, packed/ignore stay raw.
+		if(n.alpha==2 && sample.w>1e-8) {sample.x/=sample.w;sample.y/=sample.w;sample.z/=sample.w;}
+		return output==1?q::Pixel(Vector(sample.w)):sample;
+	}
+	if(n.type==m::NormalMap)
+	{
+		const auto c=Input(p,id,5,u,v,depth,cache);const Float strength=Max(0.0,q::Grey(Input(p,id,1,u,v,depth,cache)));
+		Vector normal(2*c.x-1,2*c.y-1,2*c.z-1);
+		if(n.values[4].x!=0) normal.y=-normal.y;
+		normal=Vector(normal.x*strength,normal.y*strength,1+(normal.z-1)*strength);
+		const Float length=normal.GetLength();normal=length>1e-12?normal/length:Vector(0,0,1);
+		return q::Pixel(normal*.5+Vector(.5));
+	}
+	// A metric height-to-normal conversion needs the object's surface derivatives.
+	// Preserve a connected Normal Map and leave height bump to Cycles IPR.
+	if(n.type==m::Bump) return n.from[6]?Input(p,id,6,u,v,depth,cache):q::Pixel(Vector(.5,.5,1));
+	if(n.type==m::RgbToBw) return q::Pixel(Vector(q::Grey(Input(p,id,1,u,v,depth,cache))));
+	if(n.type==m::RgbSplit)
+	{
+		const auto c=Input(p,id,1,u,v,depth,cache);return q::Pixel(Vector(output==0?c.x:output==1?c.y:c.z));
+	}
+	if(n.type==m::MaskMultiply) return q::Pixel(Vector(q::Grey(Input(p,id,1,u,v,depth,cache))*q::Grey(Input(p,id,2,u,v,depth,cache))));
+	if(n.type==m::ColorAdjust)
+	{
+		const auto a=Input(p,id,1,u,v,depth,cache),b=Input(p,id,2,u,v,depth,cache),c=Input(p,id,3,u,v,depth,cache);
+		return q::Sample(a.x*b.x+c.x,a.y*b.y+c.y,a.z*b.z+c.z,a.w);
+	}
+	if(n.type==m::MixColor) return q::Blend(Input(p,id,2,u,v,depth,cache),Input(p,id,3,u,v,depth,cache),q::Unit(q::Grey(Input(p,id,1,u,v,depth,cache))));
+	if(n.type==m::Color || n.type==m::Value) return q::Pixel(n.values[1]);
+	return q::Pixel(p.fallback);
+}
+
+MAXON_METHOD maxon::Result<void> ViewportTextureProvider::ComputeIteration(const maxon::JobRef parent)
+{
+	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"ComputeIteration",err,_diagnosticContext); _pending.Reset();_last=_resolutions.GetCount();return maxon::OK; };
+	if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"ComputeIteration entry"_s,_diagnosticContext);return maxon::OK;}
+	if(!_prepared) {Prepare(parent) iferr_return;}
+	if(parent.IsCancelled() || !_prepared || _last+1>=_resolutions.GetCount()) return maxon::OK;
+	const auto size=_resolutions[_last+1];
+	ViewportEvaluation cache;
+	if(size.x<1 || size.y<1 || size.x>2048 || size.y>2048) return maxon::OK;
+	for(const auto& program:_programs)
+	{
+		auto pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;pixels->Resize(size.x*size.y) iferr_return;
+		for(Int y=0;y<size.y;++y)
+		{
+			if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"ComputeIteration row"_s,_diagnosticContext);_pending.Reset();return maxon::OK;}
+			for(Int x=0;x<size.x;++x)
+			{
+				const Float u=(Float(x)+.5)/size.x,v=(Float(y)+.5)/size.y;
+				++cache.generation;
+				auto sample=viewport39::Pixel(program.presentedFallback);
+				if(program.ready)
+				{
+					sample=program.socket?Input(program,program.root,program.socket,u,v,0,cache):Evaluate(program,program.root,program.output,u,v,0,cache);
+					if(program.scalar) sample=viewport39::Pixel(Vector(viewport39::Grey(sample)));
+					if(program.operation==1) sample=viewport39::Pixel(Vector(1-viewport39::Unit(viewport39::Grey(sample))));
+					else if(program.operation==2) {const Float metal=viewport39::Unit(viewport39::Grey(sample));sample=viewport39::Pixel(Vector((1-metal)*program.factor+metal));}
+					else if(program.operation==3) sample=viewport39::Pixel(Vector(1-program.factor)+viewport39::SampleRgb(sample)*program.factor);
+				}
+				if(!(sample.x>=-1e30f && sample.x<=1e30f && sample.y>=-1e30f && sample.y<=1e30f && sample.z>=-1e30f && sample.z<=1e30f)) sample=viewport39::Pixel(program.presentedFallback);
+				sample.w=1; // Opacity is the separate VIEWPORTMATERIAL::ALPHA channel.
+				(*pixels)[y*size.x+x]=sample;
+			}
+		}
+		auto& result=_pending.Append() iferr_return;result.id=program.id;result.size=size;result.pixels=pixels;
+	}
+	++_last;
+	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Compute,_diagnosticId,String("iteration=")+String::IntToString(_last)+String(" images=")+String::IntToString(_pending.GetCount()),_diagnosticContext);
+	return maxon::OK;
+}
+MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> ViewportTextureProvider::TakeOutput()
+{
+	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"TakeOutput",err,_diagnosticContext);return err;};
+	maxon::nodes::PreviewImageProviderOutput output;
+	const Bool final=_pending.IsEmpty() || _last+1>=_resolutions.GetCount();
+	Int emitted=0;
+	for(const auto& result:_pending)
+	{
+		if(!result.pixels || result.size.x<1 || result.size.y<1 || result.pixels->GetCount()!=result.size.x*result.size.y) continue;
+		maxon::nodes::PreviewImageProviderOutputImage image;
+		image._imageSize=result.size;image._samplesFloat32Linear=result.pixels;image._isFinal=final;
+		output.SetArrayResult(result.id,image) iferr_return;++emitted;
+	}
+	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Output,_diagnosticId,String("pending_images=")+String::IntToString(_pending.GetCount())+String(" emitted_images=")+String::IntToString(emitted)+String(" final=")+String::IntToString(final),_diagnosticContext);
+	_pending.Reset();output._currentIterationIndex=Max(Int(0),_last);
+	output._iterationCount=Max(Int(1),_resolutions.GetCount());output._isFinal=final;return output;
+}

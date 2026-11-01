@@ -15,6 +15,8 @@ struct MaterialValues
 	cinema::Vector color = cinema::Vector(0.8), emission = cinema::Vector(0);
 	cinema::Bool principled = false;
 	cinema::Float emissionStrength = 1;
+	cinema::Vector coatColor=cinema::Vector(1),sheenColor=cinema::Vector(1);
+	cinema::Float coat=0,coatRoughness=.03,coatIor=1.5,sheen=0,sheenRoughness=.5;
 	cinema::Float roughness = 0.5, metallic = 0, ior = 1.5, specular = 0.5, transmission = 0, alpha = 1;
 };
 maxon::Result<cinema::Bool>
@@ -25,13 +27,30 @@ struct MaterialImage
 	cinema::UInt32 id = 0, colorspace = 0, interpolation = 1, extension = 0, alpha = 0, valueNode = 0;
 	cinema::String filename;
 };
+struct MaterialParameter
+{
+ cinema::UInt32 node = 0, socket = 0, type = 0;
+ maxon::BaseArray<cinema::UChar> bytes;
+};
+struct MaterialSurface
+{
+ cinema::UInt32 id = 0;
+ MaterialValues values;
+};
+struct MaterialImageIssue
+{
+ cinema::String source, path, detail;
+};
 struct MaterialGraphData
 {
 	// Set only by explicit allowlist/input rejection, never by an SDK failure.
 	cinema::Bool inputRejected = false, pendingImages = false;
 	MaterialValues uniform;
+	maxon::BaseArray<MaterialSurface> surfaces;
 	maxon::BaseArray<cinema::UChar> structure;
 	maxon::BaseArray<MaterialImage> images;
+ maxon::BaseArray<MaterialImageIssue> imageIssues;
+	maxon::BaseArray<MaterialParameter> parameters;
 };
 // Result fields are immutable after ready.store(release); capture reads only
 // after acquire. StrongRef keeps the SDK file-cache entry alive for the IPR epoch.
@@ -51,9 +70,17 @@ struct MaterialImagePath
 	maxon::StrongRef<MaterialImageResolution> asset;
 };
 // Main-thread adapter. Paths and parameters only; image pixels stay in Cycles.
+// Safe main-thread data observer only; no graph evaluation or shader capture.
+maxon::Result<cinema::Bool> ReadCinecyclesGraphStamp(cinema::BaseMaterial *material, cinema::UInt64& stamp);
 maxon::Result<cinema::Bool> ReadCinecyclesGraph(cinema::BaseMaterial *material,
 	cinema::BaseDocument *doc, MaterialGraphData& result, cinema::String& error,
 	maxon::BaseArray<MaterialImagePath> *paths = nullptr);
+maxon::Result<cinema::Bool> ReadForeignMaterialGraph(cinema::BaseMaterial*,cinema::BaseDocument*,MaterialGraphData&,cinema::String&,maxon::BaseArray<MaterialImagePath>*,cinema::UInt64,cinema::UInt64,cinema::Bool);
+cinema::String DescribeMaterialSource(cinema::BaseMaterial *material);
+cinema::Bool CollectRenderAssets(cinema::BaseDocument*,cinema::AssetData*);
 cinema::Bool
 RegisterMaterialCommands();
+cinema::Bool RegisterViewportDiagnostics();
+cinema::Bool RegisterViewportProbe();
+void ShutdownViewportDiagnostics();
 }

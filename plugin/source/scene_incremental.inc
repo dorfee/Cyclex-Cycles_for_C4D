@@ -16,6 +16,9 @@ struct IncrementalScene
 		String key;
 		Bool native = false;
 		Int32 cacheDepth = 0, cacheOrdinal = 0;
+        Bytes projectedUv;
+        UInt64 projectionKey = 0, projectionWarning = 0;
+        Bool projectionActive = false;
 	};
 	struct Surface
 	{
@@ -27,7 +30,7 @@ struct IncrementalScene
 		Int32 type = 0, points = 0, faces = 0;
 		Matrix matrix;
 		Bool initialized = false;
-		Bool renderable = false;
+		Bool renderable = false, transformUnavailable = false;
 		maxon::BaseArray<UInt64> bindings;
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
@@ -36,17 +39,39 @@ struct IncrementalScene
 		Bool assignmentsInitialized = false, metadataInitialized = false;
 		maxon::BaseArray<BindingIdentity> assignments;
 		maxon::BaseArray<Int> usedAssignments;
-		Bytes bindingMetadata;
+		Bytes bindingMetadata, nativeUvs;
+        UInt64 geometryHash = 0, publishedUvHash = 0;
+        Bool uvPublished = false;
 		UInt32 warningFlags = 0;
+	};
+	struct LightState
+	{
+		Bool skipped = false;
+		String reason, readerAudit, translationAudit;
+		FeedbackContext context;
+	};
+	struct GeneratedLight
+	{
+		String path;
+		UInt64 id = 0;
+		UChar record[84]{};
+		LightState lightState;
+		Bool seen = false, active = true, on = false, initialized = false;
 	};
 	struct Root
 	{
 		BaseLink *link = nullptr;
 		UInt64 id = 0;
 		Int index = 0;
+		LightState lightState;
 		Bool recentQueued = false, lightOn = false;
 		maxon::BaseArray<Surface> surfaces;
+		maxon::BaseArray<GeneratedLight> generatedLights;
+		maxon::HashMap<String, Int> lightLookup;
+		Bool moDataLights = false, generatedPresent = false, generatedOn = false, lightRegistryRegistered = false;
+		String lightDiagnostic;
 		UInt64 signature = 0, tags = 0, lastCheck = 0, lastChange = 0, missingCacheSince = 0;
+		UInt64 dataStamp = 0, lastMotionCheck = 0, lastDataCheck = 0;
 		UInt32 dirty = 0, cacheDirty = 0;
 		UInt32 layoutKind = 0; // none, native polygon, generated cache, deform cache
 		Bool initialized = false, seen = false, active = true, dynamic = false, light = false, waitingCache = false;
@@ -54,8 +79,9 @@ struct IncrementalScene
 	struct MaterialSource
 	{
 		BaseLink *link = nullptr;
-		UInt64 id = 0, lastCheck = 0;
+		UInt64 id = 0, lastCheck = 0, graphStamp = 0;
 		UInt32 dirty = 0;
+		Bool hasGraph = false;
 		Bool initialized = false, active = true, placeholder = false, deferred = false, imagePending = false;
 		String warning;
 	};
@@ -63,7 +89,7 @@ struct IncrementalScene
 	delta::Mailbox *mailbox = nullptr;
 	OcioConverter *ocio = nullptr; // Main-thread converter owned by Preview.
 	maxon::BaseArray<Root> roots;
-	maxon::BaseArray<Int> dynamicRoots, recentRoots, lightRoots;
+	maxon::BaseArray<Int> dynamicRoots, recentRoots, lightRoots, generatedLightRoots;
 	UInt32 lastDocumentStamp = 0;
 	BaseTime lastTime;
 	UInt64 lastWalk = 0;
@@ -73,10 +99,12 @@ struct IncrementalScene
 	maxon::BaseArray<Update> updates;
 	UInt64 nextId = 2, lastStructure = 0, cycleStarted = 0;
 	UInt32 hierarchyDirty = 0;
-	Int cursor = 0, materialCursor = 0;
-	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false;
+	Int cursor = 0, materialCursor = 0, motionCursor = 0;
+	Bool motionOnly = false, viewsStopped = false, forceDataCapture = false;
+	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false, offline = false;
+ UChar renderSettingsBytes[render::kBytes]{}; Bool haveRenderSettings=false;
 	Int32 width = 0, height = 0;
-	UChar camera[56]{};
+	UChar camera[kPreviewCameraBytes]{};
 	UInt64 cameraIdentity = 0;
 	String cameraLabel;
 	IncrementalStats stats;
@@ -102,6 +130,15 @@ struct IncrementalScene
 		for (auto *link : warnedCompositing) BaseLink::Free(link);
 		BaseTag::Free(compositingDefaults);
 	}
+    void DiagnosticEntity(UInt64 id,BaseObject *object,const String& suffix=String())
+    {
+        if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread() || !object)return;
+        String path=object->GetName();
+        BaseObject *parent=AssignmentParent(object);
+        for(Int depth=0;parent && depth<64;++depth,parent=AssignmentParent(parent))
+            path=parent->GetName()+String("/")+path;
+        FeedbackEntity(mailbox?mailbox->Epoch():(offline?1:0),id,path+(suffix.IsEmpty()?String():String(" / ")+suffix));
+    }
 	void CaptureFailure(const String& stage, const String& cause, BaseObject *object = nullptr,
 		UInt64 id = 0, BaseMaterial *material = nullptr, BaseTag *tag = nullptr)
 	{
@@ -223,12 +260,32 @@ struct IncrementalScene
 			rejected = authored.inputRejected || controls.error.IsPopulated();
 			return err;
 		};
+		if (!GeIsMainThreadAndNoDrawThread())
+			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Material graph capture requires a non-draw main-thread context."_s);
 		controls.document = document;
 		controls.ocio = ocio;
 		controls.renderInit.Init(document);
 		controls.stableSlots = true;
-		const Bool ownGraph = ReadCinecyclesGraph(source, document, authored, reason, &imagePaths) iferr_return;
+		Bool ownGraph = ReadCinecyclesGraph(source, document, authored, reason, &imagePaths) iferr_return;
+        const Bool cinecyclesGraph=ownGraph;
+		if(!ownGraph) { ownGraph=ReadForeignMaterialGraph(source,document,authored,reason,&imagePaths,id,mailbox?mailbox->Epoch():(offline?1:0),referenceOnly) iferr_return; }
 		if (authored.pendingImages) { pending = true; return maxon::OK; }
+        if(cinecyclesGraph && !referenceOnly)
+        {
+            FeedbackContext context;context.document=document->GetDocumentName().GetString();
+            context.epoch=mailbox?mailbox->Epoch():(offline?1:0);context.entity=id;
+            // Own graphs have no foreign reader snapshot. Resolve missing-image
+            // warnings only after a complete capture, never while it is loading.
+            FeedbackBeginSnapshot(context);
+            for(const auto& issue:authored.imageIssues)
+            {
+                context.path=(source?source->GetName():String("default"))+String(" / ")+issue.path+String(" / ")+issue.source;
+                Feedback(FeedbackLevel::Warning,"material.image_unavailable"_s,
+                    String("Image unavailable; consumer input constant retained; remaining material/scene stay active. URL=")+
+                    issue.source+String(" | ")+issue.detail,context);
+            }
+            FeedbackEndSnapshot(context);
+        }
 		if (!ownGraph)
 		{
 			const UInt32 slot = controls.MaterialSlot(source) iferr_return;
@@ -243,34 +300,38 @@ struct IncrementalScene
 		const UInt64 generation = delta::R64(graph + 16);
 		AppendWord(draft, delta::Material, id, 0, 1) iferr_return;
 		AppendField(draft, { id, delta::Material, m::kGraphField }, graph, authored.structure.GetCount()) iferr_return;
-		// Uniform inputs use the existing document->linear RGB conversion.
-		// Emission stays split into Color and Strength when either is linked.
-		auto v = authored.uniform;
-		v.color = controls.Linear(v.color);
-		v.emission = controls.Linear(v.emission);
-		auto finite = [](const Vector& c) -> Bool
-		{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
-		if (!finite(v.color) || !finite(v.emission))
+		// Every B/C branch is converted once, including mixed shader graphs.
+		for (const auto& surface : authored.surfaces)
 		{
-			rejected = true;
-			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Non-finite material color/emission."_s);
-		}
-		v.color = Vector(Min(1.0, Max(0.0, v.color.x)), Min(1.0, Max(0.0, v.color.y)), Min(1.0, Max(0.0, v.color.z)));
-		v.emission = Vector(Max(0.0, v.emission.x), Max(0.0, v.emission.y), Max(0.0, v.emission.z));
-		UChar legacy[52];
-		WriteMaterial(legacy, v);
-		for (UInt32 socket = 1; socket <= 9; ++socket)
-		{
-			UChar value[28];
-			const UInt32 size = m::LegacyParameter(legacy, 1, socket, value, generation);
-			if (socket == 9) delta::WF(value + m::kValueHeader, Float32(v.emissionStrength));
-			if (!m::ValidParameter(m::Principled, socket, value, size, generation))
+			// Uniform inputs use the existing document->linear RGB conversion.
+			// Emission stays split into Color and Strength when either is linked.
+			auto v = surface.values;
+			v.color = controls.Linear(v.color);
+			v.emission = controls.Linear(v.emission);
+			auto finite = [](const Vector& c) -> Bool
+			{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
+			if (!finite(v.color) || !finite(v.emission))
 			{
 				rejected = true;
-				reason = String("Invalid Cinecycles material socket ") + String::IntToString(Int32(socket));
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid Cinecycles material socket range."_s);
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Non-finite material color/emission."_s);
 			}
-			AppendField(draft, { id, delta::Material, m::Field(1, socket) }, value, size) iferr_return;
+            // Preserve finite scene-linear RGB on both capture paths.
+            // Pinned Cycles owns the closure's physical-domain clamps.
+			UChar legacy[52];
+			WriteMaterial(legacy, v);
+			for (UInt32 socket = 1; socket <= 9; ++socket)
+			{
+				UChar value[28];
+				const UInt32 size = m::LegacyParameter(legacy, surface.id, socket, value, generation);
+				if (socket == 9) delta::WF(value + m::kValueHeader, Float32(v.emissionStrength));
+				if (!m::ValidParameter(m::Principled, socket, value, size, generation))
+				{
+					rejected = true;
+					reason = String("Invalid Cinecycles material socket ") + String::IntToString(Int32(socket));
+					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid Cinecycles material socket range."_s);
+				}
+				AppendField(draft, { id, delta::Material, m::Field(surface.id, socket) }, value, size) iferr_return;
+			}
 		}
 		for (const auto& image : authored.images)
 		{
@@ -294,6 +355,54 @@ struct IncrementalScene
 				AppendField(draft, { id, delta::Material, m::Field(image.id, option + 2) }, value, sizeof(value)) iferr_return;
 			}
 		}
+		for (const auto& parameter : authored.parameters)
+		{
+			Bytes value;
+			value.Resize(m::kValueHeader + parameter.bytes.GetCount()) iferr_return;
+			delta::W64(value.GetFirst(), generation); delta::W32(value.GetFirst() + 8, parameter.type); delta::W32(value.GetFirst() + 12, 0);
+			CopyMem(parameter.bytes.GetFirst(), value.GetFirst() + m::kValueHeader, parameter.bytes.GetCount());
+			const UInt32 type = m::TypeOf(graph, parameter.node);
+			// Color widgets on explicit color layers/transparent shaders follow the
+			// same document->linear path as Surface colors, once. Linked image RGB
+			// and numeric masks keep their own native color/data semantics.
+			if (parameter.type == m::Color3 && (type == m::MixColor || type == m::Transparent || (type==m::Principled && (parameter.socket==1 || parameter.socket==2 || parameter.socket==12 || parameter.socket==16))))
+			{
+				auto *p = value.GetFirst() + m::kValueHeader;
+                const Vector captured(delta::RF(p), delta::RF(p + 4), delta::RF(p + 8));
+				const auto color = controls.Linear(captured);
+                if (!referenceOnly && (color.x<0 || color.y<0 || color.z<0 || color.x>1 || color.y>1 || color.z>1))
+                {
+                    FeedbackContext context;context.document=document->GetDocumentName().GetString();
+                    context.epoch=mailbox?mailbox->Epoch():(offline?1:0);context.entity=id;context.parameter=Int32(parameter.socket);
+                    context.path=(source?source->GetName():String("default"))+String(" / ")+String(m::ParameterName(type,parameter.socket));
+                    Feedback(FeedbackLevel::Info,"color.linear_rgb"_s,
+                        String("Scene-linear RGB retained for Cycles closure: authored=[")+
+                        String::FloatToString(captured.x)+String(",")+String::FloatToString(captured.y)+String(",")+String::FloatToString(captured.z)+
+                        String("] translated=[")+String::FloatToString(color.x)+String(",")+String::FloatToString(color.y)+String(",")+String::FloatToString(color.z)+
+                        String("] stage=document-to-linear; no authoring clamp."),context);
+                }
+				delta::WF(p, Float32(color.x)); delta::WF(p + 4, Float32(color.y)); delta::WF(p + 8, Float32(color.z));
+			}
+			if (!m::ValidParameter(type, parameter.socket, value.GetFirst(), UInt32(value.GetCount()), generation))
+			{
+				rejected = true;
+				const char *name = m::ParameterName(type, parameter.socket);
+				reason = String("Invalid material node ") + String::IntToString(Int32(parameter.node)) +
+					String(" type=") + String::IntToString(Int32(type)) + String(" parameter ") +
+                    String(name ? name : "unknown") + String(" [") + String::IntToString(Int32(parameter.socket)) + String("]");
+                reason+=String(" | source material='")+(source?source->GetName():String("default"))+String("' value_type=")+
+                    String::IntToString(Int32(parameter.type))+String(" byte_count=")+String::IntToString(Int32(parameter.bytes.GetCount()))+String(" authored=[");
+                for(Int component=0;component<12 && component+4<=parameter.bytes.GetCount();component+=4)
+                    reason+=(component?String(","):String())+String::FloatToString(delta::RF(parameter.bytes.GetFirst()+component));
+                reason+=String("] translated=[");
+                for(Int component=m::kValueHeader;component<m::kValueHeader+12 && component+4<=value.GetCount();component+=4)
+                    reason+=(component>m::kValueHeader?String(","):String())+String::FloatToString(delta::RF(value.GetFirst()+component));
+                reason+=String("] stage=material parameter validation");
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
+					"Invalid material node parameter (zero scale, non-finite or outside its supported range)."_s);
+			}
+			AppendField(draft, { id, delta::Material, m::Field(parameter.node, parameter.socket) }, value.GetFirst(), value.GetCount()) iferr_return;
+		}
 		return maxon::OK;
 	}
 	void MaterialDiagnostic(const String& message)
@@ -307,6 +416,8 @@ struct IncrementalScene
 	maxon::Result<void> MaterialFields(BaseMaterial *source, UInt64 id,
 		MaterialSource *item = nullptr, Bool evaluateInClay = false)
 	{
+        if(!referenceOnly && source && GeIsMainThreadAndNoDrawThread())
+            FeedbackEntity(mailbox?mailbox->Epoch():(offline?1:0),id,source->GetName());
 		String reason;
 		iferr_scope_handler
 		{
@@ -338,7 +449,7 @@ struct IncrementalScene
 			// the explicit exclusion. OOM, cancellation, state/API and protocol
 			// errors propagate; aggregated errors are not flattened into fallback.
 			if (!source || !rejected || !err.IsInstanceOf<maxon::IllegalArgumentError>() ||
-				err.IsInstanceOf<maxon::NullptrError>()) iferr_throw(err);
+				err.IsInstanceOf<maxon::NullptrError>()) { iferr_throw(err); }
 			draft.Reset();
 			Material fallback;
 			fallback.color = Vector(1, 0, 1);
@@ -381,10 +492,68 @@ struct IncrementalScene
 			if (item->imagePending)
 			{
 				item->imagePending = false; --stats.pendingImages;
-				if (!placeholder) MaterialDiagnostic(String("Cinecycles: image resource ready for '") + source->GetName() + String("'."));
+				if (!placeholder) MaterialDiagnostic(String("Cinecycles: image resource resolution completed for '") + source->GetName() + String("'."));
 			}
 			item->placeholder = placeholder;
 			item->warning = placeholder ? reason : String();
+		}
+		return maxon::OK;
+	}
+	maxon::Result<void> CheckMaterial(BaseMaterial *source, MaterialSource& item, UInt64 now, Bool force = false)
+	{
+		iferr_scope;
+		UInt64 stamp = 0;
+		// No graph access from Draw or while Clay bypasses user shading.
+		Bool hasGraph = item.hasGraph;
+		if (!clay) { hasGraph = ReadCinecyclesGraphStamp(source, stamp) iferr_return; }
+		const UInt32 dirty = source->GetDirty(DIRTYFLAGS::DATA);
+		const Bool wasInactive = !item.active;
+		if (force || wasInactive || !item.initialized || dirty != item.dirty || hasGraph != item.hasGraph ||
+			stamp != item.graphStamp || item.imagePending || (now >= item.lastCheck && now - item.lastCheck >= 2000))
+		{
+			if (wasInactive) item.initialized = false; // Undo/reinsert must publish a complete descriptor.
+			MaterialFields(source, item.id, &item) iferr_return;
+			++stats.materialCaptures;
+			item.lastCheck = now; item.dirty = dirty; item.graphStamp = stamp;
+			item.hasGraph = hasGraph; item.initialized = true; item.active = true;
+		}
+		return maxon::OK;
+	}
+	maxon::Result<void> PollMaterials(UInt64 now, Bool full)
+	{
+		iferr_scope;
+		// Prioritize the material being authored, even when its native DATA stamp
+		// did not change. All other graphs are checked in a bounded background slice.
+		AutoAlloc<AtomArray> selected;
+		if (!selected) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+		document->GetActiveMaterials(*selected);
+		const UInt64 start = GetTickCount64();
+		for (Int32 i = 0; i < selected->GetCount() && (full || GetTickCount64() - start < 2); ++i)
+		{
+			auto *material = static_cast<BaseMaterial *>(selected->GetIndex(i));
+			const UInt64 id = MaterialId(material) iferr_return;
+			(void)id;
+			if (Int *index = materialLookup.FindValue(material)) { CheckMaterial(material, materials[*index], now, full) iferr_return; }
+		}
+		Int visited = 0;
+		while (visited < materials.GetCount() && (full || GetTickCount64() - start < 2))
+		{
+			if (materialCursor >= materials.GetCount()) materialCursor = 0;
+			auto& item = materials[materialCursor++]; ++visited;
+			auto *material = static_cast<BaseMaterial *>(item.link->GetLink(document));
+			if (material) { CheckMaterial(material, item, now, full) iferr_return; continue; }
+			// Delete only after assignment reconciliation has removed all references.
+			Bool referenced = false;
+			for (const auto& root : roots) if (root.active)
+				for (const auto& surface : root.surfaces)
+					for (UInt64 id : surface.bindings) referenced = referenced || id == item.id;
+			if (!referenced && item.active)
+			{
+				Word(delta::Material, item.id, 0, 0) iferr_return; item.active = false;
+				if (item.placeholder) { item.placeholder = false; --stats.placeholderMaterials; }
+				if (item.deferred) { item.deferred = false; --stats.deferredMaterials; }
+				if (item.imagePending) { item.imagePending = false; --stats.pendingImages; }
+			}
 		}
 		return maxon::OK;
 	}
@@ -421,15 +590,15 @@ struct IncrementalScene
 		};
 		if (value == clay) return true;
 		if (!value)
-			for (auto& item : materials)
-				if (item.active)
-					if (auto *source = static_cast<BaseMaterial *>(item.link->GetLink(document)))
+			{ for (auto& item : materials)
+				{ if (item.active)
+					{ if (auto *source = static_cast<BaseMaterial *>(item.link->GetLink(document)))
 					{
 						MaterialFields(source, item.id, &item, true) iferr_return;
 						item.initialized = true;
 						item.dirty = source->GetDirty(DIRTYFLAGS::DATA);
 						item.lastCheck = GetTickCount64();
-					}
+					} } } }
 		// Publish the completed descriptors and flag in one mailbox batch. If
 		// busy, Flush retains this entire batch; no shader-less Clay OFF frame.
 		Word(delta::Settings, 1, 1, value ? 1 : 0) iferr_return;
@@ -445,7 +614,10 @@ struct IncrementalScene
 		{
 			auto& item = materials[*index];
 			if (item.link->GetLink(document) == source)
+			{
+				if (!item.active) { CheckMaterial(source, item, GetTickCount64(), true) iferr_return; }
 				return item.id;
+			}
 		}
 		MaterialSource item;
 		item.link = BaseLink::Alloc();
@@ -468,7 +640,7 @@ struct IncrementalScene
 		{
 			return false;
 		};
-		if (referenceOnly || updates.IsEmpty())
+		if (referenceOnly || offline || updates.IsEmpty())
 			return true;
 		maxon::BaseArray<delta::Field> fields;
 		fields.Resize(updates.GetCount()) iferr_return;
@@ -490,6 +662,13 @@ struct IncrementalScene
 	static UInt64 Tags(BaseObject *object)
 	{
 		UInt64 h = 14695981039346656037ull;
+		// Phong edge-break edits can change the object's selection storage without
+		// changing a Phong tag's DATA stamp. Include the SDK selection dirty counter.
+		if (object->IsInstanceOf(Opolygon))
+		{
+			const BaseSelect *breaks = static_cast<PolygonObject *>(object)->GetPhongBreak();
+			if (breaks) h = (h ^ UInt64(breaks->GetDirty())) * 1099511628211ull;
+		}
 		for (BaseObject *parent = object; parent; parent = AssignmentParent(parent))
 			for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
 			{
@@ -529,6 +708,7 @@ struct IncrementalScene
 			CaptureFailure("UVW capture"_s, String(err.ToString()), mesh, surface.id);
 			return err;
 		};
+		SceneReadBarrier() iferr_return;
 		const UInt64 stamp = UvStamp(mesh);
 		if (surface.uvInitialized && surface.uvStamp == stamp)
 			return maxon::OK;
@@ -606,7 +786,9 @@ struct IncrementalScene
 		Put32(bytes.GetFirst() + 16, maps);
 		if (!delta::ValidUv(bytes.GetFirst(), unsigned(bytes.GetCount())))
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid captured UVW attributes."_s);
-		Add({ surface.id, delta::Mesh, delta::kUvField }, bytes.GetFirst(), bytes.GetCount()) iferr_return;
+        // BindingFields appends private SDK-generated maps before publication.
+        // The native map ordinals/names remain intact for explicit UV Map nodes.
+        surface.nativeUvs.CopyFrom(bytes) iferr_return;
 		surface.uvStamp = stamp;
 		surface.uvInitialized = true;
 		return maxon::OK;
@@ -651,11 +833,10 @@ struct IncrementalScene
 					(native ? surface.assignments[i].tag->GetLink(document) == value.tag : surface.assignments[i].key == key)) { found = i; break; }
 		if (found < 0)
 		{
-			BindingIdentity b;
+            auto& b = surface.assignments.Append() iferr_return;
 			b.tag = BaseLink::Alloc(); b.owner = BaseLink::Alloc();
 			if (!b.tag || !b.owner) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION); }
 			b.id = nextId++; b.key = key; b.native = native;
-			iferr (surface.assignments.Append(b)) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return err; }
 			found = surface.assignments.GetCount() - 1;
 		}
 		auto& b = surface.assignments[found];
@@ -669,6 +850,102 @@ struct IncrementalScene
 		PutMatrix(p, m);
 		PutFloat(p + 12, m.off.x); PutFloat(p + 28, m.off.y); PutFloat(p + 44, m.off.z);
 	}
+    // Maxon's GenerateUVW supplies Cubic face mapping. Only the detached tag
+    // copy is neutralized: native offset/tiles stay in the existing worker map.
+    // No generated UVW tag is inserted in either the source or render document.
+    maxon::Result<Bool> CubicUv(Surface& surface, BindingIdentity& binding,
+        PolygonObject* mesh, TextureTag* tag, const Matrix& relative, UInt32 ordinal, Bytes& output)
+    {
+        iferr_scope;
+        if (ordinal >= delta::kMaxUvMaps) return false;
+        UChar axes[108];
+        RawMatrix(axes, tag->GetMl()); RawMatrix(axes + 48, relative);
+        PutVector(axes + 96, tag->GetScale());
+        UInt64 key = delta::Hash(axes, sizeof(axes), surface.geometryHash);
+        key = (key ^ surface.uvStamp ^ UInt64(tag->GetDirty(DIRTYFLAGS::DATA))) * 1099511628211ull;
+        key = (key ^ ordinal) * 1099511628211ull;
+        if (binding.projectedUv.IsEmpty() || binding.projectionKey != key)
+        {
+            BaseTag* copy = static_cast<BaseTag*>(tag->GetClone(COPYFLAGS::NONE, nullptr));
+            if (!copy) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+            finally { BaseTag::Free(copy); };
+            auto* neutral = static_cast<TextureTag*>(copy);
+            auto& data = neutral->GetDataInstanceRef();
+            data.SetFloat(TEXTURETAG_OFFSETX, 0); data.SetFloat(TEXTURETAG_OFFSETY, 0);
+            data.SetFloat(TEXTURETAG_LENGTHX, 1); data.SetFloat(TEXTURETAG_LENGTHY, 1);
+            data.SetFloat(TEXTURETAG_TILESX, 1); data.SetFloat(TEXTURETAG_TILESY, 1);
+            // SDK opmg/texopmg: object world and texture-owner world. Work in
+            // the equivalent mesh-local frame to avoid global Float32 limits.
+            UVWTag* generated = GenerateUVW(mesh, Matrix(), neutral, relative, nullptr);
+            finally { UVWTag::Free(generated); };
+            const auto handle = generated ? generated->GetDataAddressR() : nullptr;
+            if (!handle || generated->GetDataCount() != mesh->GetPolygonCount())
+            {
+                if (!referenceOnly && binding.projectionWarning != key)
+                {
+                    FeedbackContext context; context.document = document->GetDocumentName().GetString();
+                    context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0); context.entity = binding.id;
+                    context.path = mesh->GetName() + String(" / ") + tag->GetName();
+                    Feedback(FeedbackLevel::Warning, "binding.cubic"_s,
+                        "SDK GenerateUVW did not return a complete Cubic polygon domain; the binding remains explicitly unsupported."_s, context);
+                    binding.projectionWarning = key;
+                }
+                return false;
+            }
+            const UInt64 size = 8 + UInt64(surface.triangleSources.GetCount()) * 24;
+            if (size > scene_limits::kMaxSnapshotBytes)
+                return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Projected UV map exceeds the transport budget."_s);
+            Bytes mapped; mapped.Resize(Int(size)) iferr_return;
+            Put32(mapped.GetFirst(), ordinal); Put32(mapped.GetFirst() + 4, 0); // private unnamed map
+            for (Int triangle = 0; triangle < surface.triangleSources.GetCount(); ++triangle)
+            {
+                const auto& source = surface.triangleSources[triangle];
+                if (source.polygon >= UInt32(mesh->GetPolygonCount()))
+                    return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Projected UV topology changed during capture."_s);
+                UVWStruct uv; UVWTag::Get(handle, Int32(source.polygon), uv);
+                const Vector corners[4] = {uv.a, uv.b, uv.c, uv.d};
+                for (Int corner = 0; corner < 3; ++corner)
+                {
+                    const auto& value = corners[source.corners[corner]];
+                    const Float32 u = Float32(value.x), v = Float32(value.y);
+                    if (!delta::Finite(u) || !delta::Finite(v)) return false;
+                    delta::WF(mapped.GetFirst() + 8 + triangle * 24 + corner * 8, u);
+                    delta::WF(mapped.GetFirst() + 12 + triangle * 24 + corner * 8, v);
+                }
+            }
+            binding.projectedUv.CopyFrom(mapped) iferr_return;
+            binding.projectionKey = key;
+            if (!referenceOnly)
+            {
+                FeedbackContext context; context.document = document->GetDocumentName().GetString();
+                context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0); context.entity = binding.id;
+                context.path = mesh->GetName() + String(" / ") + tag->GetName();
+                if (lux::Integer(*tag, TEXTURETAG_UVBUMP))
+                    Feedback(FeedbackLevel::Warning, "binding.cubic.bump_uv"_s,
+                        "Cubic UV approximation: if Bump/Normal is connected, its separate 'Use UVW for Bump' coordinates are not routed yet; it follows the generated projection."_s, context);
+                else FeedbackResolved("binding.cubic.bump_uv"_s, context);
+            }
+            if (!referenceOnly && (!binding.projectionActive || binding.projectionWarning))
+            {
+                FeedbackContext context; context.document = document->GetDocumentName().GetString();
+                context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0); context.entity = binding.id;
+                context.path = mesh->GetName() + String(" / ") + tag->GetName();
+                FeedbackResolved("binding.cubic"_s, context);
+                Feedback(FeedbackLevel::Info, "binding.cubic"_s,
+                    String("source=Cubic; SDK GenerateUVW -> private UVW ordinal=") + String::IntToString(Int32(ordinal)) +
+                    String("; original Texture/UVW tags and polygon numbering preserved."), context);
+                binding.projectionWarning = 0;
+            }
+        }
+        const Int start = output.GetCount();
+        const UInt64 size = UInt64(start) + UInt64(binding.projectedUv.GetCount());
+        if (size > scene_limits::kMaxSnapshotBytes)
+            return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Combined UV maps exceed the transport budget."_s);
+        output.Resize(Int(size)) iferr_return;
+        CopyMem(binding.projectedUv.GetFirst(), output.GetFirst() + start, binding.projectedUv.GetCount());
+        Put32(output.GetFirst() + 16, delta::R32(output.GetFirst() + 16) + 1);
+        return true;
+    }
 	maxon::Result<void> BindingFields(Surface& surface, PolygonObject *mesh, const Matrix& world, const Inherited& inheritance)
 	{
 		BaseTag *diagnosticTag = nullptr;
@@ -677,6 +954,7 @@ struct IncrementalScene
 			CaptureFailure("material assignment"_s, String(err.ToString()), mesh, surface.id, nullptr, diagnosticTag);
 			return err;
 		};
+		SceneReadBarrier() iferr_return;
 		const UInt64 stamp = AssignmentStamp(mesh);
 		if (!surface.assignmentsInitialized || surface.assignmentStamp != stamp)
 		{
@@ -724,6 +1002,10 @@ struct IncrementalScene
 			surface.assignmentStamp = stamp; surface.assignmentsInitialized = true; surface.metadataInitialized = false;
 		}
 		const Int slots = surface.usedAssignments.GetCount();
+        Bytes outputUvs; outputUvs.CopyFrom(surface.nativeUvs) iferr_return;
+        UInt32 nextUv = 0;
+        for (BaseTag* candidate = mesh->GetFirstTag(); candidate; candidate = candidate->GetNext())
+            if (candidate->IsInstanceOf(Tuvw)) ++nextUv;
 		auto& meta = surface.bindingMetadata;
 		meta.Resize(delta::binding::kMetaHeader + slots * delta::binding::kRecord) iferr_return;
 		ClearMem(meta.GetFirst(), meta.GetCount());
@@ -731,7 +1013,7 @@ struct IncrementalScene
 		UInt32 warningFlags = 0;
 		for (Int slot = 0; slot < slots; ++slot)
 		{
-			const auto& b = surface.assignments[surface.usedAssignments[slot]];
+			auto& b = surface.assignments[surface.usedAssignments[slot]];
 			auto *tag = static_cast<TextureTag *>(b.tag->GetLink(document));
 			auto *owner = static_cast<BaseObject *>(b.owner->GetLink(document));
 			if (!b.native && b.key != String("default"))
@@ -742,6 +1024,7 @@ struct IncrementalScene
 				for (BaseTag *candidate = owner ? owner->GetFirstTag() : nullptr; candidate; candidate = candidate->GetNext())
 					if (candidate->IsInstanceOf(Ttexture) && ordinal++ == b.cacheOrdinal) { tag = static_cast<TextureTag *>(candidate); break; }
 			}
+            if(tag && !referenceOnly)DiagnosticEntity(b.id,mesh,String("Material Tag '")+tag->GetName()+String("' binding=")+String::IntToString(Int64(b.id)));
 			diagnosticTag = tag;
 			if (b.key != String("default") && (!tag || !owner))
 				return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Assignment source expired; Reload Scene is required."_s);
@@ -813,6 +1096,18 @@ struct IncrementalScene
 				if (b.native) { if (world != owner->GetMg()) relative = ~world * owner->GetMg(); }
 				else if (projection != TEXTURETAG_PROJECTION_UVW) flags |= delta::binding::UnresolvedAxis;
 			}
+            const Bool wasProjected = b.projectionActive;
+            Bool projected = false;
+            if (tag && owner && projection == TEXTURETAG_PROJECTION_CUBIC &&
+                !(flags & (delta::binding::ParametersPending | delta::binding::UnresolvedAxis)))
+                projected = CubicUv(surface, b, mesh, tag, relative, nextUv, outputUvs) iferr_return;
+            b.projectionActive = projected;
+            if (projected)
+            {
+                uv = nextUv++; projection = TEXTURETAG_PROJECTION_UVW;
+                flags &= ~(delta::binding::ProjectionPending | delta::binding::MissingUv | delta::binding::UnresolvedUv);
+            }
+            else if (wasProjected) b.projectedUv.Reset();
 			UChar *record = meta.GetFirst() + delta::binding::kMetaHeader + slot * delta::binding::kRecord;
 			delta::W64(record, b.id); Put32(record + 8, uv); Put32(record + 12, projection); Put32(record + 16, flags);
 			RawMatrix(record + 24, axis); RawMatrix(record + 72, relative); PutVector(record + 120, scale); PutFloat(record + 132, kScale);
@@ -820,6 +1115,14 @@ struct IncrementalScene
 				delta::WF(record + delta::binding::kUvTransformOffset + i * 4, uvTransform[i]);
 			warningFlags |= flags;
 		}
+        if (!delta::ValidUv(outputUvs.GetFirst(), unsigned(outputUvs.GetCount())))
+            return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid composed UV map bundle."_s);
+        const UInt64 uvHash = delta::Hash(outputUvs.GetFirst(), unsigned(outputUvs.GetCount()));
+        if (!surface.uvPublished || surface.publishedUvHash != uvHash)
+        {
+            Add({surface.id, delta::Mesh, delta::kUvField}, outputUvs.GetFirst(), outputUvs.GetCount()) iferr_return;
+            surface.publishedUvHash = uvHash; surface.uvPublished = true;
+        }
 		const UInt64 hash = delta::Hash(meta.GetFirst(), unsigned(meta.GetCount()));
 		if (!surface.metadataInitialized || surface.metadataHash != hash)
 		{
@@ -900,6 +1203,7 @@ struct IncrementalScene
 			CaptureFailure("geometry capture"_s, String(err.ToString()), mesh, surface.id);
 			return err;
 		};
+		SceneReadBarrier() iferr_return;
 		Exporter exporter;
 		exporter.document = document;
 		exporter.ocio = ocio;
@@ -929,6 +1233,7 @@ struct IncrementalScene
 			surface.usedAssignments.Reset();
 			surface.bindingMetadata.Reset();
 			surface.validUvs = 0;
+            surface.nativeUvs.Reset(); surface.uvPublished = false;
 			surface.uvInitialized = false;
 			surface.assignmentsInitialized = false;
 			surface.metadataInitialized = false;
@@ -968,20 +1273,68 @@ struct IncrementalScene
 		}
 		delta::W64(data + 8, delta::Hash(data + indices, unsigned(faces * 12), delta::Hash(data, 8)));
 		Add({ surface.id, delta::Mesh, 1 }, data, bytes.GetCount()) iferr_return;
+        surface.geometryHash = delta::Hash(data, unsigned(bytes.GetCount()));
 		const UInt64 topology = delta::R64(data + 8);
 		if (surface.initialized && surface.topology != topology) ++stats.topologyChanges;
 		surface.topology = topology;
 		surface.triangleSources.Reset();
 		for (const auto& source : exporter.triangleSources)
-			surface.triangleSources.Append(source) iferr_return;
+			{ surface.triangleSources.Append(source) iferr_return; }
 		surface.uvInitialized = false;
 		surface.assignmentsInitialized = false;
 		surface.bindings.Reset();
 		for (UInt64 id : slots)
-			surface.bindings.Append(id) iferr_return;
+			{ surface.bindings.Append(id) iferr_return; }
 		surface.renderable = true;
 		return maxon::OK;
 	}
+
+    maxon::Result<Bool> SurfaceTransform(Surface& surface,PolygonObject *mesh,const Matrix& matrix,const String& cachePath)
+    {
+        iferr_scope;
+        UChar bytes[48];PutMatrix(bytes,matrix);
+        const Bool valid=delta::ValidScalar({surface.id,delta::Object,1},bytes,sizeof(bytes));
+        if(!valid)
+        {
+            // Use exactly the receiver's Float32 contract before inverse axes,
+            // bindings or a matrix operation can enter the transaction. A single
+            // unusable object is retired; camera/protocol validation stays strict.
+            Word(delta::Object,surface.id,0,0) iferr_return;
+            surface.renderable=false;surface.initialized=false;
+            surface.uvInitialized=false;surface.assignmentsInitialized=false;surface.metadataInitialized=false;
+            surface.transformUnavailable=true;
+        }
+        if((!valid || surface.transformUnavailable) && !referenceOnly && GeIsMainThreadAndNoDrawThread())
+        {
+            FeedbackContext context;context.document=document->GetDocumentName().GetString();
+            context.epoch=mailbox?mailbox->Epoch():(offline?1:0);context.entity=surface.id;
+            context.path=mesh->GetName()+String(" / cache=")+cachePath;
+            BaseObject *parent=AssignmentParent(mesh);
+            for(Int depth=0;parent && depth<64;++depth,parent=AssignmentParent(parent))
+            {
+                context.path=parent->GetName()+String("/")+context.path;
+                if(context.path.GetLength()>4096)break;
+            }
+            if(!valid)
+            {
+                String message=String("Surface skipped: invalid/non-invertible Float32 transform. entity=")+
+                    String::IntToString(Int64(surface.id))+String(" type=")+String::IntToString(mesh->GetType())+
+                    String(" cache=")+cachePath+String(" frame=")+String::IntToString(document->GetTime().GetFrame(document->GetFps()))+String(" matrix=[");
+                for(UInt32 offset=0;offset<48;offset+=4)
+                    message+=(offset?String(","):String())+String::FloatToString(delta::RF(bytes+offset));
+                message+=String("]; source unchanged; other objects remain active.");
+                Feedback(FeedbackLevel::Warning,"object.transform"_s,message,context);
+            }
+            else if(surface.transformUnavailable)
+            {
+                FeedbackResolved("object.transform"_s,context);
+                Feedback(FeedbackLevel::Info,"object.transform.restored"_s,
+                    "Transform valid again; full object state is recaptured after the prior tombstone."_s,context);
+            }
+        }
+        if(valid)surface.transformUnavailable=false;
+        return valid;
+    }
 	maxon::Result<void> SurfaceNode(Root& root,
 																	PolygonObject *mesh,
 																	const Matrix& matrix,
@@ -997,6 +1350,23 @@ struct IncrementalScene
 				surface = &candidate;
 				break;
 			}
+		if (motionOnly)
+		{
+			// A replaced cache is reconciled by the data observer. Do not reuse a
+			// retired mesh ID or inspect its tag/point buffers from Draw.
+			if (!surface || !surface->initialized || mesh != surface->identity || !surface->renderable)
+				return maxon::OK;
+            const Bool valid=SurfaceTransform(*surface,mesh,matrix,path) iferr_return;
+            if(!valid)return maxon::OK;
+			if (surface->matrix != matrix)
+			{
+				MatrixField(surface->id, matrix) iferr_return;
+				surface->matrix = matrix;
+				root.lastChange = GetTickCount64();
+			}
+			MotionBindings(*surface, mesh, matrix) iferr_return;
+			return maxon::OK;
+		}
 		if (!surface)
 		{
 			Surface& item = root.surfaces.Append() iferr_return;
@@ -1007,6 +1377,9 @@ struct IncrementalScene
 			item.id = path == String("source") && !root.initialized ? root.id : nextId++;
 			surface = &item;
 		}
+        DiagnosticEntity(surface->id,mesh,path);
+        const Bool transformValid=SurfaceTransform(*surface,mesh,matrix,path) iferr_return;
+        if(!transformValid)return maxon::OK;
 		if (surface->initialized && surface->matrix != matrix)
 			root.lastChange = GetTickCount64();
 		const UInt32 dirty = mesh->GetDirty(DIRTYFLAGS::DATA);
@@ -1026,7 +1399,7 @@ struct IncrementalScene
 		}
 		Word(delta::Object, surface->id, 0, surface->renderable ? 1 : 0) iferr_return;
 		if (!surface->initialized || matrix != surface->matrix)
-			MatrixField(surface->id, matrix) iferr_return;
+			{ MatrixField(surface->id, matrix) iferr_return; }
 		const auto props = ResolveObjectSettings(mesh, inheritance.objectProperties);
 		// Native render/layer gates remain separate; a local Exclusion override
 		// may re-enable a child under an excluded Cinecycles parent.
@@ -1049,6 +1422,7 @@ struct IncrementalScene
 		surface->initialized = true;
 		return maxon::OK;
 	}
+	#include "scene_generated_lights.inc"
 	maxon::Result<void> CacheTree(Root& root,
 																BaseObject *first,
 																const Matrix& parent,
@@ -1086,35 +1460,129 @@ struct IncrementalScene
 									forceGeometry,
 									layoutOnly) iferr_return;
 			}
-			else if (object->IsInstanceOf(Opolygon) && !object->GetBit(BIT_CONTROLOBJECT))
+			else { if (object->IsInstanceOf(Olight) && !object->GetBit(BIT_CONTROLOBJECT))
+			{
+				if (!layoutOnly && !root.moDataLights)
+					{ GeneratedLightNode(root, object, world, path, current) iferr_return; }
+			}
+			else { if (object->IsInstanceOf(Oinstance))
+			{
+				if (!layoutOnly && !root.moDataLights)
+					{ LightReference(root, object, world, path, current, 0, false) iferr_return; }
+			}
+			else { if (object->IsInstanceOf(Opolygon) && !object->GetBit(BIT_CONTROLOBJECT))
 			{
 				// IDs belong to evaluated polygon paths. A service wrapper's type
 				// can change without changing any renderer entity.
 				signature = (signature ^ UInt64(type)) * 1099511628211ull;
 				signature = (signature ^ UInt64(path.GetHashCode())) * 1099511628211ull;
 				if (!layoutOnly)
-					SurfaceNode(root, static_cast<PolygonObject *>(object), world, path, current, forceGeometry)
-						iferr_return;
-			}
+					{ SurfaceNode(root, static_cast<PolygonObject *>(object), world, path, current, forceGeometry)
+						iferr_return; }
+			} } } }
 			if (object->GetDown())
-				CacheTree(root,
+				{ CacheTree(root,
 									object->GetDown(),
 									world,
 									path + String("/child"),
 									current,
 									signature,
 									forceGeometry,
-									layoutOnly) iferr_return;
+									layoutOnly) iferr_return; }
 		}
 		return maxon::OK;
 	}
-	maxon::Result<void> LightFields(BaseObject *light, UInt64 id, const Inherited& inheritance)
+    void AuditLightReader(BaseObject *light,UInt64 id,LightState& state)
+    {
+        if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread())return;
+        const Bool rs=light->IsInstanceOf(Orslight);
+        const Int32 nativeIds[]={LIGHT_TYPE,LIGHT_COLOR,LIGHT_BRIGHTNESS,LIGHT_AREADETAILS_SHAPE,LIGHT_AREADETAILS_SIZEX,LIGHT_AREADETAILS_SIZEY};
+        Int32 rsIds[]={REDSHIFT_LIGHT_TYPE,REDSHIFT_LIGHT_PHYSICAL_COLOR,REDSHIFT_LIGHT_PHYSICAL_INTENSITY,REDSHIFT_LIGHT_PHYSICAL_EXPOSURE,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE,REDSHIFT_LIGHT_PHYSICAL_AREA_GEOMETRY};
+        GeData typeValue;
+        if(rs && light->GetParameter(CreateDescID(DescLevel(REDSHIFT_LIGHT_TYPE)),typeValue,DESCFLAGS_GET::NONE) && typeValue.GetType()==DA_LONG)
+        {
+            const Int32 kind=typeValue.GetInt32();
+            if(kind==REDSHIFT_LIGHT_TYPE_DOME){rsIds[1]=REDSHIFT_LIGHT_DOME_COLOR;rsIds[2]=REDSHIFT_LIGHT_DOME_MULTIPLIER;rsIds[3]=REDSHIFT_LIGHT_DOME_EXPOSURE0;rsIds[4]=REDSHIFT_LIGHT_DOME_ENVTYPE;rsIds[5]=REDSHIFT_LIGHT_DOME_FLIP_HORIZONTAL;}
+            else if(kind==REDSHIFT_LIGHT_TYPE_IES){rsIds[1]=REDSHIFT_LIGHT_IES_COLOR;rsIds[2]=REDSHIFT_LIGHT_IES_MULTIPLIER;rsIds[3]=REDSHIFT_LIGHT_IES_EXPOSURE;rsIds[4]=REDSHIFT_LIGHT_IES_COLORMODE;rsIds[5]=REDSHIFT_LIGHT_IES_TEMPERATURE;}
+            else if(kind==REDSHIFT_LIGHT_TYPE_PORTAL){rsIds[1]=REDSHIFT_LIGHT_PORTAL_TINT_COLOR;rsIds[2]=REDSHIFT_LIGHT_PORTAL_MULTIPLIER;rsIds[3]=REDSHIFT_LIGHT_PORTAL_EXPOSURE;rsIds[4]=REDSHIFT_LIGHT_PORTAL_SIZEX;rsIds[5]=REDSHIFT_LIGHT_PORTAL_SIZEY;}
+            else if(kind==REDSHIFT_LIGHT_TYPE_PHYSICALSUN){rsIds[1]=REDSHIFT_LIGHT_PHYSICALSUN_TINT;rsIds[2]=REDSHIFT_LIGHT_PHYSICALSUN_MULTIPLIER;rsIds[3]=REDSHIFT_LIGHT_PHYSICALSUN_SUN_DISK_SCALE;rsIds[4]=REDSHIFT_LIGHT_PHYSICALSUN_MODEL;rsIds[5]=REDSHIFT_LIGHT_PHYSICALSUN_HAZE;}
+        }
+        String message=String("object_type=")+String::IntToString(light->GetType())+String(" family=")+String(rs?"RS":"C4D");
+        Bool unknown=false;
+        for(Int32 i=0;i<6;++i)
+        {
+            const Int32 parameter=rs?rsIds[i]:nativeIds[i];GeData value;
+            const Bool read=light->GetParameter(CreateDescID(DescLevel(parameter)),value,DESCFLAGS_GET::NONE);
+            const Int32 type=read?value.GetType():DA_NIL;
+            message+=String(" | parameter[")+String::IntToString(parameter)+String("] datatype=")+String::IntToString(type)+String(" source=");
+            if(type==DA_LONG)message+=String::IntToString(value.GetInt32());
+            else if(type==DA_LLONG){message+=String::IntToString(value.GetInt64())+String(" (legacy GetInt32 accessor unverified)");unknown=true;}
+            else if(type==DA_REAL)message+=String::FloatToString(value.GetFloat());
+            else if(type==DA_VECTOR){const auto v=value.GetVector();message+=String("(")+String::FloatToString(v.x)+String(",")+String::FloatToString(v.y)+String(",")+String::FloatToString(v.z)+String(")");}
+            else {message+=String("unreadable/unsupported; no diagnostic fallback substituted");unknown=true;}
+        }
+        if(message==state.readerAudit)return;state.readerAudit=message;
+        FeedbackContext c;c.document=document->GetDocumentName().GetString();c.epoch=mailbox?mailbox->Epoch():(offline?1:0);c.entity=id;
+        c.path=light->GetName();BaseObject *parent=AssignmentParent(light);
+        for(Int depth=0;parent && depth<64;++depth,parent=AssignmentParent(parent))c.path=parent->GetName()+String("/")+c.path;
+        c.parameter=rs?REDSHIFT_LIGHT_TYPE:LIGHT_TYPE;
+        if(rs && !light->IsInstanceOf(Olight)){unknown=true;message+=String(" | direct native reader unavailable: source is not Olight; dedicated RS adapter pending L1-L4; evaluated cache result not asserted");}
+        Feedback(unknown?FeedbackLevel::Warning:FeedbackLevel::Info,"light.reader"_s,message+String(" | observation only; emitter translation unchanged"),c);
+    }
+	void ResolveLightWarning(LightState& state)
+	{
+		if (!state.skipped) return;
+		if (!referenceOnly && GeIsMainThreadAndNoDrawThread())
+			FeedbackResolved("light.unsupported"_s, state.context);
+		state = LightState();
+	}
+	maxon::Result<void> SkipUnsupportedLight(BaseObject *light, UInt64 id, LightState& state,
+		const Exporter& exporter, Bool *on)
+	{
+		iferr_scope;
+		if (on) *on = false;
+		if (!state.skipped) { Word(delta::Light, id, 0, 0) iferr_return; }
+		if (!state.skipped || state.reason != exporter.error)
+		{
+			ResolveLightWarning(state);
+			state.reason = exporter.error;
+			state.context.document = document->GetDocumentName().GetString();
+			state.context.epoch = mailbox ? mailbox->Epoch() : 0;
+			state.context.entity = id;
+			state.context.parameter = exporter.unsupportedLightParameter;
+			// Include the source generator above an evaluated Light cache node.
+			BaseObject *part = light;
+			for (Int depth = 0; part && depth < 64; ++depth, part = AssignmentParent(part))
+				state.context.path = part->GetName() + (state.context.path.IsEmpty() ? String() : String("/") + state.context.path);
+			if (!referenceOnly)
+				Feedback(FeedbackLevel::Warning, "light.unsupported"_s,
+					String("Skipped light: ") + state.reason + String(". Remaining scene continues."), state.context);
+		}
+		state.skipped = true;
+		return maxon::OK;
+	}
+	maxon::Result<void> LightFields(BaseObject *light, UInt64 id, LightState& lightState, const Inherited& inheritance,
+		const Matrix *world = nullptr, Bool *on = nullptr, UChar *previous = nullptr, Bool initialized = false)
 	{
 		iferr_scope_handler
 		{
 			CaptureFailure("light capture"_s, String(err.ToString()), light, id);
 			return err;
 		};
+		// Capability transitions and Feedback wait for the safe data observer.
+		// Draw keeps the last known light and never reads names for warnings.
+		if (motionOnly)
+		{
+			const Int32 type = lux::Integer(*light, LIGHT_TYPE);
+			if (lightState.skipped || (type != LIGHT_TYPE_OMNI && type != LIGHT_TYPE_AREA)) return maxon::OK;
+			if (type == LIGHT_TYPE_AREA)
+			{
+				const Int32 shape = lux::Integer(*light, LIGHT_AREADETAILS_SHAPE);
+				if (shape != LIGHT_AREADETAILS_SHAPE_RECTANGLE && shape != LIGHT_AREADETAILS_SHAPE_DISC) return maxon::OK;
+			}
+		}
+        DiagnosticEntity(id,light);
+        AuditLightReader(light,id,lightState);
 		Exporter exporter;
 		exporter.document = document;
 		exporter.ocio = ocio;
@@ -1122,22 +1590,46 @@ struct IncrementalScene
 		exporter.readonly = true;
 		exporter.includeHidden = true;
 		Inherited state = inheritance;
-		if (!exporter.Do(&state, light, light->GetMg(), false) || exporter.lights.GetCount() != 1)
+		if (!exporter.Do(&state, light, world ? *world : light->GetMg(), false) || exporter.lights.GetCount() != 1)
 		{
+			if (exporter.unsupportedLight)
+				return SkipUnsupportedLight(light, id, lightState, exporter, on);
 			error = exporter.error.IsPopulated() ? exporter.error : String("Light is not supported by Cycles.");
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
+		// The same stable entity can return after a type/shape edit. Recreate it
+		// with every field instead of reusing a deleted generated-light record.
+		if (lightState.skipped) initialized = false;
 		PointLight value = exporter.lights[0];
-		if (!inheritance.visible || inheritance.excluded || !light->GetDeformMode() ||
-				lux::Integer(*light, LIGHT_NOLIGHTRADIATION))
-			value.strength = Vector(0);
+		const Bool enabled = inheritance.visible && !inheritance.excluded && light->GetDeformMode() &&
+			!lux::Integer(*light, LIGHT_NOLIGHTRADIATION);
+		if (on) *on = enabled;
+		if (!enabled) value.strength = Vector(0);
+        if(!referenceOnly && !motionOnly && GeIsMainThreadAndNoDrawThread())
+        {
+            const String actual=String("translated type=")+String::IntToString(Int32(value.type))+
+                String(" strength=(")+String::FloatToString(value.strength.x)+String(",")+String::FloatToString(value.strength.y)+String(",")+String::FloatToString(value.strength.z)+
+                String(") radius_m=")+String::FloatToString(value.radius)+String(" size_m=(")+String::FloatToString(value.sizeU)+String(",")+String::FloatToString(value.sizeV)+
+                String(") spread_rad=")+String::FloatToString(value.spread)+String(" enabled=")+String::IntToString(enabled?1:0);
+            if(actual!=lightState.translationAudit)
+            {
+                lightState.translationAudit=actual;FeedbackContext c;c.document=document->GetDocumentName().GetString();
+                c.epoch=mailbox?mailbox->Epoch():(offline?1:0);c.entity=id;c.path=light->GetName();
+                Feedback(FeedbackLevel::Info,"light.translation"_s,actual,c);
+            }
+        }
 		UChar record[84];
 		WriteLight(record, value);
-		Word(delta::Light, id, 0, 1) iferr_return;
+		if (!initialized) { Word(delta::Light, id, 0, 1) iferr_return; }
 		const Int32 offsets[11] = { 0, 12, 24, 28, 32, 44, 56, 68, 72, 76, 80 };
 		for (UInt32 i = 0; i < 11; ++i)
-			Add({ id, delta::Light, i + 1 }, record + offsets[i], delta::ScalarSize(delta::Light, i + 1))
-				iferr_return;
+		{
+			const UInt32 size = delta::ScalarSize(delta::Light, i + 1);
+			if (!initialized || !previous || memcmp(previous + offsets[i], record + offsets[i], size) != 0)
+				{ Add({ id, delta::Light, i + 1 }, record + offsets[i], size) iferr_return; }
+		}
+		if (previous) CopyMem(record, previous, sizeof(record));
+		ResolveLightWarning(lightState);
 		return maxon::OK;
 	}
 	maxon::Result<void> QueueRecent(Root& root, UInt64 now)
@@ -1164,7 +1656,7 @@ struct IncrementalScene
 		// One publication includes tombstones and all new meshes. No partial
 		// worker scene and no guessed identity when generated paths change.
 		for (const auto& surface : root.surfaces)
-			Word(delta::Object, surface.id, 0, 0) iferr_return;
+			{ Word(delta::Object, surface.id, 0, 0) iferr_return; }
 		for (auto& surface : root.surfaces)
 			for (auto& binding : surface.assignments)
 			{
@@ -1175,6 +1667,7 @@ struct IncrementalScene
 		root.surfaces.Reset();
 		return maxon::OK;
 	}
+	#include "scene_motion_capture.inc"
 	maxon::Result<void> CheckRoot(Root& root)
 	{
 		BaseObject *object = static_cast<BaseObject *>(root.link->GetLink(document));
@@ -1185,22 +1678,54 @@ struct IncrementalScene
 		};
 		if (!object || !root.active)
 			return maxon::OK;
+		const UInt64 dataStamp = DataStamp(object);
+		// Recovery audit also notices assignment edits which did not propagate a
+		// coarse dirty stamp. SurfaceNode still skips unchanged vertices/normals.
+		if (!forceDataCapture && root.initialized && !root.waitingCache && dataStamp == root.dataStamp &&
+			GetTickCount64() - root.lastDataCheck < 500)
+		{
+			root.lastCheck = GetTickCount64();
+			++stats.checked;
+			return MotionRoot(root, root.lastCheck, true);
+		}
+		if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage) && !object->IsInstanceOf(Olight))
+			{ SceneReadBarrier() iferr_return; }
 		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
 		const UInt32 data = object->GetDirty(DIRTYFLAGS::DATA);
 		const UInt32 cacheDirty = object->GetDirty(DIRTYFLAGS::CACHE);
 		Bool forceGeometry = !root.initialized || tagStamp != root.tags || data != root.dirty;
 		const Inherited inheritance = Inheritance(object);
+		BeginGeneratedLights(root);
+		root.moDataLights = ConsumedLightSource(object) ||
+			(!object->GetDeformMode() && (object->IsInstanceOf(Omgcloner) ||
+			 object->IsInstanceOf(Osymmetry) || object->IsInstanceOf(Osymmetrygenerator)));
+		if (!root.moDataLights && object->IsInstanceOf(Omgcloner) && object->GetDeformMode())
+			{ ClonerLights(root, object, object->GetMg(), "modata"_s, inheritance, root.moDataLights) iferr_return; }
 		const UInt64 now = GetTickCount64();
 		root.lastCheck = now;
 		++stats.checked;
 		if (object->IsInstanceOf(Olight))
 		{
-			LightFields(object, root.id, inheritance) iferr_return;
-			root.lightOn = inheritance.visible && !inheritance.excluded && object->GetDeformMode() &&
-										 !lux::Integer(*object, LIGHT_NOLIGHTRADIATION);
+			if (ConsumedLightSource(object))
+			{
+				Word(delta::Light, root.id, 0, 0) iferr_return;
+				root.lightOn = false;
+				ResolveLightWarning(root.lightState);
+			}
+			else { LightFields(object, root.id, root.lightState, inheritance, nullptr, &root.lightOn) iferr_return; }
 		}
-		else if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage))
+		else { if (root.moDataLights && object->IsInstanceOf(Omgcloner) && LightOnlySourceTree(object->GetDown()))
+		{
+			// A light-only MoData result is complete even if Cinema deliberately
+			// omits a geometry cache for render-/multi-instanced lights.
+			if (!root.surfaces.IsEmpty()) { RetireSurfaces(root) iferr_return; }
+			WaitingCache(root, false);
+			root.missingCacheSince = 0;
+			root.layoutKind = 0;
+			root.signature = 14695981039346656037ull;
+		}
+		else { if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage))
 		{
 			constexpr UInt64 emptySignature = 14695981039346656037ull;
 			UInt64 signature = emptySignature;
@@ -1213,7 +1738,12 @@ struct IncrementalScene
 			const Bool polygon = object->IsInstanceOf(Opolygon) && !object->GetBit(BIT_CONTROLOBJECT);
 			const Bool generator = (object->GetInfo() & OBJECT_GENERATOR) != 0;
 			const Bool wasCached = root.layoutKind == 2 || root.layoutKind == 3;
-			if (!cache && (wasCached || (!polygon && generator)))
+            // Render copies also contain consumed generator inputs, spline
+            // profiles and disabled/hidden generators. They owe no mesh cache.
+            const Bool needsFinalGeometry = inheritance.visible && !inheritance.excluded &&
+                !object->GetBit(BIT_CONTROLOBJECT) && object->GetDeformMode() &&
+                !(object->GetInfo() & OBJECT_ISSPLINE);
+			if (!cache && (wasCached || (!polygon && generator)) && (!offline || needsFinalGeometry))
 			{
 				// A temporarily absent evaluated cache is not desynchronization.
 				// Keep the previous result briefly, then remove just this result.
@@ -1221,6 +1751,7 @@ struct IncrementalScene
 				WaitingCache(root, true);
 				QueueRecent(root, now) iferr_return;
 				if (!root.missingCacheSince) root.missingCacheSince = now;
+				if (root.moDataLights) { FinishGeneratedLights(root, object) iferr_return; }
 				if (now - root.missingCacheSince < 250) return maxon::OK;
 				if (!polygon && generator)
 				{
@@ -1229,6 +1760,7 @@ struct IncrementalScene
 						RetireSurfaces(root) iferr_return;
 						++stats.cacheRebuilds;
 					}
+					if (!root.moDataLights) { RetireGeneratedLights(root, true) iferr_return; }
 					root.layoutKind = 0; root.signature = emptySignature;
 					return maxon::OK; // Poll again: a valid cache can arrive later.
 				}
@@ -1239,8 +1771,8 @@ struct IncrementalScene
 			root.missingCacheSince = 0;
 			const UInt32 layoutKind = cache ? (deform ? 3u : 2u) : (polygon ? 1u : 0u);
 			if (cache)
-				CacheTree(root, cache, object->GetMg(), String(deform ? "d" : "c"),
-					inheritance, signature, forceGeometry, true) iferr_return;
+				{ CacheTree(root, cache, object->GetMg(), String(deform ? "d" : "c"),
+					inheritance, signature, forceGeometry, true) iferr_return; }
 			if (root.initialized && (root.signature != signature || root.layoutKind != layoutKind))
 			{
 				// Reconcile only this generator/root. New paths have new IDs;
@@ -1255,12 +1787,13 @@ struct IncrementalScene
 				CacheTree(root, cache, object->GetMg(), String(deform ? "d" : "c"),
 					inheritance, signature, forceGeometry) iferr_return;
 			}
-			else if (polygon)
-				SurfaceNode(root, static_cast<PolygonObject *>(object), object->GetMg(),
-					"source"_s, inheritance, forceGeometry) iferr_return;
+			else { if (polygon)
+				{ SurfaceNode(root, static_cast<PolygonObject *>(object), object->GetMg(),
+					"source"_s, inheritance, forceGeometry) iferr_return; } }
 			root.signature = signature;
 			root.layoutKind = layoutKind;
-		}
+		} } }
+		FinishGeneratedLights(root, object) iferr_return;
 		if (forceGeometry)
 			root.lastChange = now;
 		if (now - root.lastChange < 1000 && !root.recentQueued)
@@ -1268,6 +1801,8 @@ struct IncrementalScene
 			recentRoots.Append(root.index) iferr_return;
 			root.recentQueued = true;
 		}
+		root.lastDataCheck = now;
+		root.dataStamp = DataStamp(object);
 		root.tags = tagStamp;
 		root.dirty = data;
 		root.cacheDirty = cacheDirty;
@@ -1280,9 +1815,9 @@ struct IncrementalScene
 		// Editing a selected deformer/spline/child changes a parent's evaluated
 		// mesh. Prioritize that owner too; do not wait for the background sweep.
 		for (auto *parent = object ? object->GetUp() : nullptr; parent; parent = parent->GetUp())
-			if (Int *index = rootLookup.FindValue(parent))
-				if (roots[*index].active && now - roots[*index].lastCheck >= 80)
-					CheckRoot(roots[*index]) iferr_return;
+			{ if (Int *index = rootLookup.FindValue(parent))
+				{ if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+					{ CheckRoot(roots[*index]) iferr_return; } } }
 		return maxon::OK;
 	}
 	maxon::Result<void> Structure()
@@ -1312,23 +1847,26 @@ struct IncrementalScene
 					root.dynamic = root.dynamic || (tag->GetInfo() & TAG_EXPRESSION) != 0;
 				rootLookup.Insert(object, index) iferr_return;
 				if (root.dynamic)
-					dynamicRoots.Append(index) iferr_return;
+					{ dynamicRoots.Append(index) iferr_return; }
 				if (root.light)
-					lightRoots.Append(index) iferr_return;
+					{ lightRoots.Append(index) iferr_return; }
 			}
+            if(object->IsInstanceOf(Orslight))AuditLightReader(object,roots[index].id,roots[index].lightState);
 			roots[index].seen = true;
 			roots[index].active = true;
 		}
 		for (auto& root : roots)
-			if (!root.seen && root.active)
+			{ if (!root.seen && root.active)
 			{
 				RetireSurfaces(root) iferr_return;
+				RetireGeneratedLights(root, true) iferr_return;
 				WaitingCache(root, false);
 				root.missingCacheSince = 0;
 				if (root.light)
-					Word(delta::Light, root.id, 0, 0) iferr_return;
+					{ Word(delta::Light, root.id, 0, 0) iferr_return; }
+				ResolveLightWarning(root.lightState);
 				root.active = false;
-			}
+			} }
 		// Track/expression membership can change after IPR starts. Also include
 		// descendants driven by an animated parent; their own MATRIX dirty flag
 		// need not change even though their world transform does.
@@ -1347,10 +1885,10 @@ struct IncrementalScene
 					root.dynamic = root.dynamic || (tag->GetInfo() & TAG_EXPRESSION) != 0;
 			}
 			if (root.dynamic)
-				dynamicRoots.Append(index) iferr_return;
+				{ dynamicRoots.Append(index) iferr_return; }
 		}
 		for (BaseMaterial *material = document->GetFirstMaterial(); material; material = material->GetNext())
-			MaterialId(material) iferr_return;
+			{ MaterialId(material) iferr_return; }
 		// Material deletion is emitted after affected assignment patches are captured.
 		lastStructure = GetTickCount64();
 		hierarchyDirty = document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY | HDIRTYFLAGS::MATERIAL);
@@ -1359,33 +1897,37 @@ struct IncrementalScene
 	maxon::Result<void> CameraFields()
 	{
 		iferr_scope;
-		UChar values[56];
+		UChar values[kPreviewCameraBytes];
 		UInt64 identity = 0;
-		if (!ReadPreviewCameraState(document, width, height, values, identity, finalCamera))
+		String cameraWarning;
+		if (!ReadPreviewCameraState(document, width, height, values, identity, finalCamera, &error, &cameraLabel,nullptr,&cameraWarning))
 		{
-			error = "Selected camera cannot be translated."_s;
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
-		if (!initialized || identity != cameraIdentity || memcmp(values, camera, 56) != 0)
+  if(!referenceOnly && GeIsMainThreadAndNoDrawThread())
+  {
+   FeedbackContext cameraContext;cameraContext.document=document->GetDocumentName().GetString();cameraContext.epoch=mailbox?mailbox->Epoch():(offline?1:0);cameraContext.entity=1;
+   if(cameraWarning.IsPopulated())Feedback(FeedbackLevel::Warning,String("camera.approximation"),cameraLabel+String(" | ")+cameraWarning,cameraContext);
+   else FeedbackResolved("camera.approximation"_s,cameraContext);
+  }
+		if (!initialized || identity != cameraIdentity || memcmp(values, camera, kPreviewCameraBytes) != 0)
 		{
-			Word(delta::Camera, 1, 0, 1) iferr_return;
+   Word(delta::Camera, 1, 0, 1) iferr_return;
 			Add({ 1, delta::Camera, 1 }, values, 48) iferr_return;
 			Add({ 1, delta::Camera, 2 }, values + 48, 4) iferr_return;
 			Add({ 1, delta::Camera, 3 }, values + 52, 4) iferr_return;
-			CopyMem(values, camera, 56);
+			Add({1,delta::Camera,4},values+56,24) iferr_return;
+			Add({1,delta::Camera,5},values+80,20) iferr_return;
+			Add({1,delta::Camera,6},values+100,8) iferr_return;
+			CopyMem(values, camera, kPreviewCameraBytes);
 			cameraIdentity = identity;
 		}
-		CameraObject *source = RenderCamera(document, finalCamera);
-		Int32 viewIndex = -1;
-		for (Int32 i = 0; i < document->GetBaseDrawCount(); ++i)
-			if (document->GetBaseDraw(i) == document->GetRenderBaseDraw())
-				viewIndex = i;
-		cameraLabel = String(finalCamera ? "Final Camera: " : "Render View: ") + source->GetName() +
-									String(" | view ") + String::IntToString(viewIndex + 1);
 		// Preserve the existing camera-following fallback without moving authored lights.
 		Bool authored = false;
 		for (Int index : lightRoots)
 			authored = authored || (roots[index].active && roots[index].lightOn);
+		for (Int index : generatedLightRoots)
+			authored = authored || (roots[index].active && roots[index].generatedOn);
 		PointLight light;
 		light.position =
 			authored ? Vector(0) : Vector(ReadFloat(values + 12), ReadFloat(values + 28), ReadFloat(values + 44));
@@ -1395,10 +1937,17 @@ struct IncrementalScene
 		Word(delta::Light, 1, 0, 1) iferr_return;
 		const Int32 offsets[11] = { 0, 12, 24, 28, 32, 44, 56, 68, 72, 76, 80 };
 		for (UInt32 i = 0; i < 11; ++i)
-			Add({ 1, delta::Light, i + 1 }, record + offsets[i], delta::ScalarSize(delta::Light, i + 1))
-				iferr_return;
+			{ Add({ 1, delta::Light, i + 1 }, record + offsets[i], delta::ScalarSize(delta::Light, i + 1))
+				iferr_return; }
 		return maxon::OK;
 	}
+ maxon::Result<void> RenderSettingsFields(){
+  iferr_scope;render::Settings settings;
+  if(!ReadDocumentRenderSettings(document,!offline,settings))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid document Render Settings"_s);
+  UChar bytes[render::kBytes];if(!render::Encode(settings,bytes,sizeof(bytes)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+  if(!haveRenderSettings||memcmp(bytes,renderSettingsBytes,sizeof(bytes))){Add({1,delta::Settings,render::kSettingsField},bytes,sizeof(bytes)) iferr_return;CopyMem(bytes,renderSettingsBytes,sizeof(bytes));haveRenderSettings=true;}
+  return maxon::OK;
+ }
 	Bool Poll(Bool full)
 	{
 		iferr_scope_handler
@@ -1406,17 +1955,26 @@ struct IncrementalScene
 			CaptureFailure(full ? "initial scene capture"_s : "incremental scene capture"_s, String(err.ToString()));
 			return false;
 		};
-		if (!GeIsMainThread() || !document)
+		if (!GeIsMainThreadAndNoDrawThread() || !document)
 			return false;
+		viewsStopped = false;
+		forceDataCapture = full;
+		finally
+		{
+			forceDataCapture = false;
+			if (viewsStopped)
+				EventAdd(EVENT::FORCEREDRAW | EVENT::NO_PREPARE_SCENE | EVENT::NO_MANAGER_UPDATES);
+		};
+		RenderSettingsFields() iferr_return;
 		if (!Flush())
 			return false;
-		if (!referenceOnly && !updates.IsEmpty())
+		if (!referenceOnly && !offline && !updates.IsEmpty())
 			return true;
 		const UInt64 now = GetTickCount64();
 		++stats.polls;
 		if (full || now - lastStructure >= 500 ||
 				hierarchyDirty != document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY | HDIRTYFLAGS::MATERIAL))
-			Structure() iferr_return;
+			{ Structure() iferr_return; }
 		CameraFields() iferr_return;
 		const UInt32 documentStamp = document->GetHDirty(
 			HDIRTYFLAGS::OBJECT | HDIRTYFLAGS::OBJECT_MATRIX | HDIRTYFLAGS::OBJECT_HIERARCHY | HDIRTYFLAGS::TAG |
@@ -1426,15 +1984,18 @@ struct IncrementalScene
 		// catches node-graph edits which do not propagate a DATA stamp reliably.
 		if (!full && documentStamp == lastDocumentStamp && time == lastTime && dynamicRoots.IsEmpty() && recentRoots.IsEmpty() &&
 				now - lastWalk < 400)
+		{
+			PollMaterials(now, false) iferr_return;
 			return Flush();
+		}
 		lastDocumentStamp = documentStamp;
 		lastTime = time;
 		lastWalk = now;
 		if (full)
 		{
 			for (auto& root : roots)
-				if (root.active)
-					CheckRoot(root) iferr_return;
+				{ if (root.active)
+					{ CheckRoot(root) iferr_return; } }
 		}
 		else
 		{
@@ -1450,8 +2011,8 @@ struct IncrementalScene
 				while (object)
 				{
 					if (Int *index = rootLookup.FindValue(object))
-						if (roots[*index].active && now - roots[*index].lastCheck >= 80)
-							CheckRoot(roots[*index]) iferr_return;
+						{ if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+							{ CheckRoot(roots[*index]) iferr_return; } }
 					if (object->GetDown())
 						object = object->GetDown();
 					else
@@ -1465,11 +2026,11 @@ struct IncrementalScene
 				}
 			}
 			for (Int index : dynamicRoots)
-				if (roots[index].active && now - roots[index].lastCheck >= 80)
+				{ if (roots[index].active && now - roots[index].lastCheck >= 80)
 				{
 					CheckAncestors(static_cast<BaseObject *>(roots[index].link->GetLink(document)), now) iferr_return;
 					CheckRoot(roots[index]) iferr_return;
-				}
+				} }
 			for (Int i = recentRoots.GetCount() - 1; i >= 0; --i)
 			{
 				auto& root = roots[recentRoots[i]];
@@ -1478,10 +2039,10 @@ struct IncrementalScene
 					root.recentQueued = false;
 					recentRoots.Erase(i) iferr_return;
 				}
-				else if (now - root.lastCheck >= 80)
+				else { if (now - root.lastCheck >= 80)
 				{
 					CheckRoot(root) iferr_return;
-				}
+				} }
 			}
 		}
 		const UInt64 budgetStart = GetTickCount64();
@@ -1497,47 +2058,9 @@ struct IncrementalScene
 			auto& root = roots[cursor++];
 			++visited;
 			if (now - root.lastCheck >= 80)
-				CheckRoot(root) iferr_return;
+				{ CheckRoot(root) iferr_return; }
 		}
-		// Graph edits do not reliably increment a native material DATA counter.
-		// Each material is re-read periodically, independently of that counter.
-		const UInt64 materialsStart = GetTickCount64();
-		visited = 0;
-		while (visited < materials.GetCount() && (full || GetTickCount64() - materialsStart < 2))
-		{
-			if (materialCursor >= materials.GetCount())
-				materialCursor = 0;
-			auto& item = materials[materialCursor++];
-			++visited;
-			BaseMaterial *material = static_cast<BaseMaterial *>(item.link->GetLink(document));
-			if (!material)
-			{
-				Bool referenced = false;
-				for (const auto& root : roots)
-					if (root.active)
-						for (const auto& surface : root.surfaces)
-							for (UInt64 id : surface.bindings)
-								referenced = referenced || id == item.id;
-				if (!referenced && item.active)
-				{
-					Word(delta::Material, item.id, 0, 0) iferr_return;
-					item.active = false;
-					if (item.placeholder) { item.placeholder = false; --stats.placeholderMaterials; }
-					if (item.deferred) { item.deferred = false; --stats.deferredMaterials; }
-					if (item.imagePending) { item.imagePending = false; --stats.pendingImages; }
-				}
-				continue;
-			}
-			const UInt32 dirty = material->GetDirty(DIRTYFLAGS::DATA);
-			if ((full && initialized) || !item.initialized || dirty != item.dirty ||
-				(now >= item.lastCheck && now - item.lastCheck >= 400))
-			{
-				MaterialFields(material, item.id, &item) iferr_return;
-				item.lastCheck = now;
-				item.dirty = dirty;
-				item.initialized = true;
-			}
-		}
+		PollMaterials(now, full) iferr_return;
 		CameraFields() iferr_return;
 		initialized = true;
 		return Flush();
@@ -1663,7 +2186,10 @@ IncrementalNormalsGate(String& error)
 				{
 					const auto& x = baked.shading[i];
 					const auto& y = local.shading[i];
-					if (x.smooth != y.smooth || x.smooth != (source != 0))
+					// SDK semantics: the Normal-only case (3) is flat. A Phong
+					// tag is required to activate authored corner normals.
+					const Bool expectedSmooth = source == 1 || source == 2 || source == 4;
+					if (x.smooth != y.smooth || x.smooth != expectedSmooth)
 						return false;
 					if (!x.smooth)
 						continue;
@@ -1771,7 +2297,7 @@ PollIncrementalScene(IncrementalScene *state,
 										 Int32 width,
 										 Int32 height,
 										 Bool finalCamera,
-										 String& error)
+										 String& error, Bool motionOnly)
 {
 	if (!state || state->document != document)
 	{
@@ -1781,7 +2307,7 @@ PollIncrementalScene(IncrementalScene *state,
 	state->width = width;
 	state->height = height;
 	state->finalCamera = finalCamera;
-	if (!state->Poll(false))
+	if (!(motionOnly || !GeIsMainThreadAndNoDrawThread() ? state->PollMotion() : state->Poll(false)))
 	{
 		error = state->error;
 		return false;
@@ -1791,7 +2317,7 @@ PollIncrementalScene(IncrementalScene *state,
 Bool
 PollIncrementalImageResources(IncrementalScene *state, String& error)
 {
-	if (!state || !GeIsMainThread()) return false;
+	if (!state || !GeIsMainThreadAndNoDrawThread()) return false;
 	if (!state->PollImageResources()) { error = state->error; return false; }
 	return true;
 }
@@ -1873,9 +2399,9 @@ CaptureIncrementalReference(IncrementalScene *live,
 	// Share only pinned external asset resources, never a shader/parameter or
 	// captured mesh. Local file paths and the entire graph are read afresh.
 	for (const auto& path : live->imagePaths)
-		if (path.asset) fresh.imagePaths.Append(path) iferr_return;
+		{ if (path.asset) { fresh.imagePaths.Append(path) iferr_return; } }
 	for (const auto& original : live->roots)
-		if (original.active)
+		{ if (original.active)
 		{
 			BaseList2D *source = original.link->GetLink(live->document);
 			if (!source)
@@ -1890,8 +2416,16 @@ CaptureIncrementalReference(IncrementalScene *live,
 			root.light = original.light;
 			root.index = index;
 			if (root.light)
-				fresh.lightRoots.Append(index) iferr_return;
+				{ fresh.lightRoots.Append(index) iferr_return; }
 			fresh.rootLookup.Insert(source, index) iferr_return;
+			for (const auto& old : original.generatedLights)
+				{ if (old.active)
+				{
+					const Int lightIndex = root.generatedLights.GetCount();
+					auto& light = root.generatedLights.Append() iferr_return;
+					light.path = old.path; light.id = old.id;
+					root.lightLookup.Insert(light.path, lightIndex) iferr_return;
+				} }
 			for (const auto& old : original.surfaces)
 			{
 				auto& surface = root.surfaces.Append() iferr_return;
@@ -1902,18 +2436,18 @@ CaptureIncrementalReference(IncrementalScene *live,
 				// capture independently resolves faces and metadata with the same IDs.
 				for (const auto& oldBinding : old.assignments)
 				{
-					IncrementalScene::BindingIdentity b;
+					auto& b = surface.assignments.Append() iferr_return;
 					b.id = oldBinding.id; b.key = oldBinding.key; b.native = oldBinding.native;
 					b.cacheDepth = oldBinding.cacheDepth; b.cacheOrdinal = oldBinding.cacheOrdinal;
 					b.tag = BaseLink::Alloc(); b.owner = BaseLink::Alloc();
 					if (!b.tag || !b.owner) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return false; }
 					if (b.native) { b.tag->SetLink(oldBinding.tag->GetLink(live->document)); b.owner->SetLink(oldBinding.owner->GetLink(live->document)); }
-					iferr (surface.assignments.Append(b)) { BaseLink::Free(b.tag); BaseLink::Free(b.owner); return false; }
+					// Fresh capture deliberately rebuilds its own projected UV cache.
 				}
 			}
-		}
+		} }
 	for (const auto& original : live->materials)
-		if (original.active)
+		{ if (original.active)
 		{
 			BaseList2D *source = original.link->GetLink(live->document);
 			if (!source)
@@ -1926,7 +2460,7 @@ CaptureIncrementalReference(IncrementalScene *live,
 			item.link->SetLink(source);
 			item.id = original.id;
 			fresh.materialLookup.Insert(source, index) iferr_return;
-		}
+		} }
 	fresh.MaterialFields(nullptr, 1) iferr_return;
 	fresh.Word(delta::Settings, 1, 0, 1) iferr_return;
 	fresh.Word(delta::Settings, 1, 1, clay ? 1 : 0) iferr_return;

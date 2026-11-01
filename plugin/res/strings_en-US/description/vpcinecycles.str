@@ -2,13 +2,13 @@ STRINGTABLE vpcinecycles
 {
 	vpcinecycles "Cinecycles (Prototype)";
 	CC_GROUP_SAMPLING "Cycles settings";
-	CC_STATUS "Prototype. [X] = not connected / disabled.";
+	CC_STATUS "Render Settings v1. [X] = unavailable. New routes require host acceptance.";
 	CC_DEVICE "Device";
 	CC_DEVICE_CPU "CPU";
 	CC_DEVICE_OPTIX "OptiX";
 	CC_FINAL_SAMPLES "Final samples";
-	CC_PREVIEW_SAMPLES "[X] Preview samples (use Preview window)";
-	CC_PREVIEW_SCALE "[X] Preview scale (%) (use Preview window)";
+	CC_PREVIEW_SAMPLES "IPR samples";
+	CC_PREVIEW_SCALE "IPR scale";
 	CC_MAX_BOUNCES "[X] Maximum bounces";
 
  CC_FUTURE_GROUP_ADAPTIVE "Sampling / adaptive";

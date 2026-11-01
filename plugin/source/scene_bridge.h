@@ -3,18 +3,22 @@
 #include "c4d.h"
 #include "c4d_videopostdata.h"
 #include "maxon/basearray.h"
+#include "../../shared/render_settings.h"
 
 namespace cinecycles
 {
 using Bytes = maxon::BaseArray<cinema::UChar>;
 struct PreviewSceneCache;
 // Main-thread observation only. Reuses the exporter's explicit camera-mode
-// selection and wire conversion. No scene evaluation, geometry or allocation.
-// Values: 12 Float32 matrix entries, Float32 fov, UInt32 Cycles projection.
+// selection and wire conversion. No scene evaluation, geometry or graph capture.
+// Complete explicit wire state: matrix/FOV/projection, viewplane+pixel aspect+fit, DOF, lens/f-number.
+inline constexpr cinema::Int32 kPreviewCameraBytes=108;
 cinema::Bool
 ReadPreviewCameraState(cinema::BaseDocument *document,
 											cinema::Int32 width, cinema::Int32 height,
-											cinema::UChar (&values)[56], cinema::UInt64& identity, cinema::Bool useStageCamera = false);
+											cinema::UChar (&values)[kPreviewCameraBytes], cinema::UInt64& identity, cinema::Bool useStageCamera = false,
+											cinema::String *error = nullptr, cinema::String *label = nullptr,
+											cinema::BaseDraw **sourceView = nullptr, cinema::String *warning = nullptr);
 PreviewSceneCache *
 CreatePreviewSceneCache(cinema::BaseDocument *source, cinema::BaseDocument *clone);
 void
@@ -42,6 +46,8 @@ ExportSnapshot(cinema::BaseDocument *document,
 							 Bytes& output,
 							 cinema::String& error,
 							 const ExportOptions& options = ExportOptions{});
+cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,const render::Job&,Bytes&,cinema::String&,cinema::OcioConverter*,void*&,cinema::Bool&);
+void FreeFinalSceneCapture(void*);
 cinema::RENDERRESULT
 RenderWithWorker(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps);
 }

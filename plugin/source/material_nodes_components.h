@@ -4,6 +4,8 @@
 #include "maxon/node_spaces.h"
 #include "maxon/nodes_corenodes_base.h"
 #include "maxon/previewimageprovider.h"
+#include "material_viewport_plan.h"
+#include "feedback.h"
 
 namespace cinecycles
 {
@@ -41,7 +43,44 @@ public:
 private:
 	maxon::nodes::NodesGraphModelRef _graph;
 	maxon::NodePath _end;
-	maxon::Id _type;
+	maxon::Id _type, _intent;
+	maxon::NodePath _solo;
+	maxon::Spinlock _planLock;
+	ViewportBakePlan _plan;
+	cinema::UInt64 _diagnosticId = 0;
+	FeedbackContext _diagnosticContext;
+};
+class ViewportTextureProvider : public maxon::Component<ViewportTextureProvider, maxon::nodes::PreviewImageProviderInterface>
+{
+	MAXON_COMPONENT(NORMAL);
+public:
+	MAXON_METHOD maxon::Result<void> Initialize(maxon::DataDictionaryObjectRef request, maxon::Int numThreads);
+	MAXON_METHOD maxon::Result<void> ComputeIteration(const maxon::JobRef parentThread);
+	MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> TakeOutput();
+private:
+	struct ResultImage
+	{
+		maxon::Id id;
+		maxon::IntVector2d size;
+		maxon::nodes::SamplesFloat32ConstRef pixels;
+	};
+	maxon::Result<void> Decode(ViewportDecodedImage&, const maxon::JobRef&);
+	maxon::Result<void> Prepare(const maxon::JobRef&);
+	maxon::nodes::SampleFloat32 Evaluate(const ViewportChannelProgram&, cinema::UInt32 node,
+		cinema::UInt32 output, cinema::Float u, cinema::Float v, cinema::UInt32 depth, ViewportEvaluation&) const;
+	maxon::nodes::SampleFloat32 EvaluateNode(const ViewportChannelProgram&, cinema::UInt32 node,
+		cinema::UInt32 output, cinema::Float u, cinema::Float v, cinema::UInt32 depth, ViewportEvaluation&) const;
+	maxon::nodes::SampleFloat32 Input(const ViewportChannelProgram&, cinema::UInt32 node,
+		cinema::UInt32 socket, cinema::Float u, cinema::Float v, cinema::UInt32 depth, ViewportEvaluation&) const;
+	cinema::UInt64 _diagnosticId = 0;
+	FeedbackContext _diagnosticContext;
+	maxon::BaseArray<ViewportChannelProgram> _programs;
+	maxon::BaseArray<ViewportDecodedImage> _images;
+	maxon::BaseArray<maxon::IntVector2d> _resolutions;
+	maxon::BaseArray<ResultImage> _pending;
+	maxon::IntVector2d _requested;
+	maxon::Int _resize = 0, _last = -1;
+	maxon::Bool _progressive = true, _prepared = false;
 };
 class MaterialNodeSpace : public maxon::Component<MaterialNodeSpace, maxon::nodes::NodeSpaceInterface>
 {

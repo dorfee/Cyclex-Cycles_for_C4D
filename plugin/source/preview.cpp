@@ -19,7 +19,10 @@
 #include "plugin_ids.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"
+#include "render_settings.h"
 #include "build_version.h"
+#include "feedback.h"
+#include "../../shared/build_identity.h"
 #include "../res/description/cc_future_ids.h"
 #include "lux_parameter_access.h"
 
@@ -42,6 +45,8 @@ constexpr Int32 kClay = 2011;
 constexpr Int32 kReload = 2012, kSync = 2013, kCameraMode = 2014, kCameraSource = 2015;
 constexpr Int32 kInteractiveEdge = 2016, kInteractiveSamples = 2017, kQualityInfo = 2018, kValidate = 2019;
 constexpr Int32 kInputResolution = 2020;
+constexpr Int32 kFeedback = 2021;
+constexpr Int32 kTraceMaterialCapture = 70; // detail = descriptor captures, not sent revisions.
 constexpr Int32 kTraceDeltaQueued = 40, kTraceApplied = 41, kTraceRegistry = 42, kTraceGeometryCapture = 43;
 
 ULONGLONG
@@ -71,6 +76,12 @@ constexpr Int32 kTraceBitmapCommit = 15, kTracePublishSliceBegin = 16, kTracePub
 constexpr Int32 kTraceFillUs = 44, kTraceColorUs = 45, kTraceBitmapUs = 46, kTracePrepared = 47;
 constexpr Int32 kTraceCacheRebuild = 48, kTraceGeometryRetire = 49, kTraceGeometryWaiting = 50, kTraceTopology = 51;
 constexpr Int32 kTraceCaptureError = 52;
+constexpr Int32 kTraceDocumentSwitch = 53, kTraceStopRequested = 54, kTraceTransportDone = 55;
+constexpr Int32 kTracePreparationDone = 56, kTraceCleanupDone = 57, kTraceControlsReady = 58;
+constexpr Int32 kTraceEditorStopBegin = 59, kTraceEditorStopEnd = 60;
+constexpr Int32 kTraceEvaluationBegin = 61, kTraceEvaluationEnd = 62;
+constexpr Int32 kTraceSceneReadBarrier = 63, kTraceMotionPoll = 64;
+enum class StopReason { None, User, Reload, DocumentChanged, Close, Failure };
 constexpr Int32 kTraceObserve = 32, kTraceDesync = 33, kTraceEpoch = 34;
 constexpr Int32 kTraceBudgetOverrun = 35, kTraceCoreChange = 36, kTraceBudgetSlice = 37;
 const char *
@@ -110,6 +121,18 @@ TraceName(Int32 kind)
 			return "start_render_send_end";
 		case kTraceCameraObserved:
 			return "camera_observed";
+		case kTraceDocumentSwitch: return "document_switch";
+		case kTraceStopRequested: return "stop_requested";
+		case kTraceTransportDone: return "transport_finished";
+		case kTracePreparationDone: return "preparation_finished";
+		case kTraceCleanupDone: return "cleanup_finished";
+		case kTraceControlsReady: return "controls_ready";
+		case kTraceEditorStopBegin: return "editor_stop_begin";
+		case kTraceEditorStopEnd: return "editor_stop_end";
+		case kTraceEvaluationBegin: return "document_evaluation_begin";
+		case kTraceEvaluationEnd: return "document_evaluation_end";
+		case kTraceSceneReadBarrier: return "scene_read_barrier";
+		case kTraceMotionPoll: return "motion_poll";
 		case kTraceCaptureError:
 			return "capture_error";
 		case kTraceCaptureBegin:
@@ -136,6 +159,8 @@ TraceName(Int32 kind)
 			return "display_budget_charge_us";
 		case kTraceDeltaQueued:
 			return "delta_queued";
+		case kTraceMaterialCapture:
+			return "material_capture";
 		case kTraceApplied:
 			return "scene_applied_ack";
 		case kTraceRegistry:
@@ -449,7 +474,7 @@ class DisplayPreparation
 	maxon::BaseArray<UChar> _output;
 	PreparedFrameInfo _inputInfo, _outputInfo;
 	volatile LONG _stop = 1, _inputReady = 0, _ready = 0, _failed = 0, _done = 1;
-	Bool _started = false;
+	Bool _started = false, _working = false; // _working is protected by _inputLock.
 	Bool Run()
 	{
 		iferr_scope_handler
@@ -473,10 +498,17 @@ class DisplayPreparation
 			{
 				maxon::Swap(raw, _input);
 				info = _inputInfo;
+				_working = true;
 			}
 			ReleaseSRWLockExclusive(&_inputLock);
 			if (!ready)
 				continue;
+			finally
+			{
+				AcquireSRWLockExclusive(&_inputLock);
+				_working = false; // Publication precedes this handoff, including error exits.
+				ReleaseSRWLockExclusive(&_inputLock);
+			};
 			const ULONGLONG started = MonotonicUs();
 			colors.Resize(Int(info.width) * 16) iferr_return;
 			bytes.Resize(Int(info.width) * info.height * 3) iferr_return;
@@ -556,6 +588,7 @@ public:
 		};
 		Shutdown();
 		_converter = converter;
+		_working = false; // The old job has already joined in Shutdown.
 		_input.Reset();
 		_output.Reset();
 		InterlockedExchange(&_inputReady, 0);
@@ -568,9 +601,12 @@ public:
 		_thread = maxon::ThreadRef::Create(
 			[this]() -> maxon::Result<void>
 			{
-				if (!Run())
-					InterlockedExchange(&_failed, 1);
-				InterlockedExchange(&_done, 1);
+				finally
+				{
+					InterlockedExchange(&_done, 1);
+					SpecialEventAdd(kCinecyclesPreviewEventId);
+				};
+				if (!Run()) InterlockedExchange(&_failed, 1);
 				return maxon::OK;
 			}) iferr_return;
 		_thread.Start() iferr_return;
@@ -599,6 +635,22 @@ public:
 	Bool Ready() const
 	{
 		return InterlockedCompareExchange(const_cast<volatile LONG *>(&_ready), 0, 0) != 0;
+	}
+	// Only the main/noDraw completion drain calls this. A frame being
+	// converted is still pending even though Ready() has not been published.
+	Bool HasPendingFrame()
+	{
+		AcquireSRWLockShared(&_inputLock);
+		const Bool pending = _working || InterlockedCompareExchange(&_inputReady, 0, 0);
+		ReleaseSRWLockShared(&_inputLock);
+		if (pending && (!_thread || _thread.Wait(maxon::Seconds(0))))
+		{
+			// An SDK-cancelled job may never enter Run/finally. Do not wait
+			// forever for its unconsumed input or claim a complete final frame.
+			InterlockedExchange(&_failed, 1);
+			return Ready();
+		}
+		return pending || Ready();
 	}
 	Bool Failed() const
 	{
@@ -630,8 +682,9 @@ public:
 			_thread = nullptr;
 			return true;
 		}
-		if (!InterlockedCompareExchange(&_done, 0, 0) || !_thread.Wait(maxon::Seconds(0)))
-			return false;
+		// A SDK-cancelled job may never enter our lambda/finalizer. Its actual
+		// completion is authoritative, not the optional _done publication.
+		if (_thread && !_thread.Wait(maxon::Seconds(0))) return false;
 		_thread = nullptr;
 		_started = false;
 		return true;
@@ -681,12 +734,13 @@ class PreviewDialog final : public GeDialog
 	Bool _hasFrame = false;
 	Bool _displayActive = false, _displayFailed = false, _joined = false, _stopRequested = false;
 	Int32 _displayRow = 0;
-	ULONGLONG _lastScenePoll = 0;
+	ULONGLONG _lastScenePoll = 0, _lastMotionPoll = 0;
 	ULONGLONG _lastRedrawProbe = 0;
 	// Main-thread camera observation; independent of render/transport revision.
 	UInt64 _cameraGeneration = 0, _cameraFingerprint = 0, _cameraIdentity = 0;
 	BaseDraw *_cameraView = nullptr; // Identity only, never dereferenced later.
-	UChar _cameraValues[56]{};
+	UChar _cameraValues[kPreviewCameraBytes]{};
+ Char _feedbackDocument[4096]{};
 	Bool _cameraObserved = false;
 	// Frame metadata follows the same ownership exchange as its pixel buffer.
 	UInt64 _receivedSequence = 0, _pixelRevision = 0, _pixelSequence = 0;
@@ -698,8 +752,14 @@ class PreviewDialog final : public GeDialog
 	wchar_t _executable[16384]{};
 	Int32 _width = 0, _height = 0;
 	client::Result _result = client::Result::LaunchFailed;
-	char _workerError[1025]{}; // Transport writes before _finished publication; UI reads after join.
-	volatile LONG _finished = 0;
+	char _workerError[1025]{}; // Published by _workerFault=2; retained until explicit Start/Reload.
+	volatile LONG _workerFault = 0; // 0 empty, 1 writing, 2 published.
+	Bool _workerFaultShown = false;
+	volatile LONG _finished = 0, _acceptCallbacks = 0;
+	volatile LONG64 _sessionEpoch = 0;
+	BaseDocument *_sessionDocument = nullptr; // Identity only, never dereferenced.
+	StopReason _stopReason = StopReason::None;
+	ULONGLONG _stopSince = 0, _lastStopReport = 0;
 	volatile LONG _frameReady = 0, _samplesDone = 0, _samplesTotal = 0;
 	SRWLOCK _pixelLock = SRWLOCK_INIT;
 	Bool _pending = false;
@@ -726,19 +786,44 @@ class PreviewDialog final : public GeDialog
 		return stamp;
 	}
 
-	static bool Cancel(void *)
+	Bool AcceptCallbacks(UInt64 epoch = 0) const
 	{
-		return maxon::ThreadRef::IsCurrentThreadCancelled();
+		return !InterlockedCompareExchange(const_cast<volatile LONG *>(&_workerFault), 0, 0) &&
+			InterlockedCompareExchange(const_cast<volatile LONG *>(&_acceptCallbacks), 0, 0) &&
+			(!epoch || epoch == UInt64(InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_sessionEpoch), 0, 0)));
 	}
-	static void WorkerError(void *context, unsigned code, const char *text, unsigned size)
+	static bool Cancel(void *context)
+	{
+		return !static_cast<PreviewDialog *>(context)->AcceptCallbacks() || maxon::ThreadRef::IsCurrentThreadCancelled();
+	}
+	static void WorkerIdentity(void *context,const wchar_t *executable,const char *text,unsigned size,unsigned features)
+ {
+  auto& self=*static_cast<PreviewDialog*>(context);
+  if (!self.AcceptCallbacks()) return;
+  char path[49152]{};WideCharToMultiByte(CP_UTF8,0,executable,-1,path,sizeof(path),nullptr,nullptr);
+  char message[53248]{};
+  _snprintf_s(message,_TRUNCATE,"%.*s exe=%s agreed_capabilities=0x%08x",int(size),text,path,features);
+  FeedbackWorker(message,unsigned(strlen(message)),UInt64(InterlockedCompareExchange64(&self._sessionEpoch,0,0)),false,self._feedbackDocument);
+ }
+ static void WorkerDiagnostic(void *context,const unsigned char *data,unsigned size)
+ {
+  auto& self=*static_cast<PreviewDialog*>(context);
+  if(!self.AcceptCallbacks(delta::R64(data+16)))return;
+  FeedbackWorkerDiagnostic(data,size,self._feedbackDocument);
+ }
+ static void WorkerError(void *context, unsigned code, const char *text, unsigned size)
 	{
 		// Cancellation is part of normal latest-wins navigation.
 		if (code == 9)
 			return;
 		auto& self = *static_cast<PreviewDialog *>(context);
+		if (!self.AcceptCallbacks() || InterlockedCompareExchange(&self._workerFault, 1, 0)) return;
 		const unsigned count = size < 1024 ? size : 1024;
 		memcpy(self._workerError, text, count);
 		self._workerError[count] = 0;
+		InterlockedExchange(&self._workerFault, 2);
+		SpecialEventAdd(kCinecyclesPreviewEventId);
+		FeedbackWorker(text,size,UInt64(InterlockedCompareExchange64(&self._sessionEpoch,0,0)),true,self._feedbackDocument);
 	}
 	static void TransportPhase(void *, unsigned phase, unsigned long long revision)
 	{
@@ -746,12 +831,13 @@ class PreviewDialog final : public GeDialog
 	}
 	static bool Changed(void *context)
 	{
-		return static_cast<PreviewDialog *>(context)->_mailbox.Ready();
+		auto& self = *static_cast<PreviewDialog *>(context);
+		return self.AcceptCallbacks() && self._mailbox.Ready();
 	}
 	static bool Next(void *context, client::Options& options)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
-		if (!self._mailbox.Next())
+		if (!self.AcceptCallbacks() || !self._mailbox.Next())
 			return false;
 		const delta::Blob *packet = self._mailbox.Packet();
 		options.payload = packet->data;
@@ -760,6 +846,7 @@ class PreviewDialog final : public GeDialog
 		options.height = client::Get32(packet->data + 12);
 		options.revision = client::Get64(packet->data);
 		options.incremental = true;
+ options.required_features=render::kSettingsFeature;
 		const UInt32 flags = client::Get32(packet->data + 28);
 		options.message_type = (flags & delta::kValidateFlag)
 														 ? delta::kValidate
@@ -791,6 +878,7 @@ class PreviewDialog final : public GeDialog
 											unsigned long long render)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
+		if (!self.AcceptCallbacks(epoch)) return true; // Retired session, intentionally ignored.
 		if (!self._mailbox.Applied(epoch, scene, render))
 			return false;
 		InterlockedExchange64(&self._ackScene, LONG64(scene));
@@ -809,6 +897,7 @@ class PreviewDialog final : public GeDialog
 												unsigned size)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
+		if (!self.AcceptCallbacks(epoch)) return true;
 		if (epoch != self._mailbox.Epoch() || scene != self._mailbox.SceneRevision())
 			return false;
 		self._mailbox.ValidationFinished(match);
@@ -834,8 +923,7 @@ class PreviewDialog final : public GeDialog
 												 unsigned long long sequence)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
-		if (epoch != self._life.epoch)
-			return true;
+		if (!self.AcceptCallbacks(epoch)) return true;
 		self._incomingEpoch = epoch;
 		self._incomingScene = scene;
 		self._incomingSequence = sequence;
@@ -844,6 +932,7 @@ class PreviewDialog final : public GeDialog
 	static void Progress(void *context, unsigned samples, unsigned total, unsigned long long revision)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
+		if (!self.AcceptCallbacks()) return;
 		self._mailbox.Progress(revision, samples);
 		Trace(kTraceProgress, nullptr, 0, UInt64(revision), Int32(samples));
 		InterlockedExchange(&self._samplesDone, LONG(samples));
@@ -860,8 +949,8 @@ class PreviewDialog final : public GeDialog
 														unsigned long long revision)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
-		if (!pixels)
-			return false;
+		if (!self.AcceptCallbacks()) return true;
+		if (!pixels) return false;
 		const UInt64 sequence = self._incomingSequence ? self._incomingSequence : ++self._receivedSequence;
 		Trace(
 			kTraceFrame, nullptr, 0, revision, 0, 0, 0, sequence, self._incomingEpoch, 0, 0, self._incomingScene);
@@ -882,16 +971,16 @@ class PreviewDialog final : public GeDialog
 		const Bool stopping = _stopRequested || _reloadRequested;
 		Enable(kRender, !busy && !_live && !stopping);
 		Enable(kReload, !stopping);
-		Enable(kStop, (busy || _live || _reloadRequested) && !_stopRequested);
+		Enable(kStop, (busy || _live || _reloadRequested) && !_closing);
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
 		Enable(kSamples, !stopping);
 		Enable(kInteractiveEdge, !stopping);
 		Enable(kInteractiveSamples, !stopping);
 		Enable(kInputResolution, !stopping);
-		Enable(kValidate, busy && !stopping && !_clay && _life.state != preview::State::ReloadRequired);
+		Enable(kValidate, busy && !stopping && !_clay && !InterlockedCompareExchange(&_workerFault, 0, 0) && _life.state != preview::State::ReloadRequired);
 		Enable(kScale, !stopping);
-		Enable(kClay, !stopping);
+		Enable(kClay, !stopping && !InterlockedCompareExchange(&_workerFault, 0, 0));
 		Enable(kCameraMode, !stopping);
 		Enable(kWorker, !busy && !stopping);
 		Enable(kBrowse, !busy && !stopping);
@@ -949,6 +1038,46 @@ class PreviewDialog final : public GeDialog
 			label = _finalCamera ? "Final Camera (Stage, then Render View)"_s : "Render View"_s;
 		SetString(kCameraSource, label);
 	}
+	void RequestStop(StopReason reason)
+	{
+		if (_stopReason == reason && (_stopRequested || _reloadRequested)) return;
+		_stopReason = reason;
+		if (!_stopSince) _stopSince = GetTickCount64();
+		_reloadRequested = reason == StopReason::Reload;
+		_stopRequested = !_reloadRequested;
+		_live = false;
+		InterlockedExchange(&_acceptCallbacks, 0);
+		InterlockedExchange(&_ackReady, 0);
+		_suppressFrames = true;
+		_displayActive = false;
+		_sourceDocument = nullptr;
+		if (reason != StopReason::Failure) _life.Stop();
+		if (_thread) _thread.Cancel();
+		_prepare.StopAsync();
+		Trace(kTraceStopRequested, nullptr, 0, _revision, Int32(reason));
+		Controls(_pending);
+		ShowState();
+		SetTimer(30);
+		SpecialEventAdd(kCinecyclesPreviewEventId);
+	}
+	void CheckDocumentIdentity()
+	{
+		if (!_pending || !_sessionDocument || GetActiveDocument() == _sessionDocument) return;
+		if (_stopReason == StopReason::DocumentChanged || _stopReason == StopReason::Close) return;
+		Trace(kTraceDocumentSwitch, nullptr, 0, _revision);
+		RequestStop(StopReason::DocumentChanged);
+		SetString(kStatus, "Document changed; stopping its IPR asynchronously..."_s);
+	}
+	void ReportStopWait(const char *part)
+	{
+		const ULONGLONG now = GetTickCount64();
+		if (_stopSince && now - _stopSince >= 2000 && now - _lastStopReport >= 1000)
+		{
+			_lastStopReport = now;
+			SetString(kStatus, String("Stopping: waiting for ") + String(part) + String(" (") +
+				String::IntToString(Int64(now - _stopSince)) + String(" ms). Resources are retained until completion."));
+		}
+	}
 	void RequireReload(const String& reason)
 	{
 		if (_life.state == preview::State::ReloadRequired)
@@ -957,12 +1086,12 @@ class PreviewDialog final : public GeDialog
 		if (_life.state != preview::State::ReloadRequired)
 			return;
 		Trace(kTraceDesync, nullptr, 0, _revision, 0, _cameraGeneration, _cameraFingerprint);
-		_suppressFrames = true;
-		_displayActive = false;
-		if (_thread)
-			_thread.Cancel();
-		_prepare.StopAsync(); // No join/IPC/export in Draw, Timer observation or CoreMessage.
-		String status = reason;
+		RequestStop(StopReason::Failure); // Cancellation only; no join/export in Draw.
+		if(GeIsMainThreadAndNoDrawThread())
+  {FeedbackContext c;c.epoch=_life.epoch;c.document=String(_feedbackDocument,STRINGENCODING::UTF8);Feedback(FeedbackLevel::Error,"capture.reload_required"_s,reason,c);}
+  else
+  {Char bytes[16384]{};reason.GetCString(bytes,sizeof(bytes),STRINGENCODING::UTF8);FeedbackWorker(bytes,unsigned(strlen(bytes)),_life.epoch,true,_feedbackDocument);}
+  String status = reason;
 		status += " Press Reload Scene; automatic full export is disabled."_s;
 		SetString(kStatus, status);
 		ShowState();
@@ -972,7 +1101,7 @@ class PreviewDialog final : public GeDialog
 	{
 		if (!GeIsMainThreadAndNoDrawThread()) return;
 		const String messages = TakeIncrementalMaterialDiagnostics(_incremental);
-		if (messages.IsPopulated()) GePrint(messages);
+		if (messages.IsPopulated()) { GePrint(messages);FeedbackContext c;c.epoch=_life.epoch;Feedback(FeedbackLevel::Warning,"material.capture"_s,messages,c); }
 	}
 	void ReleaseScene()
 	{
@@ -1104,14 +1233,18 @@ class PreviewDialog final : public GeDialog
 	{
 		if (_capturing || _pending || _thread || !GeIsMainThreadAndNoDrawThread())
 			return false;
+        if(IsFinalRenderActive()){SetString(kStatus,"Final render is active. Start IPR manually after it finishes."_s);return false;}
 		_capturing = true;
 		_captureStage = "preview settings";
 		struct CaptureGuard
 		{
 			Bool& active;
+			Bool refreshEditor = false;
 			~CaptureGuard()
 			{
 				active = false;
+				if (refreshEditor)
+					EventAdd(); // Resume editor updates after success or capture failure.
 			}
 		} captureGuard{ _capturing };
 		iferr_scope_handler
@@ -1153,11 +1286,12 @@ class PreviewDialog final : public GeDialog
 			if (!runtime::RememberWorkerFolder(_directory))
 				GePrint("Cinecycles: could not save the worker folder to Cinecycles/cinecycles.ini. This IPR run still uses the selected folder."_s);
 		}
-		Int32 samples = 32, device = 0, divisor = 1;
+		SyncRenderControls(active);
+		Int32 samples = 1024, device = 1, divisor = 2;
 		GetInt32(kScale, divisor);
 		GetInt32(kSamples, samples);
 		GetInt32(kDevice, device);
-		if (samples < 1 || samples > 4096 || device < 0 || device > 1)
+		if (samples < 1 || samples > 1048576 || device < 0 || device > 1)
 			return false;
 		if (divisor != 1 && divisor != 2 && divisor != 4 && divisor != 8)
 			return false;
@@ -1177,6 +1311,13 @@ class PreviewDialog final : public GeDialog
 			return false;
 		}
 		_life.BeginFullLoad();
+		_sessionDocument = active;
+		InterlockedExchange64(&_sessionEpoch, LONG64(_life.epoch));
+  FeedbackContext feedbackContext;feedbackContext.document=active->GetDocumentName().GetString();feedbackContext.epoch=_life.epoch;
+  feedbackContext.document.GetCString(_feedbackDocument,sizeof(_feedbackDocument),STRINGENCODING::UTF8);
+  FeedbackSession(feedbackContext.document,feedbackContext.epoch);
+  Feedback(FeedbackLevel::Info,"plugin.identity"_s,String("plugin=" CINECYCLES_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6"),feedbackContext);
+  Feedback(FeedbackLevel::Info,String("worker.identity"),String("worker=unknown (awaiting handshake) executable=")+String(reinterpret_cast<const maxon::Utf16Char*>(_executable)),feedbackContext);
 		_revision = 0;
 		InterlockedExchange64(&g_trace.epoch, LONG64(_life.epoch));
 		InterlockedExchange64(&g_trace.sceneRevision, 0);
@@ -1192,6 +1333,16 @@ class PreviewDialog final : public GeDialog
 		const ULONGLONG started = GetTickCount64();
 		Trace(kTraceCaptureBegin);
 		ReleaseScene();
+		_captureStage = "editor task synchronization";
+		// Cloning/evaluating must see stable live caches. ExecutePasses rebuilds them. Maxon's SDK requires stopping
+		// editor tasks first so a concurrent draw cannot consume a retiring buffer.
+		// Begin is restricted to explicit Start/Reload outside any drawing context;
+		// this barrier is never part of Draw, Timer polling or camera-only deltas.
+		captureGuard.refreshEditor = true;
+		ULONGLONG phaseStarted = GetTickCount64();
+		Trace(kTraceEditorStopBegin);
+		StopAllThreads();
+		Trace(kTraceEditorStopEnd, nullptr, 0, 0, Int32(Min(GetTickCount64() - phaseStarted, 2147483647ull)));
 		const ULONGLONG cloneStarted = GetTickCount64();
 		_captureStage = "document clone";
 		_scene = static_cast<BaseDocument *>(active->GetClone(COPYFLAGS::NONE, nullptr));
@@ -1234,7 +1385,11 @@ class PreviewDialog final : public GeDialog
 		if (!_mailbox.Begin(_life.epoch, quality))
 			return false;
 		_captureStage = "document evaluation";
-		if (!active->ExecutePasses(nullptr, true, true, true, BUILDFLAGS::NONE))
+		phaseStarted = GetTickCount64();
+		Trace(kTraceEvaluationBegin);
+		const Bool evaluated = active->ExecutePasses(nullptr, true, true, true, BUILDFLAGS::NONE);
+		Trace(kTraceEvaluationEnd, nullptr, 0, 0, evaluated ? Int32(Min(GetTickCount64() - phaseStarted, 2147483647ull)) : -1);
+		if (!evaluated)
 			return false;
 		String error;
 		_captureStage = "initial scene capture";
@@ -1255,6 +1410,8 @@ class PreviewDialog final : public GeDialog
 		_maxDisplayMs = _firstFrameMs = 0;
 		_renderStarted = GetTickCount64();
 		_workerError[0] = 0;
+		_workerFaultShown = false;
+		InterlockedExchange(&_workerFault, 0);
 		_displayPixels.Reset();
 		_displayBytes.Reset();
 		_sourceStamp = Stamp(active);
@@ -1267,6 +1424,11 @@ class PreviewDialog final : public GeDialog
 		_thread = maxon::ThreadRef::Create(
 			[this]() -> maxon::Result<void>
 			{
+				finally
+				{
+					InterlockedExchange(&_finished, 1);
+					SpecialEventAdd(kCinecyclesPreviewEventId);
+				};
 				client::Options options{};
 				options.executable = _executable;
 				options.resources = _directory;
@@ -1275,7 +1437,6 @@ class PreviewDialog final : public GeDialog
 				if (!Next(this, options))
 				{
 					_result = client::Result::ProtocolFailed;
-					InterlockedExchange(&_finished, 1);
 					return maxon::OK;
 				}
 				options.progressive = true;
@@ -1292,22 +1453,25 @@ class PreviewDialog final : public GeDialog
 				options.scene_frame = SceneFrame;
 				options.wait_changes = WaitChanges;
 				options.error = WorkerError;
+				options.identity = WorkerIdentity;
+                options.diagnostic = WorkerDiagnostic;
 				options.context = this;
 				_result = client::Run(options);
-				InterlockedExchange(&_finished, 1);
 				return maxon::OK;
 			}) iferr_return;
 		if (!_prepare.Start(_displayConverter))
 			return false;
+		InterlockedExchange(&_acceptCallbacks, 1);
 		iferr (_thread.Start())
 		{
+			InterlockedExchange(&_acceptCallbacks, 0);
 			_prepare.Shutdown();
 			return false;
 		}
 		_pending = true;
 		_suppressFrames = false;
 		_cameraObserved = false;
-		_lastScenePoll = _lastRedrawProbe = 0;
+		_lastScenePoll = _lastMotionPoll = _lastRedrawProbe = 0;
 		_displayBudget = preview::PresentationBudget{};
 		// Establish observation baseline now, not on the first drag Draw.
 		ReadCamera(active, active->GetRenderBaseDraw(), false);
@@ -1319,24 +1483,28 @@ class PreviewDialog final : public GeDialog
 
 	void ReadCamera(BaseDocument *document, BaseDraw *view, Bool invalidate)
 	{
-		UChar values[56]{};
+		UChar values[kPreviewCameraBytes]{};
 		UInt64 identity = 0;
-		if (!ReadPreviewCameraState(document, _width, _height, values, identity, _finalCamera))
+		String reason;
+		BaseDraw *resolvedView = nullptr;
+		if (!ReadPreviewCameraState(document, _width, _height, values, identity, _finalCamera,
+				&reason, nullptr, &resolvedView))
 		{
 			if (invalidate)
-				RequireReload("Camera is unsupported or unavailable."_s);
+				RequireReload(reason);
 			return;
 		}
+		view = resolvedView; // Render View or the explicitly resolved Active View fallback.
 		Bool changed = !_cameraObserved || view != _cameraView || identity != _cameraIdentity;
 		UInt64 fingerprint = 14695981039346656037ull;
-		for (Int32 i = 0; i < 56; ++i)
+		for (Int32 i = 0; i < kPreviewCameraBytes; ++i)
 		{
 			changed = changed || values[i] != _cameraValues[i];
 			fingerprint = (fingerprint ^ UInt64(values[i])) * 1099511628211ull;
 		}
 		if (!changed)
 			return;
-		CopyMem(values, _cameraValues, 56);
+		CopyMem(values, _cameraValues, kPreviewCameraBytes);
 		_cameraView = view;
 		_cameraIdentity = identity;
 		_cameraFingerprint = fingerprint;
@@ -1348,6 +1516,7 @@ class PreviewDialog final : public GeDialog
 	}
 	Bool ReadQuality(BaseDocument *document, delta::Quality& quality)
 	{
+		if(GeIsMainThreadAndNoDrawThread())SyncRenderControls(document);
 		Int32 divisor = 1, samples = 32, device = 0, edge = 192, interactiveSamples = 4;
 		GetInt32(kScale, divisor);
 		GetInt32(kSamples, samples);
@@ -1361,7 +1530,7 @@ class PreviewDialog final : public GeDialog
 			return false;
 		const Float x = lux::Real(*data, RDATA_XRES, 640), y = lux::Real(*data, RDATA_YRES, 360);
 		if ((divisor != 1 && divisor != 2 && divisor != 4 && divisor != 8) ||
-				!(x > 0 && x <= 1000000 && y > 0 && y <= 1000000) || samples < 1 || samples > 4096)
+				!(x > 0 && x <= 1000000 && y > 0 && y <= 1000000) || samples < 1 || samples > 1048576)
 			return false;
 		_width = Max(1, Int32(x / divisor + 0.5));
 		_height = Max(1, Int32(y / divisor + 0.5));
@@ -1378,24 +1547,18 @@ class PreviewDialog final : public GeDialog
 	}
 	void Observe(Int32 source)
 	{
-		if (!_live || !_sourceDocument || _capturing || _reloadRequested || _stopRequested)
+		if (InterlockedCompareExchange(&_workerFault, 0, 0) || !_live || !_sourceDocument || _capturing || _reloadRequested || _stopRequested)
 			return;
 		const ULONGLONG now = GetTickCount64();
-		if (now - _lastScenePoll < 80)
+		const Bool motionOnly = source == 1 || !GeIsMainThreadAndNoDrawThread();
+		auto& lastPoll = motionOnly ? _lastMotionPoll : _lastScenePoll;
+		if (now - lastPoll < 80)
 			return;
-		_lastScenePoll = now;
+		lastPoll = now;
 		BaseDocument *active = GetActiveDocument();
 		if (active != _sourceDocument)
 		{
-			_live = false;
-			_stopRequested = true;
-			_suppressFrames = true;
-			_sourceDocument = nullptr;
-			_life.Stop();
-			if (_thread)
-				_thread.Cancel();
-			_prepare.StopAsync();
-			ShowState();
+			RequestStop(StopReason::DocumentChanged);
 			SetString(kStatus, "Document changed; stopping its IPR."_s);
 			return;
 		}
@@ -1414,13 +1577,19 @@ class PreviewDialog final : public GeDialog
 			ReadCamera(active, active->GetRenderBaseDraw(), false);
 			const IncrementalStats before = GetIncrementalStats(_incremental);
 			String error;
-			if (!PollIncrementalScene(_incremental, active, _width, _height, _finalCamera, error))
+			if (!PollIncrementalScene(_incremental, active, _width, _height, _finalCamera, error, motionOnly))
 			{
 				TraceCaptureFailure(error);
 				RequireReload(error);
 				return;
 			}
 			const IncrementalStats after = GetIncrementalStats(_incremental);
+			if (after.materialCaptures != before.materialCaptures)
+				Trace(kTraceMaterialCapture, nullptr, 0, _revision, Int32(after.materialCaptures - before.materialCaptures));
+			if (after.readBarriers != before.readBarriers)
+				Trace(kTraceSceneReadBarrier, nullptr, 0, _revision, Int32(after.readBarriers - before.readBarriers));
+			if (after.motionPolls != before.motionPolls)
+				Trace(kTraceMotionPoll, nullptr, 0, _revision, Int32(after.motionPolls - before.motionPolls));
 			Trace(kTraceRegistry,
 						active->GetRenderBaseDraw(),
 						1,
@@ -1439,7 +1608,7 @@ class PreviewDialog final : public GeDialog
 			if (after.topologyChanges != before.topologyChanges)
 				Trace(kTraceTopology, nullptr, 0, _revision, Int32(after.topologyChanges - before.topologyChanges));
 		}
-		else if (GetIncrementalStats(_incremental).pendingImages)
+		else if (!motionOnly && GetIncrementalStats(_incremental).pendingImages)
 		{
 			// Complete the initial file load even with Live IPR monitoring off;
 			// this path reads no camera, transforms, geometry or assignments.
@@ -1473,8 +1642,25 @@ class PreviewDialog final : public GeDialog
 					_cameraGeneration,
 					_cameraFingerprint);
 	}
+	void PumpWorkerFault()
+	{
+		if (!GeIsMainThreadAndNoDrawThread() || _workerFaultShown || InterlockedCompareExchange(&_workerFault, 0, 0) != 2)
+			return;
+		_workerFaultShown = true;
+		_live = false;
+		_suppressFrames = true;
+		_life.Fail();
+		SetString(kStatus, String("Cycles: ") + String(_workerError) + String(". Reload Scene to retry."));
+		ShowState();
+		Controls(_pending);
+	}
 	void ConsumeAck()
 	{
+		if (!AcceptCallbacks())
+		{
+			InterlockedExchange(&_ackReady, 0);
+			return;
+		}
 		const int validation = _mailbox.ValidationResult();
 		if (validation < 0)
 			RequireReload("State validation failed; see console. Reload Scene is required."_s);
@@ -1482,7 +1668,7 @@ class PreviewDialog final : public GeDialog
 			SetString(kStatus, "Validation passed: native Cycles state matches a fresh full export."_s);
 		else if (validation == 2)
 			SetString(kStatus, "Scene changed after reference capture. Retry validation when idle."_s);
-		if (InterlockedExchange(&_ackReady, 0))
+		if (InterlockedExchange(&_ackReady, 0) && AcceptCallbacks())
 		{
 			_revision = UInt64(InterlockedCompareExchange64(&_ackRender, 0, 0));
 			_life.WorkerApplied();
@@ -1493,7 +1679,7 @@ class PreviewDialog final : public GeDialog
 	}
 	void PumpPresentation()
 	{
-		if (!_pending || _suppressFrames || _stopRequested || _displayFailed ||
+		if (InterlockedCompareExchange(&_workerFault, 0, 0) || !_pending || _suppressFrames || _stopRequested || _displayFailed ||
 				(!_displayActive && !_prepare.Ready()))
 			return;
 		const ULONGLONG start = MonotonicUs();
@@ -1546,6 +1732,8 @@ class PreviewDialog final : public GeDialog
 		{
 			_inTick = false;
 		};
+		CheckDocumentIdentity();
+		PumpWorkerFault();
 		ConsumeAck();
 		Observe(source);
 		PumpPresentation();
@@ -1557,14 +1745,33 @@ class PreviewDialog final : public GeDialog
 		GetInt32(kCameraMode, _cameraModeValue);
 		_finalCamera = _cameraModeValue == 1;
 		_reloadRequested = _stopRequested = false;
+		_stopReason = StopReason::None;
+		_stopSince = _lastStopReport = 0;
 		if (!Begin())
 		{
 			String reason;
 			GetString(kStatus, reason);
+			if (reason.IsEmpty()) reason = String("Preview failed during ") + String(_captureStage);
+			FeedbackContext failure;
+			if (BaseDocument *active = GetActiveDocument()) failure.document = active->GetDocumentName().GetString();
+			failure.epoch = _life.epoch;
+			Feedback(FeedbackLevel::Error, "capture.error"_s, String(_captureStage) + String(": ") + reason, failure);
+			if (!_pending)
+				Feedback(FeedbackLevel::Info, "worker.identity"_s, "worker=not started (scene preparation failed)"_s, failure);
 			TraceCaptureFailure(String("Preview stage=") + String(_captureStage) + String("\n") + reason);
 			_live = false;
+			InterlockedExchange(&_acceptCallbacks, 0);
+			_sessionDocument = nullptr;
 			_life.Fail();
-			_thread = nullptr; // Begin failed before its successful Start/pending publication.
+			if (_pending)
+			{
+				// A late Begin error can occur after transport startup. Retain both
+				// jobs and their scene until the common asynchronous drain joins them.
+				RequestStop(StopReason::Failure);
+				SetString(kStatus, reason);
+				return;
+			}
+			_thread = nullptr; // Created but not started; no callbacks can be outstanding.
 			ReleaseScene();
 			_sourceDocument = nullptr;
 			ShowState();
@@ -1576,6 +1783,8 @@ class PreviewDialog final : public GeDialog
 	Int32 _cameraModeValue = 0;
 
 public:
+ Bool StopForFinal(){if(_pending){Command(kStop,BaseContainer());DrainCompletion();}return !_pending&&!_capturing&&!_thread;}
+ void SyncRenderControls(BaseDocument* doc){auto* p=FindRenderSettings(doc);render::Settings s;if(!ReadDocumentRenderSettings(doc,true,s))return;SetInt32(kSamples,s.i(render::Samples),1,1048576);SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,1):1);const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;SetInt32(kScale,scale<=13?8:scale<=25?4:scale<=50?2:1);if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}}
 	// Public CommandData subcommands for reproducible tests and scripting. They
 	// use the same UI actions; no renderer work occurs in a Python callback.
 	Bool Automation(Int32 subid)
@@ -1690,6 +1899,8 @@ public:
 	void Shutdown()
 	{
 		SaveTrace();
+		InterlockedExchange(&_acceptCallbacks, 0);
+		_sessionDocument = nullptr;
 		_live = false;
 		_reloadRequested = false;
 		_life.Stop();
@@ -1714,17 +1925,10 @@ public:
 	}
 	Bool AskClose() override
 	{
-		if (_pending && !_joined)
+		if (_pending)
 		{
 			_closing = true;
-			_stopRequested = true;
-			_live = false;
-			_suppressFrames = true;
-			_sourceDocument = nullptr;
-			if (_thread)
-				_thread.Cancel();
-			_prepare.StopAsync();
-			SetTimer(30);
+			RequestStop(StopReason::Close);
 			return true;
 		}
 		Shutdown();
@@ -1741,6 +1945,7 @@ public:
 		AddChild(kDevice, 0, "CPU"_s);
 		AddChild(kDevice, 1, "OptiX"_s);
 		AddCheckbox(kLive, BFH_LEFT, 0, 0, "Live IPR"_s);
+		AddButton(kFeedback,BFH_LEFT,0,0,"Cycles Feedback"_s);
 		AddStaticText(102, BFH_LEFT, 0, 0, "Samples"_s, 0);
 		AddEditNumberArrows(kSamples, BFH_LEFT, 70, 0);
 		AddStaticText(106, BFH_LEFT, 0, 0, "Preview scale"_s, 0);
@@ -1798,8 +2003,8 @@ public:
 	Bool InitValues() override
 	{
 		SetBool(kLive, true);
-		SetInt32(kDevice, 0);
-		SetInt32(kSamples, 32, 1, 4096);
+		SetInt32(kDevice, 1);
+		SetInt32(kSamples, 1024, 1, 1048576);
 		SetInt32(kScale, 1);
 		SetInt32(kInteractiveEdge, 192, 64, 2048);
 		SetInt32(kInteractiveSamples, 4, 1, 64);
@@ -1822,6 +2027,7 @@ public:
 	}
 	Bool Command(Int32 id, const BaseContainer&) override
 	{
+		if (id==kFeedback) return OpenFeedback();
 		if (id == kBrowse && !_pending)
 		{
 			Filename folder;
@@ -1844,14 +2050,7 @@ public:
 			}
 			if (_pending)
 			{
-				_reloadRequested = true;
-				_suppressFrames = true;
-				_displayActive = false;
-				if (_thread)
-					_thread.Cancel();
-				_prepare.StopAsync();
-				Controls(true);
-				SetTimer(30);
+				RequestStop(StopReason::Reload);
 				SetString(kStatus, "Reload requested; waiting asynchronously for old worker to stop..."_s);
 			}
 			else
@@ -1859,7 +2058,7 @@ public:
 				StartExplicit();
 			}
 		}
-		if (id == kClay)
+		if (id == kClay && !InterlockedCompareExchange(&_workerFault, 0, 0))
 		{
 			const Bool next = !_clay;
 			if (_pending)
@@ -1887,11 +2086,23 @@ public:
 			_finalCamera = _cameraModeValue == 1;
 			ShowState();
 		}
+        if((id==kScale||id==kSamples||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
+          if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
+            if(id==kSamples){GetInt32(kSamples,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SAMPLES,value);}
+            if(id==kDevice){GetInt32(kDevice,value);p->GetDataInstanceRef().SetInt32(CC_DEVICE,value);}
+            if(id==kScale){GetInt32(kScale,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SCALE,100/Max(1,value));}
+            if(id==kInteractiveEdge){GetInt32(kInteractiveEdge,value);p->GetDataInstanceRef().SetInt32(kInteractiveEdgeId,value);}
+            if(id==kInteractiveSamples){GetInt32(kInteractiveSamples,value);p->GetDataInstanceRef().SetInt32(kInteractiveSamplesId,value);}
+            if(id==kInputResolution){GetInt32(kInputResolution,value);p->GetDataInstanceRef().SetInt32(kInputResolutionId,value);}
+            if(id==kCameraMode){GetInt32(kCameraMode,value);p->GetDataInstanceRef().SetInt32(kIprCameraId,value);}
+            p->GetDataInstanceRef().SetInt32(kSettingsSchemaId,1);p->SetDirty(DIRTYFLAGS::DATA);
+          }
+        }
 		if (id == kScale || id == kSamples || id == kDevice || id == kInteractiveEdge ||
 				id == kInteractiveSamples || id == kInputResolution || id == kCameraMode)
 			_lastScenePoll = 0; // Next allowed observer captures settings/camera, never calls Begin.
 
-		if (id == kValidate && _pending && !_stopRequested && !_reloadRequested)
+		if (id == kValidate && _pending && !_stopRequested && !_reloadRequested && !InterlockedCompareExchange(&_workerFault, 0, 0))
 		{
 			_capturing = true;
 			Bytes reference;
@@ -1908,18 +2119,7 @@ public:
 		}
 		if (id == kStop)
 		{
-			_stopRequested = true;
-			_reloadRequested = false;
-			_suppressFrames = true;
-			_displayActive = false;
-			_live = false;
-			_sourceDocument = nullptr;
-			_life.Stop();
-			if (_thread)
-				_thread.Cancel();
-			_prepare.StopAsync();
-			ShowState();
-			Controls(_pending);
+			RequestStop(StopReason::User);
 			SetString(kStatus, _pending ? "Stopping Cycles..."_s : "IPR stopped."_s);
 			if (!_pending)
 			{
@@ -1932,8 +2132,27 @@ public:
 		return true;
 	}
 	Bool CoreMessage(Int32 id, const BaseContainer& message) override
-	{
-		// Notifications only: no document access, capture, bitmap conversion or IPC.
+ {
+  if(id==kCinecyclesFeedbackEventId && GeIsMainThreadAndNoDrawThread())
+  {
+   FeedbackFlush();SetString(kFeedback,String("Cycles Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
+   SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));return true;
+  }
+		if (id == kCinecyclesPreviewEventId)
+		{
+			if (!_inTick && !_capturing && GeIsMainThreadAndNoDrawThread())
+			{
+				_inTick = true;
+				finally { _inTick = false; };
+				CheckDocumentIdentity();
+				PumpWorkerFault();
+				ConsumeAck();
+				PumpPresentation();
+				DrainCompletion();
+			}
+			return true;
+		}
+		// Native edit notifications remain hints, never capture/export here.
 		if ((id == EVMSG_CHANGE || id == EVMSG_ASYNCEDITORMOVE) && CheckCoreMessage(message))
 		{
 			_notificationDirty = true;
@@ -1943,39 +2162,39 @@ public:
 		}
 		return GeDialog::CoreMessage(id, message);
 	}
-	void Timer(const BaseContainer&) override
+	void DrainCompletion()
 	{
-		Trace(kTraceTimer);
-		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
-			return;
-		PrintCaptureFailures();
-		PrintMaterialDiagnostics();
-		_inTick = true;
-		finally
-		{
-			_inTick = false;
-		};
-		InterlockedIncrement64(&_timerTicks);
-		ConsumeAck();
-		Observe(2); // Same observer/budget as Draw; fallback when that view is hidden.
-		PumpPresentation();
-		if (!_pending || InterlockedCompareExchange(&_finished, 0, 0) == 0)
-			return;
-		// _finished is the thread's last publication. Never wait on an active renderer.
+		if (!_pending || !GeIsMainThreadAndNoDrawThread()) return;
+		// Poll real job completion even when an early SDK cancellation skipped
+		// the lambda and therefore its _finished publication. Never block.
 		if (!_joined)
 		{
-			if (!_thread.Wait(maxon::Seconds(0)))
-				return; // Poll completion; never block the main thread on cleanup.
+			if (_thread && !_thread.Wait(maxon::Seconds(0)))
+			{
+				ReportStopWait("transport thread");
+				return;
+			}
+			if (!InterlockedCompareExchange(&_finished, 0, 0))
+				_result = (_stopRequested || _reloadRequested) ? client::Result::Cancelled : client::Result::TransportFailed;
+			InterlockedExchange(&_acceptCallbacks, 0);
+			InterlockedExchange(&_ackReady, 0);
 			_thread = nullptr;
 			_joined = true;
+			Trace(kTraceTransportDone);
 		}
-		if (!_suppressFrames && !_displayFailed && _result == client::Result::Ok &&
-				(_displayActive || _prepare.Ready()))
+		if (!_suppressFrames && !_displayFailed && !_prepare.Failed() && _result == client::Result::Ok &&
+				(_displayActive || _prepare.HasPendingFrame()))
 			return; // Drain final conversion without freeing its OCIO/clone.
 		_prepare.StopAsync();
 		if (!_prepare.JoinIfFinished())
+		{
+			ReportStopWait("display preparation");
 			return;
+		}
+		if (_prepare.Failed()) _displayFailed = true;
+		Trace(kTracePreparationDone);
 		_pending = false;
+		_live = false;
 		if (!_stopRequested && !_reloadRequested && _life.state != preview::State::ReloadRequired)
 		{
 			if (_displayFailed || _result != client::Result::Ok || !_hasFrame)
@@ -2003,16 +2222,23 @@ public:
 		_pixels.Reset();
 		_payload.Reset();
 		InterlockedExchange(&_frameReady, 0);
-		if (_reloadRequested)
+		Trace(kTraceCleanupDone, nullptr, 0, _revision, Int32(_stopReason));
+		const Bool reload = _reloadRequested && GetActiveDocument() == _sessionDocument;
+		_sessionDocument = nullptr;
+		if (reload)
 		{
 			StartExplicit(); // Only a previously pressed Reload reaches this branch.
 			return;
 		}
-		if (_stopRequested)
+		if (_stopReason == StopReason::DocumentChanged)
+			SetString(kStatus, "Stopped: document changed. Press Start for the active document."_s);
+		else if (_stopReason == StopReason::User || _stopReason == StopReason::Close)
 			SetString(kStatus, "Cycles stopped."_s);
-		_stopRequested = false;
+		_stopRequested = _reloadRequested = false;
+		_stopSince = _lastStopReport = 0;
 		ShowState();
 		Controls(false);
+		Trace(kTraceControlsReady);
 		if (!_live)
 		{
 			SetTimer(0);
@@ -2023,6 +2249,29 @@ public:
 				Close();
 			}
 		}
+	}
+	void Timer(const BaseContainer&) override
+	{
+		FeedbackFlush();
+		SetString(kFeedback, String("Cycles Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
+		SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));
+		Trace(kTraceTimer);
+		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
+			return;
+		PrintCaptureFailures();
+		PrintMaterialDiagnostics();
+		_inTick = true;
+		finally
+		{
+			_inTick = false;
+		};
+		InterlockedIncrement64(&_timerTicks);
+		CheckDocumentIdentity();
+		PumpWorkerFault();
+		ConsumeAck();
+		Observe(2); // Data/graphs in no-draw context; motion fallback for hidden viewports.
+		PumpPresentation();
+		DrainCompletion();
 	}
 };
 
@@ -2109,3 +2358,5 @@ ShutdownPreview()
 	}
 }
 }
+
+namespace cinecycles { Bool StopPreviewForFinal(){return !g_dialog||g_dialog->StopForFinal();} Bool PreviewIsStoppedForFinal(){return StopPreviewForFinal();} }

@@ -2,6 +2,7 @@
 // Native worker: negotiated persistent IPR, immutable acknowledged RGBA32F mappings.
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -15,8 +16,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <deque>
+#include "shared/worker_diagnostics.h"
 #include "shared/protocol_v1.h"
+#include "shared/build_identity.h"
 #include "device/device.h"
+#ifdef WITH_CUDA
+#include "device/cuda/device_impl.h"
+#endif
+#include "worker/fault_diagnostics.h"
 #include "scene/camera.h"
 #include "scene/pass.h"
 #include "scene/scene.h"
@@ -28,6 +36,7 @@
 #include "worker/scene_builder.h"
 #include "worker/pass_buffer.h"
 #include "worker/delta_scene.h"
+#include "worker/render_settings.h"
 #ifdef WITH_OCIO
 #include <OpenColorIO/OpenColorIO.h>
 #endif
@@ -81,7 +90,9 @@ static void trace_bytes(const char* kind, const Bytes& bytes) {
 }
 // Diagnostic worker-side milestones use the same monotonic Windows clock as
 // the host CSV. One file per worker process, no scene data or pixels.
-static void trace_timing(const char* stage, std::uint64_t revision, unsigned samples=0, const char* detail=nullptr) {
+static void trace_timing(const char* stage, std::uint64_t revision, unsigned samples=0, const char* detail=nullptr) noexcept {
+  try {
+  cinecycles::worker::FaultLog().Record(stage,revision,samples,detail);
   static std::mutex guard;
   std::lock_guard<std::mutex> lock(guard);
   char temp[MAX_PATH]{};
@@ -99,6 +110,7 @@ static void trace_timing(const char* stage, std::uint64_t revision, unsigned sam
     output<<(*p=='\r'||*p=='\n'?' ':*p);
   }
   output<<"\"\n";
+  }catch(...){}
 }
 struct Handle {
   HANDLE value = INVALID_HANDLE_VALUE;
@@ -124,11 +136,33 @@ struct Mapping {
   }
 };
 struct Job {
+  // Declared before Session: loader callbacks cannot outlive their queue.
+  std::mutex diagnostic_mutex;
+  std::deque<Bytes> diagnostics;
+  unsigned diagnostics_lost=0;
+  bool report_diagnostics=false;
+  std::atomic<std::uint64_t> diagnostic_epoch{0},diagnostic_scene{0},diagnostic_render{0};
+  void observe(unsigned kind,unsigned state,d::U64 object,d::U64 material,d::U64 binding,
+      unsigned parameter,unsigned flags,unsigned uv,const std::string& text) {
+    namespace q=cinecycles::diagnostic;
+    if(!report_diagnostics)return;
+    unsigned n=unsigned((std::min)(text.size(),size_t(q::kMaxBytes-q::kHeader-1)));
+    while(n && !p::IsValidUtf8(std::span<const std::byte>(reinterpret_cast<const std::byte*>(text.data()),n)))--n;
+    Bytes bytes(q::kHeader+n+1,std::byte{0});
+    p::WriteU32LE(q::kVersion,bytes,0);p::WriteU32LE(kind,bytes,4);p::WriteU32LE(state,bytes,8);p::WriteU32LE(flags,bytes,12);
+    p::WriteU64LE(diagnostic_epoch.load(),bytes,16);p::WriteU64LE(diagnostic_scene.load(),bytes,24);p::WriteU64LE(diagnostic_render.load(),bytes,32);
+    p::WriteU64LE(object,bytes,40);p::WriteU64LE(material,bytes,48);p::WriteU64LE(binding,bytes,56);
+    p::WriteU32LE(parameter,bytes,64);p::WriteU32LE(uv,bytes,68);p::WriteU32LE(n+1,bytes,72);
+    if(n)std::memcpy(bytes.data()+q::kHeader,text.data(),n);
+    std::lock_guard<std::mutex> lock(diagnostic_mutex);
+    if(diagnostics.size()<1024)diagnostics.push_back(std::move(bytes));else ++diagnostics_lost;
+  }
   std::atomic<bool> cancel{false}, done{false};
   std::atomic<bool> final_written{false};
   std::thread thread;
   Bytes pixels;
-  cinecycles::worker::PassBuffer pass;
+  cinecycles::worker::PassBuffer pass,net_albedo,net_normal;
+  bool collect_aux=false;
   std::atomic<std::uint64_t> generation{0};
   std::atomic<unsigned> samples{0};
   bool progressive = false;
@@ -136,11 +170,25 @@ struct Job {
   unsigned total_samples = 0;
   std::string error;
   std::uint16_t error_code = 7;
+  std::mutex error_mutex,stage_mutex;
+  std::string previous_stage;ULONGLONG stage_tick=0;
+  bool device_failed=false; // Latched for this connection; explicit Reload creates a new worker.
+  std::string delta_keys;
+  std::atomic<bool> cancel_observed{false};
+  void fail(const std::string& text,std::uint16_t code=7) {
+    std::lock_guard<std::mutex> lock(error_mutex);
+    if(error.empty()){error=text;error_code=code;}
+  }
   std::unique_ptr<ccl::Session> session;
   cinecycles::worker::SceneState scene_state;
   std::shared_ptr<const cinecycles::scene::Snapshot> previous;
   std::shared_ptr<const d::Model> delta_previous;
   cinecycles::worker::DeltaScene delta_scene;
+  std::array<unsigned char,cinecycles::render::kBytes> last_settings{};bool have_settings=false;
+  ccl::SceneParams previous_scene_params;
+  unsigned window_x=0,window_y=0;
+  std::atomic<ULONGLONG> cancel_tick{0};
+  bool partial_dumped=false;
   std::atomic<bool> applied{false};
   std::uint64_t applied_epoch=0,applied_scene=0,applied_render=0;
   bool incremental=false;
@@ -176,9 +224,10 @@ void send(HANDLE pipe, p::MessageType type, std::uint64_t session,
     throw std::runtime_error("Pipe write failed/stalled");
 }
 void send_error(HANDLE pipe, std::uint64_t session, std::uint32_t request,
-                std::uint16_t code, const std::string& text) {
-  const auto message = text.substr(0, 1024);
-  trace_timing("worker_error", 0, code, message.c_str());
+                std::uint16_t code, const std::string& text, std::uint64_t revision=0) {
+  auto message = text.substr(0, 1024);
+  while(!message.empty() && !p::IsValidUtf8(std::span<const std::byte>(reinterpret_cast<const std::byte*>(message.data()),message.size())))message.pop_back();
+  trace_timing("worker_error", revision, code, message.c_str());
   Bytes bytes(8 + message.size());
   p::WriteU16LE(code, bytes, 0);
   bytes[2] = std::byte{0};
@@ -194,25 +243,26 @@ class FrameOutput final : public ccl::OutputDriver {
   Clock::time_point last_update{};
   bool copy(const Tile& tile, bool final) {
     if (!final && (!job.progressive || Clock::now()-last_update < std::chrono::milliseconds(job.persistent ? 50 : 200))) return false;
-    if (tile.size.x != width || tile.size.y != height || tile.offset.x || tile.offset.y) {
-      job.error = "Expected full-frame output"; return false;
+    const int x=tile.offset.x-int(job.window_x),bottom=tile.offset.y-int(job.window_y);
+    const int w=tile.size.x,h=tile.size.y,y=height-bottom-h;
+    if(w<=0||h<=0||x<0||y<0||w>width-x||h>height-y){job.fail("Invalid output tile bounds");return false;}
+    std::vector<float> pixels(size_t(w)*h*4),top(pixels.size());
+    if(!tile.get_pass_pixels("combined",4,pixels.data())){job.fail("Combined pass unavailable");return false;}
+    const size_t stride=size_t(w)*4;
+    for(int row=0;row<h;++row)std::memcpy(top.data()+size_t(row)*stride,pixels.data()+size_t(h-1-row)*stride,stride*sizeof(float));
+    if(job.collect_aux){
+      for(unsigned channel=0;channel<2;++channel){std::vector<float> aux(size_t(w)*h*3),flipped(aux.size());
+        if(!tile.get_pass_pixels(channel?"net_normal":"net_albedo",3,aux.data())){if(final){job.fail("Internal denoise auxiliary pass unavailable");return false;}continue;}
+        for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*w*3,aux.data()+size_t(h-1-row)*w*3,size_t(w)*3*sizeof(float));
+        if(!(channel?job.net_normal:job.net_albedo).Update(x,y,w,h,flipped)){job.fail("Internal denoise pass tile bounds");return false;}
+      }
     }
-    std::vector<float> pixels(static_cast<size_t>(width)*height*4), top(pixels.size());
-    if (!tile.get_pass_pixels("combined",4,pixels.data())) { job.error="Combined pass unavailable"; return false; }
-    const size_t stride=static_cast<size_t>(width)*4;
-    for(int y=0;y<height;++y)
-      std::memcpy(top.data()+static_cast<size_t>(y)*stride,pixels.data()+static_cast<size_t>(height-1-y)*stride,stride*sizeof(float));
-    if(job.progressive) {
-      if(!job.pass.Update(0,0,width,height,top)) { job.error="Pass buffer update failed"; return false; }
-      // Publish generation only after its sample lower bound is visible.
-    } else {
-      job.pixels.resize(top.size()*sizeof(float));
-      std::memcpy(job.pixels.data(),top.data(),job.pixels.size());
-    }
+    if(!job.pass.Update(x,y,w,h,top)){job.fail("Pass buffer tile update failed");return false;}
+    if(!job.progressive){auto image=job.pass.Snapshot();job.pixels.resize(image.pixels.size()*sizeof(float));std::memcpy(job.pixels.data(),image.pixels.data(),job.pixels.size());}
     // OutputDriver has now published a rendered pass. Small interactive jobs
     // can finish before Progress's status callback runs; never report zero
     // progress and hold the first-sample guard for its cold-start timeout.
-    const unsigned completed=(final && !job.cancel.load())?job.total_samples:1u;
+    const unsigned completed=1u; // Do not report the max limit as actual samples after adaptive/time-limited completion.
     unsigned observed=job.samples.load(std::memory_order_relaxed);
     while(observed<completed && !job.samples.compare_exchange_weak(observed,completed,std::memory_order_relaxed)){}
     if(job.progressive)job.generation.fetch_add(1,std::memory_order_release);
@@ -231,11 +281,23 @@ public:
 void render(Job& job, int width, int height, int samples, bool optix, const std::string& scene,
             std::shared_ptr<const cinecycles::scene::Snapshot> snapshot, std::uint64_t revision,
             std::shared_ptr<const d::Model> delta_model, bool navigating) {
+  struct Completion {
+    Job& job;std::uint64_t revision;
+    ~Completion() {trace_timing("render_done",revision,job.error.empty()?0:job.error_code,job.error.c_str());job.done.store(true,std::memory_order_release);}
+  } completion{job,revision};
   try {
+    cinecycles::worker::FaultLog().Context(delta_model?delta_model->epoch:0,delta_model?delta_model->revision:0,revision);
     trace_timing("render_thread_enter",revision);
     const auto type = optix ? ccl::DEVICE_OPTIX : ccl::DEVICE_CPU;
     const auto devices = ccl::Device::available_devices(static_cast<ccl::DeviceTypeMask>(1 << type));
     if (devices.empty()) { job.error_code = 6; throw std::runtime_error("Requested device unavailable; no fallback"); }
+    auto settings=cinecycles::worker::RenderSettings(delta_model.get(),samples);
+    const auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
+    job.collect_aux=request.route==cinecycles::render::TeamSingleFrame&&settings.b(cinecycles::render::Denoise);
+    if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
+    if(settings.b(cinecycles::render::Denoise) && !(devices.front().denoisers&ccl::DENOISER_OPTIX))
+      throw std::runtime_error("Selected device cannot run the requested OptiX denoiser; no fallback");
+    job.window_x=request.x;job.window_y=request.fullHeight-request.y-request.height;
     ccl::SessionParams params;
     params.device = devices.front();
     // Preserve UI/viewport CPU headroom for interactive previews. Cycles owns scheduling.
@@ -246,13 +308,16 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     // Background terminates at the target sample count. Headless=false permits
     // scheduler output updates; no DisplayDriver/OpenGL window is created.
     // Reuse Cycles' viewport scheduler (early updates ~0.1s vs offline 1-2s).
-    params.background = !job.persistent; params.headless = !job.progressive;
+    const bool interactive_session=job.persistent&&request.route==cinecycles::render::Ipr;
+    params.background = !interactive_session; params.headless = !job.progressive;
     params.use_resolution_divider = false;
     params.samples = samples; params.use_auto_tile = false;
+    if(settings.b(cinecycles::render::Denoise))params.denoise_device=params.device;
     ccl::SceneParams scene_params;
-    scene_params.background = !job.persistent;
+    scene_params.background = !interactive_session;
     if (delta_model) scene_params.bvh_type=ccl::BVH_TYPE_DYNAMIC;
-    const bool created = !job.session || job.session->params.modified(params) ||
+    cinecycles::worker::SessionSettings(settings,params,scene_params,request.route!=cinecycles::render::Ipr);
+    const bool created = !job.session || job.session->params.modified(params) || scene_params.modified(job.previous_scene_params) ||
       (snapshot && job.previous && !cinecycles::worker::SameLayout(*snapshot,*job.previous)) ||
       (delta_model && job.delta_previous && delta_model->epoch != job.delta_previous->epoch) ||
       (delta_model && !job.delta_previous);
@@ -262,8 +327,35 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
       job.delta_scene={};
       job.scene_state = {}; job.previous.reset(); job.delta_previous.reset();
       job.session = std::make_unique<ccl::Session>(params, scene_params);
+      job.previous_scene_params=scene_params;
     }
+    job.diagnostic_epoch=delta_model?delta_model->epoch:0;
+    job.diagnostic_scene=delta_model?delta_model->revision:0;
+    job.diagnostic_render=revision;
+    if(job.report_diagnostics)
+      job.delta_scene.diagnostic=[&job](unsigned kind,unsigned state,d::U64 object,d::U64 material,d::U64 binding,unsigned parameter,unsigned flags,unsigned uv,const std::string& text)
+      {job.observe(kind,state,object,material,binding,parameter,flags,uv,text);};
+    else job.delta_scene.diagnostic={};
     auto& session = *job.session;
+    // Read PCI identity before rendering, without invoking a CUDA synchronization.
+    // Never query the CUDA context for telemetry after a device error.
+    if(created) {
+    std::string pci;
+#ifdef WITH_CUDA
+    if(session.device && (session.device->info.type==ccl::DEVICE_CUDA || session.device->info.type==ccl::DEVICE_OPTIX) && !session.device->have_error()) {
+      char bus[32]{};
+#ifdef WITH_CUDA_DYNLOAD
+      if(cuDeviceGetPCIBusId)
+#endif
+        if(cuDeviceGetPCIBusId(bus,int(sizeof(bus)),static_cast<ccl::CUDADevice*>(session.device.get())->cuDevice)==CUDA_SUCCESS)pci=bus;
+    }
+#endif
+    try {cinecycles::worker::FaultLog().Select(optix?"OptiX":"CPU",params.device.description,params.device.id,pci,params.device.display_device);}
+    catch(...) {trace_timing("telemetry_unavailable",revision);}
+    } else {
+      try {cinecycles::worker::FaultLog().Before();}catch(...) {trace_timing("telemetry_unavailable",revision);}
+    }
+    trace_timing("scene_mutation_begin",revision,0,"See prior session_wait_returned/render_done/render_joined; GPU drain is not proven by wait alone");
     if (job.persistent) std::cerr << "Cinecycles session: " << (created ? "created" : "reused") << '\n';
     // The previous render has completed and Session::wait returned before this revision starts.
     // Keep Cycles device/kernels/scene alive. Reuse Blender's reset/start lifecycle.
@@ -291,18 +383,28 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     }
     else { if (scene.empty()) { job.error_code=4; throw std::runtime_error("Snapshot required without a test XML fixture"); } ccl::xml_read_file(session.scene.get(), scene.c_str()); }
     trace_timing("sync_done",revision);
+    if(delta_model)trace_timing("delta_applied_to_scene",revision,0,job.delta_keys.c_str());
     if (snapshot) trace_timing(sync_stats.geometry_changed ? "mesh_uploaded" : "mesh_reused",revision);
-    session.scene->camera->set_full_width(width);
-    session.scene->camera->set_full_height(height);
+    unsigned char settings_bytes[cinecycles::render::kBytes];
+    if(!cinecycles::render::Encode(settings,settings_bytes,sizeof(settings_bytes)))throw std::runtime_error("Invalid effective render settings");
+    if(created||!job.have_settings||std::memcmp(settings_bytes,job.last_settings.data(),sizeof(settings_bytes))){cinecycles::worker::IntegratorSettings(settings,*session.scene);std::memcpy(job.last_settings.data(),settings_bytes,sizeof(settings_bytes));job.have_settings=true;}
+    session.scene->camera->set_full_width(int(request.fullWidth));
+    session.scene->camera->set_full_height(int(request.fullHeight));
     session.scene->camera->compute_auto_viewplane();
+    if(delta_model) cinecycles::worker::ApplyCameraViewplane(*session.scene->camera,*delta_model);
     if (created) {
       auto* pass = session.scene->create_node<ccl::Pass>();
       pass->set_name(ccl::ustring("combined")); pass->set_type(ccl::PASS_COMBINED);
     }
+    if(job.collect_aux && created){
+      auto* a=session.scene->create_node<ccl::Pass>();a->set_name(ccl::ustring("net_albedo"));a->set_type(ccl::PASS_DENOISING_ALBEDO);a->set_mode(ccl::PassMode::NOISY);
+      auto* n=session.scene->create_node<ccl::Pass>();n->set_name(ccl::ustring("net_normal"));n->set_type(ccl::PASS_DENOISING_NORMAL);n->set_mode(ccl::PassMode::NOISY);
+    }
     session.set_output_driver(ccl::make_unique<FrameOutput>(job, width, height));
     ccl::BufferParams buffer;
-    buffer.width = buffer.full_width = width;
-    buffer.height = buffer.full_height = height;
+    buffer.width=buffer.window_width=width;buffer.height=buffer.window_height=height;
+    buffer.full_width=int(request.fullWidth);buffer.full_height=int(request.fullHeight);
+    buffer.full_x=int(job.window_x);buffer.full_y=int(job.window_y);
     trace_timing("reset_begin",revision);
     session.set_navigating(navigating);
     session.reset(params, buffer);
@@ -313,34 +415,61 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
       trace_timing("scene_applied",revision);
     }
     trace_timing("reset",revision);
-    session.progress.set_update_callback([&] {
+    job.previous_stage.clear();job.stage_tick=GetTickCount64();
+    session.progress.set_update_callback([&job,&session,revision] {
+      std::string status,substatus;session.progress.get_status(status,substatus);
+      {std::lock_guard<std::mutex> lock(job.stage_mutex);if(status!=job.previous_stage){const auto now=GetTickCount64();if(!job.previous_stage.empty())trace_timing("cycles_stage_completed",revision,unsigned(now-job.stage_tick),job.previous_stage.c_str());job.previous_stage=status;job.stage_tick=now;trace_timing("cycles_stage_begin",revision,0,status.c_str());}}
+
       const unsigned completed=static_cast<unsigned>((std::max)(0,session.progress.get_current_sample()));
       unsigned observed=job.samples.load(std::memory_order_relaxed);
       while(observed<completed && !job.samples.compare_exchange_weak(observed,completed,std::memory_order_relaxed)){}
     });
-    session.progress.set_cancel_callback([&] {
-      if (job.cancel.load()) session.progress.set_cancel("Client cancelled");
+    session.progress.set_cancel_callback([&job,&session,revision] {
+      if (job.cancel.load()) {
+        if(!job.cancel_observed.exchange(true))trace_timing("cancel_observed",revision);
+        session.progress.set_cancel("Client cancelled");
+      }
     });
     if (!job.cancel) {
       session.start();
       trace_timing("start",revision);
-      if (job.persistent) {
+      if (interactive_session) {
         // Interactive Cycles waits after its final tile. Wake and park it without
         // cancelling the device/compiler or destroying its cached state.
         while (!job.cancel && !job.final_written.load(std::memory_order_acquire) &&
                !session.progress.get_error()) Sleep(5);
+        if(job.cancel.load() && !job.cancel_observed.exchange(true))trace_timing("cancel_observed",revision);
+        trace_timing("session_cancel_requested",revision,0,job.cancel.load()?"client superseded/cancelled":"final tile or error");
         session.progress.set_cancel("Revision complete or superseded");
         session.set_pause(true); // Notify the native Cycles wait-for-work condition.
+        trace_timing("session_wait_begin",revision);
         session.wait();
+        trace_timing("session_wait_returned",revision,0,"Cycles session thread parked/ending; no independent GPU queue drain assertion");
         session.set_pause(false);
-      } else session.wait();
+      } else {
+        trace_timing("session_wait_begin",revision);
+        session.wait();
+        trace_timing("session_wait_returned",revision);
+      }
     }
+    {double total=0,rendered=0;session.progress.get_time(total,rendered);const std::string times="total_s="+std::to_string(total)+" render_s="+std::to_string(rendered)+" non_render_s="+std::to_string((std::max)(0.0,total-rendered));trace_timing("frame_times",revision,0,times.c_str());}
     if (session.progress.get_error()) throw std::runtime_error(session.progress.get_error_message());
-    if (job.cancel) { job.error_code = 9; job.error = "Cancelled"; if(!job.progressive) job.pixels.clear(); }
-    else if ((job.progressive ? job.generation.load()==0 : job.pixels.empty()) && job.error.empty()) job.error = "Render produced no frame";
-  } catch (const std::exception& e) { job.error = e.what(); }
-  job.done.store(true, std::memory_order_release);
+    if (job.cancel) { job.fail("Cancelled",9); if(!job.progressive) job.pixels.clear(); }
+    else if (job.progressive ? job.generation.load()==0 : job.pixels.empty()) job.fail("Render produced no frame");
+  } catch (const std::exception& e) { job.fail(e.what(),job.error_code); }
+  // Preserve the first cause even if a later pass-copy or cancellation error arrives.
+  if(job.session && job.session->device && job.session->device->have_error() && optix) {
+    job.device_failed=true;
+    try {cinecycles::worker::FaultLog().DeviceError(job.session->device->error_message());}catch(...){}
+    if(job.error.empty() || job.error_code==9) {job.error=job.session->device->error_message();job.error_code=7;}
+  }
+  if(optix && (job.error.find("CUDA")!=std::string::npos || job.error.find("OptiX")!=std::string::npos || job.error.find("OPTIX")!=std::string::npos))job.device_failed=true;
+  if(!job.persistent){job.delta_scene={};job.scene_state={};job.session.reset();trace_timing("session_destroyed",revision);}
+  try {cinecycles::worker::FaultLog().After();}catch(...){}
+  // Completion publishes done after all diagnostic writes, including exception exits.
 }
+
+#include "worker/net_denoise.h"
 
 int main(int argc, char** argv) {
   try {
@@ -365,6 +494,7 @@ int main(int argc, char** argv) {
     }
     Job job;
     Mapping mapping;
+    unsigned agreed_features=0;
     bool hello = false, started = false, notified = false, persistent = false, incremental = false, applied_notified = false;
     bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false, material_graph = false, object_properties = false, material_bindings = false, material_images = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
@@ -376,6 +506,7 @@ int main(int argc, char** argv) {
         job.pixels.resize(snapshot.pixels.size()*sizeof(float));
         std::memcpy(job.pixels.data(),snapshot.pixels.data(),job.pixels.size());
       }
+      if(job.collect_aux){auto a=job.net_albedo.Snapshot(),n=job.net_normal.Snapshot();const size_t bytes=a.pixels.size()*sizeof(float),rgba=job.pixels.size();job.pixels.resize(rgba+bytes*2);std::memcpy(job.pixels.data()+rgba,a.pixels.data(),bytes);std::memcpy(job.pixels.data()+rgba+bytes,n.pixels.data(),bytes);}
       ++frame_sequence;
       const std::string name="Local\\cinecycles-frame-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(frame_sequence);
       trace_bytes("frame",job.pixels);
@@ -384,7 +515,7 @@ int main(int argc, char** argv) {
       Bytes frame(48+name.size()+(job.progressive?12:0)+(job.incremental?16:0));
       p::WriteU64LE(revision,frame,0); p::WriteU64LE(frame_sequence,frame,8);
       p::WriteU32LE(width,frame,16); p::WriteU32LE(height,frame,20);
-      p::WriteU32LE(width*16,frame,24); p::WriteU32LE(1,frame,28);
+      p::WriteU32LE(width*16,frame,24); p::WriteU32LE(job.collect_aux?2:1,frame,28);
       p::WriteU64LE(job.pixels.size(),frame,32); p::WriteU32LE(1,frame,40);
       p::WriteU32LE(static_cast<std::uint32_t>(name.size()),frame,44);
       std::memcpy(frame.data()+48,name.data(),name.size());
@@ -402,18 +533,57 @@ int main(int argc, char** argv) {
       in_flight=true;
     };
 
+    std::string terminal_error;
     auto last_activity = Clock::now();
     for (;;) {
+      // Only the control thread writes the pipe. Bounded batches preserve ACK/cancel service.
+      // Drain before terminal frames: the client may wait for a new revision after one.
+      for(unsigned batch=0;batch<4;++batch) {
+        Bytes observation;unsigned lost=0;
+        {std::lock_guard<std::mutex> lock(job.diagnostic_mutex);
+         if(!job.diagnostics.empty()){observation=std::move(job.diagnostics.front());job.diagnostics.pop_front();}
+         lost=job.diagnostics_lost;job.diagnostics_lost=0;}
+        if(lost)job.observe(cinecycles::diagnostic::Overflow,cinecycles::diagnostic::Warning,0,0,0,0,0,0,"Worker diagnostic queue overflow: "+std::to_string(lost));
+        if(observation.empty())break;
+        send(pipe.value,p::MessageType::Diagnostic,session_id,start_request,observation);
+      }
+      bool diagnostics_pending=false;
+      {std::lock_guard<std::mutex> lock(job.diagnostic_mutex);diagnostics_pending=!job.diagnostics.empty() || job.diagnostics_lost;}
       if(started && job.incremental && !applied_notified && job.applied.load(std::memory_order_acquire)) {
         Bytes ack(24);p::WriteU64LE(job.applied_epoch,ack,0);p::WriteU64LE(job.applied_scene,ack,8);p::WriteU64LE(job.applied_render,ack,16);
         send(pipe.value,p::MessageType::SceneApplied,session_id,start_request,ack);applied_notified=true;
+        trace_timing("scene_applied_ack_sent",revision);
+      }
+      if(started&&!job.done.load(std::memory_order_acquire)&&job.cancel.load()&&job.cancel_tick.load()&&!job.partial_dumped&&GetTickCount64()-job.cancel_tick.load()>1000){
+        job.partial_dumped=true;const auto report=cinecycles::worker::FaultLog().Dump("Cancellation still pending; partial cached snapshot before render join",9,false);
+        std::cerr<<"Cinecycles pending cleanup report: "<<report<<'\n';
       }
       if (started && !notified) {
         const bool done=job.done.load(std::memory_order_acquire);
-        if(done && job.thread.joinable()) job.thread.join();
+        if(done && job.thread.joinable()) {job.thread.join();trace_timing("render_joined",revision);}
         if(done && !job.error.empty()) {
-          send_error(pipe.value,session_id,start_request,job.error_code,job.error); notified=true;
-        } else if(!in_flight && (done || (job.progressive && job.generation.load(std::memory_order_acquire)!=sent_generation))) {
+          std::string message=job.error;
+          if(job.error_code!=9) {
+            trace_timing("error_observed",revision,job.error_code,job.error.c_str());
+            const auto path=cinecycles::worker::FaultLog().Dump(job.error,job.error_code,job.device_failed);
+            try {
+              // The wire retains its 1024-byte contract; full history and original cause live in JSON.
+              const std::string suffix=" | "+cinecycles::worker::FaultLog().Summary()+" report="+(path.empty()?"unavailable":path);
+              if(suffix.size()<1000) {
+                std::string original=job.error.substr(0,1024-suffix.size());
+                while(!original.empty() && !p::IsValidUtf8(std::span<const std::byte>(reinterpret_cast<const std::byte*>(original.data()),original.size())))original.pop_back();
+                message=original+suffix;
+              }
+              else message=job.error.substr(0,300)+" | report="+(path.empty()?"unavailable":path);
+            }catch(...){}
+          }
+          terminal_error=message;
+          send_error(pipe.value,session_id,start_request,job.error_code,message,revision); notified=true;
+          // Do not reset a poisoned device or accept another revision on this connection.
+          // The client receives the first error and stops; only explicit Reload launches anew.
+          // Keep the pipe readable until the client consumes the error and closes it.
+          // Subsequent scene commands are rejected by the device-fault latch below.
+        } else if(!in_flight && (!done || !diagnostics_pending) && (done || (job.progressive && job.generation.load(std::memory_order_acquire)!=sent_generation))) {
           sent_generation=job.generation.load(std::memory_order_acquire);
           publish(done);
           if(done) notified=true;
@@ -443,9 +613,13 @@ int main(int argc, char** argv) {
         job.progressive=(handshake.payload.features&p::kFeatureProgressive)!=0;
         persistent=job.progressive && (handshake.payload.features&p::kFeaturePersistent)!=0;
         job.persistent=persistent;
-        incremental=persistent && (handshake.payload.features&d::kFeature)!=0;
+        const bool final_model=job.progressive && (handshake.payload.features&cinecycles::render::kFinalFeature)!=0;
+        incremental=(persistent||final_model) && (handshake.payload.features&d::kFeature)!=0;
         uv_attributes=incremental && (handshake.payload.features&d::kFeatureUv)!=0;
-        material_graph=incremental && (handshake.payload.features&d::material::kFeature)!=0;
+        material_graph=incremental && (handshake.payload.features&d::material::kFeature)!=0 &&
+          (handshake.payload.features&d::material::kContextFeature)!=0 &&
+          (handshake.payload.features&d::material::kChannelFeature)!=0 &&
+          (handshake.payload.features&d::material::kLayerFeature)!=0;
         object_properties=incremental && (handshake.payload.features&d::kFeatureObjectProperties)!=0;
         material_bindings=incremental && (handshake.payload.features&d::binding::kFeature)!=0;
         material_images=material_graph && (handshake.payload.features&d::material::kImageFeature)!=0;
@@ -455,32 +629,56 @@ int main(int argc, char** argv) {
         principled=(handshake.payload.features&cinecycles::scene::kFeaturePrincipled)!=0;
         mapped_scene=(handshake.payload.features&cinecycles::scene_limits::kFeatureMappedScene)!=0;
         area_light=(handshake.payload.features&cinecycles::scene::kFeatureAreaLight)!=0;
+        const unsigned device_features=p::kFeatureCpu|(ccl::Device::available_devices(ccl::DEVICE_MASK_OPTIX).empty()?0u:p::kFeatureOptix);
         p::EncodedHandshake ack; p::ProtocolError e;
-        if (!p::EncodeHandshake({1,1,p::kFeatureCpu | p::kFeatureOptix | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
-        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0) | (material_images?d::material::kImageFeature:0),ack,4);
+        if (!p::EncodeHandshake({1,1,device_features | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
+        if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0) | (material_images?d::material::kImageFeature:0) | (material_graph?d::material::kContextFeature | d::material::kChannelFeature | d::material::kLayerFeature | ((handshake.payload.features&d::material::kPbrFeature)?d::material::kPbrFeature:0):0),ack,4);
+        if(incremental) p::WriteU32LE(p::ReadU32LE(ack,4)|d::kFeature|(uv_attributes?d::kFeatureUv:0)|(material_graph?d::material::kFeature|d::material::kContextFeature|d::material::kChannelFeature|d::material::kLayerFeature|(handshake.payload.features&d::material::kPbrFeature):0)|(object_properties?d::kFeatureObjectProperties:0)|(material_bindings?d::binding::kFeature:0)|(material_images?d::material::kImageFeature:0),ack,4);
+        p::WriteU32LE(p::ReadU32LE(ack,4)|(handshake.payload.features&(cinecycles::render::kSettingsFeature|cinecycles::render::kFinalFeature|cinecycles::render::kWindowFeature|cinecycles::render::kAuxFeature)),ack,4);
+        const bool report_identity=(handshake.payload.features&cinecycles::identity::kFeature)!=0;
+        if (incremental && (handshake.payload.features&d::kFeatureCamera)) p::WriteU32LE(p::ReadU32LE(ack,4)|d::kFeatureCamera,ack,4);
+        if (report_identity) p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::identity::kFeature,ack,4);
+        if(material_bindings && (handshake.payload.features&d::binding::kNativeShadingFeature))
+            p::WriteU32LE(p::ReadU32LE(ack,4)|d::binding::kNativeShadingFeature,ack,4);
+        job.report_diagnostics=(handshake.payload.features&cinecycles::diagnostic::kFeature)!=0;
+        if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
+        if (report_identity) {
+          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6";
+          Bytes bytes(sizeof(info));std::memcpy(bytes.data(),info,sizeof(info));
+          send(pipe.value,p::MessageType::BuildInfo,session_id,h.request_id,bytes);
+        }
+        agreed_features=p::ReadU32LE(ack,4);
         hello = true; continue;
       }
       if (h.session_id != session_id) { send_error(pipe.value,h.session_id,h.request_id,3,"Session mismatch"); continue; }
       if(h.type==p::MessageType::FrameAck) {
-        if(!job.progressive || !in_flight || (notified && !persistent) || payload.size()!=16 ||
+        if(!job.progressive || !in_flight || payload.size()!=16 ||
            p::ReadU64LE(payload,0)!=revision || p::ReadU64LE(payload,8)!=frame_sequence) {
           send_error(pipe.value,session_id,h.request_id,3,"Invalid frame acknowledgement"); continue;
         }
+        trace_timing("frame_ack",revision,0,std::to_string(frame_sequence).c_str());
         mapping.release(); in_flight=false; last_activity=Clock::now(); continue;
       }
       if ((h.type == p::MessageType::Stop || h.type == p::MessageType::Cancel) && payload.size() == 8) {
         if (started && p::ReadU64LE(payload,0) != revision) {
           send_error(pipe.value,session_id,h.request_id,3,"Revision mismatch"); continue;
         }
+        trace_timing(h.type==p::MessageType::Stop?"stop_received":"cancel_received",revision);
         if (h.type == p::MessageType::Stop) break;
         if (persistent && notified) continue; // Completion can race a replacement request.
         if (!started || notified) { send_error(pipe.value,session_id,h.request_id,3,"No active render"); continue; }
-        job.cancel = true; continue;
+        job.cancel_tick=GetTickCount64();job.cancel = true; continue;
       }
+      if(job.device_failed) {
+        trace_timing("request_rejected_device_fault",revision);
+        send_error(pipe.value,session_id,h.request_id,job.error_code,terminal_error,revision);
+        continue;
+      }
+      const bool denoise_request=h.type==p::MessageType::DenoiseFrame;
       const bool validation_request=h.type==p::MessageType::ValidateScene;
       const bool delta_request=h.type==p::MessageType::LoadScene || h.type==p::MessageType::SceneDelta || validation_request;
-      if ((!delta_request && h.type != p::MessageType::StartRender) || (delta_request && !incremental) ||
+      if ((!delta_request && !denoise_request && h.type != p::MessageType::StartRender) || (delta_request && !incremental) ||
           (started && (!persistent || !notified || in_flight)) || payload.size() < 24) {
         send_error(pipe.value,session_id,h.request_id,5,"One START_RENDER per connection; unsupported command/payload"); continue;
       }
@@ -496,6 +694,7 @@ int main(int argc, char** argv) {
           !samples || samples > 1048576 || device > 1 || (!persistent && job.cancel)) {
         send_error(pipe.value,session_id,h.request_id,4,"Invalid dimensions/samples/device/revision/state"); continue;
       }
+      std::shared_ptr<const Bytes> denoise_input;
       std::shared_ptr<cinecycles::scene::Snapshot> snapshot;
       std::shared_ptr<const d::Model> delta_model;bool navigating=false;
       if (payload.size()>24) {
@@ -545,17 +744,43 @@ int main(int argc, char** argv) {
         if(!delta_request && scene_data.size()>=4 && p::ReadU32LE(scene_data,0)==6 && !area_light) {
           send_error(pipe.value,session_id,h.request_id,5,"Area light snapshot not negotiated"); continue;
         }
-        if(delta_request) {
+        if(denoise_request){
+          if(!(agreed_features&cinecycles::render::kAuxFeature)||device!=1||samples!=1||scene_data.size()!=24ull+std::uint64_t(requested_width)*requested_height*40){send_error(pipe.value,session_id,h.request_id,4,"Invalid/unnegotiated server denoise input");continue;}
+          denoise_input=std::make_shared<const Bytes>(scene_data.begin(),scene_data.end());
+        }else if(delta_request) {
           Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
           d::Transaction transaction;std::string error;
           if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
             send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
           }
+          cinecycles::worker::FaultLog().Context(transaction.epoch,transaction.scene,requested_revision);
+          std::string operations="base="+std::to_string(transaction.base)+" scene="+std::to_string(transaction.scene)+" flags="+std::to_string(transaction.flags);
+          // Keys only: no scene blobs. Count and mark truncation rather than guessing missing operations.
+          for(size_t i=0;i<transaction.operations.size() && operations.size()<1100;++i) {
+            const auto& op=transaction.operations[i];
+            operations+=" [kind="+std::to_string(op.key.kind)+" id="+std::to_string(op.key.id)+" field="+std::to_string(op.key.field)+(op.value?" set]":" delete]");
+          }
+          if(operations.size()>=1100)operations+=" [keys truncated; count in value]";
+          trace_timing("delta_decoded",requested_revision,unsigned(transaction.operations.size()),operations.c_str());
+          job.delta_keys=operations;
           d::Model candidate;const d::Model empty;
           const d::Model& base=(!validation_request && job.delta_previous)?*job.delta_previous:empty;
+          bool incompatible=false;
+          for(const auto& op:transaction.operations) {
+            if(op.key.kind==d::Settings && op.key.field==cinecycles::render::kSettingsField && !(agreed_features&cinecycles::render::kSettingsFeature))incompatible=true;
+            if(op.key.kind==d::Settings && op.key.field==cinecycles::render::kJobField && !(agreed_features&cinecycles::render::kWindowFeature))incompatible=true;
+            if(op.key.kind==d::Camera && op.key.field>=4 && !(agreed_features&d::kFeatureCamera)) incompatible=true;
+            if(op.key.kind==d::Material && op.key.field==d::material::kGraphField && d::R32(op.value->data())>=6 && !(agreed_features&d::material::kPbrFeature)) incompatible=true;
+          }
+          if(incompatible){send_error(pipe.value,session_id,h.request_id,5,"Extended material/camera capability was not negotiated");continue;}
           if(!base.Apply(transaction,candidate,error)) {
             send_error(pipe.value,session_id,h.request_id,4,error);continue;
+          }
+          {
+            const auto config=cinecycles::worker::RenderSettings(&candidate,int(samples));
+            const auto job_spec=cinecycles::worker::RenderJob(&candidate,int(requested_width),int(requested_height));
+            if(job_spec.route==cinecycles::render::TeamSingleFrame&&config.b(cinecycles::render::Denoise)&&!(agreed_features&cinecycles::render::kAuxFeature)){send_error(pipe.value,session_id,h.request_id,5,"Internal NET denoise passes were not negotiated");continue;}
           }
           if(validation_request)
           {
@@ -583,18 +808,22 @@ int main(int argc, char** argv) {
         }
       }
       revision=requested_revision;width=requested_width;height=requested_height;
+      job.cancel_observed=false;job.cancel_tick=0;job.partial_dumped=false;
       job.cancel=false; job.done=false; job.final_written=false; job.generation=0; job.samples=0;
       job.error.clear(); job.error_code=7; job.pixels.clear();
       notified=false; sent_generation=0;applied_notified=false;job.applied=false;job.incremental=delta_request;
       job.total_samples=samples;
-      if(job.progressive && !job.pass.Reset(width,height,4)) {
+      if(!job.pass.Reset(width,height,4)) {
         send_error(pipe.value,session_id,h.request_id,8,"Pass allocation failed"); continue;
       }
       started = true; start_request = h.request_id;
+      if(denoise_input){job.collect_aux=false;job.thread=std::thread(denoise_net_frame,std::ref(job),int(width),int(height),denoise_input,revision);continue;}
       job.thread = std::thread(render, std::ref(job), static_cast<int>(width), static_cast<int>(height),
         static_cast<int>(samples), device == 1, argc == 7 ? std::string(argv[6]) : std::string(), snapshot, revision, delta_model, navigating);
     }
     job.cancel = true;
+    if(!job.done.load()&&started)cinecycles::worker::FaultLog().Dump("Transport closing before render completion; cached pre-join snapshot",9,false);
+    else if(started)cinecycles::worker::FaultLog().Dump("Worker shutdown; cached lifecycle/VRAM snapshot",0,job.device_failed);
     // Job destructor joins the render thread before the pipe is destroyed.
     return 0;
   } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

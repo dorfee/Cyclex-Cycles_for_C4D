@@ -1,0 +1,359 @@
+{
+  "snapshot": {
+    "session": "5a50254c1264",
+    "snapshot": [
+      {
+        "document": "Flowers_test_Cycloid.c4d",
+        "active": true,
+        "renderer": 1987654322,
+        "material_count": 57,
+        "space_counts": {
+          "RS": 19,
+          "Cinecycles": 38
+        },
+        "plant_materials": [
+          {
+            "name": "Corn Plant - inner corn [Cycles C]",
+            "spaces": [
+              "Cinecycles"
+            ]
+          },
+          {
+            "name": "Corn Plant - Leaf [Cycles C]",
+            "spaces": [
+              "Cinecycles"
+            ]
+          },
+          {
+            "name": "Corn Plant - corn [Cycles C]",
+            "spaces": [
+              "Cinecycles"
+            ]
+          },
+          {
+            "name": "Corn Plant - corn",
+            "spaces": [
+              "RS"
+            ]
+          },
+          {
+            "name": "Corn Plant - Leaf",
+            "spaces": [
+              "RS"
+            ]
+          },
+          {
+            "name": "Corn Plant - inner corn",
+            "spaces": [
+              "RS"
+            ]
+          }
+        ],
+        "plant_objects": [
+          {
+            "name": "Corn Plant",
+            "type": 5140,
+            "material_tags": []
+          },
+          {
+            "name": "Bigleaf Hydrangea 'Blue Ballad'",
+            "type": 5100,
+            "material_tags": [
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_bl_04 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT0"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_bl_03 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT1"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_bl_02 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT2"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_bl_01 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT3"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_lf_05 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT4"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_lf_04 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT5"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_lf_03 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT6"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_lf_02 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT7"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_lf_01 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT8"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_br_02 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT9"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_br_01 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT10"
+              },
+              {
+                "material": "Hydrangea_macrophylla_Blue_Ballad_tr_01 [Cycles C]",
+                "projection": 6,
+                "selection": "MAT11"
+              }
+            ]
+          },
+          {
+            "name": "full corn 02",
+            "type": 5140,
+            "material_tags": []
+          },
+          {
+            "name": "full corn 01",
+            "type": 5140,
+            "material_tags": []
+          },
+          {
+            "name": "corn things",
+            "type": 5100,
+            "material_tags": [
+              {
+                "material": "Corn Plant - corn [Cycles C]",
+                "projection": 6,
+                "selection": ""
+              }
+            ]
+          },
+          {
+            "name": "innercorn",
+            "type": 5100,
+            "material_tags": [
+              {
+                "material": "Corn Plant - inner corn [Cycles C]",
+                "projection": 6,
+                "selection": ""
+              }
+            ]
+          },
+          {
+            "name": "corn things",
+            "type": 5100,
+            "material_tags": [
+              {
+                "material": "Corn Plant - corn [Cycles C]",
+                "projection": 6,
+                "selection": ""
+              }
+            ]
+          },
+          {
+            "name": "innercorn",
+            "type": 5100,
+            "material_tags": [
+              {
+                "material": "Corn Plant - inner corn [Cycles C]",
+                "projection": 6,
+                "selection": ""
+              }
+            ]
+          }
+        ],
+        "document_color_settings": {
+          "DOCUMENT_COLOR_MANAGEMENT": "1",
+          "DOCUMENT_COLORPROFILE": "0",
+          "DOCUMENT_LINEARWORKFLOW": "1"
+        }
+      },
+      {
+        "document": "Untitled 1",
+        "active": false,
+        "renderer": 1036219,
+        "material_count": 35,
+        "space_counts": {
+          "RS": 35,
+          "Cinecycles": 0
+        },
+        "plant_materials": [
+          {
+            "name": "Hydrangea_macrophylla_Blue_Ballad_bl_04",
+            "spaces": [
+              "RS"
+            ]
+          },
+          {
+            "name": "Hydrangea_macrophylla_Blue_Ballad_bl_03",
+            "spaces": [
+              "RS"
+            ]
+          }
+        ],
+        "plant_objects": [
+          {
+            "name": "Bigleaf Hydrangea 'Blue Ballad'",
+            "type": 5100,
+            "material_tags": []
+          }
+        ],
+        "document_color_settings": {
+          "DOCUMENT_COLOR_MANAGEMENT": "1",
+          "DOCUMENT_COLORPROFILE": "0",
+          "DOCUMENT_LINEARWORKFLOW": "1"
+        }
+      }
+    ]
+  },
+  "source_log": "C:\\Users\\Feodor\\AppData\\Local\\Temp\\Cinecycles-Feedback-48748-42561062.jsonl",
+  "identities": [
+    {
+      "ms": 43960234,
+      "action": "message",
+      "level": "Info",
+      "code": "plugin.identity",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 0,
+      "layer": 0,
+      "parameter": 0,
+      "path": "",
+      "repeat": 1,
+      "message": "plugin=2026.10.31.44-material-links-v1a cycles=a456b761034dda42c32eef9f4aae0fa5a5c9f604 protocol=1 MaterialDesc=6"
+    },
+    {
+      "ms": 43960234,
+      "action": "message",
+      "level": "Info",
+      "code": "worker.identity",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 0,
+      "layer": 0,
+      "parameter": 0,
+      "path": "",
+      "repeat": 1,
+      "message": "worker=unknown (awaiting handshake) executable=E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe"
+    },
+    {
+      "ms": 43961046,
+      "action": "message",
+      "level": "Info",
+      "code": "worker.identity",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 0,
+      "layer": 0,
+      "parameter": 0,
+      "path": "",
+      "repeat": 1,
+      "message": "worker=2026.10.30.worker-materials-flat-l0 cycles=a456b761034dda42c32eef9f4aae0fa5a5c9f604 protocol=1 MaterialDesc=6 exe=E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe agreed_capabilities=0x07fef7ff"
+    }
+  ],
+  "corn_binding_events_total": 65,
+  "corn_binding_epochs": [
+    7,
+    8
+  ],
+  "corn_binding_samples": [
+    {
+      "ms": 43998703,
+      "action": "message",
+      "level": "Warning",
+      "code": "worker.binding.1.327",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 295,
+      "layer": 0,
+      "parameter": 0,
+      "path": "Corn Plant/Main shape/Null/Cloner/leaf 7/leaf 7 / Material Tag 'Texture' binding=327",
+      "repeat": 1,
+      "message": "material=93 object=295 binding=327 projection=6 tag_flags=1 effective_flags=1 selected_uv_ordinal=4294967295 requested_uv='' -> magenta placeholder | scene_revision=14 render_revision=19"
+    },
+    {
+      "ms": 43998703,
+      "action": "message",
+      "level": "Warning",
+      "code": "worker.binding.1.328",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 297,
+      "layer": 0,
+      "parameter": 0,
+      "path": "Corn Plant/Main shape/Null/Cloner/leaf 8/leaf 8 / Material Tag 'Texture' binding=328",
+      "repeat": 1,
+      "message": "material=93 object=297 binding=328 projection=6 tag_flags=1 effective_flags=1 selected_uv_ordinal=4294967295 requested_uv='' -> magenta placeholder | scene_revision=14 render_revision=19"
+    },
+    {
+      "ms": 43998703,
+      "action": "message",
+      "level": "Warning",
+      "code": "worker.binding.1.329",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 299,
+      "layer": 0,
+      "parameter": 0,
+      "path": "Corn Plant/Main shape/Null/Cloner/leaf 9/leaf 9 / Material Tag 'Texture' binding=329",
+      "repeat": 1,
+      "message": "material=93 object=299 binding=329 projection=6 tag_flags=1 effective_flags=1 selected_uv_ordinal=4294967295 requested_uv='' -> magenta placeholder | scene_revision=14 render_revision=19"
+    },
+    {
+      "ms": 43998703,
+      "action": "message",
+      "level": "Warning",
+      "code": "worker.binding.1.330",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 300,
+      "layer": 0,
+      "parameter": 0,
+      "path": "Corn Plant/Main shape/Null/Cloner/leaf 10 / Material Tag 'Texture' binding=330",
+      "repeat": 1,
+      "message": "material=93 object=300 binding=330 projection=6 tag_flags=1 effective_flags=1 selected_uv_ordinal=4294967295 requested_uv='' -> magenta placeholder | scene_revision=14 render_revision=19"
+    },
+    {
+      "ms": 43998703,
+      "action": "message",
+      "level": "Warning",
+      "code": "worker.binding.1.332",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 302,
+      "layer": 0,
+      "parameter": 0,
+      "path": "Corn Plant/Sweep/Cap 1 / Material Tag 'Texture' binding=332",
+      "repeat": 1,
+      "message": "material=93 object=302 binding=332 projection=6 tag_flags=9 effective_flags=1 selected_uv_ordinal=4294967295 requested_uv='' -> magenta placeholder | scene_revision=14 render_revision=19"
+    },
+    {
+      "ms": 43998718,
+      "action": "message",
+      "level": "Warning",
+      "code": "worker.binding.1.333",
+      "document": "Untitled 2",
+      "epoch": 8,
+      "entity": 303,
+      "layer": 0,
+      "parameter": 0,
+      "path": "Corn Plant/Sweep/Cap 2 / Material Tag 'Texture' binding=333",
+      "repeat": 1,
+      "message": "material=93 object=303 binding=333 projection=6 tag_flags=9 effective_flags=1 selected_uv_ordinal=4294967295 requested_uv='' -> magenta placeholder | scene_revision=14 render_revision=19"
+    }
+  ]
+}

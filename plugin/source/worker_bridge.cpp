@@ -1,149 +1,154 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pixel-buffer/color path adapted from Maxon's SDK examples_ocio.cpp,
-// OcioAwareRenderer::Execute (SDK 2026.3). Native process path follows LuxC4D's
-// explicit-argument external renderer launch, with owned handles and deadlines.
+// Native PV output adapted from SDK examples_ocio.cpp and Maxon's VideoPost
+// renderer contract. Scene translation is shared with IPR. Cinema owns files.
 #include "../../core/worker_client.h"
 #include "../../core/worker_location.h"
 #include "maxon/utilities/undef_win_macros.h"
-
-#include "../res/description/vpcinecycles.h"
-#include "c4d_shader.h"
-#include "ddoc.h"
 #include "scene_bridge.h"
+#include "render_settings.h"
+#include "feedback.h"
+#include "build_version.h"
 #include "lux_parameter_access.h"
-
-namespace cinecycles
-{
+#include "ddoc.h"
+#include "lib_net.h"
+#include "team_render.h"
+#include "maxon/thread.h"
+#include "maxon/job.h"
+namespace cinecycles {
 using namespace cinema;
-namespace
-{
-struct Output
-{
-	VideoPostStruct *vps;
-	VPBuffer *buffer;
-	const OcioConverter *ocio;
-	Bool basicNonlinear;
-	maxon::BaseArray<Float32> line;
+namespace {
+volatile LONG g_finalRenderActive=0;
+struct Output {
+ VideoPostStruct* vps=nullptr;VPBuffer* buffer=nullptr;VPBuffer* alpha=nullptr;
+ const OcioConverter* ocio=nullptr;Bool basicNonlinear=false;client::Handle preparationWait;
+ render::Job request;maxon::BaseArray<Float32> line,alphaLine;
+ ULONGLONG started=GetTickCount64(),firstFrame=0;unsigned samples=0,total=0;
+ FeedbackContext context;Bool failed=false;String error;void* capture=nullptr;
 };
-bool
-Cancelled(void *data)
-{
-	const auto *output = static_cast<Output *>(data);
-	return output->vps->thread && output->vps->thread->TestBreak();
+String Utf8Text(const char* text,unsigned size){char buffer[4096]{};const unsigned count=size<sizeof(buffer)-1?size:sizeof(buffer)-1;if(text&&count)memcpy(buffer,text,count);return String(buffer,STRINGENCODING::UTF8);}
+bool Cancelled(void* p){const auto& o=*static_cast<Output*>(p);return o.vps->thread&&o.vps->thread->TestBreak();}
+void Progress(void* p,unsigned samples,unsigned total){auto& o=*static_cast<Output*>(p);o.samples=samples;o.total=total;
+ auto* bitmap=reinterpret_cast<MultipassBitmap*>(o.buffer);
+ bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData(String("Cycles ")+String::IntToString(Int32(samples))+String(" / ")+String::IntToString(Int32(total))+String(" samples")));
+ bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(total?Float(samples)/Float(total):Float(0)));
+ bitmap->SetData(BASEBITMAP_DATA_PROGRESS_TIME,GeData(String::FloatToString(Float(GetTickCount64()-o.started)/1000.0)+String(" s")));
 }
-bool
-WriteFrame(void *data, const float *pixels, unsigned width, unsigned height)
-{
-	iferr_scope_handler
-	{
-		return false;
-	};
-	auto& output = *static_cast<Output *>(data);
-	// Validate the callback extent before indexing or writing the SDK buffer.
-	if (!pixels || width != static_cast<unsigned>(output.buffer->GetBw()) ||
-			height != static_cast<unsigned>(output.buffer->GetBh()))
-		return false;
-	output.line.Resize(static_cast<Int>(width) * 4) iferr_return;
-	for (unsigned y = 0; y < height; ++y)
-	{
-		if (Cancelled(data))
-			return false;
-		for (unsigned x = 0; x < width; ++x)
-		{
-			const float *p = pixels + (static_cast<UInt64>(y) * width + x) * 4;
-			Vector color(p[0], p[1], p[2]);
-			if (output.ocio)
-				color = output.ocio->TransformColor(color, COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
-			else if (output.basicNonlinear)
-				color = Vector(BasicTransformColor(color, COLORSPACETRANSFORMATION::LINEAR_TO_SRGB));
-			const Int i = static_cast<Int>(x) * 4;
-			output.line[i] = static_cast<Float32>(color.x);
-			output.line[i + 1] = static_cast<Float32>(color.y);
-			output.line[i + 2] = static_cast<Float32>(color.z);
-			output.line[i + 3] = p[3];
-		}
-		if (!output.buffer->SetLine(
-					0, static_cast<Int32>(y), static_cast<Int32>(width), output.line.GetFirst(), 32, false))
-			return false;
-	}
-	return true;
+void WorkerError(void* p,unsigned code,const char* text,unsigned size){auto& o=*static_cast<Output*>(p);if(code==9||o.failed)return;o.failed=true;
+ o.error=Utf8Text(text,size);FeedbackDeferred(FeedbackLevel::Error,"worker.error"_s,o.error,o.context);}
+void Identity(void* p,const wchar_t* executable,const char* text,unsigned size,unsigned caps){auto& o=*static_cast<Output*>(p);
+ FeedbackDeferred(FeedbackLevel::Info,"worker.identity"_s,Utf8Text(text,size)+String(" executable=")+String(reinterpret_cast<const maxon::Utf16Char*>(executable))+String(" capabilities=")+String::UIntToString(caps),o.context);}
+void Diagnostic(void* p,const unsigned char* bytes,unsigned size){auto& o=*static_cast<Output*>(p);char name[1024]{};o.context.document.GetCString(name,sizeof(name),STRINGENCODING::UTF8);FeedbackWorkerDiagnostic(bytes,size,name);}
+bool Applied(void*,unsigned long long epoch,unsigned long long scene,unsigned long long revision){return epoch==1&&scene==1&&revision==1;}
+bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
+ iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
+ if(!pixels||width!=o.request.width||height!=o.request.height)return false;
+ const Int32 channels=o.buffer->GetCpp();if(channels!=3&&channels!=4)return false;
+ o.line.Resize(Int(width)*channels) iferr_return;o.alphaLine.Resize(width) iferr_return;
+ if(!o.firstFrame)o.firstFrame=GetTickCount64()-o.started;
+ for(unsigned y=0;y<height;++y){if(Cancelled(p))return false;
+  for(unsigned x=0;x<width;++x){const float* px=pixels+(UInt64(y)*width+x)*4;const Float a=px[3];Vector color(px[0],px[1],px[2]);
+   // Convert associated RGB via straight RGB, then restore association. Save's
+   // Straight Alpha remains Cinema's responsibility, not a second conversion.
+   if(o.ocio||o.basicNonlinear){if(a>1.0e-8)color/=a;else color=Vector(0);
+    if(o.ocio)color=o.ocio->TransformColor(color,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+    else color=Vector(BasicTransformColor(color,COLORSPACETRANSFORMATION::LINEAR_TO_SRGB));color*=a;}
+   const Int offset=Int(x)*channels;o.line[offset]=Float32(color.x);o.line[offset+1]=Float32(color.y);o.line[offset+2]=Float32(color.z);
+   if(channels==4)o.line[offset+3]=Float32(a);o.alphaLine[x]=Float32(a);
+  }
+  if(!o.buffer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.line.GetFirst(),32,false))return false;
+  if(o.alpha&&o.alpha->GetCpp()==1&&!o.alpha->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.alphaLine.GetFirst(),32,false))return false;
+ }
+ return true;
 }
+Bool Fail(Output& output,const String& code,const String& text){output.failed=true;output.error=text;FeedbackDeferred(FeedbackLevel::Error,code,text,output.context);return false;}
+Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
+ iferr_scope_handler{return Fail(output,"render.capture"_s,String(err.ToString()));};
+ auto* vps=output.vps;const BaseContainer effective=vps->render->GetRenderData();
+ if(vps->net&&(!vps->net->_renderJob||!vps->net->_service||!vps->net->_renderJob->GetRenderData()))return Fail(output,"net.context"_s,"Invalid Team Render context; no local render was substituted."_s);
+ capability::Request requirements;requirements.route=IsTeamSingleFrame(vps)?render::TeamSingleFrame:vps->net?render::TeamAnimation:render::PictureViewer;
+ requirements.stereo=effective.GetBool(RDATA_STEREO);requirements.multipass=effective.GetBool(RDATA_MULTIPASS_ENABLE);requirements.subframes=vps->subframe_cnt>1||vps->field_cnt>1;requirements.synchronous=GeIsMainThread();
+ const auto issue=capability::Validate(requirements);if(issue!=capability::Issue::None)return Fail(output,"render.unsupported"_s,String(capability::Explain(issue)));
+ output.request.fullWidth=unsigned(output.buffer->GetBw());output.request.fullHeight=unsigned(output.buffer->GetBh());
+ output.request.width=output.request.fullWidth;output.request.height=output.request.fullHeight;
+ output.request.frame=unsigned(vps->time.GetFrame(vps->fps));output.request.route=vps->net?render::TeamAnimation:render::PictureViewer;
+ if(effective.GetBool(RDATA_RENDERREGION)){
+  const Int32 left=effective.GetInt32(RDATA_RENDERREGION_LEFT),top=effective.GetInt32(RDATA_RENDERREGION_TOP);
+  const Int32 right=effective.GetInt32(RDATA_RENDERREGION_RIGHT),bottom=effective.GetInt32(RDATA_RENDERREGION_BOTTOM);
+  if(left<0||top<0||right<left||bottom<top||right>=Int32(output.request.fullWidth)||bottom>=Int32(output.request.fullHeight))return Fail(output,"render.region"_s,"Invalid Render Region bounds; no full-frame substitution was made."_s);
+  output.request.x=unsigned(left);output.request.y=unsigned(top);output.request.width=unsigned(right-left+1);output.request.height=unsigned(bottom-top+1);
+ }
+ if(!render::Valid(output.request))return Fail(output,"render.dimensions"_s,"Render extent exceeds the supported transport limit."_s);
+ render::Settings settings;
+ if(!ReadRenderSettings(node->GetDataInstanceRef(),false,Int32(output.request.frame),settings))return Fail(output,"render.settings"_s,"Invalid Final Render settings."_s);
+ requirements.denoise=settings.b(render::Denoise);requirements.timeLimit=settings.f(render::TimeLimit);requirements.pixels=UInt64(output.request.width)*output.request.height;
+ const auto configuredIssue=capability::Validate(requirements);if(configuredIssue!=capability::Issue::None)return Fail(output,"render.unsupported"_s,String(capability::Explain(configuredIssue)));
+ output.preparationWait.h=CreateEventW(nullptr,FALSE,FALSE,nullptr);if(!output.preparationWait.h)return false;
+ const ULONGLONG captureStart=GetTickCount64(),deadline=captureStart+120000;
+ // Small main-thread requests leave it free to process Preview cleanup. No UI
+ // pump, StopAllThreads, GeSleep, or worker started before IPR teardown.
+ Bool stopped=false;
+ while(!stopped&&!Cancelled(&output)&&GetTickCount64()<deadline){
+  const auto result=maxon::ExecuteOnMainThread([]()->maxon::Result<Bool>{return StopPreviewForFinal();},maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(1));
+  iferr(stopped=result){return Fail(output,"render.main_thread"_s,"Main-thread render preparation could not be serviced; the requested entry point is not supported in this context."_s);}
+  if(!stopped)WaitForSingleObject(output.preparationWait.h,20);
+ }
+ if(!stopped||Cancelled(&output))return Fail(output,"render.cancelled"_s,"Render preparation was cancelled or timed out while stopping IPR."_s);
+ Bool captured=false,pending=true;String lastPending;
+ while(pending&&!Cancelled(&output)&&GetTickCount64()<deadline){
+ const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
+  iferr_scope;
+  if(Cancelled(&output))return false;
+  if(!output.ocio&&lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){output.ocio=OcioConverter::Init(vps->doc) iferr_return;}
+  else {const InitRenderStruct init(vps->doc);output.basicNonlinear=!init.linear_workflow;}
+  return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending);
+ },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
+ iferr(captured=result){return Fail(output,"render.capture_context"_s,"Final capture timed out/cancelled or could not run on the main thread. No worker was started."_s);}
+ if(!captured)return Fail(output,"render.capture"_s,output.error.IsPopulated()?output.error:"Final capture cancelled."_s);
+ if(pending){
+  if(output.error!=lastPending){FeedbackDeferred(FeedbackLevel::Info,"render.capture_wait"_s,output.error,output.context);lastPending=output.error;}
+  WaitForSingleObject(output.preparationWait.h,20);
+ }
+ }
+ if(pending)return Fail(output,"render.capture_timeout"_s,String("Resource preparation timed out or was cancelled; no incomplete final render was started.\n")+output.error);
+ FeedbackDeferred(FeedbackLevel::Info,"render.capture"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" capture_ms=")+String::UIntToString(GetTickCount64()-captureStart)+String(" bytes=")+String::IntToString(payload.GetCount()),output.context);
+ return true;
 }
+#include "team_render_client.inc"
+}
+RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){
+ iferr_scope_handler{return RENDERRESULT::OUTOFMEMORY;};
+ if(!node||!vps||!vps->doc||!vps->render)return RENDERRESULT::FAILED;
+ if(InterlockedCompareExchange(&g_finalRenderActive,1,0)){FeedbackDeferred(FeedbackLevel::Error,"render.busy"_s,"Another final render is active in this Cinema process. No second worker was launched."_s);return RENDERRESULT::FAILED;}
+ finally {InterlockedExchange(&g_finalRenderActive,0);};
+ Output output;
+ finally {if(output.capture||output.ocio){void* owned=output.capture;auto* converter=const_cast<OcioConverter*>(output.ocio);output.capture=nullptr;output.ocio=nullptr;
+  iferr(auto cleanup=maxon::JobRef::Create([owned,converter]()->maxon::Result<void>{FreeFinalSceneCapture(owned);auto* value=converter;DeleteObj(value);return maxon::OK;}))
+   {FeedbackDeferred(FeedbackLevel::Error,"render.capture_cleanup"_s,"Could not queue capture resource cleanup."_s);}
+  else cleanup.Enqueue(maxon::JobQueueRef::GetMainThreadQueue());
+ }};
+ output.vps=vps;output.buffer=vps->render->GetBuffer(VPBUFFER_RGBA,NOTOK);output.alpha=vps->render->GetBuffer(VPBUFFER_ALPHA,NOTOK);
+ if(team&&vps->net_server){output.buffer=TeamFrameBuffer(team,false);output.alpha=TeamFrameBuffer(team,true);}
+ if(!output.buffer)return RENDERRESULT::FAILED;
+ output.context.document=vps->doc->GetDocumentName().GetString();output.context.epoch=1;
+ FeedbackDeferred(FeedbackLevel::Info,"plugin.identity"_s,String("plugin=" CINECYCLES_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 RenderSettings=1"),output.context);
+ wchar_t directory[16000]{},executable[16384]{};
+ if(!runtime::ResolveWorkerFolder(directory,16000)||swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)<0){Fail(output,"render.worker"_s,"Worker folder is not configured. Choose it in Preview."_s);return RENDERRESULT::FAILED;}
+ Bytes payload;
+ if(!Prepare(output,node,payload))return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
+ if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
+ client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
+ options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
+ options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;options.timeout_ms=120000;
+ options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;
+ const client::Result result=client::Run(options);
+ FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);
+ if(result==client::Result::Ok&&!output.failed){auto* bitmap=reinterpret_cast<MultipassBitmap*>(output.buffer);bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(Float(1)));bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData("Cycles complete"_s));return RENDERRESULT::OK;}
+ if(output.failed)return RENDERRESULT::FAILED;
+ if(result==client::Result::Cancelled)return RENDERRESULT::USERBREAK;
+ Fail(output,"render.worker"_s,String("Final worker failed, result=")+String::IntToString(Int32(result)));return RENDERRESULT::FAILED;
+}
+Bool IsFinalRenderActive(){return InterlockedCompareExchange(&g_finalRenderActive,0,0)!=0;}
+RENDERRESULT RenderWithWorker(BaseVideoPost* node,VideoPostStruct* vps){return RenderFinalInternal(node,vps,nullptr);}
+RENDERRESULT RenderTeamWithWorker(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){if(vps&&vps->net_server&&!team){FeedbackDeferred(FeedbackLevel::Error,"net.lifecycle"_s,"Missing Team Render server frame context; no local substitution was made."_s);return RENDERRESULT::FAILED;}return RenderFinalInternal(node,vps,team);}
 
-RENDERRESULT
-RenderWithWorker(BaseVideoPost *node, VideoPostStruct *vps)
-{
-	iferr_scope_handler
-	{
-		return RENDERRESULT::OUTOFMEMORY;
-	};
-	if (!node || !vps || !vps->doc || !vps->render)
-		return RENDERRESULT::FAILED;
-	VPBuffer *buffer = vps->render->GetBuffer(VPBUFFER_RGBA, NOTOK);
-	if (!buffer || buffer->GetBt() != 32 || buffer->GetCpp() != 4)
-	{
-		GePrint("Cinecycles: first bridge requires a 32-bit RGBA output buffer."_s);
-		return RENDERRESULT::FAILED;
-	}
-	wchar_t directory[16000]{};
-	if (!runtime::ResolveWorkerFolder(directory, 16000))
-	{
-		GePrint(
-			"Cinecycles: worker folder is not configured or is invalid. Select the folder in Cinecycles Preview and press Start/Render to save it. An explicit CINECYCLES_WORKER_DIR overrides the saved folder."_s);
-		return RENDERRESULT::FAILED;
-	}
-	wchar_t executable[16384];
-	if (swprintf_s(executable, L"%s\\cinecycles_worker.exe", directory) < 0)
-		return RENDERRESULT::FAILED;
-	Bytes snapshot;
-	String error;
-	if (!ExportSnapshot(vps->doc, vps->thread, buffer->GetBw(), buffer->GetBh(), snapshot, error))
-	{
-		GePrint(error);
-		return vps->thread && vps->thread->TestBreak() ? RENDERRESULT::USERBREAK : RENDERRESULT::FAILED;
-	}
-	Bytes payload;
-	payload.Resize(24 + snapshot.GetCount()) iferr_return;
-	UChar *bytes = payload.GetFirst();
-	ClearMem(bytes, payload.GetCount());
-	client::Put64(bytes, 1);
-	client::Put32(bytes + 8, static_cast<unsigned>(buffer->GetBw()));
-	client::Put32(bytes + 12, static_cast<unsigned>(buffer->GetBh()));
-	const BaseContainer& settings = node->GetDataInstanceRef();
-	const Int32 samples = settings.GetInt32(CC_FINAL_SAMPLES, 256), device = settings.GetInt32(CC_DEVICE, 1);
-	if (samples < 1 || samples > 1048576 || device < 0 || device > 1)
-		return RENDERRESULT::FAILED;
-	client::Put32(bytes + 16, static_cast<unsigned>(samples));
-	client::Put32(bytes + 20, static_cast<unsigned>(device));
-	CopyMem(snapshot.GetFirst(), bytes + 24, snapshot.GetCount());
-	Output output{ vps, buffer, nullptr, false, {} };
-	if (lux::Integer(*vps->doc, DOCUMENT_COLOR_MANAGEMENT) == DOCUMENT_COLOR_MANAGEMENT_OCIO)
-	{
-		output.ocio = OcioConverter::Init(vps->doc) iferr_return;
-	}
-	else
-	{
-		const InitRenderStruct renderInit(vps->doc);
-		output.basicNonlinear = !renderInit.linear_workflow;
-	}
-	client::Options options{};
-	options.executable = executable;
-	options.resources = directory;
-	options.payload = bytes;
-	options.payload_size = static_cast<unsigned>(payload.GetCount());
-	options.width = static_cast<unsigned>(buffer->GetBw());
-	options.height = static_cast<unsigned>(buffer->GetBh());
-	options.revision = 1;
-	options.cancelled = Cancelled;
-	options.frame = WriteFrame;
-	options.context = &output;
-	const client::Result result = client::Run(options);
-	if (result == client::Result::Ok)
-		return RENDERRESULT::OK;
-	if (result == client::Result::Cancelled)
-		return RENDERRESULT::USERBREAK;
-	GePrint("Cinecycles: worker bridge failed. Result code:"_s);
-	GePrint(String::IntToString(static_cast<Int32>(result)));
-	return RENDERRESULT::FAILED;
-}
 }

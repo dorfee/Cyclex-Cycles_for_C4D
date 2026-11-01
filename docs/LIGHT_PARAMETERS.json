@@ -1,0 +1,4768 @@
+{
+  "date": "2026-10-30",
+  "host": "Cinema 4D 2027.0.0",
+  "document": "Untitled 2",
+  "read_only": true,
+  "inserted_objects": false,
+  "rendered": false,
+  "tests_run": false,
+  "sdk_headers": {
+    "olight.h": "2df494264c1ec63f5e520c4540b2cbc5be8eb6af98d37d2aa7163be57d8fb2b4",
+    "orslight.h": "9d5ab4132ecf73adfe79f5d25d07dba3bb76699cc47cc0990bb75a679e12cadf"
+  },
+  "schemas": [
+    {
+      "family": "native",
+      "source": "live C4D 2027 description on detached native default object; no insertion/evaluation/render",
+      "records": [
+        {
+          "id": 90000,
+          "dtype": 3,
+          "name": "Color",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 90001,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": -100000,
+          "max": 100000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90002,
+          "dtype": 15,
+          "name": "Type",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Omni"
+            ],
+            [
+              1,
+              "Spot"
+            ],
+            [
+              3,
+              "Infinite"
+            ],
+            [
+              8,
+              "Area"
+            ],
+            [
+              -1,
+              ""
+            ],
+            [
+              2,
+              "Square Spot"
+            ],
+            [
+              4,
+              "Parallel"
+            ],
+            [
+              5,
+              "Parallel Spot"
+            ],
+            [
+              6,
+              "Square Parallel Spot"
+            ],
+            [
+              -1,
+              ""
+            ],
+            [
+              9,
+              "IES"
+            ]
+          ]
+        },
+        {
+          "id": 90003,
+          "dtype": 15,
+          "name": "Shadow",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "None"
+            ],
+            [
+              1,
+              "Shadow Maps (Soft)"
+            ],
+            [
+              2,
+              "Raytraced (Hard)"
+            ],
+            [
+              3,
+              "Area"
+            ]
+          ]
+        },
+        {
+          "id": 90004,
+          "dtype": 15,
+          "name": "Visible Light",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "None"
+            ],
+            [
+              1,
+              "Visible"
+            ],
+            [
+              2,
+              "Volumetric"
+            ],
+            [
+              3,
+              "Inverse Volumetric"
+            ]
+          ]
+        },
+        {
+          "id": 90005,
+          "dtype": 15,
+          "name": "Noise",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "None"
+            ],
+            [
+              1,
+              "Illumination"
+            ],
+            [
+              2,
+              "Visibility"
+            ],
+            [
+              3,
+              "Both"
+            ]
+          ]
+        },
+        {
+          "id": 90006,
+          "dtype": 400006001,
+          "name": "Show Illumination",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90007,
+          "dtype": 400006001,
+          "name": "Show Visible Light",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90008,
+          "dtype": 400006001,
+          "name": "Show Clipping",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90009,
+          "dtype": 400006001,
+          "name": "No Illumination",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90010,
+          "dtype": 19,
+          "name": "Inner Angle",
+          "default": null,
+          "min": 0,
+          "max": 3.0543261909900767,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90011,
+          "dtype": 19,
+          "name": "Outer Angle",
+          "default": null,
+          "min": 0,
+          "max": 3.0543261909900767,
+          "current": 0.5235987755982988,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90012,
+          "dtype": 19,
+          "name": "Inner Radius",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90013,
+          "dtype": 19,
+          "name": "Outer Radius",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90014,
+          "dtype": 15,
+          "name": "Falloff",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "None"
+            ],
+            [
+              10,
+              "Inverse Square (Physically Accurate)"
+            ],
+            [
+              -1,
+              ""
+            ],
+            [
+              8,
+              "Linear"
+            ],
+            [
+              5,
+              "Step"
+            ],
+            [
+              7,
+              "Inverse Square Clamped"
+            ]
+          ]
+        },
+        {
+          "id": 90015,
+          "dtype": 400006001,
+          "name": "Ambient Illumination",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90018,
+          "dtype": 400006001,
+          "name": "Use Inner Value",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90019,
+          "dtype": 400006001,
+          "name": "Use Gradient",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90020,
+          "dtype": 400006001,
+          "name": "Colored Edge Falloff",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90021,
+          "dtype": 19,
+          "name": "Contrast",
+          "default": null,
+          "min": -10,
+          "max": 10,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90022,
+          "dtype": 19,
+          "name": "Aspect Ratio",
+          "default": null,
+          "min": 0.01,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90024,
+          "dtype": 19,
+          "name": "Falloff Inner Radius",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90025,
+          "dtype": 19,
+          "name": "Falloff Radius / Decay",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 500,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90027,
+          "dtype": 400006001,
+          "name": "Use Near Clipping",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90028,
+          "dtype": 400006001,
+          "name": "Use Far Clipping",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90029,
+          "dtype": 19,
+          "name": "Near Clipping from",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90030,
+          "dtype": 19,
+          "name": "Near Clipping to",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 10,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90031,
+          "dtype": 19,
+          "name": "Far Clipping from",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 90,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90032,
+          "dtype": 19,
+          "name": "Far Clipping to",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90033,
+          "dtype": 400006001,
+          "name": "Separate Pass",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90034,
+          "dtype": 400006001,
+          "name": "GI Illumination",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90036,
+          "dtype": 131,
+          "name": "Path",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "",
+          "runtime_type": "str",
+          "cycle": []
+        },
+        {
+          "id": 90037,
+          "dtype": 15,
+          "name": "Units",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Lumen (lm)"
+            ],
+            [
+              1,
+              "Candela (cd)"
+            ]
+          ]
+        },
+        {
+          "id": 90038,
+          "dtype": 400006001,
+          "name": "Use Temperature",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90039,
+          "dtype": 19,
+          "name": "Color Temperature",
+          "default": null,
+          "min": 1000,
+          "max": 10000,
+          "current": 6500,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90042,
+          "dtype": 400006001,
+          "name": "Photometric Data",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90043,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 10000000,
+          "current": 1000,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 90044,
+          "dtype": 400006001,
+          "name": "Photometric Size",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 90045,
+          "dtype": 1001053,
+          "name": "",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "<c4d.BitmapButtonStruct object at 0x00000118A0D4E740>",
+          "runtime_type": "BitmapButtonStruct",
+          "cycle": []
+        },
+        {
+          "id": 90046,
+          "dtype": 400006001,
+          "name": "Photometric Intensity",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 91000,
+          "dtype": 400006001,
+          "name": "Surface Caustics",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 91001,
+          "dtype": 19,
+          "name": "Surface Energy",
+          "default": null,
+          "min": 0,
+          "max": 1000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 91002,
+          "dtype": 15,
+          "name": "Surface Photons",
+          "default": null,
+          "min": 10,
+          "max": 10000000,
+          "current": 10000,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 91003,
+          "dtype": 400006001,
+          "name": "Volume Caustics",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 91004,
+          "dtype": 19,
+          "name": "Volume Energy",
+          "default": null,
+          "min": 0,
+          "max": 1000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 91005,
+          "dtype": 15,
+          "name": "Volume Photons",
+          "default": null,
+          "min": 10,
+          "max": 2000000,
+          "current": 10000,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 91006,
+          "dtype": 15,
+          "name": "Caustics Falloff",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "None"
+            ],
+            [
+              1,
+              "Linear"
+            ],
+            [
+              2,
+              "Inverse"
+            ],
+            [
+              3,
+              "Inverse Square"
+            ],
+            [
+              4,
+              "Inverse Cubic"
+            ],
+            [
+              5,
+              "Step"
+            ]
+          ]
+        },
+        {
+          "id": 91007,
+          "dtype": 19,
+          "name": "Caustics Inner Distance",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 91008,
+          "dtype": 19,
+          "name": "Caustics Outer Distance",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1000,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100000,
+          "dtype": 1009290,
+          "name": "Objects",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "<c4d.InExcludeData object at 0x00000118905080C0>",
+          "runtime_type": "InExcludeData",
+          "cycle": []
+        },
+        {
+          "id": 100001,
+          "dtype": 15,
+          "name": "Mode",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Include"
+            ],
+            [
+              1,
+              "Exclude"
+            ]
+          ]
+        },
+        {
+          "id": 100002,
+          "dtype": 400006001,
+          "name": "PyroCluster Illumination",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100003,
+          "dtype": 400006001,
+          "name": "PyroCluster Shadow Casting",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100004,
+          "dtype": 19,
+          "name": "Accuracy",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0.75,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100005,
+          "dtype": 15,
+          "name": "Minimum Samples",
+          "default": null,
+          "min": 2,
+          "max": 10000,
+          "current": 8,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100006,
+          "dtype": 15,
+          "name": "Maximum Samples",
+          "default": null,
+          "min": 2,
+          "max": 10000,
+          "current": 100,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100007,
+          "dtype": 400006001,
+          "name": "Z Direction Only",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100010,
+          "dtype": 19,
+          "name": "Size X",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 200,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100011,
+          "dtype": 19,
+          "name": "Size Y",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 200,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100012,
+          "dtype": 19,
+          "name": "Size Z",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 200,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100014,
+          "dtype": 133,
+          "name": "Object",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": null,
+          "runtime_type": "NoneType",
+          "cycle": []
+        },
+        {
+          "id": 100015,
+          "dtype": 15,
+          "name": "Area Shape",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Disc"
+            ],
+            [
+              1,
+              "Rectangle"
+            ],
+            [
+              7,
+              "Line"
+            ],
+            [
+              2,
+              "Sphere"
+            ],
+            [
+              3,
+              "Cylinder"
+            ],
+            [
+              8,
+              "Cylinder (Perpendicular)"
+            ],
+            [
+              4,
+              "Cube"
+            ],
+            [
+              5,
+              "Hemisphere"
+            ],
+            [
+              6,
+              "Object / Spline"
+            ]
+          ]
+        },
+        {
+          "id": 100016,
+          "dtype": 15,
+          "name": "Samples",
+          "default": null,
+          "min": 16,
+          "max": 1000,
+          "current": 40,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100017,
+          "dtype": 400006001,
+          "name": "Add Grain (Slow)",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100018,
+          "dtype": 400006001,
+          "name": "Diffuse",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100019,
+          "dtype": 400006001,
+          "name": "Specular",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100020,
+          "dtype": 400006001,
+          "name": "Shadow Caster",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100021,
+          "dtype": 400006001,
+          "name": "Show in Render",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100022,
+          "dtype": 400006001,
+          "name": "Show in Reflection",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100023,
+          "dtype": 19,
+          "name": "Falloff Angle",
+          "default": null,
+          "min": 0,
+          "max": 3.141592653589793,
+          "current": 3.141592653589793,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100024,
+          "dtype": 19,
+          "name": "Infinite Angle",
+          "default": null,
+          "min": 0,
+          "max": 1.5707963267948966,
+          "current": 0.008726646259971648,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100025,
+          "dtype": 1000481,
+          "name": "Color",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "<c4d.Gradient object at 0x00000118A0E62040>",
+          "runtime_type": "Gradient",
+          "cycle": []
+        },
+        {
+          "id": 100026,
+          "dtype": 1000481,
+          "name": "VL Color",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "<c4d.Gradient object at 0x00000118A0D45CC0>",
+          "runtime_type": "Gradient",
+          "cycle": []
+        },
+        {
+          "id": 100027,
+          "dtype": 15,
+          "name": "Shadow",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "None"
+            ],
+            [
+              1,
+              "Shadow Maps (Soft)"
+            ],
+            [
+              2,
+              "Raytraced (Hard)"
+            ],
+            [
+              3,
+              "Area"
+            ]
+          ]
+        },
+        {
+          "id": 100028,
+          "dtype": 19,
+          "name": "Visibility Multiplier",
+          "default": null,
+          "min": 0,
+          "max": 100000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 100030,
+          "dtype": 400006001,
+          "name": "Export to Compositing",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100032,
+          "dtype": 400006001,
+          "name": "Show in Specular",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 100033,
+          "dtype": 8,
+          "name": "Convert to Redshift",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": {
+            "unavailable": "AttributeError: Parameter value not accessible (object unknown in Python)"
+          },
+          "runtime_type": "dict",
+          "cycle": []
+        },
+        {
+          "id": 1038203,
+          "dtype": 400006001,
+          "name": "Show as Solid in Viewport",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        }
+      ]
+    },
+    {
+      "family": "rs",
+      "source": "live C4D 2027 descriptions; native default detached object, no document insertion",
+      "records": [
+        {
+          "id": 10000,
+          "dtype": 15,
+          "name": "Type",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 7,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              1,
+              "Point"
+            ],
+            [
+              2,
+              "Spot"
+            ],
+            [
+              0,
+              "Infinite"
+            ],
+            [
+              -1,
+              ""
+            ],
+            [
+              3,
+              "Area"
+            ],
+            [
+              4,
+              "Dome"
+            ],
+            [
+              5,
+              "Photometric IES"
+            ],
+            [
+              -1,
+              ""
+            ],
+            [
+              6,
+              "Portal"
+            ],
+            [
+              7,
+              "Physical Sun"
+            ]
+          ]
+        },
+        {
+          "id": 10004,
+          "dtype": 400006001,
+          "name": "Matte Shadow Illuminator",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10005,
+          "dtype": 19,
+          "name": "Diffuse",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10007,
+          "dtype": 19,
+          "name": "Volume",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10008,
+          "dtype": 15,
+          "name": "Volume Samples",
+          "default": null,
+          "min": 0,
+          "max": 2147483647,
+          "current": 16,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10009,
+          "dtype": 400006001,
+          "name": "Cast Shadow",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10010,
+          "dtype": 19,
+          "name": "Transparency",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10011,
+          "dtype": 19,
+          "name": "Softness",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10012,
+          "dtype": 15,
+          "name": "Samples",
+          "default": null,
+          "min": 0,
+          "max": 4096,
+          "current": 8,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10013,
+          "dtype": 400006001,
+          "name": "Softness Affects Gobo",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10014,
+          "dtype": 400006001,
+          "name": "GI Photons",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10015,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10016,
+          "dtype": 15,
+          "name": "Photons",
+          "default": null,
+          "min": 0,
+          "max": 2147483647,
+          "current": 100000,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10018,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10020,
+          "dtype": 133,
+          "name": "",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": null,
+          "runtime_type": "NoneType",
+          "cycle": []
+        },
+        {
+          "id": 10021,
+          "dtype": 15,
+          "name": "Mode",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Include"
+            ],
+            [
+              1,
+              "Exclude"
+            ]
+          ]
+        },
+        {
+          "id": 10022,
+          "dtype": 1009290,
+          "name": "Objects",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "<c4d.InExcludeData object at 0x00000119B2992AC0>",
+          "runtime_type": "InExcludeData",
+          "cycle": []
+        },
+        {
+          "id": 10023,
+          "dtype": 400006001,
+          "name": "Illumination",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10024,
+          "dtype": 400006001,
+          "name": "Wireframe",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10025,
+          "dtype": 19,
+          "name": "Illumination Adjustment",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10027,
+          "dtype": 130,
+          "name": "AOV Light Group",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "",
+          "runtime_type": "str",
+          "cycle": []
+        },
+        {
+          "id": 10028,
+          "dtype": 19,
+          "name": "Single Scattering",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10029,
+          "dtype": 19,
+          "name": "Multiple Scattering",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10030,
+          "dtype": 15,
+          "name": "Affected by Refraction",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Never"
+            ],
+            [
+              1,
+              "Auto"
+            ],
+            [
+              2,
+              "Always"
+            ]
+          ]
+        },
+        {
+          "id": 10031,
+          "dtype": 19,
+          "name": "Global Illumination",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10032,
+          "dtype": 15,
+          "name": "GI Max Trace Depth",
+          "default": null,
+          "min": 0,
+          "max": 255,
+          "current": 255,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10033,
+          "dtype": 400006001,
+          "name": "Blend Object Color",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10034,
+          "dtype": 19,
+          "name": "Reflection",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10035,
+          "dtype": 19,
+          "name": "Transmission",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10036,
+          "dtype": 19,
+          "name": "Toon Diffuse",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10037,
+          "dtype": 19,
+          "name": "Toon Reflection",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10038,
+          "dtype": 19,
+          "name": "Toon Rim",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10039,
+          "dtype": 15,
+          "name": "Cast Caustics",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Off"
+            ],
+            [
+              1,
+              "Render Settings"
+            ],
+            [
+              2,
+              "On"
+            ]
+          ]
+        },
+        {
+          "id": 10040,
+          "dtype": 400006001,
+          "name": "Override Refraction Shadows",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 10041,
+          "dtype": 19,
+          "name": "Photon Multiplier",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 10042,
+          "dtype": 19,
+          "name": "Camera",
+          "default": null,
+          "min": 0,
+          "max": 100,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11000,
+          "dtype": 3,
+          "name": "Color",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 11001,
+          "dtype": 1036765,
+          "name": "Texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "{'unavailable': 'AttributeError: Parameter value not accessible (object unknown in Python)'}",
+          "runtime_type": "dict",
+          "cycle": []
+        },
+        {
+          "id": 11002,
+          "dtype": 15,
+          "name": "Mode",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Color"
+            ],
+            [
+              1,
+              "Temperature"
+            ],
+            [
+              2,
+              "Color and Temperature"
+            ]
+          ]
+        },
+        {
+          "id": 11003,
+          "dtype": 19,
+          "name": "Temperature (K)",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 6500,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11004,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11005,
+          "dtype": 15,
+          "name": "Units",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Image"
+            ],
+            [
+              1,
+              "Lumens (lm)"
+            ],
+            [
+              2,
+              "Nits (cd/m^2)"
+            ],
+            [
+              3,
+              "Watts (W)"
+            ],
+            [
+              4,
+              "Radiance (W/sr/m^2)"
+            ],
+            [
+              5,
+              "Candelas (cd)"
+            ],
+            [
+              6,
+              "Luminous Exitance (lm/m^2)"
+            ]
+          ]
+        },
+        {
+          "id": 11006,
+          "dtype": 19,
+          "name": "Luminous Efficacy (lm/W)",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 17,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11007,
+          "dtype": 15,
+          "name": "Decay",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              1,
+              "None"
+            ],
+            [
+              2,
+              "Linear"
+            ],
+            [
+              0,
+              "Quadratic"
+            ]
+          ]
+        },
+        {
+          "id": 11008,
+          "dtype": 19,
+          "name": "Start",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11009,
+          "dtype": 19,
+          "name": "Stop",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11010,
+          "dtype": 15,
+          "name": "Area Shape",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Rectangle"
+            ],
+            [
+              1,
+              "Disc"
+            ],
+            [
+              2,
+              "Sphere"
+            ],
+            [
+              3,
+              "Cylinder"
+            ],
+            [
+              4,
+              "Mesh"
+            ]
+          ]
+        },
+        {
+          "id": 11011,
+          "dtype": 133,
+          "name": "Mesh",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": null,
+          "runtime_type": "NoneType",
+          "cycle": []
+        },
+        {
+          "id": 11012,
+          "dtype": 400006001,
+          "name": "Blocks Rays",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 11013,
+          "dtype": 400006001,
+          "name": "Bi-Directional",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 11014,
+          "dtype": 400006001,
+          "name": "Normalize Intensity",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 11015,
+          "dtype": 15,
+          "name": "Light Samples",
+          "default": null,
+          "min": 0,
+          "max": 2147483647,
+          "current": 16,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 11016,
+          "dtype": 19,
+          "name": "Size X",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 200,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11017,
+          "dtype": 19,
+          "name": "Size Y",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 200,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11018,
+          "dtype": 19,
+          "name": "Size Z",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 200,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11019,
+          "dtype": 19,
+          "name": "Cone Angle",
+          "default": null,
+          "min": 0.0017453292519943296,
+          "max": 3.139847324337799,
+          "current": 0.6981317007977318,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11020,
+          "dtype": 19,
+          "name": "Falloff Angle",
+          "default": null,
+          "min": 0,
+          "max": 3.141592653589793,
+          "current": 0.08726646259971647,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11021,
+          "dtype": 19,
+          "name": "Falloff Curve",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11022,
+          "dtype": 19,
+          "name": "Exposure (EV)",
+          "default": null,
+          "min": -32,
+          "max": 32,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11023,
+          "dtype": 19,
+          "name": "Spread",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11025,
+          "dtype": 19,
+          "name": "Opacity",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 11026,
+          "dtype": 1036765,
+          "name": "Opacity Texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "{'unavailable': 'AttributeError: Parameter value not accessible (object unknown in Python)'}",
+          "runtime_type": "dict",
+          "cycle": []
+        },
+        {
+          "id": 11027,
+          "dtype": 400006001,
+          "name": "Use Alpha from Color Texture",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 12000,
+          "dtype": 1036765,
+          "name": "Texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "{'unavailable': 'AttributeError: Parameter value not accessible (object unknown in Python)'}",
+          "runtime_type": "dict",
+          "cycle": []
+        },
+        {
+          "id": 12001,
+          "dtype": 15,
+          "name": "Texture Type",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Spherical"
+            ],
+            [
+              1,
+              "Hemispherical"
+            ],
+            [
+              2,
+              "Mirror Ball"
+            ],
+            [
+              3,
+              "Angular"
+            ]
+          ]
+        },
+        {
+          "id": 12002,
+          "dtype": 19,
+          "name": "Gamma",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12003,
+          "dtype": 3,
+          "name": "Color",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 12005,
+          "dtype": 400006001,
+          "name": "Replace Alpha Channel",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 12006,
+          "dtype": 19,
+          "name": "Alpha",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12007,
+          "dtype": 400006001,
+          "name": "Enabled",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 12008,
+          "dtype": 1036765,
+          "name": "Texture",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "{'unavailable': 'AttributeError: Parameter value not accessible (object unknown in Python)'}",
+          "runtime_type": "dict",
+          "cycle": []
+        },
+        {
+          "id": 12009,
+          "dtype": 19,
+          "name": "Gamma",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12011,
+          "dtype": 15,
+          "name": "Aspect Ratio",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Texture"
+            ],
+            [
+              1,
+              "Render"
+            ]
+          ]
+        },
+        {
+          "id": 12012,
+          "dtype": 400006001,
+          "name": "Camera Exposure Compensation",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 12013,
+          "dtype": 400006001,
+          "name": "Flip Horizontal",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 12015,
+          "dtype": 19,
+          "name": "Exposure (EV)",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12016,
+          "dtype": 19,
+          "name": "Hue",
+          "default": null,
+          "min": 0,
+          "max": 360,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12017,
+          "dtype": 19,
+          "name": "Saturation",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12018,
+          "dtype": 19,
+          "name": "Exposure (EV)",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12019,
+          "dtype": 19,
+          "name": "Hue",
+          "default": null,
+          "min": 0,
+          "max": 360,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12020,
+          "dtype": 19,
+          "name": "Saturation",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12021,
+          "dtype": 15,
+          "name": "Samples",
+          "default": null,
+          "min": 0,
+          "max": 2147483647,
+          "current": 64,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 12024,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12026,
+          "dtype": 19,
+          "name": "Rotate on Horizon",
+          "default": null,
+          "min": -1745329251994329600,
+          "max": 1745329251994329600,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 12027,
+          "dtype": 15,
+          "name": "Map Source",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Texture"
+            ],
+            [
+              1,
+              "Shader"
+            ]
+          ]
+        },
+        {
+          "id": 12028,
+          "dtype": 133,
+          "name": "Map Shader",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": null,
+          "runtime_type": "NoneType",
+          "cycle": []
+        },
+        {
+          "id": 13000,
+          "dtype": 1036765,
+          "name": "IES Profile",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": "{'unavailable': 'AttributeError: Parameter value not accessible (object unknown in Python)'}",
+          "runtime_type": "dict",
+          "cycle": []
+        },
+        {
+          "id": 13001,
+          "dtype": 3,
+          "name": "Color",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 13002,
+          "dtype": 19,
+          "name": "Temperature (K)",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 6500,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 13003,
+          "dtype": 15,
+          "name": "Mode",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "Color"
+            ],
+            [
+              1,
+              "Temperature"
+            ]
+          ]
+        },
+        {
+          "id": 13004,
+          "dtype": 19,
+          "name": "Intensity Multiplier",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 13005,
+          "dtype": 19,
+          "name": "Exposure (EV)",
+          "default": null,
+          "min": -32,
+          "max": 32,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 13006,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 13007,
+          "dtype": 15,
+          "name": "Unit",
+          "default": 1,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              1,
+              "Lumens (lm)"
+            ],
+            [
+              5,
+              "Candelas (cd)"
+            ]
+          ]
+        },
+        {
+          "id": 13008,
+          "dtype": 15,
+          "name": "Mode",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "From IES File"
+            ],
+            [
+              1,
+              "Override"
+            ]
+          ]
+        },
+        {
+          "id": 14000,
+          "dtype": 19,
+          "name": "Size X",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 14001,
+          "dtype": 19,
+          "name": "Size Y",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 100,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 14002,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 14003,
+          "dtype": 3,
+          "name": "Tint Color",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 14004,
+          "dtype": 3,
+          "name": "Transparency",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 14005,
+          "dtype": 15,
+          "name": "Samples",
+          "default": null,
+          "min": 0,
+          "max": 2147483647,
+          "current": 16,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 14006,
+          "dtype": 133,
+          "name": "Custom Environment",
+          "default": null,
+          "min": null,
+          "max": null,
+          "current": null,
+          "runtime_type": "NoneType",
+          "cycle": []
+        },
+        {
+          "id": 14007,
+          "dtype": 19,
+          "name": "Exposure (EV)",
+          "default": null,
+          "min": -32,
+          "max": 32,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 14008,
+          "dtype": 19,
+          "name": "Spread",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15000,
+          "dtype": 19,
+          "name": "Intensity",
+          "default": null,
+          "min": 0,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15001,
+          "dtype": 400006001,
+          "name": "Non-Physical Intensity",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 15002,
+          "dtype": 19,
+          "name": "Sun Disc Scale",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15003,
+          "dtype": 19,
+          "name": "Turbidity",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 2,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15004,
+          "dtype": 19,
+          "name": "Ozone",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0.35,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15005,
+          "dtype": 19,
+          "name": "Horizon Height",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15006,
+          "dtype": 19,
+          "name": "Red-Blue Shift",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 0,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15007,
+          "dtype": 19,
+          "name": "Saturation",
+          "default": null,
+          "min": -100000000000000000000,
+          "max": 100000000000000000000,
+          "current": 1,
+          "runtime_type": "float",
+          "cycle": []
+        },
+        {
+          "id": 15008,
+          "dtype": 15,
+          "name": "Model",
+          "default": null,
+          "min": -2147483648,
+          "max": 2147483647,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": [
+            [
+              0,
+              "PRG Clear Sky"
+            ],
+            [
+              1,
+              "Legacy"
+            ]
+          ]
+        },
+        {
+          "id": 15009,
+          "dtype": 3,
+          "name": "Tint",
+          "default": null,
+          "min": [
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308,
+            -1.7976931348623157e+308
+          ],
+          "max": [
+            1.7976931348623157e+308,
+            1.7976931348623157e+308,
+            1.7976931348623157e+308
+          ],
+          "current": [
+            1,
+            1,
+            1
+          ],
+          "runtime_type": "Vector",
+          "cycle": []
+        },
+        {
+          "id": 15010,
+          "dtype": 400006001,
+          "name": "Saturation Affects Color Adjustments",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 1,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 16000,
+          "dtype": 400006001,
+          "name": "Non-Area Light Intensity",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 16001,
+          "dtype": 400006001,
+          "name": "Soft Shadow Technique",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 16003,
+          "dtype": 400006001,
+          "name": "Spread Intensity",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        },
+        {
+          "id": 16004,
+          "dtype": 400006001,
+          "name": "UV Computation",
+          "default": null,
+          "min": 0,
+          "max": 1,
+          "current": 0,
+          "runtime_type": "int",
+          "cycle": []
+        }
+      ],
+      "inventory": [
+        {
+          "path": "/RS Physical Sun",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 7
+        },
+        {
+          "path": "/RS Portal Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 6
+        },
+        {
+          "path": "/RS IES Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 5
+        },
+        {
+          "path": "/RS Dome Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 4
+        },
+        {
+          "path": "/RS Area Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 3
+        },
+        {
+          "path": "/RS Infinite Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 0
+        },
+        {
+          "path": "/RS Spot Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 2
+        },
+        {
+          "path": "/RS Point Light",
+          "object_type": 1036751,
+          "parameter": 10000,
+          "value": 1
+        }
+      ]
+    }
+  ],
+  "sdk_enum_catalog": {
+    "native": [
+      {
+        "symbol": "LIGHT_COLOR",
+        "value": 90000
+      },
+      {
+        "symbol": "LIGHT_BRIGHTNESS",
+        "value": 90001
+      },
+      {
+        "symbol": "LIGHT_TYPE",
+        "value": 90002
+      },
+      {
+        "symbol": "LIGHT_TYPE_OMNI",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_TYPE_SPOT",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_TYPE_SPOTRECT",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_TYPE_DISTANT",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_TYPE_PARALLEL",
+        "value": 4
+      },
+      {
+        "symbol": "LIGHT_TYPE_PARSPOT",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_TYPE_PARSPOTRECT",
+        "value": 6
+      },
+      {
+        "symbol": "LIGHT_TYPE_TUBE",
+        "value": 7
+      },
+      {
+        "symbol": "LIGHT_TYPE_AREA",
+        "value": 8
+      },
+      {
+        "symbol": "LIGHT_TYPE_PHOTOMETRIC",
+        "value": 9
+      },
+      {
+        "symbol": "LIGHT_SHADOWTYPE",
+        "value": 90003
+      },
+      {
+        "symbol": "LIGHT_SHADOWTYPE_NONE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_SHADOWTYPE_SOFT",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_SHADOWTYPE_HARD",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_SHADOWTYPE_AREA",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_VLTYPE",
+        "value": 90004
+      },
+      {
+        "symbol": "LIGHT_VLTYPE_NONE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_VLTYPE_VISIBLE",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_VLTYPE_VOLUMETRIC",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_VLTYPE_INVERSEVOLUMETRIC",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_NOISETYPE",
+        "value": 90005
+      },
+      {
+        "symbol": "LIGHT_NOISETYPE_NONE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_NOISETYPE_ILLUM",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_NOISETYPE_VISIBLE",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_NOISETYPE_BOTH",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_SHOWILLUMINATION",
+        "value": 90006
+      },
+      {
+        "symbol": "LIGHT_SHOWVISIBLELIGHT",
+        "value": 90007
+      },
+      {
+        "symbol": "LIGHT_SHOWCLIPPING",
+        "value": 90008
+      },
+      {
+        "symbol": "LIGHT_NOLIGHTRADIATION",
+        "value": 90009
+      },
+      {
+        "symbol": "LIGHT_MEMORYREQUIREMENT",
+        "value": 1000
+      },
+      {
+        "symbol": "LIGHT_RENDERTIME",
+        "value": 1001
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE",
+        "value": 1002
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_250",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_500",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_750",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_1000",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_1250",
+        "value": 4
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_1500",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_1750",
+        "value": 6
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_2000",
+        "value": 7
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZE_USER",
+        "value": 8
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MEMUSAGE",
+        "value": 1003
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_REFL_EDIT",
+        "value": 1005
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_PREVIEW",
+        "value": 1006
+      },
+      {
+        "symbol": "LIGHT_NOISE_PREVIEW",
+        "value": 1007
+      },
+      {
+        "symbol": "LIGHT_DETAILS_INNERANGLE",
+        "value": 90010
+      },
+      {
+        "symbol": "LIGHT_DETAILS_OUTERANGLE",
+        "value": 90011
+      },
+      {
+        "symbol": "LIGHT_DETAILS_INNERRADIUS",
+        "value": 90012
+      },
+      {
+        "symbol": "LIGHT_DETAILS_OUTERRADIUS",
+        "value": 90013
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF",
+        "value": 90014
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_NONE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_STEP",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_INVERSE_CLAMPED",
+        "value": 6
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_INVERSESQUARE_CLAMPED",
+        "value": 7
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_LINEAR",
+        "value": 8
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_INVERSE",
+        "value": 9
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FALLOFF_INVERSESQUARE",
+        "value": 10
+      },
+      {
+        "symbol": "LIGHT_DETAILS_AMBIENT",
+        "value": 90015
+      },
+      {
+        "symbol": "LIGHT_DETAILS_INNERCONE",
+        "value": 90018
+      },
+      {
+        "symbol": "LIGHT_DETAILS_USEINNERCOLOR",
+        "value": 90019
+      },
+      {
+        "symbol": "LIGHT_DETAILS_COLFALLOFF",
+        "value": 90020
+      },
+      {
+        "symbol": "LIGHT_DETAILS_CONTRAST",
+        "value": 90021
+      },
+      {
+        "symbol": "LIGHT_DETAILS_ASPECTRATIO",
+        "value": 90022
+      },
+      {
+        "symbol": "LIGHT_DETAILS_INNERDISTANCE",
+        "value": 90024
+      },
+      {
+        "symbol": "LIGHT_DETAILS_OUTERDISTANCE",
+        "value": 90025
+      },
+      {
+        "symbol": "LIGHT_DETAILS_NEARCLIP",
+        "value": 90027
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FARCLIP",
+        "value": 90028
+      },
+      {
+        "symbol": "LIGHT_DETAILS_NEARFROM",
+        "value": 90029
+      },
+      {
+        "symbol": "LIGHT_DETAILS_NEARTO",
+        "value": 90030
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FARFROM",
+        "value": 90031
+      },
+      {
+        "symbol": "LIGHT_DETAILS_FARTO",
+        "value": 90032
+      },
+      {
+        "symbol": "LIGHT_DETAILS_SEPARATEPASS",
+        "value": 90033
+      },
+      {
+        "symbol": "LIGHT_DETAILS_GI",
+        "value": 90034
+      },
+      {
+        "symbol": "LIGHT_DETAILS_SKY_COLOR",
+        "value": 90035
+      },
+      {
+        "symbol": "LIGHT_TEMPERATURE",
+        "value": 90038
+      },
+      {
+        "symbol": "LIGHT_TEMPERATURE_MAIN",
+        "value": 90039
+      },
+      {
+        "symbol": "LIGHT_ICONCOL_IS_DEPRECATED",
+        "value": 90041
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_CUSTOMCOLORS",
+        "value": 70000
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_USEFALLOFF",
+        "value": 70001
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_USEEDGEFALLOFF",
+        "value": 70002
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_COLOREDEDGEFALLOFF",
+        "value": 70003
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_FALLOFF",
+        "value": 70004
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_EDGEFALLOFF",
+        "value": 70005
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_DITHERING",
+        "value": 70006
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_INNERCOLOR_EX",
+        "value": 70007
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_OUTERCOLOR_EX",
+        "value": 70008
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_INNERDISTANCE",
+        "value": 70009
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_BRIGHTNESS",
+        "value": 70019
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_SAMPLEDISTANCE",
+        "value": 70020
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_DUST",
+        "value": 70021
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_ADDITIVE",
+        "value": 70022
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_ADAPTBRIGHTNESS",
+        "value": 70023
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_OUTERDISTANCE",
+        "value": 70027
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_OUTERDISTANCEREL",
+        "value": 70028
+      },
+      {
+        "symbol": "LIGHT_SHADOW_RELATIVEBIAS",
+        "value": 50000
+      },
+      {
+        "symbol": "LIGHT_SHADOW_DENSITY",
+        "value": 50001
+      },
+      {
+        "symbol": "LIGHT_SHADOW_PARALLELWIDTH",
+        "value": 50002
+      },
+      {
+        "symbol": "LIGHT_SHADOW_CONEANGLE",
+        "value": 50003
+      },
+      {
+        "symbol": "LIGHT_SHADOW_AREAWIDTH",
+        "value": 50004
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZEX",
+        "value": 50005
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAPSIZEY",
+        "value": 50006
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SAMPLERADIUS",
+        "value": 50007
+      },
+      {
+        "symbol": "LIGHT_SHADOW_TRANSPARENCY",
+        "value": 50008
+      },
+      {
+        "symbol": "LIGHT_SHADOW_ABSOLUTE",
+        "value": 50009
+      },
+      {
+        "symbol": "LIGHT_SHADOW_OUTLINE",
+        "value": 50010
+      },
+      {
+        "symbol": "LIGHT_SHADOW_USECONE",
+        "value": 50011
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SOFTCONE",
+        "value": 50012
+      },
+      {
+        "symbol": "LIGHT_SHADOW_COLOR",
+        "value": 50013
+      },
+      {
+        "symbol": "LIGHT_SHADOW_CLIPINFLUENCE",
+        "value": 50015
+      },
+      {
+        "symbol": "LIGHT_SHADOW_ABSOLUTEBIAS",
+        "value": 50016
+      },
+      {
+        "symbol": "LIGHT_SHADOW_HIGHQUALITY",
+        "value": 50017
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SAMPLEBOOST",
+        "value": 50018
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SAMPLEBOOST_NONE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SAMPLEBOOST_2",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SAMPLEBOOST_4",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_SHADOW_SAMPLEBOOST_8",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_FILE",
+        "value": 90036
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_DATA",
+        "value": 90042
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_INTENSITY",
+        "value": 90043
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_SIZE",
+        "value": 90044
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_PREVIEW",
+        "value": 90045
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_UNITS",
+        "value": 90046
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_UNIT",
+        "value": 90037
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_UNIT_LUMEN",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_UNIT_CANDELA",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_UNIT_LUX",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_INFO_MANUFAC",
+        "value": 90050
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_INFO_LUMCAT",
+        "value": 90051
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_INFO_LUMINAIRE",
+        "value": 90052
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_INFO_LAMPCAT",
+        "value": 90053
+      },
+      {
+        "symbol": "LIGHT_PHOTOMETRIC_INFO_LAMP",
+        "value": 90054
+      },
+      {
+        "symbol": "LIGHT_CAUSTIC_ENABLE",
+        "value": 91000
+      },
+      {
+        "symbol": "LIGHT_CAUSTIC_ENERGY",
+        "value": 91001
+      },
+      {
+        "symbol": "LIGHT_CAUSTIC_PHOTONS",
+        "value": 91002
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_ENABLE",
+        "value": 91003
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_ENERGY",
+        "value": 91004
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_PHOTONS",
+        "value": 91005
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF",
+        "value": 91006
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF_NONE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF_LINEAR",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF_INVERSE",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF_INVERSESQUARE",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF_INVERSECUBIC",
+        "value": 4
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_FALLOFF_STEP",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_INNERDISTANCE",
+        "value": 91007
+      },
+      {
+        "symbol": "LIGHT_VOLCAUSTIC_OUTERDISTANCE",
+        "value": 91008
+      },
+      {
+        "symbol": "LIGHT_NOISE_TYPE",
+        "value": 60000
+      },
+      {
+        "symbol": "LIGHT_NOISE_TYPE_NOISE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_NOISE_TYPE_SOFTTURBULENCE",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_NOISE_HARDTURBULENCE",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_NOISE_WAVYTURBULENCE",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_NOISE_OCTAVES",
+        "value": 60001
+      },
+      {
+        "symbol": "LIGHT_NOISE_VELOCITY",
+        "value": 60002
+      },
+      {
+        "symbol": "LIGHT_NOISE_BRIGHTNESS",
+        "value": 60006
+      },
+      {
+        "symbol": "LIGHT_NOISE_CONTRAST",
+        "value": 60004
+      },
+      {
+        "symbol": "LIGHT_NOISE_LOCAL",
+        "value": 60008
+      },
+      {
+        "symbol": "LIGHT_NOISE_SCALE",
+        "value": 60009
+      },
+      {
+        "symbol": "LIGHT_NOISE_SCALEILLUMINATION",
+        "value": 60003
+      },
+      {
+        "symbol": "LIGHT_NOISE_WIND",
+        "value": 60007
+      },
+      {
+        "symbol": "LIGHT_NOISE_WINDVELOCITY",
+        "value": 60005
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_GLOWSV",
+        "value": 80000
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_REFLSV",
+        "value": 80001
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_GLOWSTRENGTH",
+        "value": 80002
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_REFLSTRENGTH",
+        "value": 80003
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_SCALE",
+        "value": 80004
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_ROTATION",
+        "value": 80005
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_REFERENCE",
+        "value": 80006
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_USELIGHTPARAMETER",
+        "value": 80007
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_FADEBEHINDOBJECT",
+        "value": 80008
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_FADEAPPROACHINGOBJECT",
+        "value": 80009
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_FADENEARBORDER",
+        "value": 80010
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_SCALEGLOW",
+        "value": 80011
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_SCALEREFLEXES",
+        "value": 80012
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW",
+        "value": 80014
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_INACTIVE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_CUSTOM",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_DEFAULT",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_CINEMAR4",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_WIDEANGLE",
+        "value": 4
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_ZOOM",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_HI8",
+        "value": 6
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_CAMCORDER",
+        "value": 7
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_SEARCHLIGHT",
+        "value": 8
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_ARTIFACT",
+        "value": 9
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_STAR1",
+        "value": 10
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_STAR2",
+        "value": 11
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_STAR3",
+        "value": 12
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_PURPLE",
+        "value": 13
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_FLASHLIGHT",
+        "value": 14
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_SUN1",
+        "value": 15
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_SUN2",
+        "value": 16
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_GREY",
+        "value": 17
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_BLUE1",
+        "value": 18
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_BLUE2",
+        "value": 19
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_RED",
+        "value": 20
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_YELLOWGREEN1",
+        "value": 21
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_YELLOWGREEN2",
+        "value": 22
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSGLOW_CANDLE",
+        "value": 23
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL",
+        "value": 80015
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_INACTIVE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_CUSTOM",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_DEFAULT",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_CINEMAR4",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_WIDEANGLE",
+        "value": 4
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_ZOOM",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_HI8",
+        "value": 6
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_CAMCORDER",
+        "value": 7
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_SEARCHLIGHT",
+        "value": 8
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_ARTIFACT",
+        "value": 9
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_STAR1",
+        "value": 10
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_STAR2",
+        "value": 11
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_STAR3",
+        "value": 12
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_PURPLE",
+        "value": 13
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_FLASHLIGHT1",
+        "value": 14
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_FLASHLIGHT2",
+        "value": 15
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSREFL_FLASHLIGHT3",
+        "value": 16
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_GLOW",
+        "value": 80016
+      },
+      {
+        "symbol": "LIGHT_LENSEFFECTS_LENSCOUNT",
+        "value": 80013
+      },
+      {
+        "symbol": "LIGHT_LENS_POS",
+        "value": 10000
+      },
+      {
+        "symbol": "LIGHT_LENS_SIZE",
+        "value": 10001
+      },
+      {
+        "symbol": "LIGHT_LENS_COL",
+        "value": 10002
+      },
+      {
+        "symbol": "LIGHT_LENS_TYPE",
+        "value": 10003
+      },
+      {
+        "symbol": "LIGHT_GROUP_DETAILS",
+        "value": 1010
+      },
+      {
+        "symbol": "LIGHT_GROUP_VISIBILITY",
+        "value": 1011
+      },
+      {
+        "symbol": "LIGHT_GROUP_SHADOW",
+        "value": 1012
+      },
+      {
+        "symbol": "LIGHT_GROUP_CAUSTICS",
+        "value": 1013
+      },
+      {
+        "symbol": "LIGHT_GROUP_NOISE",
+        "value": 1014
+      },
+      {
+        "symbol": "LIGHT_GROUP_LENSEFFECTS",
+        "value": 1015
+      },
+      {
+        "symbol": "LIGHT_GROUP_EXCLUSION",
+        "value": 1016
+      },
+      {
+        "symbol": "LIGHT_GROUP_GENERAL",
+        "value": 1017
+      },
+      {
+        "symbol": "LIGHT_GROUP_PHOTOMETRIC",
+        "value": 1018
+      },
+      {
+        "symbol": "LIGHT_GROUP_PHOTOMETRIC_INFO",
+        "value": 1019
+      },
+      {
+        "symbol": "LIGHT_EXCLUSION_LIST",
+        "value": 100000
+      },
+      {
+        "symbol": "LIGHT_EXCLUSION_MODE",
+        "value": 100001
+      },
+      {
+        "symbol": "LIGHT_EXCLUSION_MODE_INCLUDE",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_EXCLUSION_MODE_EXCLUDE",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_PYROCLUSTER_ILLUMINATION",
+        "value": 100002
+      },
+      {
+        "symbol": "LIGHT_PYROCLUSTER_SHADOW",
+        "value": 100003
+      },
+      {
+        "symbol": "LIGHT_SHADOW_ACCURACY",
+        "value": 100004
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MINSAMPLES",
+        "value": 100005
+      },
+      {
+        "symbol": "LIGHT_SHADOW_MAXSAMPLES",
+        "value": 100006
+      },
+      {
+        "symbol": "LIGHT_DETAILS_ONLYZ",
+        "value": 100007
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS",
+        "value": 100009
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SIZEX",
+        "value": 100010
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SIZEY",
+        "value": 100011
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SIZEZ",
+        "value": 100012
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_OBJECT",
+        "value": 100014
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE",
+        "value": 100015
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_DISC",
+        "value": 0
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_RECTANGLE",
+        "value": 1
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_SPHERE",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_CYLINDER",
+        "value": 3
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_CUBE",
+        "value": 4
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_HEMISPHERE",
+        "value": 5
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_OBJECT",
+        "value": 6
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_LINE",
+        "value": 7
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHAPE_PCYLINDER",
+        "value": 8
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SAMPLES",
+        "value": 100016
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_ADDGRAIN",
+        "value": 100017
+      },
+      {
+        "symbol": "LIGHT_DETAILS_DIFFUSE",
+        "value": 100018
+      },
+      {
+        "symbol": "LIGHT_DETAILS_SPECULAR",
+        "value": 100019
+      },
+      {
+        "symbol": "LIGHT_DETAILS_SHADOWCASTER",
+        "value": 100020
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHOWINRENDER",
+        "value": 100021
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHOWINREFLECTION",
+        "value": 100022
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_FALLOFF_ANGLE",
+        "value": 100023
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_INFINITE_ANGLE",
+        "value": 100024
+      },
+      {
+        "symbol": "LIGHT_DETAILS_GRADIENT",
+        "value": 100025
+      },
+      {
+        "symbol": "LIGHT_VISIBILITY_GRADIENT",
+        "value": 100026
+      },
+      {
+        "symbol": "LIGHT_SHADOWTYPE_VIRTUAL",
+        "value": 100027
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_BRIGHTNESS",
+        "value": 100028
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_LOCK_NOISE_EX",
+        "value": 100029
+      },
+      {
+        "symbol": "LIGHT_AFX",
+        "value": 100030
+      },
+      {
+        "symbol": "LIGHT_SUN_GI_FLAG",
+        "value": 100031
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHOWINSPECULAR",
+        "value": 100032
+      },
+      {
+        "symbol": "LIGHT_AREADETAILS_SHOWASSOLIDINVIEWPORT",
+        "value": 1038203
+      },
+      {
+        "symbol": "LIGHT_INC",
+        "value": 100
+      },
+      {
+        "symbol": "LIGHT_CONVERT_TO_REDSHIFT",
+        "value": 100033
+      },
+      {
+        "symbol": "ID_BASELIST_ICON_COLORIZE_MODE_LIGHTCOLOR",
+        "value": 2
+      },
+      {
+        "symbol": "LIGHT_END_",
+        "value": 3
+      }
+    ],
+    "rs": [
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE",
+        "value": 10000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_ON_UNUSED",
+        "value": 10001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AFFECTS_DIFFUSE_DEPRECATED",
+        "value": 10002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AFFECTS_SPECULAR_DEPRECATED",
+        "value": 10003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_MATTE_SHADOW_ILLUMINATOR",
+        "value": 10004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DIFFUSE_RAY_CONTRIBUTION_SCALE",
+        "value": 10005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GLOSSY_RAY_CONTRIBUTION_SCALE_DEPRECATED",
+        "value": 10006
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_VOLUME_RAY_CONTRIBUTION_SCALE",
+        "value": 10007
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_VOLUME_NUM_SAMPLES",
+        "value": 10008
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SHADOW",
+        "value": 10009
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SHADOWTRANSPARENCY",
+        "value": 10010
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SAMPLINGOVERRIDES_SHADOWSAMPLESSCALE",
+        "value": 10011
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SAMPLINGOVERRIDES_NUMSHADOWSAMPLES",
+        "value": 10012
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SOFTNESS_AFFECTS_GOBO",
+        "value": 10013
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GI_ENABLED",
+        "value": 10014
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHOTON_GI_INTENSITY_MULTIPLIER",
+        "value": 10015
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHOTON_GI_NUM_PHOTONS",
+        "value": 10016
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAUSTICS_ENABLED",
+        "value": 10017
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHOTON_CAUSTICS_INTENSITY_MULTIPLIER",
+        "value": 10018
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHOTON_CAUSTICS_NUM_PHOTONS",
+        "value": 10019
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PARENT",
+        "value": 10020
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_EXCLUSION_MODE",
+        "value": 10021
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_EXCLUSION_LIST",
+        "value": 10022
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PREVIEW",
+        "value": 10023
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SHOW_ILLUMINATION",
+        "value": 10024
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PREVIEW_INTENSITY_SCALE",
+        "value": 10025
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SHADER",
+        "value": 10026
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_LIGHT_GROUP",
+        "value": 10027
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_SINGLE_SCATTERING_RAY_CONTRIBUTION_SCALE",
+        "value": 10028
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_MULTIPLE_SCATTERING_RAY_CONTRIBUTION_SCALE",
+        "value": 10029
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AFFECTED_BY_REFRACTION",
+        "value": 10030
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_INDIRECT_RAY_CONTRIBUTION_SCALE",
+        "value": 10031
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_INDIRECT_MAX_TRACE_DEPTH",
+        "value": 10032
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_OBJECT_COLOR",
+        "value": 10033
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_REFLECTION_RAY_CONTRIBUTION_SCALE",
+        "value": 10034
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TRANSMISSION_RAY_CONTRIBUTION_SCALE",
+        "value": 10035
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TOON_DIFFUSE_RAY_CONTRIBUTION_SCALE",
+        "value": 10036
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TOON_REFLECTION_RAY_CONTRIBUTION_SCALE",
+        "value": 10037
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TOON_RIM_RAY_CONTRIBUTION_SCALE",
+        "value": 10038
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAUSTICS_MODE",
+        "value": 10039
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAUSTICS_OVERRIDE_REFRACTION_SHADOWS",
+        "value": 10040
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHOTON_CAUSTICS_PHOTON_MULTIPLIER",
+        "value": 10041
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAMERA_RAY_CONTRIBUTION_SCALE",
+        "value": 10042
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_COLOR",
+        "value": 11000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_TEXTURE",
+        "value": 11001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_COLORMODE",
+        "value": 11002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_TEMPERATURE",
+        "value": 11003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_INTENSITY",
+        "value": 11004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE",
+        "value": 11005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_LUMENSPERWATT",
+        "value": 11006
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_DECAYTYPE",
+        "value": 11007
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_FALLOFFSTART",
+        "value": 11008
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_FALLOFFSTOP",
+        "value": 11009
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_GEOMETRY",
+        "value": 11010
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_MESH",
+        "value": 11011
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_VISIBLE_IN_RENDER",
+        "value": 11012
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_BIDIRECTIONAL",
+        "value": 11013
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_NORMALIZE",
+        "value": 11014
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_SAMPLES",
+        "value": 11015
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEX",
+        "value": 11016
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEY",
+        "value": 11017
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEZ",
+        "value": 11018
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_SPOT_CONE_ANGLE",
+        "value": 11019
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_SPOT_CONE_FALLOFF_ANGLE",
+        "value": 11020
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_SPOT_CONE_FALLOFF_CURVE",
+        "value": 11021
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_EXPOSURE",
+        "value": 11022
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_SPREAD",
+        "value": 11023
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_TEXTURE_TINT_LEGACY",
+        "value": 11024
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_OPACITY",
+        "value": 11025
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_OPACITY_TEXTURE",
+        "value": 11026
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICAL_AREA_USE_ALPHA",
+        "value": 11027
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX0",
+        "value": 12000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ENVTYPE",
+        "value": 12001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX0_GAMMA",
+        "value": 12002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_COLOR",
+        "value": 12003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKGROUND_ENABLE_LEGACY",
+        "value": 12004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ALPHAREPLACEENABLE",
+        "value": 12005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ALPHAREPLACEVALUE",
+        "value": 12006
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKPLATEENABLED",
+        "value": 12007
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX1",
+        "value": 12008
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX1_GAMMA",
+        "value": 12009
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX1_SRGB_LEGACY",
+        "value": 12010
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKPLATEASPECT",
+        "value": 12011
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_APPLYEXPOSURECOMPENSATION",
+        "value": 12012
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_FLIP_HORIZONTAL",
+        "value": 12013
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX0_SRGB_LEGACY",
+        "value": 12014
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_EXPOSURE0",
+        "value": 12015
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_HUE0",
+        "value": 12016
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_SATURATION0",
+        "value": 12017
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_EXPOSURE1",
+        "value": 12018
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_HUE1",
+        "value": 12019
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_SATURATION1",
+        "value": 12020
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_SAMPLES",
+        "value": 12021
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX0_GAMMAOVERRIDE_LEGACY",
+        "value": 12022
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_TEX1_GAMMAOVERRIDE_LEGACY",
+        "value": 12023
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_MULTIPLIER",
+        "value": 12024
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKGROUND_LEGACY",
+        "value": 12025
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ROTATE_ON_HORIZON",
+        "value": 12026
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_IES_PROFILE",
+        "value": 13000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_IES_COLOR",
+        "value": 13001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_IES_TEMPERATURE",
+        "value": 13002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_IES_COLORMODE",
+        "value": 13003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_IES_MULTIPLIER",
+        "value": 13004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_IES_EXPOSURE",
+        "value": 13005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_SIZEX",
+        "value": 14000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_SIZEY",
+        "value": 14001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_MULTIPLIER",
+        "value": 14002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_TINT_COLOR",
+        "value": 14003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_TRANSPARENCY",
+        "value": 14004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_SAMPLES",
+        "value": 14005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_ENVIRONMENT_SHADER",
+        "value": 14006
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_EXPOSURE",
+        "value": 14007
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PORTAL_SPREAD",
+        "value": 14008
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_MULTIPLIER",
+        "value": 15000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_USENONPHYSICALINTENSITY",
+        "value": 15001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_SUN_DISK_SCALE",
+        "value": 15002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_HAZE",
+        "value": 15003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_OZONE",
+        "value": 15004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_HORIZON_HEIGHT",
+        "value": 15005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_REDBLUESHIFT",
+        "value": 15006
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_SATURATION",
+        "value": 15007
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_MODEL",
+        "value": 15008
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_TINT",
+        "value": 15009
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_SATURATION_AFFECTS_COLOR_ADJUSTMENTS",
+        "value": 15010
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_LEGACY_NON_AREA_LIGHT_INTENSITY",
+        "value": 16000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_LEGACY_SOFT_SHADOW_TECHNIQUE",
+        "value": 16001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_LEGACY_MESH_LIGHT_FEATURES_DEPRECATED",
+        "value": 16002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_LEGACY_SPREAD_INTENSITY",
+        "value": 16003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_LEGACY_UV_COMPUTATION",
+        "value": 16004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHOTON",
+        "value": 20000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHOTON_CAUSTICS",
+        "value": 20001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHOTON_GI",
+        "value": 20002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_GENERAL",
+        "value": 20003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DETAILS",
+        "value": 20004
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_RAY_CONTRIBUTION",
+        "value": 20005
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_SCALE_DEPRECATED",
+        "value": 20006
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICAL_AREA",
+        "value": 20007
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICAL_SPOT",
+        "value": 20008
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_VOLUME_DEPRECATED",
+        "value": 20009
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PORTAL_CUSTOM_ENVIRONMENT_DEPRECATED",
+        "value": 20010
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICAL_INTENSITY",
+        "value": 20011
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICAL_COLOR",
+        "value": 20012
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICAL_DECAY_DEPRECATED",
+        "value": 20013
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_SHADOW",
+        "value": 20014
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DOME_GENERAL",
+        "value": 20015
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DOME_ENVIRONMENT",
+        "value": 20016
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DOME_BACK_PLATE",
+        "value": 20017
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DOME_GAMMA_OVERRIDE0_LEGACY",
+        "value": 20018
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DOME_GAMMA_OVERRIDE1_LEGACY",
+        "value": 20019
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_IES_INTENSITY",
+        "value": 20020
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_IES_COLOR",
+        "value": 20021
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PORTAL_INTENSITY",
+        "value": 20022
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PORTAL_COLOR",
+        "value": 20023
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PORTAL_SHAPE",
+        "value": 20024
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICALSUN_INTENSITY",
+        "value": 20025
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICALSUN_ATMOSPHERE",
+        "value": 20026
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICALSUN_COLOR",
+        "value": 20027
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PROJECT",
+        "value": 20028
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PREVIEW",
+        "value": 20029
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_SHADER",
+        "value": 20030
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_LIGHT_GROUP",
+        "value": 20031
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_LEGACY",
+        "value": 20032
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICAL",
+        "value": 20033
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_DOME",
+        "value": 20034
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_IES",
+        "value": 20035
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PORTAL",
+        "value": 20036
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_GROUP_PHYSICALSUN",
+        "value": 20037
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_BUTTON_GRAPH_ADD_REMOVE",
+        "value": 21000
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_POPUP_TOOLS",
+        "value": 21001
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_BUTTON_GRAPH_EDIT",
+        "value": 21002
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKGROUND_CONVERT",
+        "value": 21003
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_PHYSICAL_POINT",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA",
+        "value": 3
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_DOME",
+        "value": 4
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_IES",
+        "value": 5
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_PORTAL",
+        "value": 6
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_TYPE_PHYSICALSUN",
+        "value": 7
+      },
+      {
+        "symbol": "_REDSHIFT_LIGHT_TYPE_MAX",
+        "value": 8
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_EXCLUSION_MODE_INCLUDE",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_EXCLUSION_MODE_EXCLUDE",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AREA_GEOMETRY_RECTANGLE",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AREA_GEOMETRY_DISC",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AREA_GEOMETRY_SPHERE",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AREA_GEOMETRY_CYLINDER",
+        "value": 3
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AREA_GEOMETRY_MESH",
+        "value": 4
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AREA_GEOMETRY_NONE",
+        "value": 5
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AFFECTED_BY_REFRACTION_CANCEL",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AFFECTED_BY_REFRACTION_AUTO",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_AFFECTED_BY_REFRACTION_ALWAYS",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_COLORMODE_COLOR",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_COLORMODE_TEMPERATURE",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_COLORMODE_TEMPERATURE_AND_COLOR",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_UNITSTYPE_IMAGE",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W",
+        "value": 3
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED",
+        "value": 4
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DECAYTYPE_INVERSE_SQUARE",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DECAYTYPE_NONE",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DECAYTYPE_LINEAR",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ENVTYPE_SPHERICAL",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ENVTYPE_HEMISPHERICAL",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ENVTYPE_MIRROR_BALL",
+        "value": 2
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_ENVTYPE_ANGULAR",
+        "value": 3
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKPLATEASPECT_TEXTURE",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_DOME_BACKPLATEASPECT_RENDER",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_MODEL_PRG_CLEAR_SKY",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_PHYSICALSUN_MODEL_LEGACY",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAUSTICS_MODE_OFF",
+        "value": 0
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAUSTICS_MODE_AUTO",
+        "value": 1
+      },
+      {
+        "symbol": "REDSHIFT_LIGHT_CAUSTICS_MODE_ON",
+        "value": 2
+      }
+    ]
+  }
+}

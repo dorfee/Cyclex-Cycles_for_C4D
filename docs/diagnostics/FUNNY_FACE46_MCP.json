@@ -1,0 +1,82 @@
+{
+  "date": "2026-10-31",
+  "session_id": "16fc1daba943",
+  "host": "Cinema 4D 2027.0.0",
+  "document": "Funny Face cy.c4d",
+  "document_path": "E:\\Documents\\ChatGPT\\EXE\\outputs",
+  "renderer": 1987654322,
+  "object_count": 150,
+  "material_count": 10,
+  "render_status": {
+    "rendering": false,
+    "interactive_preview": false,
+    "queue_rendering": false
+  },
+  "object": {
+    "kind": "object",
+    "path": "AnimatedObjects ---- +/Right/Flipper ---- +/RotateAnim_GRP/Arm1",
+    "id": "fcaa149f974013014310a704861e9000"
+  },
+  "texture_tag": {
+    "kind": "tag",
+    "owner": {
+      "kind": "object",
+      "path": "AnimatedObjects ---- +/Right/Flipper ---- +/RotateAnim_GRP/Arm1",
+      "id": "fcaa149f974013014310a704861e9000"
+    },
+    "tag_type": 5616,
+    "index": 0,
+    "id": "fcaa149f974013014310a704881e9000"
+  },
+  "parameters": {
+    "projection": 3,
+    "projection_name": "Cubic",
+    "material": {
+      "kind": "material",
+      "name": "Wood",
+      "id": "fcaa149f974013013410a7049c1c9000"
+    },
+    "side": 0,
+    "tile": 1,
+    "seamless": 0,
+    "mix": 0,
+    "use_uvw_for_bump": 1,
+    "offset": [
+      0,
+      0
+    ],
+    "tiles": [
+      1,
+      1
+    ],
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "size": [
+      31.1031675,
+      31.1031675,
+      31.1031675
+    ],
+    "rotation_hpb": [
+      -6.283185307179586,
+      0,
+      -4.71238898038469
+    ]
+  },
+  "reported_binding": {
+    "object": 231,
+    "binding": 232,
+    "material": 160,
+    "projection": 3,
+    "tag_flags": 2,
+    "effective_flags": 2,
+    "selected_uv_ordinal": 0,
+    "requested_uv": ""
+  },
+  "limits": [
+    "The old final-capture error omits pending counters and entity paths; the exact pending render-copy root cannot be recovered from this message.",
+    "No exec_python (which calls StopAllThreads), render command, scene edit, save, build or test was run."
+  ]
+}

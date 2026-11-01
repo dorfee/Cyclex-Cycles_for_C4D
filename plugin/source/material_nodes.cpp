@@ -6,7 +6,22 @@
 #include "material_nodes_components.h"
 #include "plugin_ids.h"
 #include "mmaterial.h"
+#include "c4d_shader.h"
+#include "lib_net.h"
+#include "c4d_reflection.h"
+#include "lib_layershader.h"
+#include "xslafilter.h"
+#include "xslacolorizer.h"
+#include "xslafusion.h"
+#include "feedback.h"
+#include "xbitmap.h"
+#include "c4d_thread.h"
+#include "c4d_messagedata.h"
+#include "build_version.h"
+#include "maxon/datadescription_nodes.h"
 #include "maxon/application.h"
+#include "maxon/thread.h"
+#include "maxon/assets.h"
 #include "maxon/datadescriptiondefinitiondatabase.h"
 #include "maxon/datadescription_node_spaces.h"
 #include "maxon/graph_helper.h"
@@ -14,19 +29,65 @@
 #include "maxon/nodetemplate.h"
 #include "maxon/derived_nodeattributes.h"
 #include <chrono>
+#include "maxon/datatype.h"
+#include "maxon/dataserialize.h"
+#include "maxon/material/materialexport.h"
+#include "maxon/material/datadescription_material_standard_surface.h"
+#include "maxon/material/datadescription_instructions.h"
+#include "maxon/gfx_image.h"
+#include "maxon/gfx_image_colorspaces.h"
+#include "maxon/gfx_image_pixelformats.h"
+#include "maxon/gfx_image_pixelhandler.h"
+#include "maxon/gfx_image_colorprofile.h"
+#include "maxon/datetime.h"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include "../../shared/material_graph_wire.h"
 
 namespace cinecycles
 {
 using namespace cinema;
+#include "material_context_type.inc"
 namespace
 {
 const maxon::Id kSpace = maxon::Id("org.cinecycles.nodespace");
 const maxon::Id kSurface = maxon::Id("org.cinecycles.node.principled");
 const maxon::Id kStandardSurface = maxon::Id("org.cinecycles.node.standard_surface");
+const maxon::Id kMaterialOutput = maxon::Id("org.cinecycles.node.material_output");
 Bool IsCinecyclesSurface(const maxon::Id& asset)
 {
 	return asset == kSurface || asset == kStandardSurface;
+}
+// Explicit Output takes priority without changing legacy B/C graphs. Multiple
+// outputs are an authoring error, never a traversal-order-dependent selection.
+maxon::Result<maxon::GraphNode> ResolveCinecyclesEnd(NodeMaterial *owner,
+ const maxon::nodes::NodesGraphModelRef& graph, Bool *rejected = nullptr)
+{
+ iferr_scope;
+ maxon::GraphNode output;
+ Bool ambiguous = false;
+ maxon::GraphModelHelper::FindNodesByAssetId(graph, kMaterialOutput, true,
+  [&](const maxon::GraphNode& node) -> Bool
+  {
+   if (output.IsValid()) { ambiguous = true; return false; }
+   output = node; return true;
+  }) iferr_return;
+ if (ambiguous)
+ {
+  if (rejected) *rejected = true;
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Use exactly one Material Output per Cinecycles material."_s);
+ }
+ if (output.IsValid()) return output;
+ maxon::NodePath path;
+ owner->GetMaterialNodePath(kSpace, path) iferr_return;
+ if (path.IsEmpty())
+ {
+  if (rejected) *rejected = true;
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "No Cinecycles surface end node."_s);
+ }
+ return graph.GetNode(path);
 }
 const maxon::Id kDatabase = maxon::Id("org.cinecycles.nodes.module");
 maxon::GenericData g_spaceRegistration;
@@ -62,6 +123,13 @@ Value(const maxon::GraphNode& node, const char *id, Bool defaults = false, Bool 
 		return RejectMaterialInput(rejected, "This shader input has no constant value. Texture and varying shader graphs need a later adapter."_s);
 	return value.GetValueOrDefault();
 }
+template<typename T> maxon::Result<T> OptionalValue(const maxon::GraphNode& node,const char *id,const T& fallback,Bool defaults,Bool *rejected)
+{
+ iferr_scope;
+ const auto port=node.GetInputs().FindChild(maxon::Id(id)) iferr_return;
+ if(!port.IsValid()) return fallback;
+ return Value<T>(node,id,defaults,rejected);
+}
 maxon::Result<MaterialValues>
 ReadNode(const maxon::GraphNode& node, Bool defaults = false, Bool *rejected = nullptr)
 {
@@ -82,7 +150,40 @@ ReadNode(const maxon::GraphNode& node, Bool defaults = false, Bool *rejected = n
 	v.specular = Value<Float>(node, "specular", defaults, rejected) iferr_return;
 	v.transmission = Value<Float>(node, "transmission", defaults, rejected) iferr_return;
 	v.alpha = Value<Float>(node, "alpha", defaults, rejected) iferr_return;
+ v.coat=OptionalValue<Float>(node,"coat",0,defaults,rejected) iferr_return;
+ v.coatRoughness=OptionalValue<Float>(node,"coat_roughness",.03,defaults,rejected) iferr_return;
+ v.coatIor=OptionalValue<Float>(node,"coat_ior",1.5,defaults,rejected) iferr_return;
+ v.sheen=OptionalValue<Float>(node,"sheen",0,defaults,rejected) iferr_return;
+ v.sheenRoughness=OptionalValue<Float>(node,"sheen_roughness",.5,defaults,rejected) iferr_return;
+ const auto coat=OptionalValue<maxon::Color>(node,"coat_color",maxon::Color(1),defaults,rejected) iferr_return;
+ const auto sheen=OptionalValue<maxon::Color>(node,"sheen_color",maxon::Color(1),defaults,rejected) iferr_return;
+ v.coatColor=Vector(coat.r,coat.g,coat.b);v.sheenColor=Vector(sheen.r,sheen.g,sheen.b);
 	return v;
+}
+// Shared authoring setup. The NodeSpace callback already owns its write
+// transaction; explicit commands open and commit their own transaction outside.
+maxon::Result<void> PopulateSurface(const maxon::nodes::NodesGraphModelRef& graph, Bool standard)
+{
+	iferr_scope;
+	// Native Add may be requested again for an existing graph. Preserve any
+	// authored B/C surface; do not insert a second end node or rename the graph.
+	Bool found = false;
+	for (const auto& asset : { kMaterialOutput, kSurface, kStandardSurface })
+	{
+		maxon::GraphModelHelper::FindNodesByAssetId(graph, asset, true,
+			[&](const maxon::GraphNode&) -> Bool { found = true; return false; }) iferr_return;
+		if (found) return maxon::OK;
+	}
+	const auto templ = maxon::nodes::NodesLib::LoadTemplate(
+		maxon::AssetInterface::GetBuiltinRepository(), standard ? kStandardSurface : kSurface) iferr_return;
+	const auto surface = graph.AddChild(maxon::Id(standard ? "standard_surface" : "principled"), templ) iferr_return;
+	const auto contextTemplate = maxon::nodes::NodesLib::LoadTemplate(
+		maxon::AssetInterface::GetBuiltinRepository(), maxon::Id("org.cinecycles.node.uv_context")) iferr_return;
+	const auto context = graph.AddChild(maxon::Id("uv_context"), contextTemplate) iferr_return;
+	const auto output = context.GetOutputs().FindChild(maxon::Id("context")) iferr_return;
+	const auto input = surface.GetInputs().FindChild(maxon::Id("context")) iferr_return;
+	output.Connect(input) iferr_return;
+	return maxon::OK;
 }
 class CreateMaterialCommand final : public CommandData
 {
@@ -91,13 +192,14 @@ public:
 	explicit CreateMaterialCommand(Bool standard = false) : _standard(standard) {}
 	Bool Execute(BaseDocument *doc, GeDialog *) override
 	{
+		const char *stage = "node space availability";
 		iferr_scope_handler
 		{
-			GePrint(String("Cinecycles material: ") + String(err.ToString()));
+			GePrint(String("Cinecycles material stage=") + String(stage) + String(": ") + String(err.ToString()));
 			MessageDialog("Could not create Cinecycles material. See the Console for details."_s);
 			return false;
 		};
-		if (!doc)
+		if (!doc || !GeIsMainThreadAndNoDrawThread())
 			return false;
 		if (!g_spaceReady)
 		{
@@ -106,6 +208,7 @@ public:
 			MessageDialog("Cinecycles node space is unavailable. See the Console for the initialization error."_s);
 			return false;
 		}
+		stage = "material allocation";
 		BaseMaterial *material = BaseMaterial::Alloc(Mmaterial);
 		if (!material)
 			return false;
@@ -116,22 +219,27 @@ public:
 				BaseMaterial::Free(material);
 		};
 		auto *nodeMaterial = static_cast<NodeMaterial *>(material);
-		if (_standard)
+		stage = "graph creation";
+		nodeMaterial->CreateEmptyGraph(kSpace) iferr_return;
+		const auto& graph = nodeMaterial->GetGraph(kSpace) iferr_return;
 		{
-			// Public SDK CreateEmptyGraph + transaction; no throw-away Principled.
-			nodeMaterial->CreateEmptyGraph(kSpace) iferr_return;
-			const auto& graph = nodeMaterial->GetGraph(kSpace) iferr_return;
 			auto transaction = graph.BeginTransaction() iferr_return;
-			const auto templ = maxon::nodes::NodesLib::LoadTemplate(
-				maxon::AssetInterface::GetBuiltinRepository(), kStandardSurface) iferr_return;
-			graph.AddChild(maxon::Id("standard_surface"), templ) iferr_return;
+			stage = "surface instantiation";
+			PopulateSurface(graph, _standard) iferr_return;
 			transaction.Commit() iferr_return;
 		}
-		else
+		stage = "surface end node";
+		maxon::NodePath end;
+		nodeMaterial->GetMaterialNodePath(kSpace, end) iferr_return;
+		if (end.IsEmpty())
 		{
-			nodeMaterial->CreateDefaultGraph(kSpace) iferr_return;
+			const maxon::Result<void> validation = maxon::IllegalStateError(MAXON_SOURCE_LOCATION,
+				"Created graph has no Cinecycles surface end node."_s);
+			validation iferr_return;
 		}
 		material->SetName(_standard ? "Cycles C"_s : "Cycles B"_s);
+		stage = "document insertion";
+		StopAllThreads(); // Explicit command only; never from the native Add graph callback.
 		doc->StartUndo();
 		doc->InsertMaterial(material);
 		inserted = true;
@@ -143,6 +251,31 @@ public:
 		return true;
 	}
 };
+}
+
+String
+DescribeMaterialSource(BaseMaterial *material)
+{
+	iferr_scope_handler
+	{
+		return String("material metadata unavailable: ") + String(err.ToString());
+	};
+	if (!material) return "default material"_s;
+	String result = String("type=") + String::IntToString(material->GetType()) +
+		String(" nodeBased=") + String::IntToString(material->IsNodeBased() ? 1 : 0) + String(" spaces=[");
+	const auto spaces = material->GetAllNimbusRefs() iferr_return;
+	Bool first = true;
+	for (const auto& entry : spaces)
+	{
+		if (!first) result += String(", ");
+		result += String(entry.GetKey().ToString());
+		first = false;
+	}
+	result += String("]");
+	if (BaseShader *shader = material->GetFirstShader())
+		result += String(" firstShaderType=") + String::IntToString(shader->GetType()) +
+			String(" firstShader='") + shader->GetName() + String("'");
+	return result;
 }
 
 maxon::Result<Bool>
@@ -174,8 +307,10 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 	{
 		MaterialGraphData authored;
 		ReadCinecyclesGraph(material, material->GetDocument(), authored, error) iferr_return;
-		if (!authored.images.IsEmpty()) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
-			"Image Texture is available in incremental Cinecycles IPR. The legacy offline snapshot does not carry shader graphs yet."_s);
+		if (authored.pendingImages || authored.structure.GetCount() < delta::material::kHeader ||
+			delta::R32(authored.structure.GetFirst() + 4) > 1)
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
+				"Shader graphs are available in incremental Cinecycles IPR. The legacy offline snapshot does not carry shader graphs yet."_s);
 		values = authored.uniform;
 		return true;
 	}
@@ -184,6 +319,35 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 }
 
 #include "material_image_paths.inc"
+UInt64 NativeShaderStamp(BaseShader *shader,UInt32 depth=0)
+{
+ if(depth>=256)return 0;
+ UInt64 h=14695981039346656037ull;
+ for(;shader;shader=shader->GetNext())
+ {
+  h=(h^UInt64(reinterpret_cast<UInt>(shader)))*1099511628211ull;
+  h=(h^UInt64(shader->GetDirty(DIRTYFLAGS::DATA)))*1099511628211ull;
+  h=(h^NativeShaderStamp(shader->GetDown(),depth+1))*1099511628211ull;
+ }
+ return h;
+}
+maxon::Result<Bool> ReadCinecyclesGraphStamp(BaseMaterial *material,UInt64& stamp)
+{
+ iferr_scope;
+ stamp=0;
+ if(!GeIsMainThreadAndNoDrawThread())return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Material stamps require non-draw main context."_s);
+ if(!material)return false;
+ stamp=NativeShaderStamp(material->GetFirstShader());
+ const auto spaces=material->GetAllNimbusRefs() iferr_return;
+ for(const auto& entry:spaces)
+ {
+  const auto graph=static_cast<NodeMaterial*>(material)->GetGraph(entry.GetKey()) iferr_return;
+  stamp=(stamp^UInt64(entry.GetKey().ToString().GetHashCode()))*1099511628211ull;
+  stamp=(stamp^UInt64(graph.GetModificationStamp()))*1099511628211ull;
+ }
+ return true;
+}
+
 #include "material_image_export.inc"
 
 MAXON_METHOD maxon::Result<void>
@@ -201,6 +365,7 @@ MaterialNodeSpace::Init(maxon::DataDictionary data)
 	data.Set(maxon::nodes::NODESPACE::CONFIGUREPREVIEWIMAGEREQUESTFUNC,
 					 maxon::nodes::NODESPACE::ConfigurePreviewImageRequestFunc(ConfigurePreview)) iferr_return;
 	maxon::BaseArray<maxon::Id> endIds;
+	endIds.Append(kMaterialOutput) iferr_return; // SDK: first ID has priority.
 	endIds.Append(kSurface) iferr_return;
 	endIds.Append(kStandardSurface) iferr_return;
 	data.Set(maxon::nodes::NODESPACE::MATERIALENDNODEIDS, endIds) iferr_return;
@@ -214,10 +379,14 @@ MaterialNodeSpace::Init(maxon::DataDictionary data)
 maxon::Result<void>
 MaterialNodeSpace::CreateGraph(const maxon::nodes::NodesGraphModelRef& graph)
 {
-	iferr_scope;
-	const auto templ = maxon::nodes::NodesLib::LoadTemplate(maxon::AssetInterface::GetBuiltinRepository(),
-																													kSurface) iferr_return;
-	graph.AddChild(maxon::Id("principled"), templ) iferr_return;
+	iferr_scope_handler
+	{
+		ApplicationOutput("Cinecycles native Add: default Cycles C graph creation failed: @", err);
+		return err;
+	};
+	// Native Add owns notification/commit of the selected material. Sending
+	// MSG_UPDATE from inside its graph write lock would risk reentrant evaluation.
+	PopulateSurface(graph, true) iferr_return;
 	return maxon::OK;
 }
 maxon::Result<void>
@@ -288,77 +457,15 @@ MaterialSwatch::TakeOutput()
 	return output;
 }
 
-MAXON_METHOD maxon::Result<void>
-MaterialViewport::Initialize(const maxon::Id&,
-														 const maxon::Id& type,
-														 const maxon::nodes::NodesGraphModelRef& graph,
-														 const maxon::NodePath& end,
-														 const maxon::NodePath&)
-{
-	_type = type;
-	_graph = graph;
-	_end = end;
-	return maxon::OK;
-}
-MAXON_METHOD maxon::Result<maxon::DataDictionary>
-MaterialViewport::GetMaterialParameters()
-{
-	// Official Maxon NodeSpaceViewportMaterialExample fallback. An unsupported
-	// render graph must not propagate an error into Cinema's viewport exchange.
-	iferr_scope_handler
-	{
-		return maxon::nodes::MaterialExchangeInterface::LoadMaterialDefaults(_type);
-	};
-	if (_end.IsEmpty())
-		return maxon::nodes::MaterialExchangeInterface::LoadMaterialDefaults(_type);
-	const auto v = ReadNode(_graph.GetNode(_end)) iferr_return;
-	namespace View = maxon::NODESPACE::EXCHANGE::BUNDLE::VIEWPORTMATERIAL;
-	maxon::DataDictionary p;
-	if (v.metallic >= 0.5)
-	{
-		maxon::nodes::MaterialExchangeInterface::Insert(p, View::TYPE, View::TYPE_ENUM_METAL, true, 0)
-			iferr_return;
-	}
-	else
-	{
-		maxon::nodes::MaterialExchangeInterface::Insert(p, View::TYPE, View::TYPE_ENUM_DIELECTRIC, true, 0)
-			iferr_return;
-	}
-	maxon::nodes::MaterialExchangeInterface::Insert(
-		p, View::BASE_COLOR, maxon::Color(v.color.x, v.color.y, v.color.z), true, 0) iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p, View::BASE_COLOR_WEIGHT, 1.0 - v.metallic, true, 0)
-		iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p,
-																									View::SPECULAR_COLOR,
-																									maxon::Color(1.0 - v.metallic + v.color.x * v.metallic,
-																															 1.0 - v.metallic + v.color.y * v.metallic,
-																															 1.0 - v.metallic + v.color.z * v.metallic),
-																									true,
-																									0) iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(
-		p, View::SPECULAR_COLOR_WEIGHT, (1.0 - v.metallic) * v.specular + v.metallic, true, 0) iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p, View::SPECULAR_ROUGHNESS, v.roughness, true, 0)
-		iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p, View::SPECULAR_IOR, v.ior, true, 0) iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(
-		p, View::EMISSION_COLOR, maxon::Color(v.emission.x, v.emission.y, v.emission.z), true, 0) iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p, View::EMISSION_COLOR_WEIGHT, v.emissionStrength, true, 0)
-		iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p, View::TRANSMISSIVITY, v.transmission, true, 0)
-		iferr_return;
-	maxon::nodes::MaterialExchangeInterface::Insert(p, View::ALPHA, v.alpha, true, 0) iferr_return;
-	return p;
-}
-MAXON_METHOD maxon::Result<void>
-MaterialViewport::ConfigureTextureProviderRequest(maxon::DataDictionaryObjectRef)
-{
-	return maxon::OK; // All current viewport fields are constant; no baking request.
-}
+#include "material_viewport_diagnostics.inc"
+#include "material_viewport_probe.inc"
+#include "material_viewport.inc"
 
 // Official example's lazy-description processor and registration lifecycle.
 MAXON_COMPONENT_CLASS_REGISTER(MaterialNodeSystem, "org.cinecycles.class.nodesystem");
 MAXON_COMPONENT_CLASS_REGISTER(MaterialSwatch, "org.cinecycles.class.materialswatch");
 MAXON_COMPONENT_CLASS_REGISTER(MaterialViewport, "org.cinecycles.class.viewportmaterial");
+MAXON_COMPONENT_CLASS_REGISTER(ViewportTextureProvider, "org.cinecycles.class.viewporttextureprovider");
 MAXON_COMPONENT_OBJECT_REGISTER(MaterialNodeSpace, "org.cinecycles.nodespace");
 MAXON_DECLARATION_REGISTER(maxon::DescriptionProcessors, "org.cinecycles.nodes.descriptionprocessor")
 {
@@ -384,6 +491,12 @@ InitNodeSpace()
 		ApplicationOutput("Cinecycles node space initialization failed at @: @", g_spaceInitStep, err);
 		return err;
 	};
+	g_spaceInitStep = "UV Context datatype";
+	if (!maxon::GetDataType<UvContextToken>())
+		return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "UV Context datatype is unavailable."_s);
+	g_spaceInitStep = "Shader datatype";
+	if (!maxon::GetDataType<ShaderToken>())
+		return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Shader datatype is unavailable."_s);
 	g_spaceInitStep = "node system";
 	g_nodeClass = MaterialNodeSystem::GetClass().Create() iferr_return;
 	g_spaceInitStep = "resource directory";
@@ -421,6 +534,24 @@ FreeNodeSpace()
 }
 MAXON_INITIALIZATION(InitNodeSpace, FreeNodeSpace);
 
+#include "material_converter.inc"
+
+Bool CollectRenderAssets(BaseDocument* doc,AssetData* assets)
+{
+ iferr_scope_handler{FeedbackDeferred(FeedbackLevel::Error,"net.assets"_s,String(err.ToString()));return false;};
+ if(!doc||!assets)return false;
+ if(!GeIsMainThreadAndNoDrawThread()){
+  if(GeIsMainThread()){FeedbackDeferred(FeedbackLevel::Error,"net.assets_context"_s,"Asset collection cannot read graphs during Draw."_s);return false;}
+  const auto result=maxon::ExecuteOnMainThread([doc,assets]()->maxon::Result<Bool>{return CollectRenderAssets(doc,assets);},maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
+  Bool ok=false;iferr(ok=result){FeedbackDeferred(FeedbackLevel::Error,"net.assets_context"_s,"Asset collection main-thread request timed out/cancelled; no incomplete network job was submitted."_s);return false;}return ok;
+ }
+ maxon::BaseArray<AssetEntry> none;
+ for(auto* source=doc->GetFirstMaterial();source;source=source->GetNext()){
+  convert::Plan plan;plan.source=source;convert::CollectSourceImages(plan,none,true) iferr_return;
+  for(const auto& image:plan.sourceImages){const Filename file=cinema::MaxonConvert(image.url);if(!assets->Find(file,source)&&!assets->Add(file,source,NOTOK,false))return false;}
+ }
+ return true;
+}
 Bool
 RegisterMaterialCommands()
 {
@@ -433,6 +564,10 @@ RegisterMaterialCommands()
 		RegisterCommandPlugin(kCinecyclesStandardMaterialCommandId,
 			"Cycles C"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Create Cycles C: Cinema / Redshift-style node material"_s,
-			NewObjClear(CreateMaterialCommand, true));
+			NewObjClear(CreateMaterialCommand, true)) &&
+		RegisterCommandPlugin(kCinecyclesConvertMaterialCommandId,
+			"Convert Materials to Cinecycles..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Analyze and convert selected or scene materials to Cycles B/C"_s,
+			NewObjClear(convert::Command));
 }
 }

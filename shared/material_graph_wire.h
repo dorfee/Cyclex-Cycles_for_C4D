@@ -2,16 +2,18 @@
 #pragma once
 #include "scene_delta_wire.h"
 
-// MaterialDesc v2: portable allowlist, no SDK/Cycles objects in IPC.
+// MaterialDesc v6 (v5 reader retained): portable allowlist, no SDK/Cycles objects in IPC.
 // Structure and absolute socket values have separate fields and generations.
 namespace cinecycles::delta::material
 {
-constexpr unsigned kFeature = 1u << 14, kImageFeature = 1u << 17, kGraphField = 10, kVersion = 2;
+constexpr unsigned kFeature = 1u << 14, kImageFeature = 1u << 17, kGraphField = 10, kVersion = 6;
+constexpr unsigned kContextFeature = 1u << 19, kChannelFeature = 1u << 20, kLayerFeature = 1u << 21;
+constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
-constexpr unsigned kMaxNodes = 64, kMaxLinks = 128, kMaxId = 255;
+constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw };
-enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5 };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent };
+enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6 };
 inline unsigned Field(unsigned node, unsigned socket)
 {
 	return kSocketBase + node * kSocketStride + socket;
@@ -27,8 +29,17 @@ inline unsigned ParameterCount(unsigned type)
 {
 	switch (type)
 	{
-		case Principled: return 9;
+		case Principled: return 17;
+		case MixColor: return 3; // Fac, Color1, Color2; native unclamped color mix
+		case MaskMultiply: return 2; // Value1, Value2; native scalar multiply
+		case MixClosure: return 1; // Fac; closures are links only
+		case Transparent: return 1; // Color
 		case ImageTexture: return 5; // filename, colorspace, interpolation, extension, alpha mode
+		case ColorAdjust: return 3; // color * multiplier + offset, native VectorMath MULTIPLY_ADD
+		case Mapping: return 3; // location, rotation (radians), scale
+		case UvMap: return 1; // UTF-8 UVW name; empty means assignment Passthrough
+		case NormalMap: return 5; // strength, space, UVW name, convention, constant color
+		case Bump: return 5; // strength, distance, invert, constant height, filter width
 		case Diffuse: case Color: case Value: return 1;
 		case Emission: return 2;
 		default: return 0;
@@ -37,7 +48,17 @@ inline unsigned ParameterCount(unsigned type)
 inline unsigned ParameterType(unsigned type, unsigned socket)
 {
 	if (!socket || socket > ParameterCount(type)) return Invalid;
+	if (type == Principled && socket==10) return Vector3;
+	if (type == Principled && (socket==12 || socket==16)) return Color3;
 	if (type == ImageTexture) return socket == 1 ? Utf8 : Word;
+	if (type == MixColor) return socket == 1 ? Scalar : Color3;
+	if (type == MaskMultiply || type == MixClosure) return Scalar;
+	if (type == Transparent) return Color3;
+	if (type == ColorAdjust) return Color3;
+	if (type == Mapping) return Vector3;
+	if (type == UvMap) return Utf8;
+	if (type == NormalMap) return socket == 3 ? Utf8 : ((socket == 2 || socket == 4) ? Word : (socket == 5 ? Color3 : Scalar));
+	if (type == Bump) return socket == 3 ? Word : Scalar;
 	return (type == Principled && socket <= 2) || type == Diffuse || type == Color ||
 			(type == Emission && socket == 1) ? Color3 : Scalar;
 }
@@ -48,36 +69,69 @@ inline const char *ParameterName(unsigned type, unsigned socket)
 	if (type == Principled)
 	{
 		const char *names[] = { "Base Color", "Emission Color", "Roughness", "Metallic", "IOR",
-			"Specular IOR Level", "Transmission Weight", "Alpha", "Emission Strength" };
+			"Specular IOR Level", "Transmission Weight", "Alpha", "Emission Strength", "Normal", "Coat Weight", "Coat Tint", "Coat Roughness", "Coat IOR", "Sheen Weight", "Sheen Tint", "Sheen Roughness" };
 		return names[socket - 1];
 	}
+	if (type == MixColor) { const char *names[] = { "Fac", "Color1", "Color2" }; return names[socket - 1]; }
+	if (type == MaskMultiply) return socket == 1 ? "Value1" : "Value2";
+	if (type == MixClosure) return "Fac";
+	if (type == Transparent) return "Color";
+	if (type == Mapping) { const char *names[] = { "Location", "Rotation", "Scale" }; return names[socket - 1]; }
+	if (type == ColorAdjust) { const char *names[] = { "Vector1", "Vector2", "Vector3" }; return names[socket - 1]; }
+	if (type == UvMap) return "Attribute";
+	if (type == NormalMap) { const char *names[] = { "Strength", "Space", "Attribute", "Convention", "Color" }; return names[socket - 1]; }
+	if (type == Bump) { const char *names[] = { "Strength", "Distance", "Invert", "Height", "Filter Width" }; return names[socket - 1]; }
 	if (type == Color || type == Value) return "Value";
 	return socket == 1 ? "Color" : "Strength";
 }
 inline unsigned InputType(unsigned type, unsigned socket)
 {
 	// Color/Value have stored parameters, not linkable input sockets.
-	if (type == Color || type == Value || type == ImageTexture) return Invalid;
-	if (type == RgbToBw) return socket == 1 ? Color3 : Invalid;
+	if (type == Color || type == Value || type == UvMap) return Invalid;
+	if (type == ImageTexture) return socket == 6 ? Vector3 : Invalid;
+	if (type == Mapping) return socket == 4 ? Vector3 : Invalid;
+	if (type == Principled && socket == 10) return Vector3;
+	if (type == NormalMap) return socket == 1 ? Scalar : (socket == 5 ? Color3 : Invalid);
+	if (type == Bump) return socket == 6 ? Vector3 : (socket == 3 ? Invalid : ParameterType(type, socket));
+	if (type == RgbToBw || type == RgbSplit) return socket == 1 ? Color3 : Invalid;
+	if (type == MixClosure && (socket == 2 || socket == 3)) return Closure;
 	if (type == AddClosure) return socket == 1 || socket == 2 ? Closure : Invalid;
 	return ParameterType(type, socket);
 }
 inline const char *InputName(unsigned type, unsigned socket)
 {
-	return type == RgbToBw ? "Color" : (type == AddClosure ? (socket == 1 ? "Closure1" : "Closure2") : ParameterName(type, socket));
+	if (type == Principled && socket == 10) return "Normal";
+	if (type == ImageTexture && socket == 6) return "Vector";
+	if (type == Mapping && socket == 4) return "Vector";
+	if (type == Bump && socket == 6) return "Normal";
+	if (type == MixClosure && (socket == 2 || socket == 3)) return socket == 2 ? "Closure1" : "Closure2";
+	return type == RgbToBw || type == RgbSplit ? "Color" : (type == AddClosure ? (socket == 1 ? "Closure1" : "Closure2") : ParameterName(type, socket));
 }
 inline unsigned OutputType(unsigned type, unsigned output = 0)
 {
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
+	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
 	if (output) return Invalid;
+	if (type == ColorAdjust || type == MixColor) return Color3;
+	if (type == MaskMultiply) return Scalar;
+	if (type == MixClosure || type == Transparent) return Closure;
 	if (type == RgbToBw) return Scalar;
+	if (type == Mapping || type == UvMap || type == NormalMap || type == Bump) return Vector3;
 	return type == Color ? Color3 : (type == Value ? Scalar :
 			(type >= Principled && type <= AddClosure ? Closure : Invalid));
 }
 inline const char *OutputName(unsigned type, unsigned output = 0)
 {
 	if (type == ImageTexture) return output == 1 ? "Alpha" : "Color";
+	if (type == MixColor) return "Color";
+	if (type == MaskMultiply) return "Value";
+	if (type == MixClosure) return "Closure";
+	if (type == Transparent) return "BSDF";
+	if (type == ColorAdjust) return "Vector";
+	if (type == RgbSplit) { const char *names[] = { "Red", "Green", "Blue" }; return output < 3 ? names[output] : nullptr; }
 	if (type == RgbToBw) return "Val";
+	if (type == Mapping || type == UvMap) return "Vector";
+	if (type == NormalMap || type == Bump) return "Normal";
 	return type == Color ? "Color" : (type == Value ? "Value" :
 			(type == Emission ? "Emission" : (type == AddClosure ? "Closure" : "BSDF")));
 }
@@ -97,11 +151,20 @@ inline bool HasImages(const unsigned char *p)
 		if (R32(p + kHeader + i * kNode + 4) == ImageTexture) return true;
 	return false; // Only call after ValidGraph, or on an accepted graph.
 }
+inline bool NeedsBinding(const unsigned char *p)
+{
+	for (unsigned i = 0; i < R32(p + 4); ++i)
+	{
+		const auto t = R32(p + kHeader + i * kNode + 4);
+		if (t == ImageTexture || t == UvMap || t == NormalMap) return true;
+	}
+	return false;
+}
 inline bool ValidGraph(const unsigned char *p, unsigned n)
 {
-	if (!p || n < kHeader || R32(p) != kVersion) return false;
+	if (!p || n < kHeader || (R32(p) != kVersion && R32(p) != 5)) return false;
 	const unsigned nodes = R32(p + 4), links = R32(p + 8), surface = R32(p + 12);
-	if (!nodes || nodes > kMaxNodes || links > kMaxLinks || !surface || surface > kMaxId ||
+	if ((R32(p)==5 && (nodes>64 || links>128)) || !nodes || nodes > kMaxNodes || links > kMaxLinks || !surface || surface > kMaxId ||
 			U64(kHeader) + U64(nodes) * kNode + U64(links) * kLink != n ||
 			!R64(p + 16) || R64(p + 16) != StructureHash(p, n)) return false;
 	unsigned previous = 0;
@@ -120,6 +183,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 		const unsigned from = R32(link), to = R32(link + 8), socket = R32(link + 12);
 		if (!from || !to || from > kMaxId || to > kMaxId || from == to ||
 				!socket || socket >= kSocketStride) return false;
+		if(R32(p)==5 && TypeOf(p,to)==Principled && socket>10)return false;
 		const unsigned input = InputType(TypeOf(p, to), socket), target = Field(to, socket);
 		const unsigned output = OutputType(TypeOf(p, from), R32(link + 4));
 		const bool numeric = (input == Scalar || input == Color3) && (output == Scalar || output == Color3);
@@ -136,14 +200,19 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 			const unsigned id = R32(p + kHeader + i * kNode);
 			if (done[id]) continue;
 			bool ready = true;
-			unsigned inputs = 0;
+			unsigned inputs = 0, closureInputs = 0;
 			for (unsigned j = 0; j < links; ++j)
 			{
 				const auto *link = p + firstLink + j * kLink;
-				if (R32(link + 8) == id) { ++inputs; ready = ready && done[R32(link)]; }
+				if (R32(link + 8) == id)
+				{
+					++inputs; ready = ready && done[R32(link)];
+					if (InputType(TypeOf(p, id), R32(link + 12)) == Closure) ++closureInputs;
+				}
 			}
 			if (TypeOf(p, id) == AddClosure && inputs != 2) return false;
-			if (TypeOf(p, id) == RgbToBw && inputs != 1) return false;
+			if (TypeOf(p, id) == MixClosure && closureInputs != 2) return false;
+			if ((TypeOf(p, id) == RgbToBw || TypeOf(p, id) == RgbSplit) && inputs != 1) return false;
 			if (ready) { done[id] = true; ++completed; progress = true; }
 		}
 		if (!progress) break;
@@ -163,7 +232,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 inline bool ValidValue(const unsigned char *p, unsigned n)
 {
 	if (!p || n < kValueHeader || !R64(p) || R32(p + 12)) return false;
-	const unsigned type = R32(p + 8), size = type == Scalar ? 4 : (type == Color3 ? 12 : 0);
+	const unsigned type = R32(p + 8), size = type == Scalar ? 4 : ((type == Color3 || type == Vector3) ? 12 : 0);
 	if (type == Utf8)
 	{
 		if (n <= kValueHeader || n > kValueHeader + 32768 || p[n - 1]) return false;
@@ -185,14 +254,34 @@ inline bool ValidParameter(unsigned type, unsigned socket, const unsigned char *
 		const unsigned v = R32(p + kValueHeader);
 		return socket == 2 ? v <= 3 : v <= (socket == 5 ? 4u : 3u);
 	}
+	if (ParameterType(type, socket) == Utf8) return true;
+	if (ParameterType(type, socket) == Word)
+	{
+		const unsigned v = R32(p + kValueHeader);
+		return type == NormalMap ? v <= (socket == 2 ? 2u : 1u) : v <= 1;
+	}
 	for (unsigned i = kValueHeader; i < n; i += 4)
 	{
 		const float f = RF(p + i);
+		if (type == Mapping) { if (socket == 3 && f == 0) return false; continue; }
+		if (type == NormalMap) { if (f < 0 || f > (socket == 5 ? 1.0f : 1.0e6f)) return false; continue; }
+		if (type == Bump) { if (f > 1.0e6f || f < (socket == 4 ? -1.0e6f : 0.0f)) return false; continue; }
+		if (type == ColorAdjust) { if (f < -1.0e9f || f > 1.0e9f) return false; continue; }
+		if (type == MixColor) { if (socket == 1 && (f < 0 || f > 1)) return false; continue; }
+		if (type == MixClosure || type == Transparent) { if (f < 0 || f > 1) return false; continue; }
+		if (type == MaskMultiply) continue;
 		if (type == Value) continue; // Explicit numeric node can hold negative values.
+		if (type == Principled && socket==10) continue;
+        // RGB primaries conversion can legitimately leave [0,1]. This is
+        // scene-linear data, not a scalar weight. Cycles applies its own
+        // closure-domain max/min (kernel/svm/closure.h); retain the RGB here.
+        const bool linearRgb = (type == Principled && (socket == 1 || socket == 2 || socket == 12 || socket == 16)) ||
+            (type == Diffuse && socket == 1) || (type == Emission && socket == 1) || type == Color;
+        if (linearRgb) { if (f < -1.0e9f || f > 1.0e9f) return false; continue; }
 		if (f < 0) return false;
 		if (type == Principled)
 		{
-			if (socket == 5) { if (f < 1 || f > 100) return false; }
+			if (socket == 5 || socket==14) { if (f < 1 || f > 100) return false; }
 			else if (socket != 2 && socket != 9 && f > 1) return false;
 		}
 		if (type == Diffuse && f > 1) return false;
@@ -221,9 +310,18 @@ inline unsigned LegacyGraph(unsigned model, unsigned char *p)
 	W64(p + 16, StructureHash(p, n));
 	return n;
 }
+inline unsigned ExtendedDefault(unsigned socket, unsigned char *p, U64 structure)
+{
+ const unsigned type=ParameterType(Principled,socket),bytes=(type==Color3||type==Vector3)?12:4;
+ W64(p,structure);W32(p+8,type);W32(p+12,0);
+ float v=socket==12||socket==16?1.0f:(socket==13?.03f:(socket==14?1.5f:(socket==17?.5f:0.0f)));
+ for(unsigned i=0;i<bytes;i+=4)WF(p+kValueHeader+i,v);
+ return kValueHeader+bytes;
+}
 // The old 52-byte record already has working-space color and combined emission.
 inline unsigned LegacyParameter(const unsigned char *legacy, unsigned node, unsigned socket, unsigned char *p, U64 structure)
 {
+	if (socket>=10) return ExtendedDefault(socket,p,structure);
 	const unsigned model = R32(legacy), type = model ? Principled : (node == 1 ? Diffuse : Emission);
 	const unsigned valueType = ParameterType(type, socket), bytes = valueType == Color3 ? 12 : 4;
 	W64(p, structure); W32(p + 8, valueType); W32(p + 12, 0);

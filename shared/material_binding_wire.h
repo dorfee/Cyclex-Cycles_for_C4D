@@ -6,6 +6,9 @@ namespace cinecycles::delta::binding
 {
 // Bit 16 was binding v1: old/new pairs reject one another before scene data.
 constexpr unsigned kFeature = 1u << 18, kVersion = 2;
+// Same v2 record; paired workers now consume its Flat axis and accept signed
+// scene-linear RGB just as the pinned Cycles shader kernel does.
+constexpr unsigned kNativeShadingFeature = 1u << 26;
 constexpr unsigned kMapField = 4, kMetaField = 5, kMapHeader = 24, kMetaHeader = 8;
 constexpr unsigned kSlot = 16, kRecord = 152, kMaxSlots = 4096, kNoUv = 0xffffffffu;
 // Appended absolute Offset U/V, Tiles U/V. Length is the same native scale.

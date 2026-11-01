@@ -37,6 +37,17 @@ int main()
 	session.Invalidate();
 	session.SnapshotDisplayed();
 	Require(session.state == State::Stopped, "late observations revive stopped session");
+	// Document switch is a stop, not another full load. Retired acknowledgements
+	// and queued presentation notifications cannot revive its state.
+	const auto stoppedEpoch = session.epoch;
+	session.WorkerApplied();
+	session.BeginApply();
+	Require(session.state == State::Stopped && session.epoch == stoppedEpoch,
+		"retired document ACK revives stopped session or changes epoch");
+	session.BeginFullLoad();
+	session.WorkerApplied();
+	Require(session.epoch == stoppedEpoch + 1 && session.state == State::Synchronized,
+		"explicit start after document switch does not establish a new session");
 	session.BeginFullLoad();
 	session.Fail();
 	session.SnapshotDisplayed();
