@@ -70,6 +70,10 @@ struct IncrementalScene
 		maxon::HashMap<String, Int> lightLookup;
 		Bool moDataLights = false, generatedPresent = false, generatedOn = false, lightRegistryRegistered = false;
 		String lightDiagnostic;
+        Bool particleKnown = false, particleOn = false;
+        UInt64 particleBytes = 0;
+        String particleWarning;
+        FeedbackContext particleContext;
 		UInt64 signature = 0, tags = 0, lastCheck = 0, lastChange = 0, missingCacheSince = 0;
 		UInt64 dataStamp = 0, lastMotionCheck = 0, lastDataCheck = 0;
 		UInt32 dirty = 0, cacheDirty = 0;
@@ -327,8 +331,8 @@ struct IncrementalScene
 				if (!m::ValidParameter(m::Principled, socket, value, size, generation))
 				{
 					rejected = true;
-					reason = String("Invalid Cinecycles material socket ") + String::IntToString(Int32(socket));
-					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid Cinecycles material socket range."_s);
+					reason = String("Invalid Cyclex material socket ") + String::IntToString(Int32(socket));
+					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid Cyclex material socket range."_s);
 				}
 				AppendField(draft, { id, delta::Material, m::Field(surface.id, socket) }, value, size) iferr_return;
 			}
@@ -470,7 +474,7 @@ struct IncrementalScene
 			{
 				item->imagePending = true; ++stats.pendingImages;
 				if (!item->placeholder)
-					MaterialDiagnostic(String("Cinecycles: resolving image resource for '") + source->GetName() + String("' in background."));
+					MaterialDiagnostic(String("Cyclex: resolving image resource for '") + source->GetName() + String("' in background."));
 			}
 			return maxon::OK;
 		}
@@ -478,10 +482,10 @@ struct IncrementalScene
 		if (item)
 		{
 			if (placeholder && (!item->placeholder || item->warning != reason))
-				MaterialDiagnostic(String("Cinecycles [X]: material '") + source->GetName() +
+				MaterialDiagnostic(String("Cyclex [X]: material '") + source->GetName() +
 					String("' id=") + String::IntToString(Int64(id)) + String(" uses a magenta placeholder: ") + reason);
 			else if (!placeholder && item->placeholder)
-				MaterialDiagnostic(String("Cinecycles: material '") + source->GetName() +
+				MaterialDiagnostic(String("Cyclex: material '") + source->GetName() +
 					String("' id=") + String::IntToString(Int64(id)) + String(" restored by material delta."));
 			if (placeholder != item->placeholder)
 			{
@@ -492,7 +496,7 @@ struct IncrementalScene
 			if (item->imagePending)
 			{
 				item->imagePending = false; --stats.pendingImages;
-				if (!placeholder) MaterialDiagnostic(String("Cinecycles: image resource resolution completed for '") + source->GetName() + String("'."));
+				if (!placeholder) MaterialDiagnostic(String("Cyclex: image resource resolution completed for '") + source->GetName() + String("'."));
 			}
 			item->placeholder = placeholder;
 			item->warning = placeholder ? reason : String();
@@ -731,7 +735,7 @@ struct IncrementalScene
 			const auto handle = uvTag->GetDataAddressR();
 			if (!handle || uvTag->GetDataCount() != mesh->GetPolygonCount())
 			{
-				GePrint(String("Cinecycles: UVW polygon domain unavailable on '") + mesh->GetName() + String("'."));
+				GePrint(String("Cyclex: UVW polygon domain unavailable on '") + mesh->GetName() + String("'."));
 				continue; // No guessed source/cache UVs and no fabricated zero coordinates.
 			}
 			const String name = tag->GetName();
@@ -777,7 +781,7 @@ struct IncrementalScene
 			if (!valid)
 			{
 				bytes.Resize(start) iferr_return;
-				GePrint(String("Cinecycles: non-finite UVW map ignored on '") + mesh->GetName() + String("'."));
+				GePrint(String("Cyclex: non-finite UVW map ignored on '") + mesh->GetName() + String("'."));
 				continue;
 			}
 			++maps;
@@ -1069,7 +1073,7 @@ struct IncrementalScene
 					{
 						const char *realNames[] = { "Offset U", "Offset V", "Length U", "Length V", "Tiles U", "Tiles V" };
 						const char *wordNames[] = { "Tile", "Seamless", "Mix", "Side" };
-						String detail = String("Cinecycles [X]: Material Tag '") + tag->GetName() +
+						String detail = String("Cyclex [X]: Material Tag '") + tag->GetName() +
 							String("' on '") + mesh->GetName() + String("': ") + (invalidTransform ? String("invalid UV transform;") : String("unsupported parameters:"));
 						for (Int32 i = 0; i < 6; ++i)
 							if (invalidTransform && values[i] != realDefaults[i]) detail += String(" ") + String(realNames[i]) +
@@ -1129,7 +1133,7 @@ struct IncrementalScene
 			Add({ surface.id, delta::Mesh, delta::binding::kMetaField }, meta.GetFirst(), meta.GetCount()) iferr_return;
 			surface.metadataHash = hash; surface.metadataInitialized = true;
 			if (!(warningFlags & delta::binding::ParametersPending) && (surface.warningFlags & delta::binding::ParametersPending))
-				MaterialDiagnostic(String("Cinecycles: Material Tag parameter restriction cleared on '") + mesh->GetName() + String("'."));
+				MaterialDiagnostic(String("Cyclex: Material Tag parameter restriction cleared on '") + mesh->GetName() + String("'."));
 			surface.warningFlags = warningFlags;
 		}
 		return maxon::OK;
@@ -1163,8 +1167,8 @@ struct IncrementalScene
 			if (!link) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
 			link->SetLink(tag);
 			iferr (warnedCompositing.Append(link)) { BaseLink::Free(link); return err; }
-			GePrint(String("Cinecycles: non-default Compositing Tag on '") + object->GetName() +
-				String("' is ignored. Use Cinecycles Object Tag overrides; nothing was converted."));
+			GePrint(String("Cyclex: non-default Compositing Tag on '") + object->GetName() +
+				String("' is ignored. Use Cyclex Object Tag overrides; nothing was converted."));
 		}
 		return maxon::OK;
 	}
@@ -1288,6 +1292,193 @@ struct IncrementalScene
 		surface.renderable = true;
 		return maxon::OK;
 	}
+
+    void ParticleDiagnostic(Root& root, BaseObject *object, const String& reason)
+    {
+        if (referenceOnly || reason == root.particleWarning) return;
+        FeedbackContext context;
+        context.document = document->GetDocumentName().GetString();
+        context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0);
+        context.entity = root.id;
+        context.path = object->GetName();
+        if (reason.IsPopulated()) Feedback(FeedbackLevel::Warning,"particle.capture"_s,reason,context);
+        else FeedbackResolved("particle.capture"_s,context);
+        root.particleWarning = reason;
+        root.particleContext = context;
+    }
+    maxon::Result<void> RetireParticles(Root& root)
+    {
+        iferr_scope;
+        if (root.particleKnown) { Word(delta::Particle, root.id, 0, 0) iferr_return; }
+        root.particleOn = false;
+        root.particleBytes = 0;
+        return maxon::OK;
+    }
+    // Matrix/property-only updates also run in the existing Draw observer.
+    // No particle channel or material graph access is permitted on that path.
+    maxon::Result<void> ParticleObjectFields(Root& root, BaseObject *object, const Inherited& inheritance)
+    {
+        iferr_scope;
+        namespace f = delta::particle;
+        UChar matrix[48]; PutMatrix(matrix,object->GetMg());
+        if (!delta::ValidScalar({root.id,delta::Particle,f::Transform},matrix,sizeof(matrix)))
+        {
+            // Retirement/diagnostics are completed by the next safe data poll.
+            if (!motionOnly)
+            {
+                ParticleDiagnostic(root,object,"Particle group skipped: non-invertible/non-finite transform."_s);
+                RetireParticles(root) iferr_return;
+            }
+            return maxon::OK;
+        }
+        Add({root.id,delta::Particle,f::Transform},matrix,sizeof(matrix)) iferr_return;
+        const auto& props = inheritance.objectProperties;
+        Word(delta::Particle,root.id,f::Visible,inheritance.visible && !inheritance.excluded ? 1 : 0) iferr_return;
+        Word(delta::Particle,root.id,f::Rays,props.rays) iferr_return;
+        Word(delta::Particle,root.id,f::Holdout,props.holdout ? 1 : 0) iferr_return;
+        Word(delta::Particle,root.id,f::PassId,props.passId) iferr_return;
+        UChar terminator[8];
+        PutFloat(terminator,props.terminatorGeometry); PutFloat(terminator+4,props.terminatorShading);
+        Add({root.id,delta::Particle,f::Terminator},terminator,sizeof(terminator)) iferr_return;
+        return maxon::OK;
+    }
+    maxon::Result<void> ParticleFields(Root& root, BaseObject *object, const Inherited& inheritance)
+    {
+        iferr_scope;
+        namespace f = delta::particle;
+        root.particleKnown = true;
+        Int32 mode = CC_OBJECT_PARTICLE_MODE_OPTIMIZED_SPHERES;
+        Float radiusScale = 1;
+        // A tag on an ancestor is not an implicit particle override. This
+        // group applies only to the Particle Group that owns the enabled tag.
+        if (auto *tag = object->GetTag(kCinecyclesObjectTagId))
+        {
+            const auto& data = tag->GetDataInstanceRef();
+            if (data.GetBool(CC_TAG_ENABLED,true) && data.GetBool(CC_OBJECT_OVERRIDE_PARTICLES,false))
+            {
+                mode = data.GetInt32(CC_OBJECT_PARTICLE_MODE,0);
+                radiusScale = data.GetFloat(CC_OBJECT_PARTICLE_RADIUS_SCALE,1);
+            }
+        }
+        if (mode == CC_OBJECT_PARTICLE_MODE_DISABLED)
+        {
+            ParticleDiagnostic(root,object,String());
+            return RetireParticles(root);
+        }
+        if (!f::SupportedMode(unsigned(mode)))
+        {
+            ParticleDiagnostic(root,object,String("Particle group skipped: unsupported mode ") + String::IntToString(mode) +
+                String(" [X]. Custom Objects, Point and Quad Instances are not implemented; no sphere fallback was applied."));
+            return RetireParticles(root);
+        }
+        UChar scalar[4]; PutFloat(scalar,Float32(radiusScale));
+        if (!delta::ValidScalar({root.id,delta::Particle,f::RadiusScale},scalar,sizeof(scalar)))
+        {
+            ParticleDiagnostic(root,object,"Particle group skipped: radius scale must be finite and within 0.001..100."_s);
+            return RetireParticles(root);
+        }
+        UChar matrix[48]; PutMatrix(matrix,object->GetMg());
+        if (!delta::ValidScalar({root.id,delta::Particle,f::Transform},matrix,sizeof(matrix)))
+        {
+            ParticleDiagnostic(root,object,"Particle group skipped: non-invertible/non-finite transform."_s);
+            return RetireParticles(root);
+        }
+        auto *group = static_cast<ParticleGroupObject *>(object);
+        const auto positions = group->GetParticlePositionsR();
+        const Int count = positions.GetCount();
+        if (!count) { ParticleDiagnostic(root,object,String()); return RetireParticles(root); }
+        if (count < 0 || UInt64(count) > f::kMaxCount)
+        {
+            ParticleDiagnostic(root,object,String("Particle group skipped before allocation: count=") + String::IntToString(count) +
+                String(" exceeds 1,048,576 particles/group. No truncation."));
+            return RetireParticles(root);
+        }
+        // Include newly discovered author materials in the pending scene budget.
+        const UInt64 material = MaterialId(inheritance.material) iferr_return;
+        // Check limits and the total budget BEFORE allocating/copying any channel.
+        const UInt64 bytes = UInt64(count)*32 + 512;
+        UInt64 particleBytes = bytes;
+        for (const auto& other : roots)
+            if (other.id != root.id && other.active) particleBytes += other.particleBytes;
+        UInt64 sceneBytes = delta::kHeader;
+        if (mailbox && !mailbox->SceneBytesExcludingParticle(root.id,sceneBytes))
+            return maxon::OK; // Preserve last ready cloud; retry in the next safe data poll.
+        for (const auto& update : updates)
+            if (update.key.kind != delta::Particle || update.key.id != root.id)
+                sceneBytes += UInt64(update.data.GetCount()) + delta::kOperation;
+        if (count > f::kMaxCount || particleBytes > f::kMaxCaptureBytes ||
+            sceneBytes + bytes > scene_limits::kMaxSnapshotBytes)
+        {
+            ParticleDiagnostic(root,object,String("Particle group skipped before allocation: count=") + String::IntToString(count) +
+                String("; limits: 1,048,576 particles/group, 64 MiB particle payload, 256 MiB scene. No truncation."));
+            return RetireParticles(root);
+        }
+        const auto radii = group->GetParticleRadiiR();
+        const auto colors = group->GetParticleColorsR();
+        if ((radii.GetCount() && radii.GetCount() != count) || (colors.GetCount() && colors.GetCount() != count))
+        {
+            ParticleDiagnostic(root,object,"Particle group skipped: channel count differs from position count; evaluated data may be stale."_s);
+            return RetireParticles(root);
+        }
+        // Validate the exact Float32 values sent to the receiver before publishing.
+        for (Int i = 0; i < count; ++i)
+        {
+            const auto& position = positions[i];
+            const Float32 radius = Float32((radii.GetCount() ? radii[i] : 1.0f)*kScale);
+            Bool valid = delta::Finite(Float32(position.x*kScale)) && delta::Finite(Float32(position.y*kScale)) &&
+                delta::Finite(Float32(position.z*kScale)) && delta::Finite(radius) && radius >= 0 &&
+                delta::Finite(radius*Float32(radiusScale));
+            if (colors.GetCount())
+            {
+                const auto& c = colors[i];
+                valid = valid && delta::Finite(c.r) && delta::Finite(c.g) && delta::Finite(c.b) && delta::Finite(c.a) &&
+                    c.r >= 0 && c.g >= 0 && c.b >= 0 && c.a >= 0 && c.a <= 1;
+            }
+            if (!valid)
+            {
+                ParticleDiagnostic(root,object,String("Particle group skipped: invalid position/radius/RGBA at particle ") + String::IntToString(i));
+                return RetireParticles(root);
+            }
+        }
+        // Optional SDK channels are materialized as explicit defaults on every
+        // capture. Losing a channel therefore replaces the previous array too.
+        maxon::BaseArray<UChar> positionsBytes, radiiBytes, colorsBytes;
+        positionsBytes.Resize(count*12) iferr_return;
+        radiiBytes.Resize(count*4) iferr_return;
+        colorsBytes.Resize(count*16) iferr_return;
+        for (Int i = 0; i < count; ++i)
+        {
+            PutVector(positionsBytes.GetFirst()+i*12,positions[i]*kScale);
+            PutFloat(radiiBytes.GetFirst()+i*4,(radii.GetCount() ? radii[i] : 1.0f)*kScale);
+            UChar *c = colorsBytes.GetFirst()+i*16;
+            // ColorA32 is floating point RGBA, not integer bytes. No /255,
+            // display gamma or extra display transform belongs in this capture.
+            PutFloat(c,colors.GetCount() ? colors[i].r : 1.0f);
+            PutFloat(c+4,colors.GetCount() ? colors[i].g : 1.0f);
+            PutFloat(c+8,colors.GetCount() ? colors[i].b : 1.0f);
+            PutFloat(c+12,colors.GetCount() ? colors[i].a : 1.0f);
+        }
+        UChar materialBytes[8]; delta::W64(materialBytes,material);
+        Add({root.id,delta::Particle,f::Position},positionsBytes.GetFirst(),positionsBytes.GetCount()) iferr_return;
+        Add({root.id,delta::Particle,f::Radius},radiiBytes.GetFirst(),radiiBytes.GetCount()) iferr_return;
+        Add({root.id,delta::Particle,f::Color},colorsBytes.GetFirst(),colorsBytes.GetCount()) iferr_return;
+        Add({root.id,delta::Particle,f::Material},materialBytes,sizeof(materialBytes)) iferr_return;
+        Word(delta::Particle,root.id,f::Count,UInt32(count)) iferr_return;
+        Word(delta::Particle,root.id,f::Version,f::kVersion) iferr_return;
+        Word(delta::Particle,root.id,f::Mode,UInt32(mode)) iferr_return;
+        Add({root.id,delta::Particle,f::RadiusScale},scalar,sizeof(scalar)) iferr_return;
+        ParticleObjectFields(root,object,inheritance) iferr_return;
+        Word(delta::Particle,root.id,f::Present,1) iferr_return;
+        root.particleOn = true;
+        root.particleBytes = bytes;
+        String warning;
+        if (mode == CC_OBJECT_PARTICLE_MODE_SPHERE_INSTANCES)
+            warning = "Sphere Instances uses Cycles native PointCloud spheres (equivalent geometry); custom prototypes are not applied."_s;
+        if (!inheritance.material)
+            warning += String(warning.IsEmpty() ? "" : " | ") + String("No assigned material: neutral material used. The explicit Particle Material preset is not implemented yet.");
+        ParticleDiagnostic(root,object,warning);
+        return maxon::OK;
+    }
 
     maxon::Result<Bool> SurfaceTransform(Surface& surface,PolygonObject *mesh,const Matrix& matrix,const String& cachePath)
     {
@@ -1681,7 +1872,7 @@ struct IncrementalScene
 		const UInt64 dataStamp = DataStamp(object);
 		// Recovery audit also notices assignment edits which did not propagate a
 		// coarse dirty stamp. SurfaceNode still skips unchanged vertices/normals.
-		if (!forceDataCapture && root.initialized && !root.waitingCache && dataStamp == root.dataStamp &&
+		if (!forceDataCapture && root.initialized && !root.waitingCache && dataStamp == root.dataStamp && object->GetType() != Ofpgroup &&
 			GetTickCount64() - root.lastDataCheck < 500)
 		{
 			root.lastCheck = GetTickCount64();
@@ -1705,9 +1896,15 @@ struct IncrementalScene
 		const UInt64 now = GetTickCount64();
 		root.lastCheck = now;
 		++stats.checked;
-		if (object->IsInstanceOf(Olight))
-		{
-			if (ConsumedLightSource(object))
+        if (object->GetType() == Ofpgroup)
+        {
+            WaitingCache(root,false);
+            if (!root.surfaces.IsEmpty()) { RetireSurfaces(root) iferr_return; }
+            ParticleFields(root,object,inheritance) iferr_return;
+        }
+        else if (object->IsInstanceOf(Olight))
+        {
+            if (ConsumedLightSource(object))
 			{
 				Word(delta::Light, root.id, 0, 0) iferr_return;
 				root.lightOn = false;
@@ -1789,7 +1986,8 @@ struct IncrementalScene
 			}
 			else { if (polygon)
 				{ SurfaceNode(root, static_cast<PolygonObject *>(object), object->GetMg(),
-					"source"_s, inheritance, forceGeometry) iferr_return; } }
+					"source"_s, inheritance, forceGeometry) iferr_return; }
+                }
 			root.signature = signature;
 			root.layoutKind = layoutKind;
 		} } }
@@ -1858,8 +2056,12 @@ struct IncrementalScene
 		for (auto& root : roots)
 			{ if (!root.seen && root.active)
 			{
-				RetireSurfaces(root) iferr_return;
-				RetireGeneratedLights(root, true) iferr_return;
+                RetireSurfaces(root) iferr_return;
+                RetireParticles(root) iferr_return;
+                if (root.particleWarning.IsPopulated() && !referenceOnly)
+                    FeedbackResolved("particle.capture"_s,root.particleContext);
+                root.particleWarning = String();
+                RetireGeneratedLights(root, true) iferr_return;
 				WaitingCache(root, false);
 				root.missingCacheSince = 0;
 				if (root.light)
@@ -2233,7 +2435,7 @@ IncrementalNormalsGate(String& error)
 				++passed;
 			}
 	result = passed == 30 ? 1 : -1;
-	GePrint(String("Cinecycles SDK normals gate: ") + String::IntToString(passed) +
+	GePrint(String("Cyclex SDK normals gate: ") + String::IntToString(passed) +
 					String("/30; max position error=") + String::FloatToString(worstPosition) +
 					String("; max normal error=") + String::FloatToString(worstNormal));
 	return result == 1;

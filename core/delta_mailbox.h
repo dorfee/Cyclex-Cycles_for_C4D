@@ -202,6 +202,12 @@ class Mailbox
 		return presence && presence->key.id && presence->value && presence->value->size == 4 &&
 				!R32(presence->value->data);
 	}
+    bool InactiveParticle(U64 id) const // Caller holds _lock.
+    {
+        const Slot *presence = Find({id, Particle, 0});
+        return presence && presence->key.id && presence->value && presence->value->size == 4 &&
+            !R32(presence->value->data);
+    }
 	void ReleaseSent()
 	{
 		for (unsigned i = 0; i < _sentCount; ++i)
@@ -275,6 +281,23 @@ public:
 		_slots = static_cast<Slot *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Slot) * _capacity));
 		return _slots && _event;
 	}
+    bool SceneBytesExcludingParticle(U64 id, U64& bytes)
+    {
+        // The main-thread observer must not wait for transport ownership.
+        if (!TryAcquireSRWLockShared(&_lock)) return false;
+        bytes = kHeader;
+        for (unsigned i = 0; i < _capacity; ++i)
+        {
+            const auto& slot = _slots[i];
+            if (!slot.value || (slot.key.kind == Particle && slot.key.id == id) ||
+                (slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
+                (slot.key.kind == Particle && slot.key.field && InactiveParticle(slot.key.id)) ||
+                !ActiveMaterialSocket(slot)) continue;
+            bytes += kOperation + slot.value->size;
+        }
+        ReleaseSRWLockShared(&_lock);
+        return true;
+    }
 	// Inputs are privately captured before entering this short lock. A busy lock
 	// returns false; observer retains its dirty candidate and retries next service.
 	bool Publish(const Field *fields, unsigned count, U64 observedMs)
@@ -311,10 +334,10 @@ public:
 		}
 		unsigned tombstones = 0;
 		for (unsigned i = 0; i < count; ++i)
-			if (fields[i].key.kind == Object && !fields[i].key.field && fields[i].size == 4 &&
+			if ((fields[i].key.kind == Object || fields[i].key.kind == Particle) && !fields[i].key.field && fields[i].size == 4 &&
 					fields[i].data && !R32(fields[i].data)) ++tombstones;
 		auto **retiredMeshes = tombstones ? static_cast<Blob **>(HeapAlloc(GetProcessHeap(), 0,
-				SIZE_T(tombstones) * 10 * sizeof(Blob *))) : nullptr;
+				SIZE_T(tombstones) * 28 * sizeof(Blob *))) : nullptr;
 		if (tombstones && !retiredMeshes) return false;
 		unsigned retiredCount = 0;
 		auto **prepared =
@@ -359,17 +382,21 @@ public:
 				}
 			// Keep tombstone/cheap object state, but not superseded vertex, UV or
 			// assignment buffers. In-flight Sent owns its independent references.
-			if (ok && tombstones)
-				for (unsigned i = 0; i < count; ++i)
-					if (fields[i].key.kind == Object && !fields[i].key.field &&
-							fields[i].size == 4 && fields[i].data && !R32(fields[i].data) && InactiveMesh(fields[i].key.id))
-						for (unsigned field = 1; field <= 5; ++field)
-						{
-							auto *slot = Find({ fields[i].key.id, Mesh, field });
-							if (!slot || !slot->key.id) continue;
-							if (slot->value) { retiredMeshes[retiredCount++] = slot->value; slot->value = nullptr; changed = true; }
-							if (slot->ack) { retiredMeshes[retiredCount++] = slot->ack; slot->ack = nullptr; }
-						}
+            if (ok && tombstones)
+                for (unsigned i = 0; i < count; ++i)
+                    if (!fields[i].key.field && fields[i].size == 4 && fields[i].data && !R32(fields[i].data))
+                    {
+                        const bool mesh = fields[i].key.kind == Object && InactiveMesh(fields[i].key.id);
+                        const bool particle = fields[i].key.kind == Particle && InactiveParticle(fields[i].key.id);
+                        if (!mesh && !particle) continue;
+                        for (unsigned field = 1; field <= (mesh ? 5u : 14u); ++field)
+                        {
+                            auto *slot = Find({fields[i].key.id, mesh ? Mesh : Particle, field});
+                            if (!slot || !slot->key.id) continue;
+                            if (slot->value) { retiredMeshes[retiredCount++] = slot->value; slot->value = nullptr; changed = true; }
+                            if (slot->ack) { retiredMeshes[retiredCount++] = slot->ack; slot->ack = nullptr; }
+                        }
+                    }
 			if (changed)
 			{
 				InterlockedIncrement64(&_generation);
@@ -511,7 +538,8 @@ public:
 		{
 			const Slot& slot = _slots[i];
 			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot) ||
-					(slot.key.kind == Mesh && InactiveMesh(slot.key.id)))
+					(slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
+                    (slot.key.kind == Particle && slot.key.field && InactiveParticle(slot.key.id)))
 				continue;
 			_sent[_sentCount++] = { slot.key, slot.value, slot.ack };
 			Blob::Keep(slot.value);
@@ -628,7 +656,8 @@ public:
 			Slot *slot = Find(_sent[i].key);
 			// Do not reattach a large old mesh ACK after the main thread has
 			// retired its entity. Sent releases those refs on the transport thread.
-			if (_sent[i].key.kind == Mesh && InactiveMesh(_sent[i].key.id)) continue;
+			if ((_sent[i].key.kind == Mesh && InactiveMesh(_sent[i].key.id)) ||
+                (_sent[i].key.kind == Particle && _sent[i].key.field && InactiveParticle(_sent[i].key.id))) continue;
 			Blob::Keep(_sent[i].value);
 			Blob *old = slot->ack;
 			slot->ack = _sent[i].value;

@@ -90,13 +90,13 @@ maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool standard
 {
  iferr_scope;
  auto *owner=static_cast<NodeMaterial *>(material);
- if (owner->HasSpace(kSpace)) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"An existing Cinecycles graph is never overwritten."_s);
+ if (owner->HasSpace(kSpace)) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"An existing Cyclex graph is never overwritten."_s);
  Bool created=false,complete=false;
  finally
  {
   if (created && !complete)
   {
-   iferr (owner->RemoveGraph(kSpace)) GePrint(String("Cinecycles converter cleanup: ")+String(err.ToString()));
+   iferr (owner->RemoveGraph(kSpace)) GePrint(String("Cyclex converter cleanup: ")+String(err.ToString()));
   }
  };
  owner->CreateEmptyGraph(kSpace) iferr_return;created=true;
@@ -245,15 +245,15 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
 {
  iferr_scope;
  if (!doc || !GeIsMainThreadAndNoDrawThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Conversion requires the main thread outside drawing."_s);
- if (!g_spaceReady) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Cinecycles node space is not ready."_s);
+ if (!g_spaceReady) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Cyclex node space is not ready."_s);
  StopAllThreads();
  maxon::BaseArray<Plan> plans;Int skipped=0;
  finally {for (auto& plan:plans) if (plan.prepared && !plan.prepared->GetDocument()) BaseMaterial::Free(plan.prepared);StatusClear();};
  AutoAlloc<AtomArray> selected;
  if (!selected) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
  doc->GetActiveMaterials(*selected);
- report="Cinecycles Material Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
- report+=String("Options: target=")+String(options.standard?"Cycles C":"Cycles B")+
+ report="Cyclex Material Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
+ report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender)")+
   String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action)+
   String(" strict=")+String::IntToString(options.strict?1:0)+String(" filename_guess=")+String::IntToString(options.textureNames?1:0)+
   String(" apply_guessed=")+String::IntToString(options.applyGuessed?1:0)+String(" reread_source=")+String::IntToString(options.rereadSource?1:0)+String("\n");
@@ -273,7 +273,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   if(static_cast<NodeMaterial*>(material)->HasSpace(kSpace))
   {
    if(!options.rereadSource || options.action==Action::AddSpace)
-   {++skipped;report+=String("[SKIP] ")+material->GetName()+String(": existing Cinecycles graph preserved. To recover wires, enable retained-source reconversion with a Copies result mode.\n");continue;}
+   {++skipped;report+=String("[SKIP] ")+material->GetName()+String(": existing Cyclex graph preserved. To recover wires, enable retained-source reconversion with a Copies result mode.\n");continue;}
    const auto spaces=material->GetAllNimbusRefs() iferr_return;Bool retained=false;
    for(const auto& space:spaces)if(space.GetKey()!=kSpace)retained=true;
    if(!retained)
@@ -281,7 +281,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   }
   if (Cancelled()) {report+="Cancelled before publication; scene unchanged.\n"_s;return maxon::OK;}
   auto& plan=plans.Append() iferr_return;plan.source=material;
-  StatusSetText(String("Cinecycles: ")+material->GetName());
+  StatusSetText(String("Cyclex: ")+material->GetName());
   const auto read=[&]() -> maxon::Result<void>
   {
    iferr_scope;
@@ -327,7 +327,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   if (!plan.prepared) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
   Fill(plan.prepared,plan,options.standard) iferr_return;
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
-  plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cycles C]"):String(" [Cycles B]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
+  plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
  if (!apply || !ready)
  {report+=String("Ready: ")+String::IntToString(ready)+String("; skipped: ")+String::IntToString(skipped)+String("; scene unchanged.\n");return maxon::OK;}
@@ -434,11 +434,11 @@ class Dialog final : public GeDialog
 public:
  Bool CreateLayout() override
  {
-  SetTitle("Cinecycles Material Converter"_s);
+  SetTitle("Cyclex Material Converter"_s);
   AddStaticText(DocumentLabel,BFH_SCALEFIT,0,0,""_s,BORDER_NONE);
   GroupBegin(0,BFH_SCALEFIT,2,0,""_s,0);
   AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Target"_s,BORDER_NONE);AddRadioGroup(Family,BFH_SCALEFIT,1);
-  AddChild(Family,0,"Cycles C — Cinema / RS style"_s);AddChild(Family,1,"Cycles B — Cycles / Blender style"_s);
+  AddChild(Family,0,"Cyclex — Cinema / RS style"_s);AddChild(Family,1,"Cycles (Blender) — Blender style"_s);
   AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Materials"_s,BORDER_NONE);AddRadioGroup(Scope,BFH_SCALEFIT,1);
   AddChild(Scope,0,"Selected in Material Manager"_s);AddChild(Scope,1,"All materials in this document"_s);
   AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Result"_s,BORDER_NONE);AddRadioGroup(Mode,BFH_SCALEFIT,1);

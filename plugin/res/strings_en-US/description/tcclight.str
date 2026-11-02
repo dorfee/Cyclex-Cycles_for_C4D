@@ -1,6 +1,6 @@
 STRINGTABLE tcclight
 {
- tcclight "Cinecycles Light";
+ tcclight "Cyclex Light";
  CC_TAG_ENABLED "Enable Cycles overrides";
  CC_LIGHT_MULTIPLIER "Cycles energy multiplier";
  CC_LIGHT_RADIUS "Cycles Omni radius";

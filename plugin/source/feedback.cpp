@@ -73,10 +73,10 @@ void Log(const Entry& e,const String& action)
    swprintf_s(journalPath,L"%sCinecycles-Feedback-%lu-%llu.jsonl",temp,GetCurrentProcessId(),GetTickCount64());
    journal=CreateFileW(journalPath,FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
   }
-  if (journal==INVALID_HANDLE_VALUE) GePrint(String("Cinecycles Feedback: cannot create JSONL journal in Temp."));
+  if (journal==INVALID_HANDLE_VALUE) GePrint(String("Cyclex Feedback: cannot create JSONL journal in Temp."));
  }
  if (journal!=INVALID_HANDLE_VALUE && !WriteUtf8(journal,Json(e,action)))
-  GePrint(String("Cinecycles Feedback: journal write failed."));
+  GePrint(String("Cyclex Feedback: journal write failed."));
 }
 Bool Same(const Entry& e,const String& code,const FeedbackContext& c)
 { return e.active && e.code==code && e.context.document==c.document && e.context.epoch==c.epoch && e.context.entity==c.entity && e.context.path==c.path && e.context.layer==c.layer && e.context.parameter==c.parameter; }
@@ -104,7 +104,7 @@ class Display final:public GeDialog
 public:
  Bool CreateLayout() override
  {
-  SetTitle(String("Cycles Feedback Display"));
+  SetTitle(String("Cyclex Feedback Display"));
   GroupBegin(1,BFH_SCALEFIT,0,1,String(""),0);
   AddCheckbox(10,BFH_LEFT,0,0,String("Info"));AddCheckbox(11,BFH_LEFT,0,0,String("Warning"));AddCheckbox(12,BFH_LEFT,0,0,String("Error"));
   AddEditText(13,BFH_SCALEFIT,200,0);AddButton(14,BFH_LEFT,0,0,String("Copy"));AddButton(15,BFH_LEFT,0,0,String("Export JSONL"));AddButton(16,BFH_LEFT,0,0,String("Clear view"));GroupEnd();
@@ -120,7 +120,7 @@ public:
   else if (id==15)
   {
    Filename file;
-   if (file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::SAVE,String("Export full Cycles Feedback journal")))
+   if (file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::SAVE,String("Export full Cyclex Feedback journal")))
    {
     FeedbackFlush(); if (journal!=INVALID_HANDLE_VALUE) FlushFileBuffers(journal);
     maxon::Utf16CharBuffer path;
@@ -129,7 +129,7 @@ public:
     iferr (wide.Resize(path.GetCount()+1)) { return true; }
     for (Int i=0;i<path.GetCount();++i) wide[i]=wchar_t(path[i]);
     wide[path.GetCount()]=0;
-    if (!CopyFileW(journalPath,wide.GetFirst(),FALSE)) GePrint(String("Cinecycles Feedback: export failed."));
+    if (!CopyFileW(journalPath,wide.GetFirst(),FALSE)) GePrint(String("Cyclex Feedback: export failed."));
    }
   }
   Refresh();return true;
@@ -164,10 +164,10 @@ void Feedback(FeedbackLevel level,const String& code,const String& text,const Fe
  if (entries.GetCount()>=10000)
  {
   if (entries[0].active && entries[0].level!=FeedbackLevel::Info) --warnings;
-  iferr(entries.Erase(0)){GePrint(String("Cinecycles Feedback: cannot trim message view."));return;}++viewSerial;
+  iferr(entries.Erase(0)){GePrint(String("Cyclex Feedback: cannot trim message view."));return;}++viewSerial;
  }
  Entry e;e.level=level;e.code=code;e.text=text;e.context=context;e.ms=GetTickCount64();
- iferr (entries.Append(e)) { GePrint(String("Cinecycles Feedback: out of memory."));return; }
+ iferr (entries.Append(e)) { GePrint(String("Cyclex Feedback: out of memory."));return; }
  Log(e,String("message"));++serial;SpecialEventAdd(kCinecyclesFeedbackEventId);
  if (level!=FeedbackLevel::Info) ++warnings;
  if (level==FeedbackLevel::Error) OpenFeedback();
@@ -289,7 +289,7 @@ Bool OpenFeedback() { return display && display->Open(DLG_TYPE::ASYNC,kCinecycle
 Bool RegisterFeedback()
 {
  stopping=false;
- return RegisterCommandPlugin(kCinecyclesFeedbackCommandId,String("Cycles Feedback Display"),PLUGINFLAG_HIDEPLUGINMENU,nullptr,String("Material, camera and worker diagnostics"),NewObjClear(Command)) &&
-  RegisterMessagePlugin(kCinecyclesFeedbackEventId,String("Cycles Feedback pump"),0,NewObjClear(Pump));
+ return RegisterCommandPlugin(kCinecyclesFeedbackCommandId,String("Cyclex Feedback Display"),PLUGINFLAG_HIDEPLUGINMENU,nullptr,String("Material, camera and worker diagnostics"),NewObjClear(Command)) &&
+  RegisterMessagePlugin(kCinecyclesFeedbackEventId,String("Cyclex Feedback pump"),0,NewObjClear(Pump));
 }
 }

@@ -238,7 +238,7 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 	{
 		// Solo is explicitly unlit. Only known portable outputs are evaluated;
 		// a closure mixture is not advertised as an exact viewport BRDF.
-		if(_solo.IsEmpty()) return defaults("end source is not a B/C surface");
+		if(_solo.IsEmpty()) return defaults("end source is not a Cyclex or Cycles (Blender) surface");
 		const UInt32 type=GraphCapture::NodeType(surfaceAsset);
 		const char *output=type==v::Wire::ImageTexture?"color":type==v::Wire::MaskMultiply?"value":
 			type==v::Wire::NormalMap||type==v::Wire::Bump?"normal":"color";

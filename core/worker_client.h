@@ -322,7 +322,7 @@ Run(const Options& initial)
 	unsigned size = 0;
 	// Persistent IPR can change snapshot schema between revisions. Negotiate all current schemas.
 	if (persistent || o.final_scene)
-		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv | delta::material::kFeature | delta::kFeatureObjectProperties | delta::binding::kFeature | delta::binding::kNativeShadingFeature | delta::material::kImageFeature | delta::material::kContextFeature | delta::material::kChannelFeature | delta::material::kLayerFeature | delta::material::kPbrFeature | delta::kFeatureCamera : 0));
+		Put32(handshake + 4, 2047u | (o.incremental ? delta::kFeature | delta::kFeatureUv | delta::material::kFeature | delta::kFeatureObjectProperties | delta::binding::kFeature | delta::binding::kNativeShadingFeature | delta::material::kImageFeature | delta::material::kContextFeature | delta::material::kChannelFeature | delta::material::kLayerFeature | delta::material::kPbrFeature | delta::kFeatureCamera | delta::kFeatureParticle : 0));
 	if(o.final_scene&&!persistent)Put32(handshake+4,Get32(handshake+4)&~1024u);
 	if (o.progressive)
 		handshake[4] |= 8;
@@ -407,6 +407,12 @@ Run(const Options& initial)
 	unsigned long long previous_sequence = 0;
 	for (;;) // Many revisions, one process/device connection. Offline callers still render once.
 	{
+        if (o.incremental && delta::RequiresParticles(o.payload, o.payload_size) && !(agreed & delta::kFeatureParticle))
+        {
+            const char message[] = "Worker lacks ParticleSetDesc v1 capability. Update plugin and worker together.";
+            if (o.error) o.error(o.context, 5, message, unsigned(sizeof(message)-1));
+            return Result::UnsupportedFeature;
+        }
 		deadline = GetTickCount64() + o.timeout_ms;
 		// Reuse the frame transport's Windows mapping + scoped handle ownership.
 		// Write once; worker maps read-only. Keep the handle alive through this revision.

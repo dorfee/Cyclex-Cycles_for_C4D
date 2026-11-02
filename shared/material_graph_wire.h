@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6 };
 inline unsigned Field(unsigned node, unsigned socket)
 {
@@ -42,6 +42,9 @@ inline unsigned ParameterCount(unsigned type)
 		case Bump: return 5; // strength, distance, invert, constant height, filter width
 		case Diffuse: case Color: case Value: return 1;
 		case Emission: return 2;
+		case ParticleColor: return 1; // attribute name (Utf8)
+		case ParticleAlpha: return 1; // attribute name (Utf8)
+		case ParticleUserData: return 0; // Reserved: typed channels/defaults not implemented.
 		default: return 0;
 	}
 }
@@ -59,6 +62,8 @@ inline unsigned ParameterType(unsigned type, unsigned socket)
 	if (type == UvMap) return Utf8;
 	if (type == NormalMap) return socket == 3 ? Utf8 : ((socket == 2 || socket == 4) ? Word : (socket == 5 ? Color3 : Scalar));
 	if (type == Bump) return socket == 3 ? Word : Scalar;
+	if (type == ParticleColor || type == ParticleAlpha) return socket == 1 ? Utf8 : Invalid;
+	if (type == ParticleUserData) return Invalid;
 	return (type == Principled && socket <= 2) || type == Diffuse || type == Color ||
 			(type == Emission && socket == 1) ? Color3 : Scalar;
 }
@@ -82,12 +87,15 @@ inline const char *ParameterName(unsigned type, unsigned socket)
 	if (type == NormalMap) { const char *names[] = { "Strength", "Space", "Attribute", "Convention", "Color" }; return names[socket - 1]; }
 	if (type == Bump) { const char *names[] = { "Strength", "Distance", "Invert", "Height", "Filter Width" }; return names[socket - 1]; }
 	if (type == Color || type == Value) return "Value";
+	if (type == ParticleColor || type == ParticleAlpha) return "Attribute";
+    if (type == ParticleUserData) return nullptr;
 	return socket == 1 ? "Color" : "Strength";
 }
 inline unsigned InputType(unsigned type, unsigned socket)
 {
 	// Color/Value have stored parameters, not linkable input sockets.
-	if (type == Color || type == Value || type == UvMap) return Invalid;
+	if (type == Color || type == Value || type == UvMap || type == ParticleColor ||
+			type == ParticleAlpha || type == ParticleUserData) return Invalid;
 	if (type == ImageTexture) return socket == 6 ? Vector3 : Invalid;
 	if (type == Mapping) return socket == 4 ? Vector3 : Invalid;
 	if (type == Principled && socket == 10) return Vector3;
@@ -117,6 +125,9 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
 	if (type == MixClosure || type == Transparent) return Closure;
 	if (type == RgbToBw) return Scalar;
 	if (type == Mapping || type == UvMap || type == NormalMap || type == Bump) return Vector3;
+	if (type == ParticleColor) return Color3;
+	if (type == ParticleUserData) return Invalid;
+	if (type == ParticleAlpha) return Scalar;
 	return type == Color ? Color3 : (type == Value ? Scalar :
 			(type >= Principled && type <= AddClosure ? Closure : Invalid));
 }
@@ -132,6 +143,9 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
 	if (type == RgbToBw) return "Val";
 	if (type == Mapping || type == UvMap) return "Vector";
 	if (type == NormalMap || type == Bump) return "Normal";
+	if (type == ParticleColor) return "Color";
+	if (type == ParticleAlpha) return "Fac"; // Scalar attribute value; Alpha would be 1.
+	if (type == ParticleUserData) return nullptr;
 	return type == Color ? "Color" : (type == Value ? "Value" :
 			(type == Emission ? "Emission" : (type == AddClosure ? "Closure" : "BSDF")));
 }

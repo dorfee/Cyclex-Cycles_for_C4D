@@ -193,7 +193,7 @@ cinema::Bool
 RegisterCinecyclesRenderer()
 {
 	return cinema::RegisterVideoPostPlugin(kCinecyclesRendererId,
-																				 "Cinecycles (Prototype)"_s,
+																				 "Cyclex (Prototype)"_s,
 																				 PLUGINFLAG_VIDEOPOST_ISRENDERER | PLUGINFLAG_VIDEOPOST_ISRENDERER_NET,
 																				 CinecyclesRenderer::Alloc,
 																				 "vpcinecycles"_s,

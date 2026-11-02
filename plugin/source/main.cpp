@@ -36,11 +36,11 @@ cinema::PluginStart()
 	// Auxiliary diagnostics must not remove the renderer and all node assets
 	// when registration of its optional command/pump fails.
 	if (!cinecycles::RegisterFeedback())
-		cinema::GePrint("Cinecycles: Feedback registration failed; renderer remains available."_s);
+		cinema::GePrint("Cyclex: Feedback registration failed; renderer remains available."_s);
 	if (!cinecycles::RegisterViewportDiagnostics())
-		cinema::GePrint("Cinecycles: optional viewport diagnostics unavailable; renderer remains available."_s);
+		cinema::GePrint("Cyclex: optional viewport diagnostics unavailable; renderer remains available."_s);
 	if (!cinecycles::RegisterViewportProbe())
-		cinema::GePrint("Cinecycles: optional RS viewport boundary probe unavailable."_s);
+		cinema::GePrint("Cyclex: optional RS viewport boundary probe unavailable."_s);
 	return true;
 }
 

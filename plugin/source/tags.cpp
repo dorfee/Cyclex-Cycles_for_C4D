@@ -93,7 +93,10 @@ public:
 			return false;
 		if (tag->GetType() == kCinecyclesObjectTagId)
 		{
-			if (id[0].id == CC_OBJECT_OVERRIDE_MOTION) return false;
+            if (id[0].id == CC_OBJECT_OVERRIDE_MOTION || id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_ORDER ||
+                id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_COUNT) return false;
+            if ((id[0].id == CC_OBJECT_OVERRIDE_PARTICLES || ObjectOverrideControl(id[0].id) == CC_OBJECT_OVERRIDE_PARTICLES) &&
+                tag->GetObject()->GetType() != Ofpgroup) return false;
 			if (const Int32 control = ObjectOverrideControl(id[0].id))
 				if (!tag->GetDataInstanceRef().GetBool(control)) return false;
 		}
@@ -222,7 +225,7 @@ EnsureConverterCommand(BaseContainer& parent, Int32 commandId = kCinecyclesConve
 		if (!entry || entry->GetType()!=DA_CONTAINER)
 			continue;
 		BaseContainer menu=*entry->GetContainer();
-		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cinecycles"_s)
+		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s)
 			continue;
 		Bool found=false;
 		for (Int32 j=0;menu.GetIndexId(j)!=NOTOK;++j)
@@ -254,40 +257,40 @@ Bool
 RegisterTags()
 {
 	return RegisterTagPlugin(kCinecyclesCameraTagId,
-													 "Cinecycles Camera"_s,
+													 "Cyclex Camera"_s,
 													 TAG_VISIBLE,
 													 RenderTag::Alloc,
 													 "tcccamera"_s,
 													 nullptr,
 													 0) &&
 				 RegisterTagPlugin(kCinecyclesLightTagId,
-													 "Cinecycles Light"_s,
+													 "Cyclex Light"_s,
 													 TAG_VISIBLE,
 													 RenderTag::Alloc,
 													 "tcclight"_s,
 													 nullptr,
 													 0) &&
 				 RegisterTagPlugin(kCinecyclesObjectTagId,
-													 "Cinecycles Object"_s,
+													 "Cyclex Object"_s,
 													 TAG_VISIBLE,
 													 RenderTag::Alloc,
 													 "tccobject"_s,
 													 nullptr,
 													 0) &&
 				 RegisterCommandPlugin(kCinecyclesCameraCommandId,
-															 "Cinecycles Camera"_s,
+															 "Cyclex Camera"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
 															 "Add Cycles properties to selected cameras"_s,
 															 NewObjClear(CreateTagCommand, kCinecyclesCameraTagId)) &&
 				 RegisterCommandPlugin(kCinecyclesLightCommandId,
-															 "Cinecycles Light"_s,
+															 "Cyclex Light"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
 															 "Add Cycles properties to selected native lights"_s,
 															 NewObjClear(CreateTagCommand, kCinecyclesLightTagId)) &&
 				 RegisterCommandPlugin(kCinecyclesObjectCommandId,
-															 "Cinecycles Object"_s,
+															 "Cyclex Object"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
 															 "Add Cycles properties to selected geometry or groups"_s,
@@ -300,10 +303,10 @@ BuildMenus()
 	BaseContainer *main = GetMenuResource("M_EDITOR"_s);
 	if (!main)
 		return false;
-	if (!HasTitle(*main, "Cinecycles"_s))
+	if (!HasTitle(*main, "Cyclex"_s))
 	{
 		BaseContainer menu;
-		menu.InsData(MENURESOURCE_SUBTITLE, "Cinecycles"_s);
+		menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 		menu.InsData(MENURESOURCE_COMMAND,
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
 		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesFeedbackCommandId));
@@ -334,10 +337,10 @@ BuildMenus()
 			BaseContainer create = *item->GetContainer();
 			if (create.GetString(MENURESOURCE_SUBTITLE) != "IDS_MATERIAL_MANAGER_FILE"_s)
 				continue;
-			if (!HasTitle(create, "Cinecycles"_s))
+			if (!HasTitle(create, "Cyclex"_s))
 			{
 				BaseContainer menu;
-				menu.InsData(MENURESOURCE_SUBTITLE, "Cinecycles"_s);
+				menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 				menu.InsData(MENURESOURCE_COMMAND,
 					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
 				menu.InsData(MENURESOURCE_COMMAND,
@@ -363,9 +366,9 @@ BuildMenus()
 		BaseContainer tags = *item->GetContainer();
 		if (tags.GetString(MENURESOURCE_SUBTITLE) != "IDS_SB_TAGS"_s)
 			continue;
-		if (!HasTitle(tags, "Cinecycles"_s))
+		if (!HasTitle(tags, "Cyclex"_s))
 		{
-			tags.InsData(MENURESOURCE_SUBMENU, TagMenu("Cinecycles"_s));
+			tags.InsData(MENURESOURCE_SUBMENU, TagMenu("Cyclex"_s));
 			manager->SetIndexData(i, GeData(tags));
 		}
 		return true;

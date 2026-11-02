@@ -5,7 +5,7 @@ void GeneratorLightDiagnostic(Root& root, const String& message)
 {
 	if (root.lightDiagnostic == message) return;
 	root.lightDiagnostic = message;
-	if (message.IsPopulated()) MaterialDiagnostic(String("Cinecycles [X]: ") + message + String("\n"));
+	if (message.IsPopulated()) MaterialDiagnostic(String("Cyclex [X]: ") + message + String("\n"));
 }
 Bool HasSourceLight(BaseObject *first, Int depth = 0)
 {

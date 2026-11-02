@@ -32,7 +32,7 @@ struct Transaction
 inline bool
 Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error,
 		bool allowUv = true, bool allowMaterialGraph = true, bool allowObjectProperties = true,
-		bool allowBindings = true, bool allowImages = true)
+		bool allowBindings = true, bool allowImages = true, bool allowParticle = false)
 {
 	auto fail = [&](const char *why)
 	{
@@ -67,15 +67,37 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		Key key{ R64(p + cursor + 8), R32(p + cursor) & 65535u, R32(p + cursor) >> 16 };
 		const unsigned n = R32(p + cursor + 4);
 		cursor += kOperation;
-		if (!key.id || key.kind < Object || key.kind > Settings || n > size - cursor || !keys.insert(key).second)
-			return fail("Invalid or duplicate field");
-		if (!allowObjectProperties && key.kind == Object && key.field >= 3)
-			return fail("Object properties not negotiated");
+	if (!key.id || key.kind < Object || key.kind > Particle || n > size - cursor || !keys.insert(key).second)
+		return fail("Invalid or duplicate field");
+	if (!allowObjectProperties && key.kind == Object && key.field >= 3)
+		return fail("Object properties not negotiated");
+	if (!allowParticle && key.kind == Particle)
+		return fail("Particle fields not negotiated");
 		if (key.kind == Settings && key.field == render::kSettingsField)
         {render::Settings settings;if(!render::Decode(p+cursor,n,settings)){error="Invalid renderer settings";return false;}}
         else if (key.kind == Settings && key.field == render::kJobField)
         {render::Job job;if(!render::Decode(p+cursor,n,job)){error="Invalid render window/job";return false;}}
-        else if (key.kind == Mesh && key.field == 1)
+		else if (key.kind == Particle)
+        {
+            if (ScalarSize(Particle, key.field))
+            {
+                if (!ValidScalar(key, p+cursor, n)) return fail("Invalid particle scalar/version/mode");
+            }
+            else
+            {
+                const unsigned stride = key.field == particle::Position ? 12 :
+                    (key.field == particle::Radius ? 4 : (key.field == particle::Color ? 16 : 0));
+                if (!stride || !n || n % stride || n/stride > particle::kMaxCount)
+                    return fail("Invalid particle array layout/count");
+                for (unsigned offset = 0; offset < n; offset += 4)
+                {
+                    const float value = RF(p+cursor+offset);
+                    if (!Finite(value) || (key.field == particle::Radius && value < 0) ||
+                        (key.field == particle::Color && (value < 0 || (offset%16 == 12 && value > 1))))
+                        return fail("Invalid particle array value");
+                }
+            }
+        } else if (key.kind == Mesh && key.field == 1)
 		{
 			if (!ValidMesh(p + cursor, n))
 				return fail("Invalid full mesh");
@@ -107,9 +129,17 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		}
 		else if (key.kind == Material && key.field == material::kGraphField)
 		{
+            if (n >= material::kHeader && R32(p+cursor+4) <= (n-material::kHeader)/material::kNode)
+                for (unsigned j = 0; j < R32(p+cursor+4); ++j)
+                    if (R32(p+cursor+material::kHeader+j*material::kNode+4) == material::ParticleUserData)
+                        return fail("Particle User Data is not implemented: typed channels and defaults are unavailable");
 			if (!allowMaterialGraph || !material::ValidGraph(p + cursor, n) ||
 					(!allowImages && material::HasImages(p + cursor)))
 				return fail("Invalid or unnegotiated MaterialDesc structure");
+            if (!allowParticle)
+                for (unsigned j = 0; j < R32(p+cursor+4); ++j)
+                    if (R32(p+cursor+material::kHeader+j*material::kNode+4) >= material::ParticleColor)
+                        return fail("Particle material nodes not negotiated");
 		}
 		else if (key.kind == Material && material::IsSocketField(key.field))
 		{
@@ -136,6 +166,7 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 	}
 	if (cursor != size)
 		return fail("Trailing bytes");
+	// Cross-field checks belong to the merged candidate, never a partial delta.
 	output = std::move(t);
 	return true;
 }
@@ -212,6 +243,7 @@ struct Model
 			error = "Camera incomplete";
 			return false;
 		}
+        U64 particleBytes = 0;
 		if ((Get(Camera,1,4)||Get(Camera,1,5)||Get(Camera,1,6)) && (!Get(Camera,1,4)||!Get(Camera,1,5)||!Get(Camera,1,6)))
   { error="Extended camera incomplete";return false; }
   for (const auto& [key, value] : fields)
@@ -281,6 +313,33 @@ struct Model
 						return false;
 					}
 			}
+            if (key.kind == Particle && key.field == 0 && R32(value->data()))
+            {
+                // Validate retained arrays too: a count-only delta must not ACK
+                // stale optional channels and expose an out-of-bounds worker read.
+                for (unsigned field = 1; field <= particle::Terminator; ++field)
+                    if (!Get(Particle, key.id, field))
+                    { error = "Incomplete particle descriptor id=" + std::to_string(key.id); return false; }
+                const unsigned count = R32(Get(Particle, key.id, particle::Count)->data());
+                if (count > particle::kMaxCount || !count ||
+                    Get(Particle,key.id,particle::Position)->size() != U64(count)*12 ||
+                    Get(Particle,key.id,particle::Radius)->size() != U64(count)*4 ||
+                    Get(Particle,key.id,particle::Color)->size() != U64(count)*16 ||
+                    R32(Get(Particle,key.id,particle::Version)->data()) != particle::kVersion ||
+                    !particle::SupportedMode(R32(Get(Particle,key.id,particle::Mode)->data())) ||
+                    !Present(Material, R64(Get(Particle,key.id,particle::Material)->data())))
+                { error = "Particle count/version/mode/material mismatch id=" + std::to_string(key.id); return false; }
+                particleBytes += U64(count)*32 + 512;
+                if (particleBytes > particle::kMaxCaptureBytes)
+                { error = "Particle payload exceeds 64 MiB capture budget"; return false; }
+                const auto *radii = Get(Particle,key.id,particle::Radius);
+                const auto *scale = Get(Particle,key.id,particle::RadiusScale);
+                if (!previous || previous->Get(Particle,key.id,particle::Radius) != radii ||
+                    previous->Get(Particle,key.id,particle::RadiusScale) != scale)
+                    for (unsigned i = 0; i < count; ++i)
+                        if (!Finite(RF(radii->data()+i*4)*RF(scale->data())))
+                        { error = "Scaled particle radius out of range"; return false; }
+            }
 			if ((key.kind == Material || key.kind == Light) && key.field == 0 && R32(value->data()))
 			{
 				if (key.kind == Material)
@@ -355,6 +414,14 @@ struct Model
 				while (it != candidate.fields.end() && it->first.kind == Mesh && it->first.id == op.key.id)
 					it = candidate.fields.erase(it);
 			}
+        for (const auto& op : t.operations)
+            if (op.key.kind == Particle && op.key.field == 0 && !R32(op.value->data()) &&
+                !candidate.Present(Particle, op.key.id))
+            {
+                auto it = candidate.fields.lower_bound({op.key.id, Particle, 1});
+                while (it != candidate.fields.end() && it->first.kind == Particle && it->first.id == op.key.id)
+                    it = candidate.fields.erase(it);
+            }
 		candidate.epoch = t.epoch;
 		candidate.revision = t.scene;
 		candidate.render = t.render;

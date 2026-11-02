@@ -1,6 +1,6 @@
 STRINGTABLE tcccamera
 {
- tcccamera "Cinecycles Camera";
+ tcccamera "Cyclex Camera";
  CC_TAG_ENABLED "Enable Cycles overrides";
  CC_CAMERA_PROJECTION "Projection";
  CC_CAMERA_NATIVE "Use Cinema 4D camera";

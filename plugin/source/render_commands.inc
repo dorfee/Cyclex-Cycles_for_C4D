@@ -11,9 +11,9 @@ namespace {
 inline DescID RenderDescId(Int32 id,Int32 type){return DescID::Create(DescLevel(id,type,0));}
 class AdvancedDialog final:public GeDialog {
  DescriptionCustomGui* _description=nullptr;
- void Refresh(){auto* doc=GetActiveDocument();auto* settings=FindRenderSettings(doc);if(_description)_description->SetObject(settings);auto* rd=doc?doc->GetActiveRenderData():nullptr;const Bool ready=rd&&rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)==kCinecyclesRendererId;SetString(1,ready?"Shared scene/settings. Output and Save are handled by Cinema 4D. New routes require acceptance."_s:"Select Cinecycles as the renderer in Render Settings before starting a Cycles final render."_s);}
+ void Refresh(){auto* doc=GetActiveDocument();auto* settings=FindRenderSettings(doc);if(_description)_description->SetObject(settings);auto* rd=doc?doc->GetActiveRenderData():nullptr;const Bool ready=rd&&rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)==kCinecyclesRendererId;SetString(1,ready?"Shared scene/settings. Output and Save are handled by Cinema 4D. New routes require acceptance."_s:"Select Cyclex as the renderer in Render Settings before starting a Cycles final render."_s);}
 public:
- Bool CreateLayout() override {SetTitle("Cycles Advanced Render"_s);BaseContainer bc;
+ Bool CreateLayout() override {SetTitle("Cyclex Advanced Render"_s);BaseContainer bc;
   AddStaticText(1,BFH_SCALEFIT,0,0,"Shared scene/settings. Output and Save are handled by Cinema 4D. Runtime support is listed in Feedback."_s,0);
   _description=static_cast<DescriptionCustomGui*>(AddCustomGui(2,CUSTOMGUI_DESCRIPTION,String(),BFH_SCALEFIT|BFV_SCALEFIT,680,500,bc));return _description!=nullptr;}
  Bool InitValues() override {Refresh();return true;}
@@ -58,7 +58,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
    if(!desc->SetParameter(RenderDescId(SettingId(render::Field(f),profile!=0),type),p,RenderDescId(groupId,DTYPE_GROUP)))return false;
   }
  }
- for(unsigned i=0;i<3;++i){BaseContainer p=GetCustomDataTypeDefault(DTYPE_BUTTON);p.SetString(DESC_NAME,i==2?"Team Render..."_s:i?"Cycles Advanced Render..."_s:"Render to Picture Viewer"_s);if(!desc->SetParameter(RenderDescId(i==2?kTeamButton:i?kAdvancedButton:kRenderPvButton,DTYPE_BUTTON),p,root))return false;}
+ for(unsigned i=0;i<3;++i){BaseContainer p=GetCustomDataTypeDefault(DTYPE_BUTTON);p.SetString(DESC_NAME,i==2?"Team Render..."_s:i?"Cyclex Advanced Render..."_s:"Render to Picture Viewer"_s);if(!desc->SetParameter(RenderDescId(i==2?kTeamButton:i?kAdvancedButton:kRenderPvButton,DTYPE_BUTTON),p,root))return false;}
  BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,"[X] Stereo, user Multi-Pass, OIDN, motion blur, guiding and new volume/geometry pipelines. No automatic mode substitution."_s);
  if(!desc->SetParameter(RenderDescId(kUnsupportedText,DTYPE_STATICTEXT),info,root))return false;
  flags|=DESCFLAGS_DESC::LOADED;return true;
@@ -66,16 +66,16 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
 Bool RequestPictureViewer(BaseDocument* doc){
  if(!GeIsMainThreadAndNoDrawThread()||!doc||doc!=GetActiveDocument())return false;
 
- auto* rd=doc->GetActiveRenderData();if(!rd||rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId){Feedback(FeedbackLevel::Error,"render.renderer"_s,"Select Cinecycles in Render Settings before starting this command. The selected renderer was not changed."_s);return false;}
+ auto* rd=doc->GetActiveRenderData();if(!rd||rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId){Feedback(FeedbackLevel::Error,"render.renderer"_s,"Select Cyclex in Render Settings before starting this command. The selected renderer was not changed."_s);return false;}
  // Native command owns render copies, frame range, saving and PV lifecycle.
  CallCommand(12099);return true;
 }
 Bool RequestTeamRender(BaseDocument* doc){
  if(!doc||doc!=GetActiveDocument()||!GeIsMainThreadAndNoDrawThread())return false;
- auto* rd=doc->GetActiveRenderData();if(!rd||rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId){Feedback(FeedbackLevel::Error,"net.renderer"_s,"Select Cinecycles in Render Settings before starting this command. No renderer substitution was made."_s);return false;}
+ auto* rd=doc->GetActiveRenderData();if(!rd||rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId){Feedback(FeedbackLevel::Error,"net.renderer"_s,"Select Cyclex in Render Settings before starting this command. No renderer substitution was made."_s);return false;}
  const Int32 nativeTeamPictureViewer=300002144;
  if(GetCommandName(nativeTeamPictureViewer).IsEmpty()){Feedback(FeedbackLevel::Error,"net.launch"_s,"Native Team Render to Picture Viewer command is unavailable in this Cinema installation. No local render was substituted."_s);return false;}
  CallCommand(nativeTeamPictureViewer);return true;
 }
-Bool RegisterRenderCommands(){return RegisterCommandPlugin(kCinecyclesRenderCommandId,"Render to Picture Viewer [Cinecycles]"_s,PLUGINFLAG_HIDEPLUGINMENU,nullptr,"Native Cinema render pipeline"_s,NewObjClear(PvCommand))&&RegisterCommandPlugin(kCinecyclesAdvancedCommandId,"Cycles Advanced Render"_s,PLUGINFLAG_HIDEPLUGINMENU,nullptr,"Shared Cycles settings and native render launch"_s,NewObjClear(AdvancedCommand));}
+Bool RegisterRenderCommands(){return RegisterCommandPlugin(kCinecyclesRenderCommandId,"Render to Picture Viewer [Cyclex]"_s,PLUGINFLAG_HIDEPLUGINMENU,nullptr,"Native Cinema render pipeline"_s,NewObjClear(PvCommand))&&RegisterCommandPlugin(kCinecyclesAdvancedCommandId,"Cyclex Advanced Render"_s,PLUGINFLAG_HIDEPLUGINMENU,nullptr,"Shared Cycles settings and native render launch"_s,NewObjClear(AdvancedCommand));}
 }

@@ -1,3 +1,27 @@
+## 2026-11-02 — native image drop and categories
+
+SDK2026.3 node_spaces.h: IMAGENODEASSETID + IMAGENODEPORTS register native
+canvas/connector image drop. Tuple requires Color output, Url input and two
+Int frame inputs, with relative NodePaths. BuiltinAssetLoadersNew supplies
+module-owned assets to the built-in repository; CategoryAsset plus UI INFO
+MENUCATEGORY controls the browser category. NODE::BASE::CATEGORY is distinct.
+Service ports default to zero and are optional when reading old graphs.
+Multi-file/Asset Browser drop, category display, provider invalidation and
+old-scene upgrade in C4D 2026/2027 remain UNVERIFIED; no host runs performed.
+[Checkpoint](CYCLEX_AUTHORING_CHECKPOINT.md).
+
+## 2026-11-01 — particle source contracts
+
+SDK2026.3 lib_particlegroupobject.h: positions accessor is equivalent to
+GetPointR(); Radius/Color channel count=0 with positions present means the
+attribute was not allocated. ColorA32 uses float RGBA, not byte RGBA.
+Pinned Cycles PointCloud stores position as packed_float3 (12 B), not float3
+(16 B); VertexColor is not among PointCloud's supported standard attributes.
+Use named TypeColor/TypeFloat + ATTR_ELEMENT_VERTEX. AttributeNode scalar value
+is Fac; Alpha is 1 for an existing Float attribute. No Default Value socket exists.
+Particle color-space and GPU Download/cache behavior in C4D: UNVERIFIED.
+[Prepared fixes](PARTICLES_REVIEW_FIXES_2026_11_01.md). No build/run performed.
+
 # SDK notes — Cinema 4D 2026.3
 
 ## 2026-10-30 — missing image asset / typed repository absence

@@ -19,6 +19,7 @@
 #include <sstream>
 #include "shared/worker_diagnostics.h"
 #include "worker/diagnostic_image_loader.h"
+#include "scene/pointcloud.h"
 
 namespace cinecycles::worker
 {
@@ -89,9 +90,11 @@ struct DeltaScene
 	std::map<d::U64, ShaderHandle> materials;
 	std::map<d::U64, ObjectHandle> objects;
 	std::map<d::U64, LampHandle> lights;
-	ccl::Shader *clay = nullptr;
-	ccl::Shader *lampShader = nullptr;
-	d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0;
+	std::map<d::U64, ccl::PointCloud *> pointclouds;
+	std::map<d::U64, ccl::Object *> particleObjects;
+		ccl::Shader *clay = nullptr;
+		ccl::Shader *lampShader = nullptr;
+		d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0, pointcloudUploads = 0;
 	d::U64 materialStructures = 0, materialSocketUpdates = 0;
 	d::U64 objectPropertyUpdates = 0;
 	d::U64 assignmentUpdates = 0, bindingMetadataUpdates = 0;
@@ -156,7 +159,7 @@ struct DeltaScene
 		++uvUploads;
 	}
 	static const unsigned char *Data(const d::Model& m, unsigned kind, d::U64 id, unsigned field)
-	{
+    {
 		const auto *p = m.Get(kind, id, field);
 		if (!p)
 			throw std::runtime_error("Missing validated entity field");
@@ -186,8 +189,11 @@ struct DeltaScene
 	static unsigned ObjectVisibility(const d::Model& m, d::U64 id)
 	{
 		if (!ObjectWord(m, id, 2)) return 0;
-		const unsigned portable = ObjectWord(m, id, 3, object_settings::All);
-		unsigned visibility = ccl::PATH_RAY_VISIBILITY_ALL;
+        return RayVisibility(ObjectWord(m, id, 3, object_settings::All));
+    }
+    static unsigned RayVisibility(unsigned portable)
+    {
+        unsigned visibility = ccl::PATH_RAY_VISIBILITY_ALL;
 		// Adapt Blender object_ray_visibility; never serialize engine enum bits.
 		const unsigned native[] = { ccl::PATH_RAY_VISIBILITY_CAMERA, ccl::PATH_RAY_VISIBILITY_DIFFUSE,
 			ccl::PATH_RAY_VISIBILITY_GLOSSY, ccl::PATH_RAY_VISIBILITY_TRANSMIT,
@@ -230,6 +236,7 @@ struct DeltaScene
 			lampShader->set_graph(std::move(graph));
 			lampShader->tag_update(&scene);
 		}
+
 	}
 	static d::Bytes MaterialStructure(const d::Model& model, d::U64 id)
 	{
@@ -289,6 +296,8 @@ struct DeltaScene
 			}
 			case d::material::MixClosure: return graph.create_node<ccl::MixClosureNode>();
 			case d::material::Transparent: return graph.create_node<ccl::TransparentBsdfNode>();
+			case d::material::ParticleColor:
+			case d::material::ParticleAlpha: return graph.create_node<ccl::AttributeNode>();
 			default: throw std::runtime_error("Unsupported validated material node");
 		}
 	}
@@ -337,6 +346,8 @@ struct DeltaScene
 			return;
 		}
 		if (type == d::material::UvMap)
+		{ static_cast<ccl::AttributeNode *>(node)->set_attribute(ccl::ustring(reinterpret_cast<const char *>(p))); return; }
+		if ((type == d::material::ParticleColor || type == d::material::ParticleAlpha) && socket == 1)
 		{ static_cast<ccl::AttributeNode *>(node)->set_attribute(ccl::ustring(reinterpret_cast<const char *>(p))); return; }
 		if (type == d::material::NormalMap)
 		{
@@ -394,9 +405,13 @@ struct DeltaScene
 			}
 			d::Bytes bytes(4); d::W32(bytes.data(), value); return bytes;
 		}
-		if (type == d::material::UvMap || (type == d::material::NormalMap && socket == 3))
+		if (type == d::material::UvMap || (type == d::material::NormalMap && socket == 3) ||
+				(type == d::material::ParticleColor && socket == 1) ||
+				(type == d::material::ParticleAlpha && socket == 1))
 		{
-			const auto name = type == d::material::UvMap ? static_cast<ccl::AttributeNode *>(node)->get_attribute() : static_cast<ccl::NormalMapNode *>(node)->get_attribute();
+            const auto name = type == d::material::NormalMap ?
+                static_cast<const ccl::NormalMapNode *>(node)->get_attribute() :
+                static_cast<const ccl::AttributeNode *>(node)->get_attribute();
 			return d::Bytes(name.c_str(), name.c_str() + name.string().size() + 1);
 		}
 		if (d::material::ParameterType(type, socket) == d::material::Word)
@@ -452,6 +467,8 @@ struct DeltaScene
 				static_cast<ccl::MathNode *>(node)->get_math_type() == ccl::NODE_MATH_MULTIPLY && !static_cast<ccl::MathNode *>(node)->get_use_clamp();
 			case d::material::MixClosure: return node->type == ccl::MixClosureNode::get_node_type();
 			case d::material::Transparent: return node->type == ccl::TransparentBsdfNode::get_node_type();
+			case d::material::ParticleColor:
+			case d::material::ParticleAlpha: return node->type == ccl::AttributeNode::get_node_type();
 			default: return false;
 		}
 	}
@@ -552,7 +569,7 @@ struct DeltaScene
                     image->handle=scene.image_manager->add_image(std::move(loader),image->image_params(),false);
                 }
                 else image->handle = scene.image_manager->add_image(image->get_filename().string(), image->image_params());
-				std::cerr << "Cinecycles ImageTexture material=" << id << " node=" << nodeId << " file=" << image->get_filename().string()
+				std::cerr << "Cyclex ImageTexture material=" << id << " node=" << nodeId << " file=" << image->get_filename().string()
 					<< " colorspace=" << (image->get_colorspace().empty() ? "Auto(color): OIIO metadata/bit-depth" : image->get_colorspace().string())
 					<< " working=Linear Rec.709 interpolation=" << unsigned(image->get_interpolation()) << " extension=" << unsigned(image->get_extension())
 					<< " alpha=" << unsigned(image->get_alpha_type()) << '\n';
@@ -779,7 +796,7 @@ struct DeltaScene
 			auto *missing = graph->create_node<ccl::DiffuseBsdfNode>(); missing->set_color(ccl::make_float3(1, 0, 1));
 			graph->connect(missing->output("BSDF"), graph->output()->input("Surface"));
 			if (!variant.diagnosticActive || variant.diagnosticFlags != flags || variant.diagnosticUv != missingName)
-				std::cerr << "Cinecycles [X] material=" << id << " binding=" << std::get<1>(key) << " UVW='" << missingName
+				std::cerr << "Cyclex [X] material=" << id << " binding=" << std::get<1>(key) << " UVW='" << missingName
 					<< "': missing/ambiguous UV or unsupported Material Tag settings, flags=" << flags << "; magenta placeholder\n";
 		}
         if(flags && (!variant.diagnosticActive || variant.diagnosticFlags!=flags || variant.diagnosticUv!=missingName))
@@ -817,7 +834,7 @@ struct DeltaScene
 			h.mesh = scene.create_node<ccl::Mesh>();
 			h.object = scene.create_node<ccl::Object>();
 			h.object->set_geometry(h.mesh);
-			h.object->name = ccl::ustring("Cinecycles:" + std::to_string(id));
+			h.object->name = ccl::ustring("Cyclex:" + std::to_string(id));
 		}
 		const bool meshChanged = created || Changed(previous, model, d::Mesh, id, 1);
 		bool uvLayoutReset = created;
@@ -969,6 +986,101 @@ struct DeltaScene
 		if (objectChanged)
 			h.object->tag_update(&scene);
 	}
+    void Particle(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
+    {
+        namespace f = d::particle;
+        const unsigned count = d::R32(Data(model, d::Particle, id, f::Count));
+        const bool created = !pointclouds.count(id);
+        ccl::PointCloud *pc;
+        ccl::Object *object;
+        if (created)
+        {
+            pc = scene.create_node<ccl::PointCloud>();
+            object = scene.create_node<ccl::Object>();
+            object->name = ccl::ustring("CinecyclesParticle:" + std::to_string(id));
+            object->set_geometry(pc);
+            pointclouds[id] = pc;
+            particleObjects[id] = object;
+        }
+        else { pc = pointclouds.at(id); object = particleObjects.at(id); }
+        const bool topology = created || pc->num_points() != count;
+        if (topology) pc->resize(int(count));
+        bool geometryChanged = topology;
+        if (topology || Changed(previous, model, d::Particle, id, f::Position))
+        {
+            auto *attribute = pc->attributes.find(ccl::ATTR_STD_POSITION);
+            // Cycles point positions have a 12-byte packed stride, not float3's 16.
+            auto *values = attribute->data_for_write<ccl::packed_float3>();
+            const auto *p = Data(model, d::Particle, id, f::Position);
+            for (unsigned i = 0; i < count; ++i) values[i] = Vec(p+i*12);
+            attribute->modified = true;
+            pc->tag_position_modified();
+            geometryChanged = true;
+        }
+        if (topology || Changed(previous, model, d::Particle, id, f::Radius) ||
+            Changed(previous, model, d::Particle, id, f::RadiusScale))
+        {
+            const float scale = d::RF(Data(model, d::Particle, id, f::RadiusScale));
+            const auto *radii = Data(model, d::Particle, id, f::Radius);
+            auto *attribute = pc->attributes.find(ccl::ATTR_STD_RADIUS);
+            auto *values = attribute->data_for_write<float>();
+            for (unsigned i = 0; i < count; ++i) values[i] = d::RF(radii+i*4)*scale;
+            attribute->modified = true;
+            pc->tag_radius_modified();
+            geometryChanged = true;
+        }
+        if (topology || Changed(previous, model, d::Particle, id, f::Color))
+        {
+            // VertexColor is not a supported PointCloud standard attribute.
+            // Reuse the named, typed per-point attribute path from Blender.
+            auto *color = pc->attributes.add(ccl::ustring("cinecycles_particle_color"),
+                ccl::TypeColor, ccl::ATTR_ELEMENT_VERTEX);
+            auto *alpha = pc->attributes.add(ccl::ustring("cinecycles_particle_alpha"),
+                ccl::TypeFloat, ccl::ATTR_ELEMENT_VERTEX);
+            auto *rgb = color->data_for_write<ccl::packed_float3>();
+            auto *a = alpha->data_for_write<float>();
+            const auto *rgba = Data(model, d::Particle, id, f::Color);
+            for (unsigned i = 0; i < count; ++i)
+            {
+                rgb[i] = Vec(rgba+i*16);
+                a[i] = d::RF(rgba+i*16+12);
+            }
+            color->modified = alpha->modified = true;
+            geometryChanged = true;
+        }
+        // Explicit author material wins. No hidden automatic Particle Material:
+        // the chosen NodeSpace preset remains a separate implementation task.
+        const d::U64 material = d::R64(Data(model, d::Particle, id, f::Material));
+        const auto *clayValue = model.Get(d::Settings, 1, 1);
+        auto *shader = clayValue && d::R32(clayValue->data()) ? clay : materials.at(material).shader;
+        if (created || pc->get_used_shaders().size() != 1 || pc->get_used_shaders()[0] != shader)
+        {
+            ccl::array<ccl::Node *> shaders;
+            shaders.push_back_slow(shader);
+            pc->set_used_shaders(shaders);
+            for (unsigned i = 0; i < count; ++i) pc->get_shader()[i] = 0;
+            pc->tag_shader_modified();
+            geometryChanged = true;
+        }
+        else if (topology)
+            for (unsigned i = 0; i < count; ++i) pc->get_shader()[i] = 0;
+        if (geometryChanged) { pc->tag_update(&scene, topology); ++pointcloudUploads; }
+        bool objectChanged = created;
+        for (unsigned field : {f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator})
+            objectChanged = objectChanged || Changed(previous, model, d::Particle, id, field);
+        if (objectChanged)
+        {
+            object->set_tfm(Tfm(Data(model, d::Particle, id, f::Transform)));
+            object->set_visibility(d::R32(Data(model, d::Particle, id, f::Visible)) ?
+                RayVisibility(d::R32(Data(model, d::Particle, id, f::Rays))) : 0);
+            object->set_use_holdout(d::R32(Data(model, d::Particle, id, f::Holdout)) != 0);
+            object->set_pass_id(int(d::R32(Data(model, d::Particle, id, f::PassId))));
+            const auto *terminator = Data(model, d::Particle, id, f::Terminator);
+            object->set_shadow_terminator_geometry_offset(d::RF(terminator));
+            object->set_shadow_terminator_shading_offset(d::RF(terminator+4));
+            object->tag_update(&scene);
+        }
+    }
 	void Light(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
 	{
 		auto& h = lights[id];
@@ -1043,6 +1155,17 @@ struct DeltaScene
 			}
 			else
 				++it;
+		for (auto it = pointclouds.begin(); it != pointclouds.end();)
+		{
+			if (!model.Present(d::Particle, it->first))
+			{
+				if (particleObjects.count(it->first)) { scene.delete_node(particleObjects[it->first]); particleObjects.erase(it->first); }
+				scene.delete_node(it->second);
+				it = pointclouds.erase(it);
+			}
+			else
+				++it;
+		}
 		for (const auto& [key, value] : model.fields)
 			if (key.field == 0 && d::R32(value->data()))
 				if (key.kind == d::Material)
@@ -1053,8 +1176,10 @@ struct DeltaScene
 			{
 				if (key.kind == d::Object)
 					Mesh(scene, model, previous, key.id, clayChanged);
-				else if (key.kind == d::Light)
+				else 				if (key.kind == d::Light)
 					Light(scene, model, previous, key.id);
+				else if (key.kind == d::Particle)
+					Particle(scene, model, previous, key.id);
 			}
 		// Assignments reuse stable Surface/Binding IDs across all parameter edits.
 		// Every path shares the ready ImageManager.
@@ -1126,7 +1251,7 @@ struct DeltaScene
    if(!closeEnough(scene.camera->get_focaldistance(),d::RF(p)) || !closeEnough(scene.camera->get_aperturesize(),d::RF(p+4)) || scene.camera->get_blades()!=d::R32(p+8) ||
     !closeEnough(scene.camera->get_bladesrotation(),d::RF(p+12)) || !closeEnough(scene.camera->get_aperture_ratio(),d::RF(p+16)))return fail("camera DOF / bokeh",1);
   }
-  std::set<d::U64> objectIds, materialIds, lightIds;
+  std::set<d::U64> objectIds, materialIds, lightIds, particleIds;
 		for (const auto& [key, value] : expected.fields)
 			if (key.field == 0 && d::R32(value->data()))
 			{
@@ -1136,9 +1261,12 @@ struct DeltaScene
 					materialIds.insert(key.id);
 				else if (key.kind == d::Light)
 					lightIds.insert(key.id);
+				else if (key.kind == d::Particle)
+					particleIds.insert(key.id);
 			}
 		if (objectIds.size() != objects.size() || lightIds.size() != lights.size() ||
-				materialIds.size() != materials.size())
+				materialIds.size() != materials.size() ||
+				particleIds.size() != pointclouds.size())
 			return fail("entity count", 0);
 		for (d::U64 id : objectIds)
 		{
@@ -1361,6 +1489,52 @@ struct DeltaScene
 					return fail("area parameters", id);
 			}
 		}
+        for (d::U64 id : particleIds)
+        {
+            namespace f = d::particle;
+            const auto cloud = pointclouds.find(id);
+            const auto instance = particleObjects.find(id);
+            if (cloud == pointclouds.end() || instance == particleObjects.end()) return fail("particle missing", id);
+            const auto *pc = cloud->second;
+            const auto *object = instance->second;
+            const unsigned count = d::R32(Data(expected,d::Particle,id,f::Count));
+            if (pc->num_points() != count || object->get_geometry() != pc ||
+                std::find(scene.objects.begin(),scene.objects.end(),object) == scene.objects.end())
+                return fail("particle geometry/count", id);
+            const auto *position = pc->attributes.find(ccl::ATTR_STD_POSITION);
+            const auto *radius = pc->attributes.find(ccl::ATTR_STD_RADIUS);
+            const auto *color = pc->attributes.find(ccl::ustring("cinecycles_particle_color"));
+            const auto *alpha = pc->attributes.find(ccl::ustring("cinecycles_particle_alpha"));
+            if (!position || !radius || !color || !alpha) return fail("particle attributes",id);
+            const auto *pos = position->data<ccl::packed_float3>();
+            const auto *rad = radius->data<float>();
+            const auto *rgb = color->data<ccl::packed_float3>();
+            const auto *a = alpha->data<float>();
+            const auto *p = Data(expected,d::Particle,id,f::Position);
+            const auto *r = Data(expected,d::Particle,id,f::Radius);
+            const auto *c = Data(expected,d::Particle,id,f::Color);
+            const float scale = d::RF(Data(expected,d::Particle,id,f::RadiusScale));
+            for (unsigned i = 0; i < count; ++i)
+                if (!closeEnough(pos[i].x,d::RF(p+i*12)) || !closeEnough(pos[i].y,d::RF(p+i*12+4)) ||
+                    !closeEnough(pos[i].z,d::RF(p+i*12+8)) || !closeEnough(rad[i],d::RF(r+i*4)*scale) ||
+                    !closeEnough(rgb[i].x,d::RF(c+i*16)) || !closeEnough(rgb[i].y,d::RF(c+i*16+4)) ||
+                    !closeEnough(rgb[i].z,d::RF(c+i*16+8)) || !closeEnough(a[i],d::RF(c+i*16+12)) ||
+                    pc->get_shader()[i] != 0) return fail("particle array/shader index",id);
+            const auto *clayValue = expected.Get(d::Settings,1,1);
+            const auto material = d::R64(Data(expected,d::Particle,id,f::Material));
+            const auto *shader = clayValue && d::R32(clayValue->data()) ? clay : materials.at(material).shader;
+            if (pc->get_used_shaders().size() != 1 || pc->get_used_shaders()[0] != shader)
+                return fail("particle material",id);
+            const auto *terminator = Data(expected,d::Particle,id,f::Terminator);
+            if (object->get_tfm() != Tfm(Data(expected,d::Particle,id,f::Transform)) ||
+                object->get_visibility() != (d::R32(Data(expected,d::Particle,id,f::Visible)) ?
+                    RayVisibility(d::R32(Data(expected,d::Particle,id,f::Rays))) : 0) ||
+                object->get_use_holdout() != bool(d::R32(Data(expected,d::Particle,id,f::Holdout))) ||
+                object->get_pass_id() != int(d::R32(Data(expected,d::Particle,id,f::PassId))) ||
+                !closeEnough(object->get_shadow_terminator_geometry_offset(),d::RF(terminator)) ||
+                !closeEnough(object->get_shadow_terminator_shading_offset(),d::RF(terminator+4)))
+                return fail("particle transform/visibility/properties",id);
+        }
 		return true;
 	}
 };

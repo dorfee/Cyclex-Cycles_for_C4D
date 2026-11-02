@@ -49,7 +49,7 @@ static void configure_image_working_space() {
   namespace OCIO = OCIO_NAMESPACE;
   auto config = OCIO::Config::Create();
   auto linear = OCIO::ColorSpace::Create();
-  linear->setName("Cinecycles Linear Rec.709");
+  linear->setName("Cyclex Linear Rec.709");
   linear->addAlias("lin_rec709_scene");
   linear->addAlias("Linear");
   linear->addAlias("lin_srgb");
@@ -71,7 +71,7 @@ static void configure_image_working_space() {
   // are advertised without an explicit conversion into the working space.
   OCIO::SetCurrentConfig(config);
   const char *inherited = std::getenv("OCIO");
-  if (inherited && *inherited) std::cerr << "Cinecycles: worker images use Linear Rec.709; inherited OCIO profile is overridden in this worker process. Supported image spaces: sRGB, Linear sRGB, Non-Color.\n";
+  if (inherited && *inherited) std::cerr << "Cyclex: worker images use Linear Rec.709; inherited OCIO profile is overridden in this worker process. Supported image spaces: sRGB, Linear sRGB, Non-Color.\n";
 #endif
 }
 
@@ -356,7 +356,7 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
       try {cinecycles::worker::FaultLog().Before();}catch(...) {trace_timing("telemetry_unavailable",revision);}
     }
     trace_timing("scene_mutation_begin",revision,0,"See prior session_wait_returned/render_done/render_joined; GPU drain is not proven by wait alone");
-    if (job.persistent) std::cerr << "Cinecycles session: " << (created ? "created" : "reused") << '\n';
+    if (job.persistent) std::cerr << "Cyclex session: " << (created ? "created" : "reused") << '\n';
     // The previous render has completed and Session::wait returned before this revision starts.
     // Keep Cycles device/kernels/scene alive. Reuse Blender's reset/start lifecycle.
     session.progress.reset();
@@ -556,7 +556,7 @@ int main(int argc, char** argv) {
       }
       if(started&&!job.done.load(std::memory_order_acquire)&&job.cancel.load()&&job.cancel_tick.load()&&!job.partial_dumped&&GetTickCount64()-job.cancel_tick.load()>1000){
         job.partial_dumped=true;const auto report=cinecycles::worker::FaultLog().Dump("Cancellation still pending; partial cached snapshot before render join",9,false);
-        std::cerr<<"Cinecycles pending cleanup report: "<<report<<'\n';
+        std::cerr<<"Cyclex pending cleanup report: "<<report<<'\n';
       }
       if (started && !notified) {
         const bool done=job.done.load(std::memory_order_acquire);
@@ -635,6 +635,8 @@ int main(int argc, char** argv) {
         if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0) | (material_images?d::material::kImageFeature:0) | (material_graph?d::material::kContextFeature | d::material::kChannelFeature | d::material::kLayerFeature | ((handshake.payload.features&d::material::kPbrFeature)?d::material::kPbrFeature:0):0),ack,4);
         if(incremental) p::WriteU32LE(p::ReadU32LE(ack,4)|d::kFeature|(uv_attributes?d::kFeatureUv:0)|(material_graph?d::material::kFeature|d::material::kContextFeature|d::material::kChannelFeature|d::material::kLayerFeature|(handshake.payload.features&d::material::kPbrFeature):0)|(object_properties?d::kFeatureObjectProperties:0)|(material_bindings?d::binding::kFeature:0)|(material_images?d::material::kImageFeature:0),ack,4);
         p::WriteU32LE(p::ReadU32LE(ack,4)|(handshake.payload.features&(cinecycles::render::kSettingsFeature|cinecycles::render::kFinalFeature|cinecycles::render::kWindowFeature|cinecycles::render::kAuxFeature)),ack,4);
+        if (incremental && (handshake.payload.features & d::kFeatureParticle))
+            p::WriteU32LE(p::ReadU32LE(ack,4) | d::kFeatureParticle, ack,4);
         const bool report_identity=(handshake.payload.features&cinecycles::identity::kFeature)!=0;
         if (incremental && (handshake.payload.features&d::kFeatureCamera)) p::WriteU32LE(p::ReadU32LE(ack,4)|d::kFeatureCamera,ack,4);
         if (report_identity) p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::identity::kFeature,ack,4);
@@ -750,7 +752,7 @@ int main(int argc, char** argv) {
         }else if(delta_request) {
           Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
           d::Transaction transaction;std::string error;
-          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images) ||
+          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images,(agreed_features & d::kFeatureParticle)!=0) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
             send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
           }

@@ -1,5 +1,28 @@
 # Карта повторного использования
 
+## 2026-11-02 — Cyclex authoring
+
+SDK2026.3 node_spaces.h native IMAGENODEASSETID / ImageNodePortTuple handles
+editor drop, connection/Undo and notifications. Existing attributed Maxon
+description database/NodeSpace lifecycle, image URL cache, IPR graph reader and
+viewport exchange/provider are reused. Public assets.h BuiltinAssetLoadersNew
+and CategoryAssetInterface supply a module-owned category; no browser or
+user database is implemented. New glue maps existing ports, adds service Int
+ports, filters unsupported syntax and provides category metadata. Presentation
+changes retain all existing technical IDs/paths.
+[Checkpoint](CYCLEX_AUTHORING_CHECKPOINT.md).
+
+## 2026-11-01 — particle review fixes
+
+Готовые Cycles PointCloud::resize/get_shader/tag_update, named typed AttributeSet,
+packed_float3 и Blender intern/cycles/blender/pointcloud.cpp. SDK2026.3 public
+ParticleGroupObject ...R accessors (positions эквивалентны GetPointR; optional
+channel count=0 — не выделен). Материал/visibility и scene lifetime используют
+существующие LuxC4D-derived Inheritance/MaterialId и общие IPR/Final/ACK/mailbox.
+Новый glue необходим для C4D→worker сериализации ParticleSetDesc v1, bit31,
+диагностики и лимитов: у готового Cycles нет C4D/IPC адаптера.
+[Объём/ограничения](PARTICLES_REVIEW_FIXES_2026_11_01.md).
+
 ## .45 — converter panel
 
 Готовые Maxon GeDialog ASYNC/RestoreLayout из текущих Preview/Feedback,

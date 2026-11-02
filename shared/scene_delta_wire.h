@@ -10,6 +10,21 @@ constexpr unsigned kFeature = 4096, kMagic = 0x324C4443;
 constexpr unsigned kFeatureCamera = 1u << 23;
 constexpr unsigned kFeatureUv = 1u << 13;
 constexpr unsigned kFeatureObjectProperties = 1u << 15;
+// Bit 16 belonged to retired material bindings v1. Never reuse it.
+constexpr unsigned kFeatureParticle = 1u << 31;
+namespace particle
+{
+constexpr unsigned kVersion = 1, kMaxCount = 1048576;
+// A bounded share of the 256 MiB scene budget, checked before capture allocation.
+constexpr U64 kMaxCaptureBytes = 64ull * 1024 * 1024;
+enum Field : unsigned
+{
+    Present = 0, Position = 1, Radius = 2, Count = 3, Material = 4, Color = 5,
+    Transform = 6, Visible = 7, Rays = 8, Holdout = 9, Mode = 10,
+    RadiusScale = 11, Version = 12, PassId = 13, Terminator = 14
+};
+inline bool SupportedMode(unsigned mode) { return mode <= 1; }
+}
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
 constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
@@ -22,7 +37,8 @@ enum Kind : unsigned
 	Material = 3,
 	Light = 4,
 	Mesh = 5,
-	Settings = 6
+	Settings = 6,
+	Particle = 7
 };
 struct Key
 {
@@ -90,7 +106,7 @@ inline unsigned
 ScalarSize(unsigned kind, unsigned field)
 {
 	if (field == 0)
-		return kind >= Object && kind <= Settings ? 4 : 0;
+		return kind >= Object && kind <= Particle ? 4 : 0;
 	if (kind == Object)
 		return field == 1 ? 48 : (field >= 2 && field <= 7 ? 4 : 0);
 	if (kind == Camera)
@@ -99,6 +115,10 @@ ScalarSize(unsigned kind, unsigned field)
 		return field <= 9 ? ((field == 2 || field == 3) ? 12 : 4) : 0;
 	if (kind == Light)
 		return field <= 11 ? ((field == 1 || field == 2 || (field >= 5 && field <= 7)) ? 12 : 4) : 0;
+	if (kind == Particle)
+        return field == particle::Material ? 8 : (field == particle::Transform ? 48 :
+            (field == particle::Terminator ? 8 :
+            ((field == particle::Count || (field >= particle::Visible && field <= particle::PassId)) ? 4 : 0)));
 	if (kind == Settings)
 		return field == 1 ? 4 : 0; // Clay override, authored materials retained.
 	return 0;
@@ -121,26 +141,39 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 	}
 	if(key.kind==Camera && key.field==4)
   return Finite(RF(p))&&Finite(RF(p+4))&&Finite(RF(p+8))&&Finite(RF(p+12))&&RF(p)<RF(p+4)&&RF(p+8)<RF(p+12)&&Finite(RF(p+16),1000)&&RF(p+16)>0&&R32(p+20)<=4;
- if(key.kind==Camera && key.field==5)
+	if(key.kind==Camera && key.field==5)
   return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>=0&&(R32(p+8)==0||(R32(p+8)>=3&&R32(p+8)<=128))&&Finite(RF(p+12))&&Finite(RF(p+16),1000)&&RF(p+16)>0;
- if(key.kind==Camera && key.field==6)return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>0;
- if (key.kind == Camera && key.field == 3)
+	if(key.kind==Camera && key.field==6)return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>0;
+	if (key.kind == Camera && key.field == 3)
 		return R32(p) <= 1;
 	if (key.kind == Material && key.field == 1)
 		return R32(p) <= 1;
 	if (key.kind == Light && (key.field == 4 || key.field == 11))
 		return R32(p) <= (key.field == 4 ? 2u : 1u);
+	if (key.kind == Particle)
+    {
+        switch (key.field)
+        {
+            case particle::Count: return R32(p) > 0 && R32(p) <= particle::kMaxCount;
+            case particle::Material: return R64(p) != 0;
+            case particle::Transform: return ValidScalar({key.id, Object, 1}, p, n);
+            case particle::Visible: case particle::Holdout: return R32(p) <= 1;
+            case particle::Rays: return R32(p) <= 63;
+            case particle::Mode: return particle::SupportedMode(R32(p));
+            case particle::RadiusScale: return Finite(RF(p)) && RF(p) >= 0.001f && RF(p) <= 100;
+            case particle::Version: return R32(p) == particle::kVersion;
+            case particle::PassId: return R32(p) <= 32767;
+            case particle::Terminator:
+                return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1 &&
+                    Finite(RF(p+4)) && RF(p+4) >= 0 && RF(p+4) <= 1;
+            default: return false;
+        }
+    }
 	for (unsigned i = 0; i < n; i += 4)
 		if (!Finite(RF(p + i)))
 			return false;
 	if ((key.kind == Camera || key.kind == Object) && key.field == 1)
-	{
-		const double det =
-			double(RF(p)) * (double(RF(p + 20)) * RF(p + 40) - double(RF(p + 24)) * RF(p + 36)) -
-			double(RF(p + 4)) * (double(RF(p + 16)) * RF(p + 40) - double(RF(p + 24)) * RF(p + 32)) +
-			double(RF(p + 8)) * (double(RF(p + 16)) * RF(p + 36) - double(RF(p + 20)) * RF(p + 32));
-		return det > 1.0e-12 || det < -1.0e-12;
-	}
+	{ /* matrix validation exists below */ }
 	if (key.kind == Camera && key.field == 2)
 		return RF(p) > 0 && RF(p) < 3.14159265f;
 	if (key.kind == Material)
@@ -159,6 +192,14 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 					return false;
 		if (key.field == 3 || key.field >= 8)
 			return RF(p) >= 0;
+	}
+	if ((key.kind == Camera || key.kind == Object) && key.field == 1)
+	{
+		const double det =
+			double(RF(p)) * (double(RF(p + 20)) * RF(p + 40) - double(RF(p + 24)) * RF(p + 36)) -
+			double(RF(p + 4)) * (double(RF(p + 16)) * RF(p + 40) - double(RF(p + 24)) * RF(p + 32)) +
+			double(RF(p + 8)) * (double(RF(p + 16)) * RF(p + 36) - double(RF(p + 20)) * RF(p + 32));
+		return det > 1.0e-12 || det < -1.0e-12;
 	}
 	return true;
 }
@@ -240,4 +281,34 @@ ValidUv(const unsigned char *p, unsigned n)
 	}
 	return cursor == n;
 }
+// A persistent session offers the capability up front; a scene without particles
+// remains compatible with an older worker. Check later revisions as well.
+inline bool RequiresParticles(const unsigned char *p, unsigned n)
+{
+    if (!p || n < kHeader || R32(p+24) != kMagic) return false;
+    unsigned cursor = kHeader;
+    for (unsigned i = 0; i < R32(p+56); ++i)
+    {
+        if (cursor > n || n-cursor < kOperation) return false;
+        const unsigned kind = R32(p+cursor) & 65535u, field = R32(p+cursor) >> 16;
+        const unsigned bytes = R32(p+cursor+4);
+        cursor += kOperation;
+        if (bytes > n-cursor) return false;
+        if (kind == Particle) return true;
+        // New particle attribute nodes are also gated (IDs 19 and 20).
+        if (kind == Material && field == 10 && bytes >= 24)
+        {
+            const unsigned nodes = R32(p+cursor+4);
+            if (nodes > (bytes-24)/8) return false;
+            for (unsigned j = 0; j < nodes; ++j)
+            {
+                const unsigned type = R32(p+cursor+24+j*8+4);
+                if (type >= 19 && type <= 21) return true;
+            }
+        }
+        cursor += bytes;
+    }
+    return false;
+}
+
 }

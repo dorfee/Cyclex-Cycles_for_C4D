@@ -1,5 +1,31 @@
 # Происхождение заимствованного кода
 
+## 2026-11-02 — Cyclex native image drop and category
+
+Own GPL-3.0-or-later registration/metadata/presentation glue. Public Maxon
+SDK2026.3 node_spaces.h (ImageNodePortTuple/IMAGENODEASSETID), assets.h
+(BuiltinAssetLoadersNew) and category_asset.h checked directly. API usage follows
+the SDK native texture node documentation and example.assets CategoryAsset
+creation pattern; no SDK implementation or upstream source was changed.
+Existing Maxon example.nodes attribution and image/viewport adapter provenance
+remain in place. No new renderer, shader kernel or image decoder added.
+[Scope](../docs/CYCLEX_AUTHORING_CHECKPOINT.md).
+
+## 2026-11-01 — particles review fixes (source-only)
+
+Own GPL-3.0-or-later SDK/wire/lifetime glue; no vendor source modified.
+Adapts ready Cycles PointCloud and AttributeSet patterns, Apache-2.0,
+SHA a456b761034dda42c32eef9f4aae0fa5a5c9f604:
+src/scene/{pointcloud,attribute}.{h,cpp}, src/util/types_float3.h,
+src/scene/shader_nodes.cpp and kernel/svm/attribute.h.
+Blender pointcloud exporter read for packed and named attribute patterns:
+intern/cycles/blender/pointcloud.cpp, SHA
+3894a0daa57f61a2c73c20156ef50817c1808170, GPL-2.0-or-later.
+Maxon SDK2026.3 lib_particlegroupobject.h read as the public API contract;
+SDK implementation not copied or redistributed. Existing LuxC4D attribution
+remains in scene_export.cpp. No custom particle simulator/rasterizer added.
+[Scope and limits](../docs/PARTICLES_REVIEW_FIXES_2026_11_01.md).
+
 ## 2026-10-31 — converter panel .45
 
 Own GPL-3.0-or-later UI/result-publication glue. Reuses existing attributed

@@ -279,7 +279,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Cycles B"
+                  "content": "Cycles (Blender)"
                 }
               ]
             }
@@ -586,7 +586,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Cinecycles"
+                  "content": "Cyclex"
                 }
               ]
             }
@@ -845,7 +845,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Image Texure [Cinecycles]"
+                  "content": "Image Texture [Cyclex]"
                 }
               ]
             }
@@ -1377,6 +1377,54 @@
                 }
               ]
             }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sequence_start"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "[X] Начало последовательности (резерв)"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sequence_end"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "[X] Конец последовательности (резерв)"
+                }
+              ]
+            }
           }
         ]
       },
@@ -1656,7 +1704,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Cycles C"
+                  "content": "Cyclex"
                 }
               ]
             }
@@ -2083,7 +2131,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "UV Context [Cinecycles]"
+                  "content": "UV Context [Cyclex]"
                 }
               ]
             }
@@ -2366,7 +2414,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Normal Map [Cinecycles]"
+                  "content": "Normal Map [Cyclex]"
                 }
               ]
             }
@@ -2697,7 +2745,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Bump [Cinecycles]"
+                  "content": "Bump [Cyclex]"
                 }
               ]
             }
@@ -2932,7 +2980,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Color Adjust [Cinecycles]"
+                  "content": "Color Adjust [Cyclex]"
                 }
               ]
             }
@@ -3095,7 +3143,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Mix Color [Cinecycles]"
+                  "content": "Mix Color [Cyclex]"
                 }
               ]
             }
@@ -3258,7 +3306,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Mask Multiply [Cinecycles]"
+                  "content": "Mask Multiply [Cyclex]"
                 }
               ]
             }
@@ -3397,7 +3445,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Mix Shader [Cinecycles]"
+                  "content": "Mix Shader [Cyclex]"
                 }
               ]
             }
@@ -3560,7 +3608,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Transparent Shader [Cinecycles]"
+                  "content": "Transparent Shader [Cyclex]"
                 }
               ]
             }
@@ -3675,7 +3723,7 @@
                 "net.maxon.description.string.base.translatedstring",
                 {
                   "dataType": "net.maxon.interface.string-C",
-                  "content": "Material Output [Cinecycles]"
+                  "content": "Material Output [Cyclex]"
                 }
               ]
             }

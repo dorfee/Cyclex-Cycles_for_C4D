@@ -35,6 +35,7 @@
 #include "orslight.h"
 #include "c4d_baseeffectordata.h"
 #include "lib_instanceobject.h"
+#include "lib_particlegroupobject.h"
 #include "c4d_basematerial.h"
 #include "../../core/light_radiance.h"
 #include "c4d_basetag.h"
@@ -194,8 +195,8 @@ public:
 	Int32 unsupportedLightParameter = 0;
 	Int32 unsupportedLightValue = 0;
 	String error;
-	Vector diffuse = Vector(0.8);
-	maxon::BaseArray<PointLight> lights;
+		Vector diffuse = Vector(0.8);
+		maxon::BaseArray<PointLight> lights;
 
 	void *Alloc() override
 	{
@@ -256,7 +257,7 @@ public:
 				if (source->IsNodeBased() || !source->IsInstanceOf(Mmaterial) || source->GetFirstShader())
 				{
 					Fail(
-						String("Use Cycles B, Cycles C or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter. ") + DescribeMaterialSource(source));
+						String("Use Cycles (Blender), Cyclex or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter. ") + DescribeMaterialSource(source));
 					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 				}
 				value.color = lux::Integer(*source, MATERIAL_USE_COLOR) != 0
@@ -463,7 +464,7 @@ public:
 		const auto& props = state.objectProperties;
 		if (!includeHidden && object->IsInstanceOf(Opolygon) && (props.rays != object_settings::All || props.holdout || props.passId ||
 				props.terminatorGeometry != 0.1f || props.terminatorShading != 0))
-			return Fail("Extended Cinecycles Object Tag properties currently require Live IPR; legacy offline export is not connected."_s);
+			return Fail("Extended Cyclex Object Tag properties currently require Live IPR; legacy offline export is not connected."_s);
 		if (object->IsInstanceOf(Olight))
 		{
 			if (!includeHidden && (!object->GetDeformMode() || lux::Integer(*object, LIGHT_NOLIGHTRADIATION) != 0))
@@ -525,6 +526,8 @@ public:
 		if (object->IsInstanceOf(Osky) || object->IsInstanceOf(Ofloor) || object->IsInstanceOf(Oenvironment))
 			return Fail(
 				"Sky, infinite Floor and Environment require a later scene schema; use polygon geometry and an Omni light for this bridge."_s);
+        if (object->GetType() == Ofpgroup)
+            return Fail("Particle groups require the incremental scene protocol; legacy snapshots cannot serialize them."_s);
 		if (!object->IsInstanceOf(Opolygon))
 			return true;
 		auto *mesh = static_cast<PolygonObject *>(object);
@@ -864,7 +867,7 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
 	const String context = selected + String(" projection=") + String::IntToString(nativeProjection) +
 		String(" aperture=") + String::FloatToString(aperture) + String(" focal=") + String::FloatToString(focal) +
 		String(" shiftX=") + String::FloatToString(shiftX) + String(" shiftY=") + String::FloatToString(shiftY);
-	if (projection < 0 || projection > 1) return fail(String("Unsupported Cinecycles camera projection. ") + context);
+	if (projection < 0 || projection > 1) return fail(String("Unsupported Cyclex camera projection. ") + context);
 	if (projection == 0 && nativeProjection != Pperspective)
 		return fail(String("Only Perspective is supported in this camera mode. ") + context);
 
@@ -1263,7 +1266,7 @@ ExportSnapshot(BaseDocument *document,
 		error = String("Scene snapshot needs ") + String::IntToString((bytes + 1048575) / 1048576) +
 						String(" MiB; current budget is 256 MiB (") + String::IntToString(count) + String(" points, ") +
 						String::IntToString(faces) +
-						String(" triangles). Reduce subdivision or exclude objects with the Cinecycles Object tag.");
+						String(" triangles). Reduce subdivision or exclude objects with the Cyclex Object tag.");
 		return false;
 	}
 	output.Resize(bytes) iferr_return;
@@ -1416,7 +1419,7 @@ ExportSnapshot(BaseDocument *document,
 		}
 	}
 	GePrint(
-		"Cinecycles snapshot: uniform Principled, native diffuse/emission and Polygon Selection. Image Texture is supported by incremental IPR; legacy offline snapshots still need the separate material adapter. Automatic PBR/Reflectance applies to incremental IPR. Point-light intensity remains approximate."_s);
+		"Cyclex snapshot: uniform Principled, native diffuse/emission and Polygon Selection. Image Texture is supported by incremental IPR; legacy offline snapshots still need the separate material adapter. Automatic PBR/Reflectance applies to incremental IPR. Point-light intensity remains approximate."_s);
 	return true;
 }
 #include "scene_incremental.inc"

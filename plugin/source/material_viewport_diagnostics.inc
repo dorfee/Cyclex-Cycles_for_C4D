@@ -188,7 +188,7 @@ public:
   }
   Feedback(FeedbackLevel::Info, "viewport.v0.inventory"_s,
    String("materials=") + String::IntToString(total) + String(" inspected=") + String::IntToString(inspected) +
-   String(" limit=64, active material first. Missing Cinecycles graph does not establish the color of C4D's fallback."), context);
+   String(" limit=64, active material first. Missing Cyclex graph does not establish the color of C4D's fallback."), context);
   return true;
  }
 };
@@ -204,7 +204,7 @@ class Pump final : public MessageData
 }
 Bool RegisterViewportDiagnostics()
 {
- return RegisterMessagePlugin(kCinecyclesViewportDiagnosticsEventId, "Cinecycles viewport V0 timer"_s,
+ return RegisterMessagePlugin(kCinecyclesViewportDiagnosticsEventId, "Cyclex viewport V0 timer"_s,
   0, NewObjClear(viewportdiag43::Pump)) &&
   RegisterCommandPlugin(kCinecyclesViewportDiagnosticsCommandId, "Viewport Diagnostics V0"_s,
    PLUGINFLAG_HIDEPLUGINMENU, nullptr, "Inspect material spaces and observe existing viewport callbacks for 60 seconds"_s,

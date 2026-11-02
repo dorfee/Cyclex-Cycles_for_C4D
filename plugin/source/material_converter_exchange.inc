@@ -297,7 +297,7 @@ maxon::Result<void> ReadExchange(Plan& p)
  // Standard Surface specular weight 1 corresponds to Cycles IOR Level .5.
  p.fields[4].value*=.5;p.fields[4].multiplier*=.5;p.fields[4].offset*=.5;
  UnsupportedWeight(data,p,ss::DIFFUSE_ROUGHNESS.GetId(),"Diffuse roughness is not reflection roughness and is not copied into it."_s) iferr_return;
- UnsupportedWeight(data,p,ss::SUBSURFACE.GetId(),"Subsurface is outside the current Cinecycles material inputs."_s) iferr_return;
+ UnsupportedWeight(data,p,ss::SUBSURFACE.GetId(),"Subsurface is outside the current Cyclex material inputs."_s) iferr_return;
  ReadField(data,p,"coat",ss::COAT.GetId(),Vector(0),false) iferr_return;
  ReadField(data,p,"coat_color",ss::COAT_COLOR.GetId(),Vector(1),true) iferr_return;
  ReadField(data,p,"coat_roughness",ss::COAT_ROUGHNESS.GetId(),Vector(.03),false) iferr_return;

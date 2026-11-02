@@ -304,7 +304,7 @@ PrintCaptureFailures()
 {
 	if (!GeIsMainThreadAndNoDrawThread() || g_captureErrorsPrinted >= g_captureErrors.GetLength())
 		return;
-	GePrint(String("Cinecycles capture diagnostic:") + g_captureErrors.SubStr(g_captureErrorsPrinted, g_captureErrors.GetLength() - g_captureErrorsPrinted));
+	GePrint(String("Cyclex capture diagnostic:") + g_captureErrors.SubStr(g_captureErrorsPrinted, g_captureErrors.GetLength() - g_captureErrorsPrinted));
 	g_captureErrorsPrinted = g_captureErrors.GetLength();
 }
 
@@ -322,7 +322,7 @@ SaveCaptureFailures(const wchar_t *csvPath)
 	HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
 	{
-		GePrint("Cinecycles: could not save capture diagnostic sidecar; see Console."_s);
+		GePrint("Cyclex: could not save capture diagnostic sidecar; see Console."_s);
 		return;
 	}
 	// A bounded UTF-32 string requires at most 4 bytes per code point in UTF-8.
@@ -332,9 +332,9 @@ SaveCaptureFailures(const wchar_t *csvPath)
 	const Bool saved = bytes >= 0 && WriteFile(file, text, DWORD(bytes), &written, nullptr) && written == DWORD(bytes);
 	CloseHandle(file);
 	if (saved)
-		GePrint(String("Cinecycles capture diagnostic saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)));
+		GePrint(String("Cyclex capture diagnostic saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)));
 	else
-		GePrint("Cinecycles: could not write capture diagnostic sidecar completely; see Console."_s);
+		GePrint("Cyclex: could not write capture diagnostic sidecar completely; see Console."_s);
 }
 
 void
@@ -396,7 +396,7 @@ SaveTrace()
 	}
 	CloseHandle(file);
 	SaveCaptureFailures(path);
-	GePrint(String("Cinecycles IPR trace saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)) +
+	GePrint(String("Cyclex IPR trace saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)) +
 					String("; dropped=") + String::IntToString(InterlockedCompareExchange64(&g_trace.dropped, 0, 0)));
 }
 
@@ -906,7 +906,7 @@ class PreviewDialog final : public GeDialog
 			return false;
 		memcpy(report, text, size);
 		report[size] = 0;
-		printf("Cinecycles validation: %s\n", report);
+		printf("Cyclex validation: %s\n", report);
 		return true;
 	}
 	static void WaitChanges(void *context, unsigned timeout)
@@ -1284,7 +1284,7 @@ class PreviewDialog final : public GeDialog
 				return false;
 			}
 			if (!runtime::RememberWorkerFolder(_directory))
-				GePrint("Cinecycles: could not save the worker folder to Cinecycles/cinecycles.ini. This IPR run still uses the selected folder."_s);
+				GePrint("Cyclex: could not save the worker folder to Cinecycles/cinecycles.ini. This IPR run still uses the selected folder."_s);
 		}
 		SyncRenderControls(active);
 		Int32 samples = 1024, device = 1, divisor = 2;
@@ -1815,7 +1815,7 @@ public:
 		{
 			if (_clay)
 			{
-				GePrint("Cinecycles: disable Clay render to capture material references."_s);
+				GePrint("Cyclex: disable Clay render to capture material references."_s);
 				return false;
 			}
 			Bytes legacy, local;
@@ -1936,7 +1936,7 @@ public:
 	}
 	Bool CreateLayout() override
 	{
-		SetTitle(String("Cinecycles Preview | Build " CINECYCLES_BUILD_ID));
+		SetTitle(String("Cyclex Preview | Build " CINECYCLES_BUILD_ID));
 		GroupBegin(100, BFH_SCALEFIT, 5, 0, String(), 0);
 		AddButton(kRender, BFH_LEFT, 0, 0, "Start / Render"_s);
 		AddButton(kStop, BFH_LEFT, 0, 0, "Stop"_s);
@@ -1945,7 +1945,7 @@ public:
 		AddChild(kDevice, 0, "CPU"_s);
 		AddChild(kDevice, 1, "OptiX"_s);
 		AddCheckbox(kLive, BFH_LEFT, 0, 0, "Live IPR"_s);
-		AddButton(kFeedback,BFH_LEFT,0,0,"Cycles Feedback"_s);
+		AddButton(kFeedback,BFH_LEFT,0,0,"Cyclex Feedback"_s);
 		AddStaticText(102, BFH_LEFT, 0, 0, "Samples"_s, 0);
 		AddEditNumberArrows(kSamples, BFH_LEFT, 70, 0);
 		AddStaticText(106, BFH_LEFT, 0, 0, "Preview scale"_s, 0);
@@ -1993,7 +1993,7 @@ public:
 									BFH_SCALEFIT,
 									0,
 									0,
-									"[X] Not connected. Full roadmap in Cinecycles render settings and tags."_s,
+									"[X] Not connected. Full roadmap in Cyclex render settings and tags."_s,
 									0);
 		AddUserArea(kImage, BFH_SCALEFIT | BFV_SCALEFIT, 640, 360);
 		AttachUserArea(_area, kImage);
@@ -2135,7 +2135,7 @@ public:
  {
   if(id==kCinecyclesFeedbackEventId && GeIsMainThreadAndNoDrawThread())
   {
-   FeedbackFlush();SetString(kFeedback,String("Cycles Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
+   FeedbackFlush();SetString(kFeedback,String("Cyclex Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
    SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));return true;
   }
 		if (id == kCinecyclesPreviewEventId)
@@ -2211,7 +2211,7 @@ public:
 				SetString(kStatus, "Snapshot ready; automatic scene export is disabled."_s);
 			}
 		}
-		GePrint(String("Cinecycles timing ms: clone=") + String::IntToString(Int64(_cloneMs)) +
+		GePrint(String("Cyclex timing ms: clone=") + String::IntToString(Int64(_cloneMs)) +
 						String(" export=") + String::IntToString(Int64(_exportMs)) + String(" first-frame=") +
 						String::IntToString(Int64(_firstFrameMs)) + String(" max-display-slice=") +
 						String::IntToString(Int64(_maxDisplayMs)));
@@ -2253,7 +2253,7 @@ public:
 	void Timer(const BaseContainer&) override
 	{
 		FeedbackFlush();
-		SetString(kFeedback, String("Cycles Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
+		SetString(kFeedback, String("Cyclex Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
 		SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));
 		Trace(kTraceTimer);
 		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
@@ -2332,17 +2332,17 @@ Bool
 RegisterPreview()
 {
 	return RegisterCommandPlugin(kCinecyclesStatusCommandId,
-															 "Cinecycles Preview"_s,
+															 "Cyclex Preview"_s,
 															 0,
 															 nullptr,
-															 "Open Cinecycles preview"_s,
+															 "Open Cyclex preview"_s,
 															 NewObjClear(PreviewCommand));
 }
 Bool
 RegisterEditorProbe()
 {
 	return RegisterSceneHookPlugin(kCinecyclesEditorProbeId,
-																 "Cinecycles Editor Probe"_s,
+																 "Cyclex Editor Probe"_s,
 																 PLUGINFLAG_HIDE,
 																 PreviewEditorProbe::Alloc,
 																 EXECUTIONPRIORITY_GENERATOR,

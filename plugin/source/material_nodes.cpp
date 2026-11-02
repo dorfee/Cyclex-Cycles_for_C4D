@@ -22,6 +22,8 @@
 #include "maxon/application.h"
 #include "maxon/thread.h"
 #include "maxon/assets.h"
+#include "maxon/category_asset.h"
+#include "maxon/datadescription_string.h"
 #include "maxon/datadescriptiondefinitiondatabase.h"
 #include "maxon/datadescription_node_spaces.h"
 #include "maxon/graph_helper.h"
@@ -77,7 +79,7 @@ maxon::Result<maxon::GraphNode> ResolveCinecyclesEnd(NodeMaterial *owner,
  if (ambiguous)
  {
   if (rejected) *rejected = true;
-  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Use exactly one Material Output per Cinecycles material."_s);
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Use exactly one Material Output per Cyclex material."_s);
  }
  if (output.IsValid()) return output;
  maxon::NodePath path;
@@ -85,7 +87,7 @@ maxon::Result<maxon::GraphNode> ResolveCinecyclesEnd(NodeMaterial *owner,
  if (path.IsEmpty())
  {
   if (rejected) *rejected = true;
-  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "No Cinecycles surface end node."_s);
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "No Cyclex surface end node."_s);
  }
  return graph.GetNode(path);
 }
@@ -110,7 +112,7 @@ Value(const maxon::GraphNode& node, const char *id, Bool defaults = false, Bool 
 	iferr_scope;
 	const maxon::GraphNode port = node.GetInputs().FindChild(maxon::Id(id)) iferr_return;
 	if (!port.IsValid())
-		return RejectMaterialInput(rejected, "Missing Cinecycles material port."_s);
+		return RejectMaterialInput(rejected, "Missing Cyclex material port."_s);
 	if (defaults)
 	{
 		const auto stored = port.GetPortValue<T>() iferr_return;
@@ -195,17 +197,17 @@ public:
 		const char *stage = "node space availability";
 		iferr_scope_handler
 		{
-			GePrint(String("Cinecycles material stage=") + String(stage) + String(": ") + String(err.ToString()));
-			MessageDialog("Could not create Cinecycles material. See the Console for details."_s);
+			GePrint(String("Cyclex material stage=") + String(stage) + String(": ") + String(err.ToString()));
+			MessageDialog("Could not create Cyclex material. See the Console for details."_s);
 			return false;
 		};
 		if (!doc || !GeIsMainThreadAndNoDrawThread())
 			return false;
 		if (!g_spaceReady)
 		{
-			GePrint(String("Cinecycles node space initialization failed at ") + String(g_spaceInitStep) +
+			GePrint(String("Cyclex node space initialization failed at ") + String(g_spaceInitStep) +
 				String(": ") + String(g_spaceInitError));
-			MessageDialog("Cinecycles node space is unavailable. See the Console for the initialization error."_s);
+			MessageDialog("Cyclex node space is unavailable. See the Console for the initialization error."_s);
 			return false;
 		}
 		stage = "material allocation";
@@ -234,10 +236,10 @@ public:
 		if (end.IsEmpty())
 		{
 			const maxon::Result<void> validation = maxon::IllegalStateError(MAXON_SOURCE_LOCATION,
-				"Created graph has no Cinecycles surface end node."_s);
+				"Created graph has no Cyclex surface end node."_s);
 			validation iferr_return;
 		}
-		material->SetName(_standard ? "Cycles C"_s : "Cycles B"_s);
+		material->SetName(_standard ? "Cyclex"_s : "Cycles (Blender)"_s);
 		stage = "document insertion";
 		StopAllThreads(); // Explicit command only; never from the native Add graph callback.
 		doc->StartUndo();
@@ -298,11 +300,11 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 	maxon::NodePath end;
 	nodeMaterial->GetMaterialNodePath(kSpace, end) iferr_return;
 	if (end.IsEmpty())
-		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "No Cinecycles surface end node."_s);
+		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "No Cyclex surface end node."_s);
 	const maxon::GraphNode node = graph.GetNode(end);
 	const auto asset = node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
 	if (!IsCinecyclesSurface(asset.Get<0>()))
-		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Unsupported Cinecycles surface node."_s);
+		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Unsupported Cyclex surface node."_s);
 	if (!graphDefaults)
 	{
 		MaterialGraphData authored;
@@ -310,7 +312,7 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 		if (authored.pendingImages || authored.structure.GetCount() < delta::material::kHeader ||
 			delta::R32(authored.structure.GetFirst() + 4) > 1)
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
-				"Shader graphs are available in incremental Cinecycles IPR. The legacy offline snapshot does not carry shader graphs yet."_s);
+				"Shader graphs are available in incremental Cyclex IPR. The legacy offline snapshot does not carry shader graphs yet."_s);
 		values = authored.uniform;
 		return true;
 	}
@@ -349,13 +351,14 @@ maxon::Result<Bool> ReadCinecyclesGraphStamp(BaseMaterial *material,UInt64& stam
 }
 
 #include "material_image_export.inc"
+#include "material_node_authoring.inc"
 
 MAXON_METHOD maxon::Result<void>
 MaterialNodeSpace::Init(maxon::DataDictionary data)
 {
 	iferr_scope;
 	data.Set(maxon::nodes::NODESPACE::SPACEID, kSpace) iferr_return;
-	data.Set(maxon::nodes::NODESPACE::SPACENAME, "Cinecycles"_s) iferr_return;
+	data.Set(maxon::nodes::NODESPACE::SPACENAME, "Cyclex"_s) iferr_return;
 	maxon::BaseArray<maxon::Int> renderers;
 	renderers.Append(kCinecyclesRendererId) iferr_return;
 	data.Set(maxon::nodes::NODESPACE::RENDERERS, renderers) iferr_return;
@@ -373,6 +376,17 @@ MaterialNodeSpace::Init(maxon::DataDictionary data)
 	exchange.Append(maxon::NODESPACE::EXCHANGE::BUNDLE::VIEWPORTMATERIAL::GetId()) iferr_return;
 	data.Set(maxon::nodes::NODESPACE::MATERIALEXCHANGEBUNDLEIDS, exchange) iferr_return;
 	data.Set(maxon::nodes::NODESPACE::MATERIALEXCHANGECLASS, MaterialViewport::GetClass()) iferr_return;
+    // SDK2026.3 node_spaces.h: native drop on canvas and compatible ports.
+    // Keep the existing asset/port IDs so saved Image Texture graphs survive.
+    data.Set(maxon::nodes::NODESPACE::IMAGENODEASSETID, maxon::Id("org.cinecycles.node.image")) iferr_return;
+    maxon::nodes::NODESPACE::ImageNodePortTuple imagePorts;
+    const maxon::InternedId color("color"), filename("filename");
+    const maxon::InternedId start("sequence_start"), end("sequence_end");
+    imagePorts.first = maxon::NodePath::Create(maxon::ToSingletonBlock(color)) iferr_return;
+    imagePorts.second = maxon::NodePath::Create(maxon::ToSingletonBlock(filename)) iferr_return;
+    imagePorts.third = maxon::NodePath::Create(maxon::ToSingletonBlock(start)) iferr_return;
+    imagePorts.fourth = maxon::NodePath::Create(maxon::ToSingletonBlock(end)) iferr_return;
+    data.Set(maxon::nodes::NODESPACE::IMAGENODEPORTS, imagePorts) iferr_return;
 	super.Init(data) iferr_return;
 	return maxon::OK;
 }
@@ -381,7 +395,7 @@ MaterialNodeSpace::CreateGraph(const maxon::nodes::NodesGraphModelRef& graph)
 {
 	iferr_scope_handler
 	{
-		ApplicationOutput("Cinecycles native Add: default Cycles C graph creation failed: @", err);
+		ApplicationOutput("Cyclex native Add: default Cyclex graph creation failed: @", err);
 		return err;
 	};
 	// Native Add owns notification/commit of the selected material. Sending
@@ -488,7 +502,7 @@ InitNodeSpace()
 	{
 		g_spaceReady = false;
 		g_spaceInitError = err.ToString();
-		ApplicationOutput("Cinecycles node space initialization failed at @: @", g_spaceInitStep, err);
+		ApplicationOutput("Cyclex node space initialization failed at @: @", g_spaceInitStep, err);
 		return err;
 	};
 	g_spaceInitStep = "UV Context datatype";
@@ -556,18 +570,18 @@ Bool
 RegisterMaterialCommands()
 {
 	return RegisterCommandPlugin(kCinecyclesMaterialCommandId,
-															 "Cycles B"_s,
+															 "Cycles (Blender)"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
-															 "Create Cycles B: Blender-style Principled material"_s,
+															 "Create Cycles (Blender): Blender-style Principled material"_s,
 															 NewObjClear(CreateMaterialCommand)) &&
 		RegisterCommandPlugin(kCinecyclesStandardMaterialCommandId,
-			"Cycles C"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
-			"Create Cycles C: Cinema / Redshift-style node material"_s,
+			"Cyclex"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex: Cinema / Redshift-style node material"_s,
 			NewObjClear(CreateMaterialCommand, true)) &&
 		RegisterCommandPlugin(kCinecyclesConvertMaterialCommandId,
-			"Convert Materials to Cinecycles..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
-			"Analyze and convert selected or scene materials to Cycles B/C"_s,
+			"Convert Materials to Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Analyze and convert selected or scene materials to Cyclex / Cycles (Blender)"_s,
 			NewObjClear(convert::Command));
 }
 }

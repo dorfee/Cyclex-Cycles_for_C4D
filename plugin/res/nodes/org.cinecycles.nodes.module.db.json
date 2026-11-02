@@ -1542,6 +1542,74 @@
                 }
               ]
             }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sequence_start"
+                },
+                "net.maxon.description.data.base.classification",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "input"
+                },
+                "net.maxon.description.data.base.datatype",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "int"
+                },
+                "net.maxon.description.data.base.defaultvalue",
+                {
+                  "dataType": "int",
+                  "content": 0
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sequence_end"
+                },
+                "net.maxon.description.data.base.classification",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "input"
+                },
+                "net.maxon.description.data.base.datatype",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "int"
+                },
+                "net.maxon.description.data.base.defaultvalue",
+                {
+                  "dataType": "int",
+                  "content": 0
+                }
+              ]
+            }
           }
         ]
       },
@@ -4316,7 +4384,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -4692,7 +4766,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -5066,6 +5146,74 @@
                 }
               ]
             }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sequence_start"
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.show",
+                {
+                  "dataType": "net.maxon.interface.cstring-C",
+                  "content": "false"
+                },
+                "net.maxon.description.ui.base.enable",
+                {
+                  "dataType": "net.maxon.interface.cstring-C",
+                  "content": "false"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sequence_end"
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.show",
+                {
+                  "dataType": "net.maxon.interface.cstring-C",
+                  "content": "false"
+                },
+                "net.maxon.description.ui.base.enable",
+                {
+                  "dataType": "net.maxon.interface.cstring-C",
+                  "content": "false"
+                }
+              ]
+            }
           }
         ]
       },
@@ -5077,7 +5225,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -5623,7 +5777,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -5864,7 +6024,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6076,7 +6242,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6312,7 +6484,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6466,7 +6644,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6620,7 +6804,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6745,7 +6935,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6889,7 +7085,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [
@@ -6985,7 +7187,13 @@
           "_impl": {
             "_mode": 1,
             "_keyType": "net.maxon.datatype.internedid",
-            "_fastData": []
+            "_fastData": [
+              "net.maxon.description.ui.info.menucategory",
+              {
+                "dataType": "net.maxon.datatype.id",
+                "content": "org.cinecycles.assetcategory.cyclex"
+              }
+            ]
           }
         },
         "_description": [

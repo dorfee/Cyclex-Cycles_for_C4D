@@ -1,6 +1,6 @@
 STRINGTABLE tccobject
 {
- tccobject "Cinecycles Object";
+ tccobject "Cyclex Object";
  CC_TAG_ENABLED "Enable Cycles overrides";
  CC_OBJECT_SCOPE_NOTE "Live IPR: Override replaces this group; otherwise inherit the nearest ancestor.";
  CC_OBJECT_GROUP_VISIBILITY "Visibility";
@@ -33,4 +33,10 @@ STRINGTABLE tccobject
  CC_OBJECT_OVERRIDE_EXCLUSION "Override Exclusion";
  CC_OBJECT_EXCLUDE "Exclude from Cycles";
  CC_FUTURE_OBJECT_LIGHT_LINKING "[X] Light / Shadow Linking";
+ CC_OBJECT_GROUP_PARTICLES "Particles";
+ CC_OBJECT_OVERRIDE_PARTICLES "Override Particles (this Particle Group)";
+ CC_OBJECT_PARTICLE_MODE "Mode";
+ CC_OBJECT_PARTICLE_RADIUS_SCALE "Radius Scale";
+ CC_OBJECT_PARTICLE_PROTOTYPE_ORDER "[X] Prototype Order: Custom Objects pending";
+ CC_OBJECT_PARTICLE_PROTOTYPE_COUNT "[X] Prototype Count: Custom Objects pending";
 }

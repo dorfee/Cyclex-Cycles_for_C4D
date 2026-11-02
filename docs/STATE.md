@@ -1,3 +1,25 @@
+## 2026-11-02 — Cyclex authoring: source-only
+
+Prepared native Image Texture drop registration, Cyclex built-in category and
+visible interface rename (Cyclex / Cycles (Blender)). Existing IDs/paths/wire
+and .47 fixes retained. No build/install/Cinema/worker/tests were run.
+[Checkpoint and acceptance](CYCLEX_AUTHORING_CHECKPOINT.md).
+
+## 2026-11-01 — .47 собрана и установлена
+
+Plugin `2026.11.01.47-particles-fix` и worker `2026.11.01.worker-particles-v1`
+собраны Release exit0 с первой попытки. Сверены 22 runtime-файла, заменены 5;
+предыдущая .46.1/worker .46 сохранены для отката. Тесты и приложения не запускались.
+[Отчёт, хэши и откат](BUILD_2026_11_01_47.md).
+
+## 2026-11-01 — PLAN-17: исправления ревью, только исходники
+
+Исправлены PointCloud buffer/type ошибки, Normal Map, particle capture/дельты,
+назначение/visibility, tombstone/ACK и согласование capability bit31.
+Незавершённые режимы и User Data явно отклоняются; NodeSpace Particle Material
+остаётся открытым. Сборка/тесты/запуски не выполнялись, установка .46.1 сохранена.
+[Объём, контракт, ограничения](PARTICLES_REVIEW_FIXES_2026_11_01.md).
+
 ## 2026-10-31 — .46.1 собрана и установлена
 
 По команде пользователя установлен `2026.10.31.46.1-capture-cubic`: Final resource

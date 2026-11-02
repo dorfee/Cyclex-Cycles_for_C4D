@@ -123,7 +123,7 @@ struct GraphCapture
   const auto owner = source.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
   const auto asset = Asset(owner) iferr_return;
   if (asset != maxon::Id("org.cinecycles.node.uv_context") || source.GetId() != maxon::Id("context"))
-   return RejectMaterialInput(&result.inputRejected, "Context requires a Cinecycles UV Context output."_s);
+   return RejectMaterialInput(&result.inputRejected, "Context requires a Cyclex UV Context output."_s);
   return owner;
  }
  maxon::Result<maxon::GraphNode> NormalContext(const maxon::GraphNode& wire, const maxon::GraphNode& fallback, UInt32 depth=0, Bool *found=nullptr)
@@ -240,7 +240,7 @@ struct GraphCapture
   { const Float v = Value<Float>(node, port, false, &result.inputRejected) iferr_return; return Scalar(id, socket, v * multiplier); }
   if (expected == delta::material::Color3)
   { const auto v = Value<maxon::Color>(node, port, false, &result.inputRejected) iferr_return; return VectorValue(id, socket, Vector(v.r,v.g,v.b), expected); }
-  return RejectMaterialInput(&result.inputRejected, "Unsupported input: use compatible Cinecycles color, mask, normal or shader nodes."_s);
+  return RejectMaterialInput(&result.inputRejected, "Unsupported input: use compatible Cyclex color, mask, normal or shader nodes."_s);
  }
  // Capture surface defaults separately so all B/C branches keep working-space
  // conversion in the scene adapter, rather than assuming the root is node 1.
@@ -301,6 +301,43 @@ struct GraphCapture
   const auto asset = Asset(node) iferr_return;
   const UInt32 type = NodeType(asset);
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
+  if (type == delta::material::ImageTexture)
+  {
+   // Old saved nodes have no sequence ports. Read them optionally; no migration
+   // or graph write is needed. Never silently render a sequence's first frame.
+   const auto url = Value<maxon::Url>(node,"filename",false,&result.inputRejected) iferr_return;
+   const auto start = OptionalValue<maxon::Int>(node,"sequence_start",maxon::Int(0),true,&result.inputRejected) iferr_return;
+   const auto end = OptionalValue<maxon::Int>(node,"sequence_end",maxon::Int(0),true,&result.inputRejected) iferr_return;
+   const String source(url.GetUrl());
+   String unsupported;
+   for (const char *marker : {"<UDIM>","<udim>","<UVTILE>","<uvtile>","$UDIM","%(UDIM)d","%3CUDIM%3E"})
+   {
+    Int32 found = 0;
+    if (source.FindFirst(String(marker),&found)) unsupported = "[X] UDIM / tiled image sequences are not implemented."_s;
+   }
+   for (const char *marker : {"<FRAME>","<frame>","$F","####","%04d","%d"})
+   {
+    Int32 found = 0;
+    if (source.FindFirst(String(marker),&found)) unsupported = "[X] Image sequences are not implemented."_s;
+   }
+   if (start != end) unsupported = "[X] Image sequences are not implemented; the dropped frame range was retained in the node."_s;
+   if (unsupported.IsPopulated())
+   {
+    auto& issue = result.imageIssues.Append() iferr_return;
+    issue.source = source; issue.path = String(node.GetPath().ToString()); issue.detail = unsupported;
+    if (viewport)
+    {
+     FeedbackContext context;
+     context.path = issue.path;
+     if (GeIsMainThreadAndNoDrawThread() && document) context.document = document->GetDocumentName().GetString();
+     // Owned strings only; viewport evaluation can run outside the main thread.
+     // Viewport-only status is historical, not an unmanaged active warning.
+     // The owned IPR reader publishes/reconciles the actionable Warning.
+     FeedbackDeferred(FeedbackLevel::Info,"viewport.image.unsupported"_s,unsupported + String(" | ") + source,context);
+    }
+    return Spec{}; // Only this input keeps its constant; other materials render.
+   }
+  }
   maxon::GraphNode context = inherited;
   if (type == delta::material::ImageTexture || type == delta::material::Principled)
    { context = EffectiveContext(node, inherited) iferr_return; }
@@ -554,12 +591,12 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   const auto from=capture.Visit(wire,capture.global,1) iferr_return;
   if (result.pendingImages) return true;
   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
-   return RejectMaterialInput(&result.inputRejected,"Connect a B/C Surface, Mix Shader or Transparent Shader to Material Output."_s);
+   return RejectMaterialInput(&result.inputRejected,"Connect a Cyclex or Cycles (Blender) Surface, Mix Shader or Transparent Shader to Material Output."_s);
   surface=from.id;
  }
  else
  {
-  if (!IsCinecyclesSurface(asset)) return RejectMaterialInput(&result.inputRejected,"Unsupported Cinecycles surface."_s);
+  if (!IsCinecyclesSurface(asset)) return RejectMaterialInput(&result.inputRejected,"Unsupported Cyclex surface."_s);
   const auto from=capture.VisitNode(end,maxon::Id("shader"),capture.global,1) iferr_return;
   if (result.pendingImages) return true;
   surface=from.id;
