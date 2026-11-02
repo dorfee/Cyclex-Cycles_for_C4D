@@ -2,7 +2,7 @@
 
 Default early-stage host verification is automated and headless. Use
 `tools/run_tests.bat` or `tools/check.ps1 -Target plugin -Suite host` with explicit
-Cinema installation and plugin paths. See `docs/HEADLESS_TESTING.md` for arguments,
+Cinema installation and plugin paths. See `docs/DEVELOPMENT.md` for arguments,
 generated scenes, expected prototype refusal and result logs.
 
 The CLI suite validates native API initialization, registration, DLL origin,

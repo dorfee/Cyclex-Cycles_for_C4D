@@ -24,3 +24,6 @@ compile_commands.json
 CMakeUserPaths.txt
 
 Cinecycles_ Logo_WIP.ai
+
+# Personal scenes, assets, dumps and historical EXE copies
+/local/

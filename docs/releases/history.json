@@ -1,0 +1,365 @@
+{
+  "note": "Historical receipt inventory; current.md is the installed baseline. Full reports remain in Git history and the local documentation backup.",
+  "builds": [
+    {
+      "document": "BUILD_2026_10_22_05_SOURCE.md",
+      "title": "# Cinecycles 2026.10.22.05 — только исходники",
+      "sha256": [
+        "bc9ef7b7cfc658ba4225bfd3b9739f82bdff6927aa88ea184af6e4425cd53606"
+      ],
+      "build_ids": [
+        "2026.10.22.05"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_26_24.md",
+      "title": "# Сборка и установка Cinecycles .24",
+      "sha256": [
+        "995E4F82F4FA455EC23E5383A88C2A5D166353734EEEF638384D7C11BB19BAA7",
+        "31AC99F5C71AA5CA0C0B2CF55B002D96D0B6D8EF2A8DE25534C80B6CE5DC64B6"
+      ],
+      "build_ids": [
+        "2026.10.26.24-geometry-auto"
+      ],
+      "paths": [
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-172418-24",
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261026-172418-24",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261026-172418-before24"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_26_25.md",
+      "title": "# Cinecycles .25 — сборка и установка",
+      "sha256": [
+        "4D938FA608F6C3CAD27A56F502BF8FC96334036507F300520FD3668AEB67D51F",
+        "31AC99F5C71AA5CA0C0B2CF55B002D96D0B6D8EF2A8DE25534C80B6CE5DC64B6"
+      ],
+      "build_ids": [
+        "2026.10.26.25-node-init-fix"
+      ],
+      "paths": [
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-174422-25",
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\cinecycles.ini",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261026-174422-before25",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261026-174422-25"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_26_27.md",
+      "title": "# Cinecycles .27 — сборка и установка",
+      "sha256": [
+        "C1A194FD99B0FF22C9009AC7419B16983874A4B4BBA2BDE7914A8BE7F26572AF",
+        "31AC99F5C71AA5CA0C0B2CF55B002D96D0B6D8EF2A8DE25534C80B6CE5DC64B6"
+      ],
+      "build_ids": [
+        "2026.10.26.27-material-recovery"
+      ],
+      "paths": [
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-214403-27",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261026-214403-before27",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261026-214403-27",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_26_28.md",
+      "title": "# Cinecycles .28 — сборка и установка",
+      "sha256": [
+        "891AAD1F5B343A7084277CD2165E8E16683033D370CC76D65265CC6E16B72C6E",
+        "31AC99F5C71AA5CA0C0B2CF55B002D96D0B6D8EF2A8DE25534C80B6CE5DC64B6"
+      ],
+      "build_ids": [
+        "2026.10.26.28-families-images"
+      ],
+      "paths": [
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-224746-28",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261026-224746-before28",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261026-224746-28",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_26_29.md",
+      "title": "# Cinecycles .29 — общая сборка plugin и worker",
+      "sha256": [
+        "9F88887FDEED3A50CFD78905D92041203178A63F29852E9D2D411E33EC985FF0",
+        "7D415F71E691AF33E9CE3CAA8224FB9BEFD87A4C2986ADCFB0BEE90313D1A98E"
+      ],
+      "build_ids": [
+        "2026.10.26.29-families-tag-uv"
+      ],
+      "paths": [
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261026-235817-before-install29",
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-235239-29",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-235239-29\\plugin\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261026-235239-29\\worker\\cinecycles_worker.exe",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261026-235239-29",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261026-235239-before29",
+        "build/cycles-install"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_27_30.md",
+      "title": "# Cinecycles .30 — сборка Release",
+      "sha256": [
+        "5907BEB89DD3D54A2AA38704B2FA6F9CB3F1A17DB7953E93DABAD6306225490E",
+        "7D415F71E691AF33E9CE3CAA8224FB9BEFD87A4C2986ADCFB0BEE90313D1A98E"
+      ],
+      "build_ids": [
+        "2026.10.27.30-preview-generators"
+      ],
+      "paths": [
+        "E:/VIBECODE/Cinecycles/build/cycles-install"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_27_32.md",
+      "title": "# Cinecycles .32 — собрана и установлена",
+      "sha256": [
+        "F900649E4271EC9D764D4C57E77D9CC2FD6CF67FAEB6830285546557098C04D7",
+        "7AC4B0FC733C94F287635694B9AD42A46E0105A4C97CE43C035F8D2779B6FF66",
+        "5907BEB89DD3D54A2AA38704B2FA6F9CB3F1A17DB7953E93DABAD6306225490E",
+        "7D415F71E691AF33E9CE3CAA8224FB9BEFD87A4C2986ADCFB0BEE90313D1A98E"
+      ],
+      "build_ids": [
+        "2026.10.27.32-context-normal"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_28_33.md",
+      "title": "# Cinecycles .33 — собрана и установлена",
+      "sha256": [
+        "C7B436229C49FF9EC6E95B577FFAC85AE6BCD7E96509040CB3EEA2DC85103127",
+        "F84485F74464FFC23FC967DFA1DDEEB90753F01DBBB09F6546685B5455ABCE13",
+        "F900649E4271EC9D764D4C57E77D9CC2FD6CF67FAEB6830285546557098C04D7",
+        "7AC4B0FC733C94F287635694B9AD42A46E0105A4C97CE43C035F8D2779B6FF66"
+      ],
+      "build_ids": [
+        "2026.10.27.33-material-converter"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_28_35.md",
+      "title": "# Cinecycles .35 — собрана и установлена",
+      "sha256": [
+        "45BA8A16521C017BA9D23F3237901CA74B2424D8AEEDC4E1E143C8CDE843D7B4",
+        "5D8339D7EA8D4174BC5A01BFA931F6860E37EB23EE5A41A3C25C2C0F88C3E3D3"
+      ],
+      "build_ids": [
+        "2026.10.28.35-preview-stability"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_28_36.md",
+      "title": "# Cinecycles .36 — собрана и установлена",
+      "sha256": [
+        "444DD843ABAB50685EE4F98BA059D3CEEB485D9C24B71D3AB8C16F0F9F7EFD06",
+        "5D8339D7EA8D4174BC5A01BFA931F6860E37EB23EE5A41A3C25C2C0F88C3E3D3"
+      ],
+      "build_ids": [
+        "2026.10.28.36-converter-images"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_29_38.md",
+      "title": "# Cinecycles .38 — собрана и установлена",
+      "sha256": [
+        "173B4F2E872A9EACA5E3F3A101022911EFF52829AC69D6B658363805A668F9E1",
+        "0CAEC48B31868F0A4DC53DB7D393EA6393A5D1892BE8EAF804DA1D4977502D8E"
+      ],
+      "build_ids": [
+        "2026.10.29.38-native-pbr",
+        "2026.10.29.worker-native-pbr-v6"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_29_38_1.md",
+      "title": "# Cinecycles .38.1 — исправление запуска и установки",
+      "sha256": [
+        "7A43DE0F346FEB671F726BCF58F13D2D173034452DBA24BF5B15E7B197ED96C5",
+        "0CAEC48B31868F0A4DC53DB7D393EA6393A5D1892BE8EAF804DA1D4977502D8E"
+      ],
+      "build_ids": [
+        "2026.10.29.38.1-startup-fix",
+        "2026.10.29.worker-native-pbr-v6"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_29_39.md",
+      "title": "# Cinecycles .39 — собрана и установлена",
+      "sha256": [
+        "A6A90220369EB40C7A508C77398D217D24F0840E41ED4C910A37476035E4A3D0",
+        "0CAEC48B31868F0A4DC53DB7D393EA6393A5D1892BE8EAF804DA1D4977502D8E"
+      ],
+      "build_ids": [
+        "2026.10.29.39-viewport-normals",
+        "2026.10.29.worker-native-pbr-v6"
+      ],
+      "paths": [
+        "plugins/Cinecycles/Cinecycles.xdl64"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_29_40.md",
+      "title": "# Cinecycles .40 — собрана и установлена",
+      "sha256": [
+        "756EED3469E7348DDBDC1D77B9875FF485A63C30FF0A84D964B9D466BED125A9",
+        "0CAEC48B31868F0A4DC53DB7D393EA6393A5D1892BE8EAF804DA1D4977502D8E"
+      ],
+      "build_ids": [
+        "2026.10.29.40-light-fallback",
+        "2026.10.29.worker-native-pbr-v6"
+      ],
+      "paths": [
+        "plugins/Cinecycles/Cinecycles.xdl64"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_29_41.md",
+      "title": "# Cinecycles .41 — собрана и установлена",
+      "sha256": [
+        "A698A2F23188E3B7451E713B3C5FF8FE8232BBFB3A0620789EA9E57A85235C3F",
+        "0CAEC48B31868F0A4DC53DB7D393EA6393A5D1892BE8EAF804DA1D4977502D8E"
+      ],
+      "build_ids": [
+        "2026.10.29.41-material-reader",
+        "2026.10.29.worker-native-pbr-v6"
+      ],
+      "paths": [
+        "plugins/Cinecycles/Cinecycles.xdl64"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_30_42.md",
+      "title": "# Cinecycles .42 — собрана и установлена",
+      "sha256": [
+        "8704CA9C8471EC85DD46D0ACC33DDDE409037A36A0912BE4C8DE977F443CDBA5",
+        "1BC0B7A372DA6CBC175B2D8B0D29A2C6145E0D5F2B43354BA67E052B67BB3F90"
+      ],
+      "build_ids": [
+        "2026.10.30.42-materials-assets-l0",
+        "2026.10.30.worker-materials-flat-l0"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_31_43.md",
+      "title": "# Cinecycles .43 V0 — собрана и установлена",
+      "sha256": [
+        "BC0A73398509AAB858494216ACC88CF528F2467691DFDBD49E613AF89DB0745F",
+        "89802783A34E1D89599999591FE1E004F68F6682D8D581AB6B5ACBA688B57FFF",
+        "1BC0B7A372DA6CBC175B2D8B0D29A2C6145E0D5F2B43354BA67E052B67BB3F90"
+      ],
+      "build_ids": [
+        "2026.10.31.43-viewport-v0",
+        "2026.10.30.worker-materials-flat-l0"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_31_44.md",
+      "title": "# Cinecycles .44 — собрана и установлена",
+      "sha256": [
+        "4097F6F9C07A0FFB311616E5773546A776F88C424F8EF422370179864EA3FB06",
+        "1BC0B7A372DA6CBC175B2D8B0D29A2C6145E0D5F2B43354BA67E052B67BB3F90"
+      ],
+      "build_ids": [
+        "2026.10.31.44-material-links-v1a",
+        "2026.10.30.worker-materials-flat-l0"
+      ],
+      "paths": []
+    },
+    {
+      "document": "BUILD_2026_10_31_45.md",
+      "title": "# Cinecycles .45 — собрана и установлена",
+      "sha256": [
+        "F8CAC6454BE57AE8ADEB8ED232D0160D6A279B4DD0F918F3A26A004D74E0B498",
+        "2687F66DC7735360388C0DFD143402AF295F4AD6946D34C6CF96CF9779F7A270"
+      ],
+      "build_ids": [
+        "2026.10.31.45-device-diagnostics",
+        "2026.10.31.worker-device-diagnostics"
+      ],
+      "paths": [
+        "plugins/Cinecycles/Cinecycles.xdl64",
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261031-124109-before45-device-converter",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261031-124109-45-device-converter\\build-info.json",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261031-124109-45-device-converter"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_31_46.md",
+      "title": "# Cinecycles .46 — сборка и замена",
+      "sha256": [
+        "620FF7FD09173F73931B3CF3280BAC3716F7FFA6E92E088F6A9F63DB5D3FA27E",
+        "F47471878DC3B4F78D3F053567EA035B8F2DD28A039110ADF2B1F0C92187194C"
+      ],
+      "build_ids": [
+        "2026.10.31.46-render-settings-net",
+        "2026.10.31.worker-render-settings-net"
+      ],
+      "paths": [
+        "plugins\\Cinecycles",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261031-214040-before46-render-settings",
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261031-214040-46-render-settings",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261031-214040-46-render-settings"
+      ]
+    },
+    {
+      "document": "BUILD_2026_10_31_46_1.md",
+      "title": "# Cinecycles .46.1 — собрана и установлена",
+      "sha256": [
+        "40E2627B7FBE3C3A0AA5894A4725DE66CC3C5690814D2A67428779C5E5E552F4",
+        "F47471878DC3B4F78D3F053567EA035B8F2DD28A039110ADF2B1F0C92187194C"
+      ],
+      "build_ids": [
+        "2026.10.31.46.1-capture-cubic",
+        "2026.10.31.worker-render-settings-net"
+      ],
+      "paths": [
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261031-222821-before461-capture-cubic",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261031-222821-461-capture-cubic\\build-info.json",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261031-222821-461-capture-cubic"
+      ]
+    },
+    {
+      "document": "BUILD_2026_11_01_47.md",
+      "title": "# Cinecycles .47 — собрана и установлена",
+      "sha256": [
+        "01C09D1018D060BB70C2169ADBE85903CD392E1D13F58B8999D902D4443C680A",
+        "4AB096F47020D93AAF1178553E9F335F084C62879329FABCCAF37555AD3FB0D8"
+      ],
+      "build_ids": [
+        "2026.11.01.47-particles-fix",
+        "2026.11.01.worker-particles-v1"
+      ],
+      "paths": [
+        "C:\\Users\\Feodor\\AppData\\Roaming\\Maxon\\Maxon Cinema 4D 2027_C7F976AA\\plugins\\Cinecycles\\Cinecycles.xdl64",
+        "E:\\VIBECODE\\Cinecycles\\build\\cycles-install\\cinecycles_worker.exe",
+        "E:\\VIBECODE\\Cinecycles\\build\\backups\\20261101-192308-before47-particles",
+        "E:\\VIBECODE\\Cinecycles\\build\\manual\\20261101-192308-47-particles",
+        "E:\\VIBECODE\\Cinecycles\\build\\logs\\manual\\20261101-192308-47-particles"
+      ]
+    }
+  ]
+}

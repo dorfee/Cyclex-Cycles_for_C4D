@@ -9,7 +9,7 @@ the SDK native texture node documentation and example.assets CategoryAsset
 creation pattern; no SDK implementation or upstream source was changed.
 Existing Maxon example.nodes attribution and image/viewport adapter provenance
 remain in place. No new renderer, shader kernel or image decoder added.
-[Scope](../docs/CYCLEX_AUTHORING_CHECKPOINT.md).
+[Scope](../docs/plans/authoring.md).
 
 ## 2026-11-01 — particles review fixes (source-only)
 
@@ -24,7 +24,7 @@ intern/cycles/blender/pointcloud.cpp, SHA
 Maxon SDK2026.3 lib_particlegroupobject.h read as the public API contract;
 SDK implementation not copied or redistributed. Existing LuxC4D attribution
 remains in scene_export.cpp. No custom particle simulator/rasterizer added.
-[Scope and limits](../docs/PARTICLES_REVIEW_FIXES_2026_11_01.md).
+[Scope and limits](../docs/plans/particles.md).
 
 ## 2026-10-31 — converter panel .45
 
@@ -33,7 +33,7 @@ converter Fill/Plan/Undo and project Preview/Feedback CommandData ownership.
 Public Maxon SDK2026.3 AddRadioGroup/AddChild/ASYNC/RestoreLayout usage checked
 against c4d_gui.h and example.main/source/gui/gedialog_gadgets.cpp. No substantial
 new SDK implementation copied, no upstream/SDK source changed.
-[Scope](../docs/CONVERTER45_PANEL.md).
+[Scope](../docs/plans/materials-rendering.md).
 
 
 ## 2026-10-31 — P0 CUDA diagnostics .45
@@ -45,7 +45,7 @@ OptiXDevice CUDA inheritance, Session::wait/device error, existing CUEW dispatch
 Optional NVML binding declarations checked against official NVIDIA go-nvml header
 and NVML Device/System Queries documentation; no NVML implementation/header copied,
 no NVIDIA DLL redistributed, trusted System32 runtime loaded only when available.
-Sources/limits: [diagnosis](../docs/CUDA45_DIAGNOSTICS.md). Upstream unmodified.
+Sources/limits: [diagnosis](../docs/issues/stability.md). Upstream unmodified.
 
 
 ## 2026-10-31 — material link retention / V1a source glue
@@ -61,7 +61,7 @@ local DunHouGo renderEngine AddSprite; no implementation copied or executed.
 Sprite semantics checked against Maxon help and public native description via
 GetBaseListForNode; retained raw diagnostic metadata is project evidence, not
 redistributed RS implementation. No upstream/vendor source changed.
-[Scope/status](../docs/MATERIAL_LINKS44_CHECKPOINT.md).
+[Scope/status](../docs/plans/materials-rendering.md).
 
 ## Viewport V0 diagnostics — 2026-10-31
 
@@ -70,14 +70,14 @@ Maxon SDK2026.3 node_spaces.h, nodematerialexchange.h, datadescription_node_bund
 c4d_basematerial.h and c4d_messagedata.h; existing example.nodes viewport lifecycle
 attribution remains. No new third-party implementation copied, dependency added,
 vendor edits, RS internals, graphics/decoder implementation or Python script run.
-The prior MCP inspection was read-only. [Scope](../docs/VIEWPORT_V0_CHECKPOINT.md).
+The prior MCP inspection was read-only. [Scope](../docs/issues/materials-viewport.md).
 
 ## Missing asset fallback .42 — 2026-10-30
 
 Own GPL-3.0-or-later boundary glue reuses public SDK2026.3 assets.h repository
 scope/dependency/FindLatestAsset, idandversion.h tuples and existing UrlFileCache.
 No foreign code copied, added dependency or vendor changes. Existing SDK example
-and resolver attributions remain. [Evidence](../docs/ASSET_IMAGE42_FIX.md).
+and resolver attributions remain. [Evidence](../docs/plans/materials-rendering.md).
 
 
 ## .42 Office materials/Flat — 2026-10-30
@@ -92,7 +92,7 @@ remain unmodified; existing copyright notices retained. RS port identifiers and
 blend values checked in Maxon resources/docs and MatConverters renderEngine,
 Poliigon and TexToMatO snapshots; identifiers/API facts only, no copied or executed
 foreign Python or third-party code/new dependencies. No source license inferred
-for snapshots lacking metadata. [Scope/evidence](../docs/OFFICE_MATERIALS42_FIXES.md).
+for snapshots lacking metadata. [Scope/evidence](../docs/issues/materials-viewport.md).
 
 
 ## .42 light diagnostics L0 — 2026-10-30
@@ -158,7 +158,7 @@ mode. Existing LuxC4D CreatePhongNormals adapter/provenance and pinned Cycles
 was read for color-to-scalar behavior only, not copied or modified. No third-party
 reference source, license, SDK framework, installed binary or worker code changed.
 The user-supplied notes are design input, not a license or SDK authority.
-[Status and limitations](../docs/VIEWPORT_TEXTURES_CHECKPOINT.md).
+[Status and limitations](../docs/issues/materials-viewport.md).
 
 ## .37 extended source audit — 2026-10-28
 
@@ -169,7 +169,7 @@ util/image_metadata.{h,cpp}, Mapping/NormalMap/Bump API are reused unchanged, Ap
 Local CV-ConvertToPBR, AR scripts and TexToMatO were read for API/design facts; no source
 text or renderer code copied. No license grant inferred for local proprietary/unknown
 packages. No downloads, packages, archived binaries or reference sources modified/run.
-Detailed source paths and limitations: docs/IPR_UV_CAMERA37_CHECKPOINT.md.
+Detailed source paths and limitations: docs/plans/materials-rendering.md.
 
 | Файлы в Cinecycles | Источник и SHA | Исходная лицензия | Изменения / уведомления |
 |---|---|---|---|
@@ -235,7 +235,7 @@ SDK/upstream files are read-only and not copied wholesale. Existing Maxon SDK/sa
 
 ## Preview bulk conversion / bitmap reuse (2026-10-22)
 
-preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cinecycles GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/PREVIEW_SPEED_AND_SHADING.md.
+preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cinecycles GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/plans/materials-rendering.md.
 
 ## Build2026.10.22.05 source-only: normals/materials and responsive display
 
@@ -247,7 +247,7 @@ Source changes only; not compiled, installed or host-verified at user's explicit
 
 ## Cycles capability catalogue / disabled placeholders (2026-10-23)
 
-docs/CYCLES_ROADMAP.md, docs/CYCLES_FEATURE_CATALOG.json and future UI resource entries use https://docs.blender.org/manual/en/latest/render/cycles/index.html and linked render/object/camera/light/material/world/GPU/baking pages as a factual feature checklist (reviewed latest title Blender5.2LTS). Documentation prose/images not copied. Own grouping, phase/status classification, parameter IDs and disabled UI guards are Cinecycles GPL-3.0-or-later. These placeholders do not implement Cycles features or change SDK/upstream files. All previous LuxC4D resource/TagData/renderer notices retained.
+docs/ROADMAP.md, docs/reference/cycles-features.json and future UI resource entries use https://docs.blender.org/manual/en/latest/render/cycles/index.html and linked render/object/camera/light/material/world/GPU/baking pages as a factual feature checklist (reviewed latest title Blender5.2LTS). Documentation prose/images not copied. Own grouping, phase/status classification, parameter IDs and disabled UI guards are Cinecycles GPL-3.0-or-later. These placeholders do not implement Cycles features or change SDK/upstream files. All previous LuxC4D resource/TagData/renderer notices retained.
 
 ## Phong correctness and Clay preview — 2026-10-23, build2026.10.23.02
 
@@ -645,7 +645,7 @@ no code copied/executed), renderEngine material_maker role/valid-path rules,
 official Boghma/Poliigon pages and M-Jigar Megascans fix README. Public SDK APIs
 were used directly; third-party modules were not installed, copied or run.
 Read-only MCP scene diagnosis was user-requested. No scene edits, tests, build
-or installation in this source-preparation step. See CONVERTER37_CHECKPOINT.md.
+or installation in this source-preparation step. See docs/plans/materials-rendering.md (current scope; original checkpoint in Git/backup).
 
 
 ## 2026-10-29 — PLAN-16 automatic PBR / Feedback / camera (.38 source)
@@ -696,4 +696,4 @@ existing corner/topology UV serializer and worker binding. Native geometry is no
 reimplemented; SDK code is called, not copied. New cache/publication/retry glue is
 Cinecycles GPL-3.0-or-later. The published opmg/texopmg contract and actual texture
 axis/offset behavior still require host acceptance. No upstream files were modified.
-[Details](E:/VIBECODE/Cinecycles/docs/FUNNY_FACE46_CAPTURE_CUBIC.md).
+[Details](E:/VIBECODE/Cinecycles/docs/plans/materials-rendering.md).
