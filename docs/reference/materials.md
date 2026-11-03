@@ -129,3 +129,73 @@ strict и reconvert retained source выключены. Options и InitValues и
 RS Perspective/hidden editor использует готовую Cycles camera: matrix/framing/shift/
 pixel aspect, DOF/f-number, focus target+offset, bokeh. Autofocus использует saved
 manual distance с предупреждением; exposure/post/distortion/new projections не переводятся.
+
+## MaterialNodes=1: подготовленные исходники
+
+Статус 2026-11-04: authoring/capture/wire/worker source prepared, **не собиралось и
+не проверялось в Cinema**. Приёмка M6–M8 находится только в TODO. Обычный reader
+RS/classic/конвертер сохраняет прежние границы поддержки, новые foreign mappings
+не обещаются. Существующие собственные графы конвертер сохраняет.
+
+### Типы, совместимость и единицы
+
+Envelope1/MaterialDesc6/field stride32 остаются прежними. IDs1–21 и существующие
+asset/port IDs не меняются. Новые `org.cinecycles.node.*` assets находятся в Cyclex;
+отдельный Material Output получает Shader. BuildInfo `MaterialNodes=1` проверяется
+клиентом до каждой graph revision; старые графы не требуют этого расширения.
+
+| Wire ID | Asset / параметры | Native Cycles |
+|---|---|---|
+| 22 | Существующие principled / standard_surface при использовании extras, 31 параметр | PrincipledBsdfNode |
+| 23 | translucent: Color, Normal | TranslucentBsdfNode |
+| 24 | glass: Color, Roughness, IOR, Normal, Film thickness/IOR | GlassBsdfNode |
+| 25 | metallic: Base/Edge, Roughness, Anisotropy/Rotation, Normal/Tangent, Film, eta/k, Fresnel model | MetallicBsdfNode, F82/physical conductor |
+| 26 | toon: Color, Size, Smooth, Normal, Diffuse/Glossy | ToonBsdfNode |
+| 27 | noise: Vector, Scale, Detail, Roughness, Lacunarity, Distortion, Normalize | NoiseTextureNode, только3D fBM |
+| 28 | voronoi: Vector, Scale, Detail, Roughness, Lacunarity, Randomness | VoronoiTextureNode, только3D F1 Euclidean |
+| 29 | color_ramp: Fac, RGBA table, Interpolate; outputs Color/Alpha | RGBRampNode |
+
+Extended Principled параметры1–17 имеют прежние names/types/defaults. Дополнение:
+
+| Socket | Port | Default / смысл |
+|---|---|---|
+| 18–23 | subsurface, radius, scale, ior, anisotropy, method | 0; (1,.2,.1) отношения; .005 **м**; 1.4; 0; Random Walk |
+| 24–26 | anisotropy, anisotropy_rotation, tangent | 0; 0 **оборотов**; (0,0,0), штатный LINK_TANGENT |
+| 27–28 | thin_film_thickness, thin_film_ior | 0 **нм**; 1.33 |
+| 29–31 | specular_tint, diffuse_roughness, coat_normal | white; 0; (0,0,0), штатный LINK_NORMAL |
+
+Методы SSS: Burley, Random Walk, Skin, Legacy — enum закреплённого ядра. Старый
+граф без новых портов и нейтральный граф остаются type1/17. Сравнение defaults
+в Float32 (точность wire) исключает ложный переход из-за Vector/Float64 округления;
+связь на extra всё равно требует type22. Thin Wall не добавлен: последний slot31
+занят; за границу stride не выходить. Полный OpenPBR этим не реализован.
+
+### Ramp и координаты процедурных текстур
+
+Ресурс `org.cinecycles.datatype.portbundle.gradient` — адаптация public Maxon
+example.nodes, complex gradient GUI200001011. DescriptionFinalizers задаёт новым
+экземплярам black→white с alpha1/linear, не выполняет миграцию документа. Поддержаны
+1–64 фиксированных узла gradient, позиции/bias/alpha0..1 и native interpolation
+None/Linear/Smooth/Blend/Cubic/CubicBias. Вариация цвета каждого knot внешним shader
+не поддержана; варьируемый Fac поддержан. Ошибки адресны, источник не переписывается.
+
+GradientSampler Maxon выдаёт256 RGBA Float32 samples; `FloatTable=7`, 4096B данных
+после прежнего16B value header с generation. Wire проверяет точный размер, finite
+RGB и alpha0..1. Scene adapter применяет прежний document→linear только к RGB,
+alpha не преобразует. Cycles RGBRamp получает отдельные native color/alpha arrays;
+clone/readback/hash учитывают обе. Интерполяция baked table линейная: узкие hard
+stops/кривые ограничены разрешением256, точное равенство исходному gradient между
+отсчётами не обещано. Preview bar учитывает SDK URANGE/TEXTURESIZE (width≤4096),
+в texture job нет document/graph pointers.
+
+Noise/Voronoi Vector без связи использует штатный LINK_TEXTURE_GENERATED Cycles.
+В текущем Mesh это fallback из локальных positions; нормализованный Blender ORCO/
+texspace не экспортируется. Для контролируемого масштаба подключать UV/Mapping
+явно; совпадение Generated с Blender/C4D не заявляется. Dimensions/type/metric
+кроме указанных presets не выведены. Ядро и SVM не менялись.
+
+Native viewport умеет Ramp через owned table и прежний image/provider путь.
+Вычисление Noise/Voronoi там пока не подключено: constant fallback с Feedback.
+Новые BSDF через Material Output получают default viewport material с адресной
+диагностикой; SSS/anisotropy/thin film не объявляются точным viewport BRDF.
+IPR/Final используют единый native Cycles shader path; их runtime-приёмка открыта.

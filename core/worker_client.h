@@ -362,11 +362,12 @@ Run(const Options& initial)
  if(o.payload_size>=24&&!(agreed&(Get32(o.payload+20)==1?2u:1u))){const char text[]="Requested render device is unavailable in this worker; select an available backend explicitly.";if(o.error)o.error(o.context,6,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
  if((agreed&o.required_features)!=o.required_features || (o.final_scene&&!(agreed&render::kFinalFeature)))
  {const char text[]="Worker lacks required Render Settings / final scene / region capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
- bool lightDesc=false, pause_capability=false;
+ bool lightDesc=false, pause_capability=false, materialNodes=false;
  if (agreed & identity::kFeature)
  {
   if (!Receive(identity::kMessage,1,size) || !size || size>=sizeof(response) || response[size-1]!=0) return Result::ProtocolFailed;
   lightDesc=delta::lighting::HasCapability(reinterpret_cast<const char*>(response),size-1);
+  materialNodes=delta::material::HasNodesCapability(reinterpret_cast<const char*>(response),size-1);
   pause_capability=preview_control::HasCapability(reinterpret_cast<const char*>(response),size-1);
   if (o.identity) o.identity(o.context,o.executable,reinterpret_cast<const char*>(response),size-1,agreed);
  }
@@ -507,6 +508,12 @@ Run(const Options& initial)
 	unsigned long long previous_sequence = 0;
 	for (;;) // Many revisions, one process/device connection. Offline callers still render once.
 	{
+        if(o.incremental && delta::material::RequiresNodesExtension(o.payload,o.payload_size) && !materialNodes)
+        {
+            const char message[]="Worker lacks MaterialNodes=1 (extended Principled/Ramp/closures/procedurals). Update plugin and worker together.";
+            if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;
+        }
+
         if(o.incremental && delta::RequiresLightDesc(o.payload,o.payload_size) && !lightDesc)
         {
             const char message[]="Worker lacks LightDesc=1 (Spot/Sun/Dome/textures/IES). Update plugin and worker together.";

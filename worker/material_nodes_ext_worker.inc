@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Included in worker scene builder. All nodes are public pinned Cycles classes.
+static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned type)
+{
+ switch(type) {
+  case d::material::PrincipledExtended:return graph.create_node<ccl::PrincipledBsdfNode>();
+  case d::material::Translucent:return graph.create_node<ccl::TranslucentBsdfNode>();
+  case d::material::Glass:return graph.create_node<ccl::GlassBsdfNode>();
+  case d::material::Metallic:return graph.create_node<ccl::MetallicBsdfNode>();
+  case d::material::Toon:return graph.create_node<ccl::ToonBsdfNode>();
+  case d::material::NoiseTexture:return graph.create_node<ccl::NoiseTextureNode>();
+  case d::material::VoronoiTexture:return graph.create_node<ccl::VoronoiTextureNode>();
+  case d::material::ColorRamp:return graph.create_node<ccl::RGBRampNode>();
+  default:throw std::runtime_error("Unknown MaterialNodes extension node");
+ }
+}
+static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
+{
+ switch(type) {
+  case d::material::PrincipledExtended:return node->type==ccl::PrincipledBsdfNode::get_node_type();
+  case d::material::Translucent:return node->type==ccl::TranslucentBsdfNode::get_node_type();
+  case d::material::Glass:return node->type==ccl::GlassBsdfNode::get_node_type();
+  case d::material::Metallic:return node->type==ccl::MetallicBsdfNode::get_node_type();
+  case d::material::Toon:return node->type==ccl::ToonBsdfNode::get_node_type();
+  case d::material::NoiseTexture:return node->type==ccl::NoiseTextureNode::get_node_type();
+  case d::material::VoronoiTexture:return node->type==ccl::VoronoiTextureNode::get_node_type();
+  case d::material::ColorRamp:return node->type==ccl::RGBRampNode::get_node_type();
+  default:return false;
+ }
+}
+static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,unsigned value)
+{
+ if(type==d::material::PrincipledExtended&&socket==23) {
+  const ccl::ClosureType modes[]={ccl::CLOSURE_BSSRDF_BURLEY_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_SKIN_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID};
+  static_cast<ccl::PrincipledBsdfNode*>(node)->set_subsurface_method(modes[value]);return;
+ }
+ if(type==d::material::Toon){static_cast<ccl::ToonBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_GLOSSY_TOON_ID:ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);return;}
+ if(type==d::material::Metallic){static_cast<ccl::MetallicBsdfNode*>(node)->set_fresnel_type(value?ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR:ccl::CLOSURE_BSDF_F82_CONDUCTOR);return;}
+ if(type==d::material::NoiseTexture){static_cast<ccl::NoiseTextureNode*>(node)->set_use_normalize(value!=0);return;}
+ if(type==d::material::ColorRamp){static_cast<ccl::RGBRampNode*>(node)->set_interpolate(value!=0);return;}
+ throw std::runtime_error("Unknown MaterialNodes word parameter");
+}
+static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket)
+{
+ if(type==d::material::PrincipledExtended&&socket==23) {
+  const ccl::ClosureType modes[]={ccl::CLOSURE_BSSRDF_BURLEY_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_SKIN_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID};
+  const auto value=static_cast<ccl::PrincipledBsdfNode*>(node)->get_subsurface_method();
+  for(unsigned i=0;i<4;++i)if(modes[i]==value)return i;
+  throw std::runtime_error("Unexpected native subsurface method");
+ }
+ if(type==d::material::Toon)return static_cast<ccl::ToonBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_GLOSSY_TOON_ID?1:0;
+ if(type==d::material::Metallic)return static_cast<ccl::MetallicBsdfNode*>(node)->get_fresnel_type()==ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR?1:0;
+ if(type==d::material::NoiseTexture)return static_cast<ccl::NoiseTextureNode*>(node)->get_use_normalize()?1:0;
+ if(type==d::material::ColorRamp)return static_cast<ccl::RGBRampNode*>(node)->get_interpolate()?1:0;
+ throw std::runtime_error("Unknown MaterialNodes word parameter");
+}
+static void SetRampTable(ccl::ShaderNode *node,const unsigned char *p)
+{
+ ccl::array<ccl::packed_float3> colors;ccl::array<float> alpha;
+ colors.resize(d::material::kRampSamples);alpha.resize(d::material::kRampSamples);
+ for(unsigned i=0;i<d::material::kRampSamples;++i){colors[i]=ccl::make_float3(d::RF(p+i*16),d::RF(p+i*16+4),d::RF(p+i*16+8));alpha[i]=d::RF(p+i*16+12);}
+ auto *ramp=static_cast<ccl::RGBRampNode*>(node);ramp->set_ramp(colors);ramp->set_ramp_alpha(alpha);
+}
+static d::Bytes GetRampTable(ccl::ShaderNode *node)
+{
+ const auto *ramp=static_cast<ccl::RGBRampNode*>(node);const auto& colors=ramp->get_ramp();const auto& alpha=ramp->get_ramp_alpha();
+ if(colors.size()!=d::material::kRampSamples||alpha.size()!=colors.size())throw std::runtime_error("Native ramp table size changed");
+ d::Bytes data(d::material::kRampBytes);
+ for(unsigned i=0;i<d::material::kRampSamples;++i){d::WF(data.data()+i*16,colors[i].x);d::WF(data.data()+i*16+4,colors[i].y);d::WF(data.data()+i*16+8,colors[i].z);d::WF(data.data()+i*16+12,alpha[i]);}
+ return data;
+}

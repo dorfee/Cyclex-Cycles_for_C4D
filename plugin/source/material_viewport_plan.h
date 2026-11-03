@@ -17,6 +17,7 @@ struct ViewportBakePlan
 struct ViewportSampleNode
 {
 	cinema::UInt32 type = 0;
+ maxon::BaseArray<maxon::nodes::SampleFloat32> ramp;
 	cinema::Vector values[18]{};
 	cinema::UInt32 from[18]{};
 	cinema::UInt32 outputs[18]{};

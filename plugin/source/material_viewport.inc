@@ -11,7 +11,7 @@ namespace Wire = delta::material;
 using Sample = maxon::nodes::SampleFloat32;
 const maxon::Id kPlan("org.cinecycles.viewport.snapshot");
 const maxon::Id kNodes("nodes"), kParams("params"), kLinks("links");
-const maxon::Id kType("type"), kRoot("root"), kSocket("socket"), kOutput("output");
+const maxon::Id kType("type"), kRoot("root"), kSocket("socket"), kOutput("output"), kRamp("ramp");
 const maxon::Id kFallback("fallback"), kDynamic("dynamic"), kCount("count");
 const maxon::Id kUrl("url"), kSpace("colorspace"), kFilter("filter"), kExtension("extension"), kAlpha("alpha");
 const maxon::Id kOperation("operation"), kFactor("factor");
@@ -57,6 +57,18 @@ maxon::Result<maxon::DataDictionary> Snapshot(GraphCapture& capture,UInt32 root,
 		for(const auto& p:capture.result.parameters)
 		{
 			if(p.node!=entry.id) continue;
+            if(p.type==Wire::FloatTable && entry.type==Wire::ColorRamp && p.socket==2) {
+                maxon::DataDictionary samples;
+                if(p.bytes.GetCount()!=Wire::kRampBytes)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid Ramp viewport table."_s);
+                for(UInt32 i=0;i<Wire::kRampSamples;++i) {
+                    const auto *rgba=p.bytes.GetFirst()+i*16;
+                    samples.Set(Int32(i),maxon::Vector4d(delta::RF(rgba),delta::RF(rgba+4),delta::RF(rgba+8),delta::RF(rgba+12))) iferr_return;
+                }
+                // Like every other parameter: node and socket identity first, so a
+                // table moved/swapped between Ramp nodes changes the plan stamp.
+                Hash(hash,&p.node,sizeof(p.node));Hash(hash,&p.socket,sizeof(p.socket));
+                node.Set(kRamp,samples) iferr_return;Hash(hash,p.bytes.GetFirst(),p.bytes.GetCount());continue;
+            }
 			if(p.type==Wire::Utf8)
 			{
 				// Fixed particle attributes have a documented uniform approximation.
@@ -244,8 +256,17 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 	{
 		// Solo is explicitly unlit. Only known portable outputs are evaluated;
 		// a closure mixture is not advertised as an exact viewport BRDF.
-		if(_solo.IsEmpty()) return defaults("end source is not a Cyclex or Cycles (Blender) surface");
 		const UInt32 type=GraphCapture::NodeType(surfaceAsset);
+		// New BSDF nodes (Glass/Metallic/Toon/Translucent/Principled Extended) have a
+		// closure output: neither the end path nor Solo can bake them; say so in both.
+		const Bool newClosure=delta::material::IsNewNode(type) &&
+			delta::material::OutputType(type,0)==delta::material::Closure;
+		if(_solo.IsEmpty() || newClosure) {
+            if(newClosure)
+                FeedbackDeferred(FeedbackLevel::Info,"viewport.closure.approximation"_s,
+                    "This BSDF is evaluated by Cycles IPR/Final. Native viewport uses the default material; exact closure exchange is not connected."_s,_diagnosticContext);
+            return defaults(_solo.IsEmpty()?"end source is not a Cyclex or Cycles (Blender) surface":"solo BSDF has no portable viewport output");
+        }
 		const char *output=type==v::Wire::ImageTexture||type==v::Wire::ParticleColor?"color":
 			type==v::Wire::ParticleAlpha?"alpha":type==v::Wire::MaskMultiply?"value":
 			type==v::Wire::NormalMap||type==v::Wire::Bump?"normal":"color";
@@ -391,6 +412,14 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::Data
 				if(link.x<0 || link.x>=count || link.y<0 || link.y>2){if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Invalid program link"_s,_diagnosticContext);program.ready=false;continue;}
 				node.from[socket]=UInt32(link.x);node.outputs[socket]=UInt32(link.y);
 			}
+            if(node.type==v::Wire::ColorRamp) {
+                const auto samples=record.Get(v::kRamp,maxon::DataDictionary());
+                node.ramp.Resize(v::Wire::kRampSamples) iferr_return;
+                for(UInt32 sample=0;sample<v::Wire::kRampSamples;++sample) {
+                    const auto value=samples.Get(Int32(sample),maxon::Vector4d(0));
+                    node.ramp[sample]=maxon::nodes::SampleFloat32(Float32(value.x),Float32(value.y),Float32(value.z),Float32(value.w));
+                }
+            }
 			if(node.type!=v::Wire::ImageTexture) continue;
 			const auto url=record.Get(v::kUrl,maxon::Url());const UInt32 space=UInt32(record.Get(v::kSpace,Int32(0)));
 			Int index=0;while(index<_images.GetCount() && (_images[index].url!=url || _images[index].colorspace!=space)) ++index;
@@ -458,6 +487,15 @@ maxon::Result<void> ViewportTextureProvider::Prepare(const maxon::JobRef& parent
 {
 	iferr_scope;
 	for(auto& image:_images) {Decode(image,parent) iferr_return;if(parent.IsCancelled()) return maxon::OK;}
+    // One report per provider, not per node/channel/refresh.
+    Bool procedural=false;
+    for(auto& program:_programs) for(const auto& node:program.nodes)
+        if(node.type==delta::material::NoiseTexture || node.type==delta::material::VoronoiTexture) {program.ready=false;procedural=true;}
+    if(procedural && !_proceduralReported) {
+        _proceduralReported=true;
+        FeedbackDeferred(FeedbackLevel::Info,"viewport.procedural.approximation"_s,
+            "Noise/Voronoi are rendered by Cycles. Native viewport procedural baking is not connected; constant viewport fallback is used."_s,_diagnosticContext);
+    }
 	for(auto& program:_programs) for(const auto& node:program.nodes)
 		if(node.type==delta::material::ImageTexture && (node.image<0 || node.image>=_images.GetCount() || !_images[node.image].loaded))
 		{if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,String("Image unavailable for channel ")+String(program.id.ToString()),_diagnosticContext);program.ready=false;}
@@ -506,6 +544,17 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 	if(!id || id>=UInt32(p.nodes.GetCount()) || depth>32) return q::Pixel(p.fallback);
 	const auto& n=p.nodes[id];
 	if(n.type==m::ParticleColor || n.type==m::ParticleAlpha) return q::Pixel(Vector(1));
+    if(n.type==m::ColorRamp) {
+        if(n.ramp.GetCount()!=m::kRampSamples)return q::Pixel(p.fallback);
+        // Unit() passes NaN through; a NaN/Inf factor (float/EXR input) must not
+        // become an undefined integer index into the 256-sample table.
+        Float factor=q::Grey(Input(p,id,1,u,v,depth,cache));
+        if(!(factor>=0))factor=0;else if(factor>1)factor=1;
+        const Float value=factor*(m::kRampSamples-1);
+        const Int a=ClampValue(Int(Floor(value)),Int(0),Int(m::kRampSamples-1)),b=Min(Int(m::kRampSamples-1),a+1);
+        const auto sample=n.values[3].x!=0?q::Blend(n.ramp[a],n.ramp[b],value-a):n.ramp[a];
+        return output==1?q::Pixel(Vector(sample.w)):sample;
+    }
 	if(n.type==m::UvMap) return q::Sample(Float32(u),Float32(v),0,1);
 	if(n.type==m::Mapping)
 	{

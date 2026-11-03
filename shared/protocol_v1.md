@@ -53,3 +53,23 @@ Session::set_pause; control thread публикует ACK по atomic snapshot. 
 
 Фактическая поставка/приёмка — [STATE](../docs/STATE.md),
 действия/проверки — [TODO](../docs/TODO.md). Сборки/тесты по этому документу не запускаются.
+
+## MaterialNodes v1 (source prepared)
+
+Optional named BuildInfo token `MaterialNodes=1` uses exact whitespace-delimited
+matching, not a reused feature bit. Client checks graph-bearing revisions before
+submission, including a new material during persistent IPR. Missing token gives
+UnsupportedFeature; no silent downgrade to flat legacy material. Existing graphs
+remain compatible with the previous worker. Particle capability is independent.
+
+MaterialDesc stays6; IDs1–21 and socket stride32 are unchanged. Node IDs22–29 add
+Extended Principled(31 values), Translucent, Glass, Metallic, Toon, Noise, Voronoi,
+ColorRamp. First17 Extended PBR values delegate to the original schema/validator.
+New nodes are rejected in legacy MaterialDesc5. ValueType7 is a fixed256×RGBA
+Float32 table (4096B plus value header16B); generation/reserved/finite RGB and
+alpha0..1 are validated. Ramp tables are stored parameters, never linkable sockets.
+No SDK gradient object, Cycles arrays or pointer enters IPC. Parameter edits use
+the existing absolute-value delta fields; actual schema is material_graph_wire.h/
+material_nodes_ext_wire.inc. Units/defaults and deliberate mode limits are in
+[materials](../docs/reference/materials.md#materialnodes1-подготовленные-исходники).
+Not built/tested/installed by this source preparation.

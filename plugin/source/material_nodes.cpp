@@ -50,6 +50,7 @@
 #endif
 #include <windows.h>
 #include "../../shared/material_graph_wire.h"
+#include "material_gradient.h"
 
 namespace cinecycles
 {
@@ -347,8 +348,14 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 	{
 		MaterialGraphData authored;
 		ReadCinecyclesGraph(material, material->GetDocument(), authored, error) iferr_return;
-		if (authored.pendingImages || authored.structure.GetCount() < delta::material::kHeader ||
-			delta::R32(authored.structure.GetFirst() + 4) > 1)
+		// Only a single-node graph is accepted below, so only node 0 can be a new
+		// (Extended/BSDF/texture) node; read it with an explicit size check.
+		const Int size=authored.structure.GetCount();
+		const Bool header=size>=Int(delta::material::kHeader);
+		const UInt32 count=header?delta::R32(authored.structure.GetFirst()+4):0;
+		const Bool extended=count==1 && size>=Int(delta::material::kHeader+delta::material::kNode) &&
+			delta::material::IsNewNode(delta::R32(authored.structure.GetFirst()+delta::material::kHeader+4));
+        if (extended || authored.pendingImages || !header || count > 1)
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,
 				"Shader graphs are available in incremental Cyclex IPR. The legacy offline snapshot does not carry shader graphs yet."_s);
 		values = authored.uniform;
@@ -460,10 +467,35 @@ MaterialNodeSpace::CreateGraph(const maxon::nodes::NodesGraphModelRef& graph)
 	PopulateSurface(graph, true) iferr_return;
 	return maxon::OK;
 }
+// Native description finalization sets only new Ramp instances, never saved graph values.
+// Maxon example.nodes nodespace_impl.cpp uses the same hook for variadic defaults.
+MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
+{
+ objectId=maxon::Id("org.cinecycles.node.color_ramp");
+ return maxon::nodes::DescriptionFinalizers::EntryType([](const maxon::nodes::MutableRoot& root)->maxon::Result<void> {
+  iferr_scope;
+  const auto bundle=root.GetInputs().FindPort(maxon::Id("gradient")) iferr_return;
+  for(Int i=0;i<2;++i) {
+   const auto knot=bundle.FindPort(maxon::Id(i?"_1":"_0")) iferr_return;
+   if(!knot)continue;
+   knot.FindPort(maxon::Id("color")).SetPortValue(maxon::ColorA(i?1.0:0.0,i?1.0:0.0,i?1.0:0.0,1.0)) iferr_return;
+   knot.FindPort(maxon::Id("position")).SetPortValue(maxon::Float(i)) iferr_return;
+   knot.FindPort(maxon::Id("interpolation")).SetPortValue(ramp::ids::LINEAR.Get()) iferr_return;
+  }
+  return maxon::OK;
+ });
+}
+#include "material_gradient_preview.inc"
+
 maxon::Result<void>
 MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
 {
 	iferr_scope;
+    const auto intent=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::INTENT,maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_NODE2D);
+    if(intent==maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_GRADIENTAVERAGE || intent==maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_GRADIENTBAR) {
+        request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,GradientPreview::GetClass()) iferr_return;
+        return maxon::OK;
+    }
 	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER, MaterialSwatch::GetClass()) iferr_return;
 	return maxon::OK;
 }

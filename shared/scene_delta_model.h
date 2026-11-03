@@ -148,7 +148,8 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 				return fail("Invalid or unnegotiated MaterialDesc structure");
             if (!allowParticle)
                 for (unsigned j = 0; j < R32(p+cursor+4); ++j)
-                    if (R32(p+cursor+material::kHeader+j*material::kNode+4) >= material::ParticleColor)
+                    if (const unsigned type=R32(p+cursor+material::kHeader+j*material::kNode+4);
+                        type==material::ParticleColor || type==material::ParticleAlpha || type==material::ParticleUserData)
                         return fail("Particle material nodes not negotiated");
 		}
 		else if (key.kind == Material && material::IsSocketField(key.field))

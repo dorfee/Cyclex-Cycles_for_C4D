@@ -126,6 +126,78 @@ RenderView (Add), теги с категориями-вкладками, точ�
 материал без пустого UV Context. Обновления IPR материалов не должны занимать
 main thread плановыми полными ре-трансляциями (D1).
 
+## Blender/Cycles: материалы, Hair, Curves и scatter
+
+Сверка 2026-11-03, source follow-up 2026-11-04: portable reader/worker сопоставлен с **закреплённым
+Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604** и локальным Blender source.
+Это инвентаризация исходников, не новая сборка или runtime-приёмка. Наличие узла
+в Blender/ядре не означает доступность узла, геометрии или канала в Cyclex.
+Материал, генератор сцены и тип рендер-геометрии рассматриваются раздельно.
+
+### Что уже подключено и чего не хватает
+
+| Область | Готово в закреплённом Cycles / Blender | Текущее подключение Cyclex | Следующий объём |
+|---|---|---|---|
+| Основной PBR | Principled BSDF | Сохранены прежние17 входов; source-only подготовлены14 дополнительных входов обоих существующих семейств. Установленная пара их ещё не содержит | M7: сборка/приёмка optional type22, затем оставшиеся параметры; один PBR backend |
+| Базовые shader closures | Diffuse, Emission, Transparent, Mix/Add Shader | Подключены portable nodes и worker factories | Сохранить совместимость reader/converter и текущие назначения |
+| SSS / кожа / воск, анизотропный металл, плёнка | Principled Subsurface, Anisotropic/Rotation/Tangent, Thin Film; отдельный SubsurfaceScattering | Source-only подключены SSS method/radius/scale/IOR/anisotropy, anisotropy/tangent, thin film через native Principled; runtime не проверен | M7: принять inputs/units/defaults; Thin Wall и расширенный OpenPBR mapping отдельно |
+| Дополнительные поверхностные материалы | Translucent, Metallic, Glossy, Glass, Refraction, Sheen | Source-only подготовлены Translucent/Metallic/Glass; остальные отдельные closures пока отсутствуют | M8: явные узлы там, где отдельный closure даёт нужный контроль; Translucent полезен для листьев/тонких поверхностей |
+| Ramp / процедурные / управляющие узлы | RGBRamp, Math/Vector Math, Noise, Voronoi, Gabor, Wave, Fresnel/Layer Weight, Object/Hair/Point Info | Есть прежние Images/Mapping/UV/Normal/Bump/ColorAdjust/Mix/Mask/Particle; source-only добавлены Ramp, Noise 3D fBM и Voronoi 3D F1. Все режимы Blender не обещаны | M6: Ramp и общие утилиты первыми; атрибуты по доступности экспорта |
+| Волосы / мех / трава прядями | Hair/Principled Hair (Chiang/Huang), HairInfo и native Hair geometry | Hair closure и strand geometry в worker/IPC не подключены | H1 → H2: сначала общий Curves transport, затем evaluated Hair + Hair Material |
+| Рендер сплайнов без Sweep | Native curves: Rounded Ribbons / 3D Curves, также Linear 3D Curves | Прямого Spline→Cycles Hair/Curves нет. Sweep/другой генератор может попасть в текущий путь, если дал evaluated polygon cache; это рендер mesh, не native spline | H1: сегменты/точки/радиусы/taper, материал/атрибуты и трансформ; открытые/замкнутые сплайны |
+| Частицы | PointCloud + атрибуты | Подключён ParticleSetDesc1: позиции/радиусы/RGBA/материал/visibility; режимы0/1 — native сферы. Color/Alpha assets и явный Particle Material есть | P1/P2 — текущая приёмка; typed User Data и P3 Custom Objects остаются открыты |
+| Инстансы / большие клоны | Cycles Object с общим Geometry, Blender evaluated instances | Текущий mesh path создаёт отдельные Mesh/Object на entity. Polygon caches обходятся; отдельный Instance/Multi-Instance registry с общей geometry не реализован. Специальный адаптер инстанс-света не доказывает поддержку mesh-инстансов | G1: общий prototype registry/instances; P3 переиспользует его для частиц |
+| Scatter объектов | Blender Geometry Nodes: Distribute Points → Instance on Points, seed/density/selection/rotation/scale | Своего scatter-генератора нет. Чтение polygon cache генератора не равно сохранению instancing и памяти | G1/P3 → G2: использовать evaluated Cloner/Matrix/Multi-Instance/Custom Objects C4D, до своего генератора |
+| Туман / дым / огонь | Principled Volume, Volume Scatter/Absorption, VolumeInfo и volume geometry/grids | Material graph соединяет только Surface; volume closure, grid transport и VDB export не подключены. Наличие Volume Bounce в настройках этого не меняет | V1: volume внутри замкнутой mesh; V2: VDB/grids и анимация, готовые загрузчики |
+| Специальные эффекты | Toon, Holdout shader, Ray Portal BSDF | Toon source-only подключён; Holdout/Ray Portal узлов нет. Object holdout существует отдельно в тегах/descriptor | M8 после основных задач. Ray Portal BSDF не путать с light portal |
+
+### Порядок и границы
+
+После приёмки текущего P0/материалов/частиц — M6 (Ramp/утилиты) и M7
+(SSS/расширение Principled). Геометрия: **G1 → P3/G2** для scatter и Custom Objects;
+**H1 → H2** для сплайнов/волос; **V1 → V2** для объёмов. M8 — отдельные closures
+по практической необходимости, не обязательное дублирование каждого Blender node.
+Приоритет текущего Look/IPR и P0 этим инвентарём не меняется.
+
+- Hair и Spline используют одну готовую Cycles curve geometry. Нужен публичный
+  SDK capture evaluated render strands, не только guides; GetGuides сам по себе
+  не подтверждает экспорт итогового groom. Для сплайнов сохраняются границы
+  сегментов, cyclic/closed поведение, единицы и радиус корня/кончика. Трава может
+  идти прядями H1/H2 или mesh-инстансами G1 — это разные маршруты.
+- Сначала проверять стабильные Rounded Ribbons/3D Curves CPU/OptiX. Linear 3D
+  Curves имеют документированные различия между устройствами; отдельная capability
+  и сетевой режим, без обещания одинакового результата на смешанной ферме.
+- Scatter — задача генерации/инстансинга, а не новый вид материала или отдельное
+  ядро Cycles. Переиспользовать Cloner/Matrix, effectors/fields и публичные evaluated
+  caches C4D. Не переносить Blender Geometry Nodes runtime и не вводить собственную
+  симуляцию. Сторонние scatter-плагины проверять по их публичному выходу отдельно.
+- Инстансы сохраняют stable ID, prototype link, matrix, material overrides,
+  per-instance color/random и visibility. Mesh загружается один раз; перемещение
+  инстанса не дублирует vertices/BVH. Nested instances, удаления, отрицательный
+  scale и анимация требуют приёмки. P3 и Cloner не должны создавать двойные объекты.
+- Volume Scatter означает рассеяние в объёме, не размещение объектов на поверхности.
+  Для volume нужны отдельный output/domain, density/temperature/flame grids,
+  bounds/transform/units и сетевые assets. Свою smoke/fluid simulation не писать.
+- Новые узлы и geometry descriptors потребуют согласованного расширения portable
+  схемы/capabilities; старые IDs/MaterialDesc6/envelope1 сохраняются для старого
+  маршрута. Нельзя переиспользовать retired bits или включать неизвестный worker
+  молча. OSL, true displacement, subdivision и motion blur остаются отдельными
+  конвейерами, даже если готовые Cycles узлы уже найдены.
+
+### Основания сверки
+
+- Текущая allowlist/17 входов: [material_graph_wire.h](../shared/material_graph_wire.h);
+  worker factories/Surface output и Mesh/Object: [delta_scene.h](../worker/delta_scene.h).
+- Геометрические kinds и Particle modes: [scene_delta_wire.h](../shared/scene_delta_wire.h);
+  polygon cache traversal: [scene_incremental.inc](../plugin/source/scene_incremental.inc).
+- Закреплённые готовые closures/procedurals: [shader_nodes.cpp](../third_party/cycles/src/scene/shader_nodes.cpp);
+  пряди/радиусы: [hair.h](../third_party/cycles/src/scene/hair.h).
+- [Blender Curves](https://docs.blender.org/manual/en/5.0/render/cycles/render_settings/hair.html),
+  [Principled Hair](https://docs.blender.org/manual/en/5.0/render/shader_nodes/shader/hair_principled.html),
+  [Instances / Geometry Nodes](https://docs.blender.org/manual/en/latest/modeling/geometry_nodes/instances.html).
+  Руководство объясняет устройство Blender; support определяется нашим закреплённым
+  исходником и подключённым адаптером, не номером latest manual.
+
 ## Свет, камеры, Final и сеть
 
 Согласовать native/RS mapping, units/normalization и теги, принять текущие

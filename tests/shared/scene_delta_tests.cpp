@@ -443,6 +443,7 @@ static void LightDescContract()
  Require(!candidate.Validate(error) && error=="Portal requires area light","Spot portal accepted");
 }
 
+#include "material_nodes_ext_tests.inc"
 int main()
 {
 	const auto fixture=Fixture();d::Quality q;q.width=640;q.height=400;
@@ -508,6 +509,7 @@ int main()
 	red=1.;green=std::numeric_limits<double>::infinity();Require(!cinecycles::LightColor(red,green,blue),"infinite color accepted");
 	LightDescContract();
 	ExtendedPbrCameraContract();
+	MaterialNodesContract();
 	MaterialContract();
 	ContextNormalContract();
 	ConverterChannelContract();

@@ -12,8 +12,9 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData };
-enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6 };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp };
+enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
+#include "material_nodes_ext_wire.inc"
 inline unsigned Field(unsigned node, unsigned socket)
 {
 	return kSocketBase + node * kSocketStride + socket;
@@ -27,6 +28,7 @@ inline unsigned FieldNode(unsigned field) { return (field - kSocketBase) / kSock
 inline unsigned FieldSocket(unsigned field) { return (field - kSocketBase) % kSocketStride; }
 inline unsigned ParameterCount(unsigned type)
 {
+ if (IsNewNode(type)) return NewParameterCount(type);
 	switch (type)
 	{
 		case Principled: return 17;
@@ -50,6 +52,8 @@ inline unsigned ParameterCount(unsigned type)
 }
 inline unsigned ParameterType(unsigned type, unsigned socket)
 {
+ if(type==PrincipledExtended && socket<=17)return ParameterType(Principled,socket);
+ if(IsNewNode(type))return NewParameterType(type,socket);
 	if (!socket || socket > ParameterCount(type)) return Invalid;
 	if (type == Principled && socket==10) return Vector3;
 	if (type == Principled && (socket==12 || socket==16)) return Color3;
@@ -70,6 +74,8 @@ inline unsigned ParameterType(unsigned type, unsigned socket)
 // Names are the exact UI socket names of the pinned Cycles version.
 inline const char *ParameterName(unsigned type, unsigned socket)
 {
+ if(type==PrincipledExtended && socket<=17)return ParameterName(Principled,socket);
+ if(IsNewNode(type))return NewParameterName(type,socket);
 	if (!ParameterType(type, socket)) return nullptr;
 	if (type == Principled)
 	{
@@ -93,6 +99,11 @@ inline const char *ParameterName(unsigned type, unsigned socket)
 }
 inline unsigned InputType(unsigned type, unsigned socket)
 {
+ if(type==PrincipledExtended && socket<=17)return InputType(Principled,socket);
+ if(IsNewNode(type)) {
+  const unsigned t=ParameterType(type,socket);
+  return t==Word || t==FloatTable ? Invalid : t;
+ }
 	// Color/Value have stored parameters, not linkable input sockets.
 	if (type == Color || type == Value || type == UvMap || type == ParticleColor ||
 			type == ParticleAlpha || type == ParticleUserData) return Invalid;
@@ -108,6 +119,8 @@ inline unsigned InputType(unsigned type, unsigned socket)
 }
 inline const char *InputName(unsigned type, unsigned socket)
 {
+ if(type==PrincipledExtended && socket<=17)return InputName(Principled,socket);
+ if(IsNewNode(type))return ParameterName(type,socket);
 	if (type == Principled && socket == 10) return "Normal";
 	if (type == ImageTexture && socket == 6) return "Vector";
 	if (type == Mapping && socket == 4) return "Vector";
@@ -117,6 +130,9 @@ inline const char *InputName(unsigned type, unsigned socket)
 }
 inline unsigned OutputType(unsigned type, unsigned output = 0)
 {
+ if(type==ColorRamp)return output==0?Color3:(output==1?Scalar:Invalid);
+ if(type==NoiseTexture || type==VoronoiTexture)return output==0?Scalar:(output==1?Color3:Invalid);
+ if(IsNewNode(type))return output==0?Closure:Invalid;
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
 	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
 	if (output) return Invalid;
@@ -133,6 +149,10 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
 }
 inline const char *OutputName(unsigned type, unsigned output = 0)
 {
+ if(type==ColorRamp)return output==1?"Alpha":"Color";
+ if(type==NoiseTexture)return output==1?"Color":"Fac";
+ if(type==VoronoiTexture)return output==1?"Color":"Distance";
+ if(IsNewNode(type))return "BSDF";
 	if (type == ImageTexture) return output == 1 ? "Alpha" : "Color";
 	if (type == MixColor) return "Color";
 	if (type == MaskMultiply) return "Value";
@@ -185,7 +205,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 	for (unsigned i = 0; i < nodes; ++i)
 	{
 		const unsigned id = R32(p + kHeader + i * kNode), type = R32(p + kHeader + i * kNode + 4);
-		if (id <= previous || id > kMaxId || !OutputType(type)) return false;
+		if (id <= previous || id > kMaxId || !OutputType(type) || (R32(p)==5 && IsNewNode(type))) return false;
 		previous = id;
 	}
 	if (OutputType(TypeOf(p, surface)) != Closure) return false;
@@ -254,6 +274,11 @@ inline bool ValidValue(const unsigned char *p, unsigned n)
 		return true; // Decoder additionally checks UTF-8, including paths from untrusted IPC.
 	}
 	if (type == Word) return n == kValueHeader + 4;
+ if(type==FloatTable) {
+  if(n!=kValueHeader+kRampBytes)return false;
+  for(unsigned i=kValueHeader;i<n;i+=4)if(!Finite(RF(p+i)))return false;
+  return true;
+ }
 	if (!size || n != kValueHeader + size) return false;
 	for (unsigned i = kValueHeader; i < n; i += 4)
 		if (!Finite(RF(p + i))) return false;
@@ -262,6 +287,10 @@ inline bool ValidValue(const unsigned char *p, unsigned n)
 inline bool ValidParameter(unsigned type, unsigned socket, const unsigned char *p, unsigned n, U64 structure)
 {
 	if (!ValidValue(p, n) || R64(p) != structure || R32(p + 8) != ParameterType(type, socket)) return false;
+ if(IsNewNode(type)) {
+  if(type!=PrincipledExtended || socket>17)return ValidNewParameter(type,socket,p,n);
+  type=Principled; // Original17 validation remains byte-compatible.
+ }
 	if (type == ImageTexture)
 	{
 		if (socket == 1) return true;
@@ -347,4 +376,22 @@ inline unsigned LegacyParameter(const unsigned char *legacy, unsigned node, unsi
 	}
 	return kValueHeader + bytes;
 }
+// Named extension gating is checked before every scene revision, as for LightDesc.
+inline bool RequiresNodesExtension(const unsigned char *p,unsigned n)
+{
+ if(!p || n<delta::kHeader || R32(p+24)!=delta::kMagic)return false;
+ unsigned cursor=delta::kHeader;
+ for(unsigned i=0;i<R32(p+56);++i) {
+  if(cursor>n || n-cursor<delta::kOperation)return false;
+  const unsigned kind=R32(p+cursor)&65535u,field=R32(p+cursor)>>16,bytes=R32(p+cursor+4);
+  cursor+=delta::kOperation;if(bytes>n-cursor)return false;
+  if(kind==delta::Material && field==kGraphField && bytes>=kHeader) {
+   const unsigned nodes=R32(p+cursor+4);if(nodes>(bytes-kHeader)/kNode)return false;
+   for(unsigned j=0;j<nodes;++j)if(IsNewNode(R32(p+cursor+kHeader+j*kNode+4)))return true;
+  }
+  cursor+=bytes;
+ }
+ return false;
+}
+
 }

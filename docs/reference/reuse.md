@@ -112,3 +112,38 @@ MultipassBitmap::Alloc(GRAYf), existing owned Final frame/common Look; Windows
 MoveFileEx для публикации. Собственный glue — preflight, scope/ownership/diagnostics,
 без нового codec. AOV catalog берётся из pinned scene/pass.cpp/get_info; renderer
 проходов не реализован заново, экспорт пока не подключён.
+
+
+## Готовые блоки Hair / Curves / instances / volume (инвентарь, не подключение)
+
+Pinned `scene/hair.h/.cpp` содержит общую Hair geometry для прядей и кривых;
+`shader_nodes.cpp` — PrincipledHair (Chiang/Huang), HairInfo, RGBRamp,
+SubsurfaceScattering, PrincipledVolume/ScatterVolume/AbsorptionVolume и другие
+closures. Cycles Object может ссылаться на общую Geometry; это основа будущего
+prototype registry, отсутствующего в текущем mesh-per-entity worker path.
+
+Публичные SDK2026.3 `lib_hair.h` (HairObject/HairGuides), SplineObject/
+`lib_splinehelp.h`, `lib_instanceobject.h`, MoData и evaluated caches — источники
+будущих адаптеров. Hair guides не равны evaluated render strands; наличие API
+не доказывает готовность capture. Blender `intern/cycles/blender/{curves,object,volume}.cpp`
+сверяется как образец sync, без переноса Geometry Nodes runtime в Cinema.
+
+Здесь ничего не заимствовано в исполняемый код, upstream/SDK не менялись.
+Объём/порядок — ROADMAP, задачи M6–M8/G1–G2/H1–H2/V1–V2 — TODO. Лицензии и
+фактическое происхождение glue фиксируются при реализации, не по этой инвентаризации.
+
+## M6–M8: native surface nodes и Maxon gradient — source prepared
+
+Существующий GraphCapture/Input/MaterialDesc/scene delta/worker material clone
+расширен без второго reader/backend. Pinned Cycles `scene/shader_nodes.{h,cpp}`
+даёт Principled/Translucent/Glass/Metallic/Toon/Noise/Voronoi/RGBRamp и native
+setters/arrays. Modes/closures/units взяты из реального pinned source; SVM/kernel
+не менялись. Процедурный viewport не реализован отдельным самописным noise.
+
+Maxon SDK2026.3 example.nodes `source/space/gradientpreviewprovider.cpp`,
+`nodespace_impl.cpp` и gradient bundle в `res/nodes` — основа адаптации native
+variadic GUI/default finalizer/GradientSampler/PreviewImageProvider. Собственный
+glue: bounded extraction, RGBA LUT transport и capability gate. Alpha не проходит
+цветовое преобразование. SDK/upstream только читались; происхождение/условия —
+[PROVENANCE](../../licenses/PROVENANCE.md), пределы — [materials](materials.md#materialnodes1-подготовленные-исходники).
+Сборка/host/worker/render/tests не запускались.

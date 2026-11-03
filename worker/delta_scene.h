@@ -283,8 +283,10 @@ struct DeltaScene
 		const unsigned size = d::material::LegacyParameter(legacy, node, socket, value, d::R64(graph.data() + 16));
 		return d::Bytes(value, value + size);
 	}
+#include "material_nodes_ext_worker.inc"
 	static ccl::ShaderNode *CreateMaterialNode(ccl::ShaderGraph& graph, unsigned type)
 	{
+        if(d::material::IsNewNode(type))return CreateExtraMaterialNode(graph,type);
 		switch (type)
 		{
 			case d::material::Principled: return graph.create_node<ccl::PrincipledBsdfNode>();
@@ -340,6 +342,8 @@ struct DeltaScene
 	}
 	static void SetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket, const unsigned char *p)
 	{
+        if(type==d::material::ColorRamp && socket==2){SetRampTable(node,p);return;}
+        if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){SetExtraWord(node,type,socket,d::R32(p));return;}
 		if (type == d::material::ImageTexture)
 		{
 			auto *image = static_cast<ccl::ImageTextureNode *>(node);
@@ -391,6 +395,8 @@ struct DeltaScene
 	}
 	static d::Bytes GetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket)
 	{
+        if(type==d::material::ColorRamp && socket==2)return GetRampTable(node);
+        if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){d::Bytes bytes(4);d::W32(bytes.data(),GetExtraWord(node,type,socket));return bytes;}
 		if (type == d::material::ImageTexture)
 		{
 			const auto *image = static_cast<ccl::ImageTextureNode *>(node);
@@ -466,6 +472,7 @@ struct DeltaScene
 	}
 	static bool MaterialTypeMatches(ccl::ShaderNode *node, unsigned type)
 	{
+        if(d::material::IsNewNode(type))return ExtraMaterialTypeMatches(node,type);
 		switch (type)
 		{
 			case d::material::Principled: return node->type == ccl::PrincipledBsdfNode::get_node_type();

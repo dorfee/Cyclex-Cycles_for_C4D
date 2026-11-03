@@ -1,8 +1,48 @@
-# Текущее состояние — 2026-11-03
+# Текущее состояние — 2026-11-04
 
 Только факты реализации/поставки и наблюдения с указанием источника. Задачи и
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
+
+## Материалы M6–M8 — подготовлены только исходники 2026-11-04
+
+- По текущему поручению добавлены 14 входов существующих Principled/Standard
+  Surface: SSS (method/radius/scale/IOR/anisotropy), anisotropy/rotation/tangent,
+  thin film, specular tint, diffuse roughness и coat normal. Старый type1/17
+  параметров сохранён; расширенный type22 используется только при отличии новых
+  входов от defaults или связи. Сравнение defaults — в точности wire Float32.
+- Семь новых assets в Cyclex: Translucent, Glass, Metallic, Toon, Noise 3D fBM,
+  Voronoi 3D F1 Euclidean и Color Ramp. Typed capture → MaterialDesc6 → native
+  Cycles factories/setters/clone/readback; отдельного BSDF/noise/SVM ядра нет.
+- Ramp: штатный variadic gradient Maxon, black→white defaults через public
+  DescriptionFinalizers, gradient preview provider и owned 256×Float32 RGBA
+  таблица для native RGBRamp. Цвет обрабатывается существующим document→linear
+  путём; alpha остаётся данными. Вьюпорт умеет Ramp, Noise/Voronoi и новые BSDF
+  имеют адресный fallback; это не равенство viewport и Cycles.
+- Новый worker объявляет `MaterialNodes=1`; перед каждой отправкой graph revision
+  клиент проверяет capability. Прежние IDs, envelope1, MaterialDesc6, старые
+  типы1–21 и первые17 PBR sockets сохранены. Particle negotiation не захватывает
+  новые ID по ошибочному сравнению диапазона.
+- Добавлены исходники контрактных проверок, EN/RU labels, диапазоны интерфейса,
+  [контракт](reference/materials.md#materialnodes1-подготовленные-исходники).
+  Чтение SDK/pinned source, семантический diff JSON и `git diff --check` — только
+  source review. **Не собиралось, тесты не запускались, не установлено, host/
+  IPR/Final не проверены.** RS/classic converter не получил новую SSS/Ramp
+  трансляцию: прежние предупреждения и сохранение собственных графов остаются.
+- Резервные копии перед сериями правок: build/backups/materials-extension-before-
+  20261104-000310.zip, materials-authoring-before-20261104-000914.zip,
+  materials-viewport-before-20261104-001203.zip и
+  materials-review-before-20261104-001932.zip. Это scoped source backups;
+  установленная пара ниже не заменялась. Автоматически patch scripts не повторять.
+- Code review M6–M8 (2026-11-04, по запросу пользователя, только diff после f86ec01)
+  и исправления в исходниках: Ramp linearize только при полной таблице (до этого
+  ValidParameter шёл после записи); NaN/Inf Fac не превращается в индекс viewport Ramp;
+  hash Ramp включает node/socket; чужой нод на Vector/Normal входе снова отклоняется
+  адресно (не плоская нормаль); defaults отсутствующих портов — по типу нода (Glass/
+  Metallic IOR не 0, цвета не чёрные); Solo нового BSDF — адресное Info вместо тихого
+  0.8; INTENT_GRADIENTAVERAGE отдаёт один усреднённый цвет; ExtendedSurface — один раз
+  на новый узел; Noise/Voronoi Info — один раз на провайдер; проверка «новый узел»
+  в legacy snapshot читает только узел 0 с проверкой размера. Не собрано.
 
 ## Установленная пара
 
@@ -251,6 +291,16 @@ Alpha/PNG16/EXR, Region/teardown/VRAM и Team Render на двух машина�
 Source prepared и implemented_unverified не означают verified. Все критерии
 собраны в TODO; список намерений и этапы2–5 находятся только в ROADMAP.
 
+
+## Сверка Blender/Cycles без запуска
+
+2026-11-03 чтением portable allowlist, worker factories, cache traversal и pinned
+Cycles подтверждена граница: Surface/частичный Principled + ParticleSetDesc1 есть;
+отдельных Hair/Curves/Volume/mesh-instance descriptors нет. Polygon caches не
+доказывают native spline или сохранение geometry instancing. Инвентарь и будущий
+объём внесены в ROADMAP, ID — в TODO; код/сборка/установка не изменены, тесты и
+MCP/host/render не запускались. Текущая пользовательская работа частиц этим не
+снимается; Custom Objects остаются отдельным отсутствующим режимом.
 
 ## Следующие шаги
 

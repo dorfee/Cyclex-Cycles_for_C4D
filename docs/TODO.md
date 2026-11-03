@@ -77,6 +77,50 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | B3 P3 | Подготовить публичную поставку | Maxon-issued IDs/совместимая миграция, licensing, подпись и полный runtime package |
 | B2 P3 | Apple Silicon CPU→Metal→IPR/PV | Platform IPC, Mac SDK/package/lifecycle/color; до Mac-приёмки нет заявления о поддержке |
 
+## P2–P3 — расширение Blender/Cycles (исходники / будущий объём)
+
+Сверка и зависимости — [ROADMAP: Blender/Cycles](ROADMAP.md#blendercycles-материалы-hair-curves-и-scatter).
+Эта очередь не заменяет текущую приёмку и не разрешает сборки/тесты.
+
+| ID / приоритет | Действие | Критерий / зависимость |
+|---|---|---|
+| M6 P2 | Принять source-only Ramp/Noise/Voronoi; продолжить utilities | Подготовлены native Maxon gradient→RGBRamp, Noise 3D fBM, Voronoi 3D F1 и capability. Сборки/приёмки нет; сценарии ниже. Math/VectorMath/Fresnel, остальные modes/textures и RS/classic converter mappings остаются будущими |
+| M7 P2 | Принять source-only расширенный Principled | Подготовлены 14 дополнительных inputs и optional type22/31 sockets; проверить neutral→старый type1/17, units/цвет/data, SSS modes и old worker отказ до вычислений. Thin Wall и расширенный OpenPBR mapping ещё не подключены |
+| M8 P3 | Принять source-only Translucent/Glass/Metallic/Toon | Подготовлены assets/native factories и Material Output links; IPR/Final/CPU/OptiX не проверены. Native viewport default явно диагностируется. Refraction/Glossy/Sheen/Holdout/Ray Portal отдельными узлами остаются будущими |
+| G1 P2 | Общая geometry и native mesh instances | Prototype registry + Instance/Multi-Instance/evaluated Cloner; один upload geometry, stable IDs/material/attributes/rays; matrix-only без vertices resend; удаления/Undo/negative scale, память и nested hierarchy; основа P3 |
+| G2 P3 | Scatter workflow на готовых C4D генераторах | После G1/P3: Cloner/Matrix/Custom Objects с density/masks/seed/orientation/scale, без дубликатов и flattening памяти; сначала публичный evaluated output, собственный scatter-объект не выбран |
+| H1 P2 | Native Spline → Cycles Curves | Общий descriptor точек/сегментов/радиусов/материала/атрибутов; open/closed и taper; Rounded Ribbons/3D Curves, CPU/OptiX, live edits/Undo/Final/NET; не подменять Sweep mesh нативной поддержкой |
+| H2 P3 | C4D Hair + Principled Hair Material | После H1: публичный evaluated groom, guides/render-strands различены; Chiang/Huang, melanin/tint/roughness, root-tip/random/intercept, per-strand attrs; без своей симуляции, missing source адресен |
+| V1 P3 | Homogeneous volume materials | Principled Volume/Scatter/Absorption + Volume output/domain внутри mesh, density/units/step/bounds; IPR/Final, material edits; сами Volume Bounce controls не считаются реализацией |
+| V2 P3 | VDB / volume grids | После V1: density/temperature/flame/color, transform/frames/assets и NET, missing grids/cancel/cleanup; готовые Cycles/OIIO/OpenVDB механизмы с проверкой build dependencies, не новый solver |
+
+Приёмка каждого нового маршрута включает удаление/смену документа/Stop, совместимость
+worker и прежних сцен, отсутствие stale ACK и лишней пересылки geometry. Конкретные
+host/render/performance запуски и численный memory/latency baseline согласуются
+отдельно перед реализацией; PASS по этой сверке не выставлялся.
+
+## Приёмка материалов M6–M8 (не запускалась)
+
+Контракт/единицы — [materials](reference/materials.md#materialnodes1-подготовленные-исходники).
+Следующий разрешаемый шаг — конкретная сборка Plugin+Worker и shared scene_delta
+тест; его исходники дополнены schema/capability/Ramp bounds cases, PASS не выставлен.
+Host/render запуски согласуются отдельно:
+
+- C4D2026.3 и 2027: поиск всех семи assets/категория Cyclex/EN-RU, Material Output,
+  gradient add/remove/move/color/alpha/interpolation, defaults, Undo/Redo и reopen.
+- Старый сохранённый Principled и новый с neutral extras → прежний type1/17 и вид;
+  каждый extra → type22/31, возвращение defaults, копирование и converter preserve.
+- Ramp Fac от Image/Noise/Voronoi, Color и Alpha; hard stops/cubic/bias, 1/64 knots,
+  nonfinite/out-of-range/truncated payload и stale generation; LUT quantization явно
+  оценить на резких переходах. Цветовые карты vs data, рабочие gamut/alpha.
+- SSS modes/radius/scale (метры), anisotropy/tangent/rotation, плёнка (нм), normal
+  и coat normal; Metallic F82/physical, Glass/Translucent/Toon и closure mixtures.
+- IPR/Final на CPU/OptiX, native Generated vs явно подключённые UV/Mapping; viewport
+  Ramp и адресные ограничения Noise/Voronoi/BSDF. Старый worker отклоняет новый
+  граф до вычислений, обычный старый граф не требует MaterialNodes.
+- Parameter/table edits без geometry resend; смена topology, Stop/удаление material/
+  документа/Undo без stale кадров и утечек; mesh binding variants сохраняют таблицы.
+
 ## Приёмка альфы I2
 
 Контракт данных — [reference/ipr](reference/ipr.md#rgba-и-граница-сохранения).

@@ -379,7 +379,18 @@ struct IncrementalScene
 			// Color widgets on explicit color layers/transparent shaders follow the
 			// same document->linear path as Surface colors, once. Linked image RGB
 			// and numeric masks keep their own native color/data semantics.
-			if (parameter.type == m::Color3 && (type == m::MixColor || type == m::Transparent || (type==m::Principled && (parameter.socket==1 || parameter.socket==2 || parameter.socket==12 || parameter.socket==16))))
+			// Size is checked before the in-place pass: ValidParameter runs only afterwards,
+			// so a short table must never be walked as kRampSamples RGBA entries.
+			if(type==m::ColorRamp && parameter.type==m::FloatTable &&
+			   parameter.bytes.GetCount()>=Int(m::kRampSamples)*16) {
+                auto *table=value.GetFirst()+m::kValueHeader;
+                for(UInt32 sample=0;sample<m::kRampSamples;++sample) {
+                    auto *rgba=table+sample*16;
+                    const Vector color=controls.Linear(Vector(delta::RF(rgba),delta::RF(rgba+4),delta::RF(rgba+8)));
+                    delta::WF(rgba,Float32(color.x));delta::WF(rgba+4,Float32(color.y));delta::WF(rgba+8,Float32(color.z));
+                } // Alpha is data, not transformed.
+            }
+            if (parameter.type == m::Color3 && (type == m::MixColor || type == m::Transparent || m::NewColorParameter(type,parameter.socket) || (m::IsPrincipled(type) && (parameter.socket==1 || parameter.socket==2 || parameter.socket==12 || parameter.socket==16))))
 			{
 				auto *p = value.GetFirst() + m::kValueHeader;
                 const Vector captured(delta::RF(p), delta::RF(p + 4), delta::RF(p + 8));

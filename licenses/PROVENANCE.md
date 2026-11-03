@@ -982,3 +982,20 @@ consulted as API references; no SDK implementation/private UI/codecs copied.
 Apache-2.0 scene/pass.cpp/get_info. All export routes remain unavailable; no new
 kernel/pass implementation or capability is claimed. Existing attribution retained.
 Source reading/diff only: no compilation, script/codec/host/render/test/install run.
+
+## M6–M8 surface nodes / Ramp — 2026-11-04, source only
+
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 public shader node classes,
+socket names/enums and RGBRamp native array setters are reused via API.
+Cycles Apache-2.0 / Blender Foundation notices remain in third_party; no kernel,
+SVM, BSDF/noise algorithm or upstream source was modified or copied into glue.
+
+Maxon Computer GmbH SDK2026.3 example.nodes/source/space/gradientpreviewprovider.cpp,
+nodespace_impl.cpp and example.nodes/res/nodes gradient bundle descriptions are
+adapted for GradientSampler, native variadic gradient GUI, DescriptionFinalizers
+and PreviewImageProvider. Existing Maxon SDK example terms apply to those adapted
+patterns/resource fragments; original project glue remains GPL-3.0-or-later.
+Own IDs replace example IDs; no dependency on the installed example plugin, private
+API, new rasterizer or editor toolkit. Bounded extraction/LUT IPC/capability logic
+and validation are original glue. SDK2026.3 is the source contract, not proof of
+Cinema2027 runtime compatibility. Reading/diff only; no build/test/host/install.

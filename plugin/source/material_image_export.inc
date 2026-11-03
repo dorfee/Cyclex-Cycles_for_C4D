@@ -62,6 +62,13 @@ struct GraphCapture
   if (asset == maxon::Id("org.cinecycles.node.transparent")) return delta::material::Transparent;
   if (asset == maxon::Id("org.cinecycles.node.particle_color")) return delta::material::ParticleColor;
   if (asset == maxon::Id("org.cinecycles.node.particle_alpha")) return delta::material::ParticleAlpha;
+  if(asset==maxon::Id("org.cinecycles.node.translucent"))return delta::material::Translucent;
+  if(asset==maxon::Id("org.cinecycles.node.glass"))return delta::material::Glass;
+  if(asset==maxon::Id("org.cinecycles.node.metallic"))return delta::material::Metallic;
+  if(asset==maxon::Id("org.cinecycles.node.toon"))return delta::material::Toon;
+  if(asset==maxon::Id("org.cinecycles.node.noise"))return delta::material::NoiseTexture;
+  if(asset==maxon::Id("org.cinecycles.node.voronoi"))return delta::material::VoronoiTexture;
+  if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -242,6 +249,10 @@ struct GraphCapture
   { const Float v = Value<Float>(node, port, false, &result.inputRejected) iferr_return; return Scalar(id, socket, v * multiplier); }
   if (expected == delta::material::Color3)
   { const auto v = Value<maxon::Color>(node, port, false, &result.inputRejected) iferr_return; return VectorValue(id, socket, Vector(v.r,v.g,v.b), expected); }
+  // Vector/normal inputs reach here only with a foreign node connected (an unlinked
+  // input returned above). Its constant is not a valid normal/vector source: Principled
+  // normal would be overwritten by the shading-normal default and Bump base_normal is
+  // not a parameter. Keep the explicit diagnostic instead of a silent flat normal.
   return RejectMaterialInput(&result.inputRejected, "Unsupported input: use compatible Cyclex color, mask, normal or shader nodes."_s);
  }
  // Capture surface defaults separately so all B/C branches keep working-space
@@ -288,6 +299,7 @@ struct GraphCapture
   result.surfaces.Append(MaterialSurface{id,values}) iferr_return;
   return maxon::OK;
  }
+ #include "material_nodes_ext_capture.inc"
  // Returned type carries the output index, not NodeType.
  maxon::Result<Spec> Visit(const maxon::GraphNode& output, const maxon::GraphNode& inherited, UInt32 role)
  {
@@ -301,7 +313,7 @@ struct GraphCapture
   iferr_scope;
   if (result.pendingImages) return Spec{};
   const auto asset = Asset(node) iferr_return;
-  const UInt32 type = NodeType(asset);
+  UInt32 type = NodeType(asset);
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
   if (type == delta::material::ImageTexture)
   {
@@ -341,7 +353,7 @@ struct GraphCapture
    }
   }
   maxon::GraphNode context = inherited;
-  if (type == delta::material::ImageTexture || type == delta::material::Principled)
+  if (type == delta::material::ImageTexture || delta::material::IsPrincipled(type))
    { context = EffectiveContext(node, inherited) iferr_return; }
   const UInt32 usage = type == delta::material::ImageTexture && outputId == maxon::Id("alpha") ? 0u : role;
   Int index = 0;
@@ -354,6 +366,9 @@ struct GraphCapture
   }
   else
   {
+   // Extended-port probe once per new entry, not on every cached revisit
+   // (multi-link graphs, viewport inspect passes).
+   if(type==delta::material::Principled) {const Bool extended=ExtendedSurface(node) iferr_return;if(extended)type=delta::material::PrincipledExtended;}
    id = AddNode(type) iferr_return;
    entries.Append(Entry{node,context,id,type,usage,0,0,0,-1,true}) iferr_return;
    if (type == delta::material::ParticleColor || type == delta::material::ParticleAlpha)
@@ -367,8 +382,9 @@ struct GraphCapture
       "Particle Color/Alpha use white/opaque in the uniform viewport material; per-particle attributes are evaluated by Cycles."_s,address);
     }
    }
-   else if (type == delta::material::Principled)
-   { Surface(node,id,context) iferr_return; }
+   else if (delta::material::IsPrincipled(type))
+   { Surface(node,id,context) iferr_return;if(type==delta::material::PrincipledExtended){ExtraParameters(node,id,type,context) iferr_return;} }
+   else if(delta::material::IsNewNode(type)) {ExtraParameters(node,id,type,context) iferr_return;}
    else { if (type == delta::material::MixColor || type == delta::material::MaskMultiply ||
     type == delta::material::MixClosure || type == delta::material::Transparent)
    {
@@ -478,6 +494,12 @@ struct GraphCapture
    entries[index].building=false;
   }
   UInt32 out=0;
+  if(type==delta::material::NoiseTexture || type==delta::material::VoronoiTexture || type==delta::material::ColorRamp) {
+   if(outputId==maxon::Id(type==delta::material::ColorRamp?"color":"factor"))out=0;
+   else if(outputId==maxon::Id(type==delta::material::ColorRamp?"alpha":"color"))out=1;
+   else return RejectMaterialInput(&result.inputRejected,"Unsupported procedural/Ramp output."_s);
+   return Spec{id,out};
+  }
   if (type==delta::material::ImageTexture)
   {
    if (outputId==maxon::Id("coverage"))
@@ -519,7 +541,7 @@ struct GraphCapture
    }
    else if (outputId!=maxon::Id("color")) return RejectMaterialInput(&result.inputRejected,"Unsupported image output."_s); } }
   }
-  else if (type==delta::material::MixClosure || type==delta::material::Transparent || type==delta::material::Principled)
+  else if (type==delta::material::MixClosure || type==delta::material::Transparent || delta::material::IsPrincipled(type) || (delta::material::IsNewNode(type) && delta::material::OutputType(type)==delta::material::Closure))
   { if (outputId!=maxon::Id("shader")) return RejectMaterialInput(&result.inputRejected,"Expected Shader output."_s); }
   else if (type==delta::material::MaskMultiply)
   { if (outputId!=maxon::Id("value")) return RejectMaterialInput(&result.inputRejected,"Expected Mask Multiply Value output."_s); }
@@ -546,7 +568,8 @@ struct GraphCapture
     (type==delta::material::ColorAdjust && link.socket!=1) ||
     type==delta::material::MaskMultiply || (type==delta::material::MixColor && link.socket==1) ||
     (type==delta::material::MixClosure && link.socket==1))?2:
-    (type==delta::material::Principled?((link.socket<=2 || link.socket==12 || link.socket==16)?1:2):role);
+    (delta::material::IsPrincipled(type)?((link.socket<=2 || link.socket==12 || link.socket==16 || link.socket==29)?1:2):
+     (delta::material::IsNewNode(type)?(delta::material::ParameterType(type,link.socket)==delta::material::Color3?1:2):role));
    MarkRole(link.from,link.output,inputRole,visited);
   }
  }
@@ -609,7 +632,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   const auto from=capture.Visit(wire,capture.global,1) iferr_return;
   if (result.pendingImages) return true;
   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
-   return RejectMaterialInput(&result.inputRejected,"Connect a Cyclex or Cycles (Blender) Surface, Mix Shader or Transparent Shader to Material Output."_s);
+   return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
   surface=from.id;
  }
  else
