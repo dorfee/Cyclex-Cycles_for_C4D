@@ -18,6 +18,11 @@ void FeedbackEndSnapshot(const FeedbackContext&);
 void FeedbackResolved(const cinema::String& code, const FeedbackContext& context=FeedbackContext());
 // Owned text only; safe for passive viewport callbacks, including Draw/jobs.
 // Queue copies bounded UTF-8/context; main event performs all UI/file work.
+// Adjacent equal local messages coalesce with an exact occurrence count;
+// severity/context changes and worker observations keep their queue order.
+// Normal drains process the entry prefix with a cooperative 4ms dequeue target;
+// pending work schedules a continuation. Export/shutdown drain the entry prefix.
+// JSONL repeats aggregate at 1s, with final counts on resolve/export/shutdown.
 void FeedbackDeferred(FeedbackLevel,const cinema::String& code,const cinema::String& text,
  const FeedbackContext& context=FeedbackContext());
 // Transport callback: copies UTF-8 only; main event performs UI/file work.

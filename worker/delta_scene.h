@@ -20,6 +20,9 @@
 #include "shared/worker_diagnostics.h"
 #include "worker/diagnostic_image_loader.h"
 #include "scene/pointcloud.h"
+#include "scene/background.h"
+#include "util/path.h"
+#include <cstdio>
 
 namespace cinecycles::worker
 {
@@ -45,7 +48,7 @@ struct ImageVariant
 	BindingUvTransform uvTransform = IdentityUvTransform();
 	bool live = false, diagnosticActive = false;
 	unsigned diagnosticFlags = 0;
-	std::string diagnosticUv;
+	std::string diagnosticUv, diagnosticDetail;
 };
 struct ShaderHandle
 {
@@ -78,6 +81,18 @@ struct LampHandle
 	ccl::Light *light = nullptr;
 	ccl::Object *object = nullptr;
 	unsigned type = 99;
+ ccl::Shader *shader=nullptr;
+ ccl::unique_ptr<ccl::ShaderGraph> editable;
+ ccl::ImageTextureNode *image=nullptr;
+ ccl::IESLightNode *ies=nullptr;
+};
+struct DomeNodes
+{
+ ccl::EnvironmentTextureNode *image=nullptr;
+ ccl::VectorMathNode *tint=nullptr;
+ ccl::VectorMathNode *basis[3]{};
+ ccl::BackgroundNode *background=nullptr;
+ ccl::MathNode *cameraMask=nullptr;
 };
 struct DeltaScene
 {
@@ -94,6 +109,12 @@ struct DeltaScene
 	std::map<d::U64, ccl::Object *> particleObjects;
 		ccl::Shader *clay = nullptr;
 		ccl::Shader *lampShader = nullptr;
+ ccl::Shader *worldShader=nullptr;
+ ccl::BackgroundLight *worldLight=nullptr;
+ ccl::Object *worldObject=nullptr;
+ ccl::unique_ptr<ccl::ShaderGraph> worldEditable;
+ std::map<d::U64,DomeNodes> domes;
+ d::U64 worldHash=0;
 		d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0, pointcloudUploads = 0;
 	d::U64 materialStructures = 0, materialSocketUpdates = 0;
 	d::U64 objectPropertyUpdates = 0;
@@ -623,6 +644,57 @@ struct DeltaScene
 		if (uv == d::binding::kNoUv || !object.mesh->attributes.find(UvName(uv))) flags |= d::binding::MissingUv;
 		return { uv, flags };
 	}
+	static std::string UvDiagnosticLabel(const std::string& text)
+	{
+		// Reuse the negotiated diagnostic UTF-8 validator. Do not cut a name
+		// inside a multibyte sequence and invalidate the entire observation.
+		size_t length = (std::min)(text.size(), size_t(48));
+		while (length && !cinecycles::diagnostic::Utf8(
+			reinterpret_cast<const unsigned char *>(text.data()), unsigned(length))) --length;
+		return text.substr(0, length) + (length < text.size() ? "..." : "");
+	}
+	static void DescribeBindingUv(std::ostringstream& detail, const ObjectHandle& object,
+		unsigned selected, unsigned flags, const std::string& requested)
+	{
+		detail << " status=";
+		bool separator = false;
+		const std::pair<unsigned, const char *> statuses[] = {
+			{d::binding::MissingUv, "MissingUv"}, {d::binding::ProjectionPending, "ProjectionPending"},
+			{d::binding::ParametersPending, "ParametersPending"}, {d::binding::UnresolvedUv, "UnresolvedUv"},
+			{d::binding::UnresolvedAxis, "UnresolvedAxis"} };
+		for (const auto& status : statuses)
+			if (flags & status.first) { if (separator) detail << '|'; detail << status.second; separator = true; }
+		if (!separator) detail << "none";
+		detail << " selected_uv_status=" << (selected == d::binding::kNoUv ? "none" :
+			(object.mesh->attributes.find(UvName(selected)) ? "available" : "attribute_absent"));
+		if (!requested.empty())
+		{
+			const auto found = object.uvNames.find(requested);
+			detail << " requested_uv_status=" << (found == object.uvNames.end() ? "name_absent" :
+				(found->second == d::binding::kNoUv ? "ambiguous_name" :
+					(object.mesh->attributes.find(UvName(found->second)) ? "available" : "attribute_absent")));
+			if (found != object.uvNames.end()) detail << " requested_uv_ordinal=" << found->second;
+		}
+		detail << " exported_uv_count=" << object.uvAttributes.size() << " attributes=[";
+		unsigned count = 0;
+		for (const auto& name : object.uvAttributes)
+		{
+			if (count == 8) { detail << ",..."; break; }
+			if (count++) detail << ',';
+			detail << UvDiagnosticLabel(name.string());
+		}
+		detail << "] authored_names=[";
+		count = 0;
+		for (const auto& [name, ordinal] : object.uvNames)
+		{
+			if (count == 8) { detail << ",..."; break; }
+			if (count++) detail << ',';
+			detail << '\'' << UvDiagnosticLabel(name) << "':";
+			if (ordinal == d::binding::kNoUv) detail << "ambiguous";
+			else detail << ordinal;
+		}
+		detail << ']';
+	}
 	static bool ResolveUv(const ObjectHandle& object, const std::string& name, unsigned fallback, unsigned& uv)
 	{
 		uv = fallback;
@@ -688,6 +760,7 @@ struct DeltaScene
                 Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Restored,object.id,id,
                     std::get<1>(previous->first),0,0,0,"Binding restored; material no longer requires tag coordinates.");
                 previous->second.diagnosticActive=false;
+                previous->second.diagnosticDetail.clear();
             }
             return material.shader;
         }
@@ -710,6 +783,7 @@ struct DeltaScene
 		ConnectMaterial(*graph, material.structure, nodes);
 		unsigned flags = tagFlags & d::binding::ParametersPending;
 		std::string missingName;
+		unsigned missingNode = 0;
         bool projectedNormalOmitted=false;
         ccl::ShaderOutput *flatCoordinates=nullptr;
         auto passthrough=[&](ccl::ShaderOutput *input)->ccl::ShaderOutput *
@@ -740,7 +814,7 @@ struct DeltaScene
 				const auto name = attribute->get_attribute().string(); unsigned ordinal;
 				if (!(flat && name.empty()))
                 {
-                    if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; continue; }
+                    if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; missingNode = nodeId; continue; }
                     attribute->set_attribute(UvName(ordinal));
                 }
 				if (name.empty())
@@ -754,7 +828,7 @@ struct DeltaScene
 			else if (type == d::material::ImageTexture && !node->input("Vector")->link)
 			{
 				unsigned ordinal;
-				if (!flat && !ResolveUv(object, "", uv, ordinal)) { flags |= d::binding::MissingUv; continue; }
+				if (!flat && !ResolveUv(object, "", uv, ordinal)) { flags |= d::binding::MissingUv; missingName.clear(); missingNode = nodeId; continue; }
                 auto *attribute = graph->create_node<ccl::AttributeNode>();
                 if(!flat)attribute->set_attribute(UvName(ordinal));
                 auto *mapped=mapPassthrough(attribute->output("Vector"));
@@ -785,7 +859,7 @@ struct DeltaScene
                     for(auto *input:links){graph->disconnect(input);graph->connect(geometry->output("Normal"),input);}
                     continue;
                 }
-				if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; continue; }
+				if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; missingNode = nodeId; continue; }
 				if (name.empty()) flags |= tagFlags;
 				normal->set_attribute(UvName(ordinal));
 			}
@@ -795,25 +869,33 @@ struct DeltaScene
 			graph = ccl::make_unique<ccl::ShaderGraph>();
 			auto *missing = graph->create_node<ccl::DiffuseBsdfNode>(); missing->set_color(ccl::make_float3(1, 0, 1));
 			graph->connect(missing->output("BSDF"), graph->output()->input("Surface"));
-			if (!variant.diagnosticActive || variant.diagnosticFlags != flags || variant.diagnosticUv != missingName)
-				std::cerr << "Cyclex [X] material=" << id << " binding=" << std::get<1>(key) << " UVW='" << missingName
-					<< "': missing/ambiguous UV or unsupported Material Tag settings, flags=" << flags << "; magenta placeholder\n";
 		}
-        if(flags && (!variant.diagnosticActive || variant.diagnosticFlags!=flags || variant.diagnosticUv!=missingName))
+        if(flags)
         {
             unsigned projection=6;
             if(object.bindingMetadata) projection=d::R32(d::binding::Record(object.bindingMetadata->data(),slot)+12);
             std::ostringstream detail;
             detail<<"material="<<id<<" object="<<object.id<<" binding="<<std::get<1>(key)
                 <<" projection="<<projection<<" tag_flags="<<tagFlags<<" effective_flags="<<flags
-                <<" selected_uv_ordinal="<<uv<<" requested_uv='"<<missingName<<"' -> magenta placeholder";
-            Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Warning,object.id,id,std::get<1>(key),0,flags,uv,detail.str());
+                <<" selected_uv_ordinal="<<uv<<" requested_uv='"<<UvDiagnosticLabel(missingName)
+                <<"' coordinate_node="<<missingNode<<" coordinate_node_type="<<d::material::TypeOf(material.structure.data(),missingNode)
+                <<" -> magenta placeholder";
+            DescribeBindingUv(detail,object,uv,flags,missingName);
+            const auto report=detail.str();
+            if(!variant.diagnosticActive || variant.diagnosticFlags!=flags ||
+                variant.diagnosticUv!=missingName || variant.diagnosticDetail!=report)
+            {
+                std::cerr << "Cyclex [X] " << report << '\n';
+                Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Warning,object.id,id,std::get<1>(key),0,flags,uv,report);
+                variant.diagnosticDetail=report;
+            }
         }
         else if(!flags && !projectedNormalOmitted && variant.diagnosticActive)
             Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Restored,object.id,id,std::get<1>(key),0,0,uv,"Binding restored; authored material graph is active.");
         if(!flags && projectedNormalOmitted && (!variant.diagnosticActive || variant.diagnosticFlags))
             Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Warning,object.id,id,std::get<1>(key),0,0,uv,
                 "Flat color/roughness/opacity/Bump are active; projected tangent Normal Map uses geometric shading normal (projection tangent adapter pending).");
+        if(!flags)variant.diagnosticDetail.clear();
         variant.diagnosticActive = flags != 0 || projectedNormalOmitted; variant.diagnosticFlags = flags; variant.diagnosticUv = missingName;
 		if (!variant.shader) variant.shader = scene.create_node<ccl::Shader>();
 		variant.shader->set_graph(std::move(graph)); variant.shader->tag_update(&scene);
@@ -1049,7 +1131,7 @@ struct DeltaScene
             geometryChanged = true;
         }
         // Explicit author material wins. No hidden automatic Particle Material:
-        // the chosen NodeSpace preset remains a separate implementation task.
+        // the NodeSpace preset is created/assigned explicitly by the user.
         const d::U64 material = d::R64(Data(model, d::Particle, id, f::Material));
         const auto *clayValue = model.Get(d::Settings, 1, 1);
         auto *shader = clayValue && d::R32(clayValue->data()) ? clay : materials.at(material).shader;
@@ -1081,62 +1163,12 @@ struct DeltaScene
             object->tag_update(&scene);
         }
     }
-	void Light(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
-	{
-		auto& h = lights[id];
-		const unsigned type = d::R32(Data(model, d::Light, id, 4));
-		bool changed = false;
-		for (unsigned f = 1; f <= 11; ++f)
-			changed = changed || Changed(previous, model, d::Light, id, f);
-		if (h.light && !changed)
-			return;
-		if (!h.light || type != h.type)
-		{
-			auto *old = h.light;
-			h.light = type ? static_cast<ccl::Light *>(scene.create_node<ccl::AreaLight>())
-										 : static_cast<ccl::Light *>(scene.create_node<ccl::PointLight>());
-			if (!h.object)
-			{
-				h.object = scene.create_node<ccl::Object>();
-				h.object->name = ccl::ustring("CinecyclesLight:" + std::to_string(id));
-			}
-			h.object->set_geometry(h.light);
-			h.type = type;
-			ccl::array<ccl::Node *> shaders;
-			shaders.push_back_slow(lampShader);
-			h.light->set_used_shaders(shaders);
-			if (old)
-				scene.delete_node(old);
-		}
-		h.light->set_strength(Vec(Data(model, d::Light, id, 2)));
-		const auto position = Vec(Data(model, d::Light, id, 1));
-		if (type)
-		{
-			auto *area = static_cast<ccl::AreaLight *>(h.light);
-			area->set_sizeu(d::RF(Data(model, d::Light, id, 8)));
-			area->set_sizev(d::RF(Data(model, d::Light, id, 9)));
-			area->set_spread(d::RF(Data(model, d::Light, id, 10)));
-			area->set_ellipse(type == 2);
-			const auto u = Vec(Data(model, d::Light, id, 5)), v = Vec(Data(model, d::Light, id, 6)),
-								 n = Vec(Data(model, d::Light, id, 7));
-			h.object->set_tfm(ccl::make_transform(
-				u.x, v.x, -n.x, position.x, u.y, v.y, -n.y, position.y, u.z, v.z, -n.z, position.z));
-		}
-		else
-		{
-			static_cast<ccl::PointLight *>(h.light)->set_radius(d::RF(Data(model, d::Light, id, 3)));
-			h.object->set_tfm(ccl::transform_translate(position));
-		}
-		h.object->set_visibility(d::R32(Data(model, d::Light, id, 11))
-															 ? ccl::PATH_RAY_VISIBILITY_ALL
-															 : ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
-		h.light->tag_update(&scene);
-		h.object->tag_update(&scene);
-		++lightUpdates;
-	}
+#include "worker/delta_lights.inc"
+
 	void Sync(ccl::Scene& scene, const d::Model& model, const d::Model *previous)
 	{
 		MakeCommon(scene);
+        World(scene,model);
 		for (auto it = objects.begin(); it != objects.end();)
 			if (!model.Present(d::Object, it->first))
 			{
@@ -1147,10 +1179,11 @@ struct DeltaScene
 			else
 				++it;
 		for (auto it = lights.begin(); it != lights.end();)
-			if (!model.Present(d::Light, it->first))
+			if (!model.Present(d::Light, it->first) || d::R32(Data(model,d::Light,it->first,4))==d::lighting::Dome)
 			{
 				scene.delete_node(it->second.object);
 				scene.delete_node(it->second.light);
+                if(it->second.shader)scene.delete_node(it->second.shader);
 				it = lights.erase(it);
 			}
 			else
@@ -1264,7 +1297,7 @@ struct DeltaScene
 				else if (key.kind == d::Particle)
 					particleIds.insert(key.id);
 			}
-		if (objectIds.size() != objects.size() || lightIds.size() != lights.size() ||
+		if (objectIds.size() != objects.size() || lightIds.size() != lights.size()+domes.size() ||
 				materialIds.size() != materials.size() ||
 				particleIds.size() != pointclouds.size())
 			return fail("entity count", 0);
@@ -1454,6 +1487,31 @@ struct DeltaScene
 		}
 		for (d::U64 id : lightIds)
 		{
+            const unsigned wantedType=d::R32(Data(expected,d::Light,id,4));
+            if(wantedType==d::lighting::Dome)
+            {
+                const auto found=domes.find(id);
+                if(found==domes.end() || !worldLight || !worldObject || !worldShader || !worldEditable ||
+                   scene.background->get_shader()!=worldShader || worldObject->get_geometry()!=worldLight ||
+                   !vectorNear(found->second.tint->get_vector2(),Data(expected,d::Light,id,2)))return fail("Dome background/shader",id);
+                const auto path=LightPath(expected,id,d::lighting::kImage);
+                if(!path.empty() && ccl::path_is_file(path) && !found->second.image)return fail("Dome texture missing",id);
+                if(found->second.image && (found->second.image->get_filename().string()!=path || found->second.image->get_colorspace()!=LightColorspace(expected,id) ||
+                    found->second.image->get_projection()!=(LightWord(expected,id,12,0)?ccl::NODE_ENVIRONMENT_MIRROR_BALL:ccl::NODE_ENVIRONMENT_EQUIRECTANGULAR)))return fail("Dome image",id);
+                if(found->second.image)
+                {
+                    const auto u=Vec(Data(expected,d::Light,id,5)),v=Vec(Data(expected,d::Light,id,6)),n=Vec(Data(expected,d::Light,id,7));
+                    const ccl::float3 basis[3]={(LightWord(expected,id,4,0)&d::lighting::Flip)?-u:u,-n,v};
+                    for(unsigned axis=0;axis<3;++axis)
+                    {
+                        const auto *node=found->second.basis[axis];if(!node)return fail("Dome rotation node",id);
+                        const auto actual=node->get_vector2(),wanted=basis[axis];
+                        if(!closeEnough(actual.x,wanted.x)||!closeEnough(actual.y,wanted.y)||!closeEnough(actual.z,wanted.z))return fail("Dome rotation/flip",id);
+                    }
+                }
+                if(!found->second.background || bool(found->second.cameraMask)==bool(d::R32(Data(expected,d::Light,id,11))))return fail("Dome camera visibility",id);
+                continue;
+            }
 			auto found = lights.find(id);
 			if (found == lights.end())
 				return fail("light missing", id);
@@ -1461,7 +1519,7 @@ struct DeltaScene
 			const unsigned type = d::R32(Data(expected, d::Light, id, 4));
 			const auto position = Vec(Data(expected, d::Light, id, 1));
 			ccl::Transform wanted = ccl::transform_translate(position);
-			if (type)
+			if (type || !LightPath(expected,id,d::lighting::kImage).empty() || !LightPath(expected,id,d::lighting::kIes).empty())
 			{
 				const auto u = Vec(Data(expected, d::Light, id, 5)), v = Vec(Data(expected, d::Light, id, 6)),
 									 n = Vec(Data(expected, d::Light, id, 7));
@@ -1476,16 +1534,26 @@ struct DeltaScene
 				return fail("light transform/visibility", id);
 			if (h.type != type || !vectorNear(h.light->get_strength(), Data(expected, d::Light, id, 2)))
 				return fail("light type/strength", id);
-			if (!type && !closeEnough(static_cast<ccl::PointLight *>(h.light)->get_radius(),
+			if ((type==0 || type==d::lighting::Spot) && !closeEnough(static_cast<ccl::PointLight *>(h.light)->get_radius(),
 																d::RF(Data(expected, d::Light, id, 3))))
 				return fail("light radius", id);
-			if (type)
+            const unsigned flags=LightWord(expected,id,4,d::lighting::CastShadow|d::lighting::Mis|d::lighting::Normalize);
+            if(h.light->get_cast_shadow()!=bool(flags&d::lighting::CastShadow) || h.light->get_use_mis()!=bool(flags&d::lighting::Mis) ||
+               h.light->get_use_caustics()!=bool(flags&d::lighting::Caustics) || h.light->get_normalize()!=bool(flags&d::lighting::Normalize) || h.light->get_max_bounces()!=int(LightWord(expected,id,8,1024)))return fail("light sampling properties",id);
+            if(type==d::lighting::Spot && (!closeEnough(static_cast<ccl::SpotLight*>(h.light)->get_angle(),LightFloat(expected,id,20,.785398163f)) ||
+                !closeEnough(static_cast<ccl::SpotLight*>(h.light)->get_smooth(),LightFloat(expected,id,24,0))))return fail("spot parameters",id);
+            if(type==d::lighting::Sun && !closeEnough(static_cast<ccl::SunLight*>(h.light)->get_angle(),LightFloat(expected,id,28,.00918043f)))return fail("sun angle",id);
+            if(!h.shader || !h.editable || h.light->get_used_shaders().size()!=1 || h.light->get_used_shaders()[0]!=h.shader)return fail("light shader binding",id);
+            if(!LightPath(expected,id,d::lighting::kImage).empty() && ccl::path_is_file(LightPath(expected,id,d::lighting::kImage)) && !h.image)return fail("light image missing",id);
+            if(h.image && (h.image->get_filename().string()!=LightPath(expected,id,d::lighting::kImage) || h.image->get_colorspace()!=LightColorspace(expected,id)))return fail("light texture",id);
+            if(h.ies && (h.ies->get_filename().string()!=LightPath(expected,id,d::lighting::kIes) || !closeEnough(h.ies->get_strength(),LightFloat(expected,id,32,1))))return fail("IES parameters",id);
+			if (type==1 || type==2)
 			{
 				const auto *area = static_cast<ccl::AreaLight *>(h.light);
 				if (!closeEnough(area->get_sizeu(), d::RF(Data(expected, d::Light, id, 8))) ||
 						!closeEnough(area->get_sizev(), d::RF(Data(expected, d::Light, id, 9))) ||
 						!closeEnough(area->get_spread(), d::RF(Data(expected, d::Light, id, 10))) ||
-						area->get_ellipse() != (type == 2))
+						area->get_ellipse() != (type == 2) || area->get_is_portal()!=bool(flags&d::lighting::Portal))
 					return fail("area parameters", id);
 			}
 		}

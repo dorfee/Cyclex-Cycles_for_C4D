@@ -122,6 +122,7 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
 		tracked.job = job;
 		tracked.result = request;
 		entry->asset = request;
+		entry->completionObserved = false;
 		entry->attemptMs = now;
 		job.Enqueue(maxon::JobQueueInterface::GetServiceIOQueue());
 	}

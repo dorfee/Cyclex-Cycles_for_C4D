@@ -12,4 +12,4 @@ inside source / copies only / copies+reassign, одним Undo и с сохра�
 Image/data spaces, Base Weight/Emission Strength и Normal+Bump различаются.
 Неподдержанные цепочки сохраняют доступные связи/constant fallback с диагностикой;
 произвольную первую texture не выбирать. Полная parity/процедуры не обещаны.
-Текущие MaterialDesc6/v5 и ограничения — shared и plans/materials-rendering.md.
+Текущие MaterialDesc6/v5 — shared; [reader/конвертер](../reference/materials.md).

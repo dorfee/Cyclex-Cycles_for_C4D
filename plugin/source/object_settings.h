@@ -2,6 +2,7 @@
 #pragma once
 #include "c4d.h"
 #include "plugin_ids.h"
+#include "../res/description/cc_tag_ids.h"
 #include "../res/description/tccobject.h"
 #include "../../shared/object_settings.h"
 
@@ -44,6 +45,7 @@ inline object_settings::State ResolveObjectSettings(cinema::BaseObject *object,
 inline void InitObjectTag(cinema::BaseContainer& d)
 {
 	d.SetInt32(CC_OBJECT_TAG_VERSION, object_settings::kVersion);
+    d.SetInt32(CC_OBJECT_SEEDED_GROUPS,0);
 	d.SetBool(CC_OBJECT_EXCLUDE, false);
 	for (int id : { CC_OBJECT_OVERRIDE_VISIBILITY, CC_OBJECT_OVERRIDE_MATTE,
 		CC_OBJECT_OVERRIDE_GEOMETRY, CC_OBJECT_OVERRIDE_ID, CC_OBJECT_OVERRIDE_EXCLUSION }) d.SetBool(id, false);
@@ -64,6 +66,7 @@ inline void MigrateObjectTag(cinema::BaseContainer& d)
 	if (d.GetInt32(CC_OBJECT_TAG_VERSION) >= int(object_settings::kVersion)) return;
 	const auto legacy = object_settings::Legacy(d.GetBool(CC_TAG_ENABLED, true), d.GetBool(CC_OBJECT_EXCLUDE));
 	InitObjectTag(d); // New IDs only; former [X] values never become live parameters.
+    d.SetInt32(CC_OBJECT_SEEDED_GROUPS,-1); // Legacy authored values survive later OFF/ON toggles.
 	d.SetBool(CC_TAG_ENABLED, legacy.enabled);
 	d.SetBool(CC_OBJECT_EXCLUDE, legacy.values.excluded);
 	d.SetBool(CC_OBJECT_OVERRIDE_EXCLUSION, (legacy.groups & object_settings::Exclusion) != 0);

@@ -80,7 +80,7 @@ private:
 	maxon::BaseArray<ResultImage> _pending;
 	maxon::IntVector2d _requested;
 	maxon::Int _resize = 0, _last = -1;
-	maxon::Bool _progressive = true, _prepared = false;
+	maxon::Bool _progressive = true, _prepared = false, _terminal = false;
 };
 class MaterialNodeSpace : public maxon::Component<MaterialNodeSpace, maxon::nodes::NodeSpaceInterface>
 {

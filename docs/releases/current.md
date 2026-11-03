@@ -1,19 +1,39 @@
-# Cinecycles .47 — собрана и установлена
+# Cyclex IPR + Cyclex RenderView (Test) — собраны и установлены
 
-2026-11-01. Команда пользователя: «собери замени, синема закрыта».
+2026-11-02. Явная команда пользователя: «собери замени».
 
-- Plugin: `2026.11.01.47-particles-fix`; worker: `2026.11.01.worker-particles-v1`.
-- Обе Release-сборки exit 0 с первой попытки. C/LNK warnings: plugin 0, worker 0. SDK SourceProcessor style warnings сохранены в логе.
-- Установлены plugin, worker и ресурсы: сверено 22 runtime-файла, заменено 5.
-- Плоская установка: `C:\Users\Feodor\AppData\Roaming\Maxon\Maxon Cinema 4D 2027_C7F976AA\plugins\Cinecycles\Cinecycles.xdl64`. Вложенной Cinecycles нет.
+- Plugin: **local-20261102-213406-080**; worker: **2026.11.02.worker-lights-v1**.
+- Plugin Release exit0, SDK 2026.3. Worker не пересобирался/не заменялся;
+  закреплённый Cycles `a456b761034dda42c32eef9f4aae0fa5a5c9f604`.
+- Установка: `C:\Users\Feodor\AppData\Roaming\Maxon\Maxon Cinema 4D 2027_C7F976AA\plugins\Cyclex\Cyclex.xdl64`.
 - Worker: `E:\VIBECODE\Cinecycles\build\cycles-install\cinecycles_worker.exe`.
-- Plugin SHA-256: `01C09D1018D060BB70C2169ADBE85903CD392E1D13F58B8999D902D4443C680A`.
-- Worker SHA-256: `4AB096F47020D93AAF1178553E9F335F084C62879329FABCCAF37555AD3FB0D8`.
-- Резервная копия предыдущей .46.1 и worker .46, ресурсов и source snapshot: `E:\VIBECODE\Cinecycles\build\backups\20261101-192308-before47-particles`.
-- Пакет/манифест: `E:\VIBECODE\Cinecycles\build\manual\20261101-192308-47-particles`.
-- Логи/receipt: `E:\VIBECODE\Cinecycles\build\logs\manual\20261101-192308-47-particles`.
+- Plugin SHA-256: `7532832D9948CF77BDB1B75B68B40D016ABBADDE199BFB461B880C20156AE550`.
+- Worker SHA-256: `C8156CE174FC06D8C7EAA8874C678014C15B4172364A87B9DF20F13054ED8442`.
+- 29 файлов поставки совпали SHA-256; заменена только DLL. Resources и INI прежние.
+- Полный откат plugin/resources/INI + worker runtime (398 файлов, хэши сверены):
+  `E:\VIBECODE\Cinecycles\build\backups\20261102-213348-567-before-dual-ipr`.
+- Пакет/receipt, 121-file source snapshot/manifest и matching PDB:
+  `E:\VIBECODE\Cinecycles\build\manual\20261102-213406-080-plugin`.
+- Логи: `E:\VIBECODE\Cinecycles\build\logs\manual\20261102-213406-080-plugin`.
+  SDK style warnings и прежние light_source.h C4702 сохранены в plugin.log.
 
-Включены исправления [ревью частиц](../plans/particles.md): безопасные PointCloud buffers, Normal Map, RGBA/единицы, назначения/visibility, дельты/удаление, capability bit31 и лимиты.
-Незавершённые Particle Material/User Data/Custom Objects остаются ограничениями, указанными в отчёте.
+Два отдельных пункта меню: **Cyclex IPR** — прежний UI/display/lifecycle из
+source установленного пакета 171814, старый ID/RestoreLayout; **Cyclex RenderView
+(Test)** — экспериментальный UI с новым ID/RestoreLayout. В Test квадратные
+channel/settings GeUserArea-кнопки, отложенные HideElement/LayoutChanged с reentry
+guard. Открытие обеих панелей допустимо; второй IPR отклоняется до завершения
+Stop первого. Один observer, Final/Shutdown обслуживают оба backend.
 
-**Cinema, worker, тесты, IPR и Final не запускались.** Компиляция и хэши установки подтверждены; runtime/визуальная приёмка открыта.
+CM/слои/PNG/PV adapter и прежние Scene Converter/теги/материалы/свет сохранены.
+Worker protocol и MaterialDesc не менялись. [Контракт](../reference/ipr.md) и [приёмка](../TODO.md#приёмка-ipr-i1).
+
+**При этой сборке/установке агент не запускал Cinema/worker, тесты, UI/MCP/IPR/Final.**
+Позднейшие ручные наблюдения пользователя отмечены отдельно в [STATE](../STATE.md).
+Целевая Cinema и worker отсутствовали перед сборкой и перед заменой. Пользовательский
+вылет старой 204927 остаётся [S4](../issues/stability.md); компиляция/изоляция не
+подтверждают устранения crash или правильности color/alpha/teardown. Предыдущие
+пакеты/PDB/откаты сохранены, включая 171814 и before-renderview.
+
+Пользовательский повтор22:01 на этой установленной версии: тот же fault и12
+BaseContainer CRITICAL, [S4](../issues/stability.md). Bounded UI phases/CM datatype
+logging подготовлены после него только в исходниках и в эту DLL не входят.

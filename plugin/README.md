@@ -1,31 +1,27 @@
-# Cinecycles — Cinema 4D module
+# Cyclex — Cinema 4D module
 
-The official Cinema 4D 2026.3 SDK CMake project builds this module with C++20.
-SDK frameworks remain external and unchanged. Run from the repository root:
+The official Cinema 4D 2026.3 SDK CMake project builds this module with C++20
+for Cinema 4D 2026.3/2027. SDK frameworks remain external and unchanged.
 
-```powershell
-tools/check.ps1 -Target plugin -C4DSdkDir $env:C4D_SDK_DIR
-tools/check.ps1 -Target shared
-```
+After an explicit build command, use the repository's `BUILD_PLUGIN.bat` or
+`tools/manual_build.ps1 -Target Plugin`. Builds, tests, and installation each
+require the permissions described in [AGENTS.md](../AGENTS.md).
 
-Without `-C4DSdkDir`, the wrapper uses `C4D_SDK_DIR` or an existing SDK build cache.
-Build output is `build/c4d2026/bin/Release/plugins/plugin/plugin.xdl64`.
-Install as `Cinecycles.xdl64` with this directory's `res/` beside it.
-The current local installation is `C:\Program Files\Maxon Cinema 4D 2027\plugins\Cinecycles`.
+The SDK's internal build output remains
+`build/c4d2026/bin/Release/plugins/plugin/plugin.xdl64`. The packaging helper
+publishes it as `build/manual/<run>/plugin/Cyclex/Cyclex.xdl64`, with `res/`
+beside it. Install that folder flat as `plugins/Cyclex/`; remove the previous
+`plugins/Cinecycles/` installation after preserving it outside the plugin paths.
+The local Cinema 2027 target is the user preferences `plugins/Cyclex` directory.
 
-The module registers `Cinecycles Status`, which prints its status to Console,
-and a VideoPost render engine named `Cinecycles (Prototype)`. Commander (Shift+C)
-can search for the command. IDs in `source/plugin_ids.h` are temporary; replace
-both with Maxon-issued IDs before distribution.
+Keep `cinecycles.ini` and its `[Cinecycles]` section when migrating an existing
+installation. It points to the existing `cinecycles_worker.exe` runtime.
+Technical plugin/module/node/port IDs and IPC names keep their existing values
+so saved scenes retain their identities. Public names are Cyclex and
+Cycles (Blender).
 
-The engine deliberately returns FAILED on render startup because no Cycles
-worker exists yet. It does not produce an image. Registration, persistence and
-safe refusal are checked separately from compilation. The default early-stage
-workflow is headless: `tools/run_tests.bat` uses c4dpy and Commandline.exe.
-See `docs/HEADLESS_TESTING.md` for arguments/CI and `docs/STATE.md` for actual
-execution evidence. No GUI automation or running MCP service is required.
-
-Standalone protocol tests use the root CMake project and do not load Cinema 4D.
-`shared/protocol_v1.h` currently uses `std` and is therefore not included in the
-SDK plugin. Before integrating IPC, reconcile it with the plugin's Maxon code
-rules through an explicit boundary; a passing shared test does not resolve this.
+The external Cycles worker serves IPR and the implemented final/NET adapters.
+Runtime support and remaining limitations are recorded in
+[STATE](../docs/STATE.md), [the compatibility matrix](../docs/reference/render-compatibility.json)
+and [the current installation receipt](../docs/releases/current.md).
+Compilation and file hashes do not establish host or visual acceptance.

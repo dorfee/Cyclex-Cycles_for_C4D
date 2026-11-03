@@ -8,6 +8,7 @@
 #include "render_settings.h"
 #include "feedback.h"
 #include "build_version.h"
+#include "save_here.h"
 #include "lux_parameter_access.h"
 #include "ddoc.h"
 #include "lib_net.h"
@@ -20,7 +21,8 @@ namespace {
 volatile LONG g_finalRenderActive=0;
 struct Output {
  VideoPostStruct* vps=nullptr;VPBuffer* buffer=nullptr;VPBuffer* alpha=nullptr;
- const OcioConverter* ocio=nullptr;Bool basicNonlinear=false;client::Handle preparationWait;
+ const OcioConverter* ocio=nullptr;Bool basicNonlinear=false;maxon::StrongRef<presentation::Snapshot> viewSnapshot;client::Handle preparationWait;
+ save_here::Job saver;
  render::Job request;maxon::BaseArray<Float32> line,alphaLine;
  ULONGLONG started=GetTickCount64(),firstFrame=0;unsigned samples=0,total=0;
  FeedbackContext context;Bool failed=false;String error;void* capture=nullptr;
@@ -39,28 +41,42 @@ void Identity(void* p,const wchar_t* executable,const char* text,unsigned size,u
  FeedbackDeferred(FeedbackLevel::Info,"worker.identity"_s,Utf8Text(text,size)+String(" executable=")+String(reinterpret_cast<const maxon::Utf16Char*>(executable))+String(" capabilities=")+String::UIntToString(caps),o.context);}
 void Diagnostic(void* p,const unsigned char* bytes,unsigned size){auto& o=*static_cast<Output*>(p);char name[1024]{};o.context.document.GetCString(name,sizeof(name),STRINGENCODING::UTF8);FeedbackWorkerDiagnostic(bytes,size,name);}
 bool Applied(void*,unsigned long long epoch,unsigned long long scene,unsigned long long revision){return epoch==1&&scene==1&&revision==1;}
+Bool Fail(Output& output,const String& code,const String& text){output.failed=true;output.error=text;FeedbackDeferred(FeedbackLevel::Error,code,text,output.context);return false;}
+Bool ValidateAlphaBuffers(Output& o) {
+ if(!o.buffer || (o.buffer->GetCpp()!=3 && o.buffer->GetCpp()!=4))
+  return Fail(o,"render.alpha_buffer"_s,"Combined requires an RGB/RGBA Picture Viewer buffer; no image was rendered."_s);
+ if(!o.alpha || o.alpha->GetCpp()!=1 || o.alpha->GetBt()!=32 ||
+    o.alpha->GetBw()!=o.buffer->GetBw() || o.alpha->GetBh()!=o.buffer->GetBh())
+  return Fail(o,"render.alpha_buffer"_s,"Missing or incompatible Float32 alpha buffer for Combined. Alpha was not silently discarded."_s);
+ return true;
+}
 bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
  iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
  if(!pixels||width!=o.request.width||height!=o.request.height)return false;
- const Int32 channels=o.buffer->GetCpp();if(channels!=3&&channels!=4)return false;
+ if(o.saver.enabled){o.saver.raw.Resize(Int(width)*height*4) iferr_return;CopyMem(pixels,o.saver.raw.GetFirst(),Int(width)*height*4*sizeof(Float32));}
+ const Int32 channels=o.buffer->GetCpp();
  o.line.Resize(Int(width)*channels) iferr_return;o.alphaLine.Resize(width) iferr_return;
  if(!o.firstFrame)o.firstFrame=GetTickCount64()-o.started;
  for(unsigned y=0;y<height;++y){if(Cancelled(p))return false;
   for(unsigned x=0;x<width;++x){const float* px=pixels+(UInt64(y)*width+x)*4;const Float a=px[3];Vector color(px[0],px[1],px[2]);
    // Convert associated RGB via straight RGB, then restore association. Save's
    // Straight Alpha remains Cinema's responsibility, not a second conversion.
-   if(o.ocio||o.basicNonlinear){if(a>1.0e-8)color/=a;else color=Vector(0);
+   if(o.viewSnapshot){
+    color=Vector(presentation::PrepareAssociated(*o.viewSnapshot,px));
+   } else if(o.ocio||o.basicNonlinear){if(a>0)color/=a;else color=Vector(0);
     if(o.ocio)color=o.ocio->TransformColor(color,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
     else color=Vector(BasicTransformColor(color,COLORSPACETRANSFORMATION::LINEAR_TO_SRGB));color*=a;}
    const Int offset=Int(x)*channels;o.line[offset]=Float32(color.x);o.line[offset+1]=Float32(color.y);o.line[offset+2]=Float32(color.z);
    if(channels==4)o.line[offset+3]=Float32(a);o.alphaLine[x]=Float32(a);
   }
-  if(!o.buffer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.line.GetFirst(),32,false))return false;
-  if(o.alpha&&o.alpha->GetCpp()==1&&!o.alpha->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.alphaLine.GetFirst(),32,false))return false;
+  if(!o.buffer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.line.GetFirst(),32,false))
+   return Fail(o,"render.rgba_write"_s,"Cannot write Combined RGB/RGBA to Picture Viewer."_s);
+  if(Cancelled(p))return false;
+  if(!o.alpha->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.alphaLine.GetFirst(),32,false))
+   return Fail(o,"render.alpha_write"_s,"Cannot write Combined alpha to Picture Viewer; the render is incomplete."_s);
  }
  return true;
 }
-Bool Fail(Output& output,const String& code,const String& text){output.failed=true;output.error=text;FeedbackDeferred(FeedbackLevel::Error,code,text,output.context);return false;}
 Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
  iferr_scope_handler{return Fail(output,"render.capture"_s,String(err.ToString()));};
  auto* vps=output.vps;const BaseContainer effective=vps->render->GetRenderData();
@@ -98,6 +114,10 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
  const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
   iferr_scope;
   if(Cancelled(&output))return false;
+  if(!output.saver.enabled) { save_here::Prepare(output.saver,node,vps,effective.GetBool(RDATA_RENDERREGION)) iferr_return; }
+  if(!output.viewSnapshot && presentation::HasSettings(node->GetDataInstanceRef())) {
+   output.viewSnapshot=presentation::Make(vps->doc,presentation::Read(node->GetDataInstance())) iferr_return;
+  }
   if(!output.ocio&&lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){output.ocio=OcioConverter::Init(vps->doc) iferr_return;}
   else {const InitRenderStruct init(vps->doc);output.basicNonlinear=!init.linear_workflow;}
   return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending);
@@ -128,8 +148,13 @@ RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFr
  }};
  output.vps=vps;output.buffer=vps->render->GetBuffer(VPBUFFER_RGBA,NOTOK);output.alpha=vps->render->GetBuffer(VPBUFFER_ALPHA,NOTOK);
  if(team&&vps->net_server){output.buffer=TeamFrameBuffer(team,false);output.alpha=TeamFrameBuffer(team,true);}
- if(!output.buffer)return RENDERRESULT::FAILED;
  output.context.document=vps->doc->GetDocumentName().GetString();output.context.epoch=1;
+ if(!ValidateAlphaBuffers(output))return RENDERRESULT::FAILED;
+ // The native buffer receives associated RGB, never the checker/preview composite.
+ // Keep Cinema's Save -> Straight Alpha conversion in the host pipeline.
+ FeedbackDeferred(FeedbackLevel::Info,"render.alpha_contract"_s,
+  String("Combined associated RGB + separate Float32 alpha; RGB depth=")+String::IntToString(output.buffer->GetBt())+
+  String(". Straight Alpha/output encoding are handled by Cinema Save."),output.context);
  FeedbackDeferred(FeedbackLevel::Info,"plugin.identity"_s,String("plugin=" CINECYCLES_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 RenderSettings=1"),output.context);
  wchar_t directory[16000]{},executable[16384]{};
  if(!runtime::ResolveWorkerFolder(directory,16000)||swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)<0){Fail(output,"render.worker"_s,"Worker folder is not configured. Choose it in Preview."_s);return RENDERRESULT::FAILED;}
@@ -142,7 +167,7 @@ RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFr
  options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;
  const client::Result result=client::Run(options);
  FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);
- if(result==client::Result::Ok&&!output.failed){auto* bitmap=reinterpret_cast<MultipassBitmap*>(output.buffer);bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(Float(1)));bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData("Cycles complete"_s));return RENDERRESULT::OK;}
+ if(result==client::Result::Ok&&!output.failed){iferr(save_here::Write(output.saver,Int32(output.request.width),Int32(output.request.height),vps->thread)){Fail(output,"save_here.error"_s,String(err.ToString()));return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;}auto* bitmap=reinterpret_cast<MultipassBitmap*>(output.buffer);bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(Float(1)));bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData("Cycles complete"_s));return RENDERRESULT::OK;}
  if(output.failed)return RENDERRESULT::FAILED;
  if(result==client::Result::Cancelled)return RENDERRESULT::USERBREAK;
  Fail(output,"render.worker"_s,String("Final worker failed, result=")+String::IntToString(Int32(result)));return RENDERRESULT::FAILED;

@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "date": "2026-11-02",
-  "plugin_source": "current working tree; source ID remains .47",
-  "worker_source": "2026.11.01.worker-particles-v1",
+  "plugin_source": "local-20261102-213406-080",
+  "worker_source": "2026.11.02.worker-lights-v1",
   "sdk": "2026.3",
   "target_hosts": [
     "2026.3",
     "2027.0"
   ],
   "validated_hosts": [],
-  "installed_release": ".47; Cyclex authoring source changes not built",
+  "installed_release": "local-20261102-213406-080 + 2026.11.02.worker-lights-v1; dual IPR runtime unverified",
   "features": [
     {
       "feature": "combined_rgba",
@@ -139,6 +139,71 @@
       "limit_bytes": 268435456,
       "bytes_per_pixel": 40,
       "validated_versions": []
+    },
+    {
+      "feature": "native_rs_spot_sun_dome",
+      "status": {
+        "ipr": "implemented_unverified",
+        "picture_viewer": "implemented_unverified",
+        "team_animation": "implemented_unverified",
+        "team_single_frame": "implemented_unverified",
+        "advanced_native_launch": "implemented_unverified"
+      },
+      "validated_versions": [],
+      "contract": "light-settings.md",
+      "worker_requirement": "LightDesc=1"
+    },
+    {
+      "feature": "light_color_textures",
+      "status": {
+        "ipr": "implemented_unverified",
+        "picture_viewer": "implemented_unverified",
+        "team_animation": "implemented_unverified",
+        "team_single_frame": "implemented_unverified",
+        "advanced_native_launch": "implemented_unverified"
+      },
+      "validated_versions": [],
+      "contract": "light-settings.md",
+      "worker_requirement": "LightDesc=1"
+    },
+    {
+      "feature": "ies_point_spot",
+      "status": {
+        "ipr": "implemented_unverified",
+        "picture_viewer": "implemented_unverified",
+        "team_animation": "implemented_unverified",
+        "team_single_frame": "implemented_unverified",
+        "advanced_native_launch": "implemented_unverified"
+      },
+      "validated_versions": [],
+      "contract": "light-settings.md",
+      "worker_requirement": "LightDesc=1"
+    },
+    {
+      "feature": "area_portal",
+      "status": {
+        "ipr": "implemented_unverified",
+        "picture_viewer": "implemented_unverified",
+        "team_animation": "implemented_unverified",
+        "team_single_frame": "implemented_unverified",
+        "advanced_native_launch": "implemented_unverified"
+      },
+      "validated_versions": [],
+      "contract": "light-settings.md",
+      "worker_requirement": "LightDesc=1"
+    },
+    {
+      "feature": "presentation_color_management",
+      "status": {
+        "ipr": "implemented_unverified",
+        "picture_viewer": "implemented_unverified",
+        "team_animation": "implemented_unverified",
+        "team_single_frame": "implemented_unverified",
+        "advanced_native_launch": "implemented_unverified"
+      },
+      "source_only": false,
+      "validated_versions": [],
+      "notes": "Built/installed local-20261102-204927-917. No host/UI/render/test run. Public SDK profiles, native PV transform, shared VideoPost settings. External OCIO config/LUT delivery on Team Render not accepted; no HDR GeUserArea guarantee."
     }
   ],
   "unsupported_entries": [

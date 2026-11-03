@@ -66,9 +66,12 @@ struct MaterialImagePath
 {
 	cinema::String source, document, resolved;
 	cinema::Bool relative = false;
+	// Main-thread polling bookkeeping; async results stay immutable after ready.
+	cinema::Bool completionObserved = false;
 	cinema::UInt64 attemptMs = 0;
 	maxon::StrongRef<MaterialImageResolution> asset;
 };
+maxon::Result<cinema::Bool> ResolveLightResource(const cinema::String&,cinema::BaseDocument*,maxon::BaseArray<MaterialImagePath>&,cinema::String&,cinema::Bool&);
 // Main-thread adapter. Paths and parameters only; image pixels stay in Cycles.
 // Safe main-thread data observer only; no graph evaluation or shader capture.
 maxon::Result<cinema::Bool> ReadCinecyclesGraphStamp(cinema::BaseMaterial *material, cinema::UInt64& stamp);

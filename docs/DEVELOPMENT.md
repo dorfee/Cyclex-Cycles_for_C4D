@@ -9,18 +9,43 @@
 - BUILD_ALL.bat / BUILD_PLUGIN.bat / BUILD_WORKER.bat вызывают
   tools/manual_build.ps1. Они используют существующие build/c4d2026 и
   build/cycles-optix, не запускают тесты/Cinema и не устанавливают пакет.
-- CHECK_BUILD_SETUP.bat только проверяет пути. tools/check.ps1 и run_tests*
+- CHECK_BUILD_SETUP.bat проверяет пути/конфигурации и pin выбранного Cycles core. tools/check.ps1 и run_tests*
   могут запускать проверки/сборки: не использовать как read-only команду.
-- manual_build.ps1 меняет source build_version.h на local-timestamp и сохраняет
-  прежний header в логах. Не выдавать этот ID за .47 или исходный Git commit.
+- Подготовленный manual_build.ps1 меняет plugin build_version.h на local-timestamp,
+  а для Worker/All — CINECYCLES_WORKER_BUILD_ID на local-worker-timestamp.
+  Прежние headers сохраняются в логах; параллельная правка header после preflight
+  приводит к отказу, не перезаписи. Эти IDs не являются .47 или Git commit.
+  Release All20261103-151921-182 выполнен успешно. В PowerShell5 исправлен
+  File.Replace: непустой unique backup path вместо $null; side files очищаются
+  после публикации. Это не приёмка всех packaging/error-path сценариев.
 - tools/build_worker.ps1, в отличие от manual_build, копирует EXE в
   build/cycles-install. Его запуск включает изменение runtime и требует
   соответствующего поручения. Не подменять им «только собрать».
-- Результат: build/manual/<run>/build-info.json, plugin/Cinecycles и worker;
+- Результат: build/manual/<run>/build-info.json, plugin/Cyclex и worker;
   logs в build/logs/manual. Worker EXE не является полным Cycles runtime:
   библиотеки/ядра build/cycles-install должны оставаться доступными.
-- Установка только плоская plugins/Cinecycles/Cinecycles.xdl64 + res + ini,
+- Source-only доработка B1: до компиляции source.zip + source-manifest.json
+  фиксируют собственные plugin/source/res/project, core/shared/worker/tools/licenses
+  и корневые build files. Сохраняются новые untracked source files; .git/local,
+  сцены, prefs, SDK/dependency sources и runtime в архив не попадают. Собственный
+  CMakeUserPaths.txt включён: пакет локальный, перед публикацией убрать личные пути.
+  Reparse points внутри source scope отклоняются.
+- Receipt содержит HEAD как контекст, SHA архива/manifest/outputs, CMake/MSBuild
+  и конфигураций. После сборки повторно проверяются observed inputs, их состав,
+  HEAD/configs и pinned Cycles tracked core (submodules исключены из этого check).
+  Найденная правка/добавление/удаление, неверный SHA или build error оставляют
+  complete=false; ранее опубликованный latest.json заменяется атомарно только
+  при успехе. CheckOnly не создаёт архив и не меняет build IDs.
+- Это существующий configured build с наблюдением до/после, не isolated checkout:
+  временная правка с возвратом между сверками может остаться незамеченной;
+  внешние headers/submodules/libraries не заморожены. symbols_collected=false,
+  matching PDB ещё нужно собирать отдельно. Полный runtime, installer/rollback,
+  clean-checkout configure и packaging-приёмка остаются частью B1.
+  Release All прошёл; CheckOnly отдельно и error-path acceptance не выполнялись.
+- Установка только плоская plugins/Cyclex/Cyclex.xdl64 + res + ini,
   worker в build/cycles-install. До замены — backup и сверка пары/ресурсов.
+  Старый plugins/Cinecycles удаляется из каталога загрузки после успешной замены;
+  INI и внутренние org.cinecycles.*, asset/port/plugin IDs сохраняются.
   Текущая проверенная процедура сохранена локально в local/legacy-work/build47-particles;
   scripts там исторические, с фиксированными путями/ID. Не запускать их как installer
   новой версии; переиспользуемая процедура ещё задача B1.
@@ -47,4 +72,5 @@ Legacy patch scripts не являются исходниками продукт
 install hashes / host scenario + версия. Для рендера показывать картинки пользователю.
 PDB и matching build IDs сохранять для разбора. Проваленный запуск не стирать.
 
-Будущая единая build/release/community схема — [план B1/B2](plans/platforms-community.md).
+Будущий объём build/release/community — [ROADMAP](ROADMAP.md#поставка-и-платформы);
+конкретные задачи/приёмка B1–B3 — [TODO](TODO.md).

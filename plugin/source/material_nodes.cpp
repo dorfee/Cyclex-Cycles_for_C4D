@@ -14,6 +14,9 @@
 #include "xslacolorizer.h"
 #include "xslafusion.h"
 #include "feedback.h"
+#include "light_source.h"
+#include "tag_settings.h"
+#include "render_settings.h"
 #include "xbitmap.h"
 #include "c4d_thread.h"
 #include "c4d_messagedata.h"
@@ -187,11 +190,31 @@ maxon::Result<void> PopulateSurface(const maxon::nodes::NodesGraphModelRef& grap
 	output.Connect(input) iferr_return;
 	return maxon::OK;
 }
+maxon::Result<void> PopulateParticleMaterial(const maxon::nodes::NodesGraphModelRef& graph, Bool standard)
+{
+	iferr_scope;
+	maxon::GraphNode surface;
+	maxon::GraphModelHelper::FindNodesByAssetId(graph, standard ? kStandardSurface : kSurface, true,
+		[&](const maxon::GraphNode& node) -> Bool { surface = node; return false; }) iferr_return;
+	if (!surface.IsValid())
+		return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Particle material has no surface."_s);
+	for (const char *port : { "color", "alpha" })
+	{
+		const Bool color = String(port) == "color"_s;
+		const maxon::Id asset(color ? "org.cinecycles.node.particle_color" : "org.cinecycles.node.particle_alpha");
+		const auto templ = maxon::nodes::NodesLib::LoadTemplate(maxon::AssetInterface::GetBuiltinRepository(), asset) iferr_return;
+		const auto node = graph.AddChild(maxon::Id(color ? "particle_color" : "particle_alpha"), templ) iferr_return;
+		const auto output = node.GetOutputs().FindChild(maxon::Id(port)) iferr_return;
+		const auto input = surface.GetInputs().FindChild(maxon::Id(color ? "base_color" : "alpha")) iferr_return;
+		output.Connect(input) iferr_return;
+	}
+	return maxon::OK;
+}
 class CreateMaterialCommand final : public CommandData
 {
-	Bool _standard = false;
+	Bool _standard = false, _particles = false;
 public:
-	explicit CreateMaterialCommand(Bool standard = false) : _standard(standard) {}
+	explicit CreateMaterialCommand(Bool standard = false, Bool particles = false) : _standard(standard), _particles(particles) {}
 	Bool Execute(BaseDocument *doc, GeDialog *) override
 	{
 		const char *stage = "node space availability";
@@ -228,6 +251,11 @@ public:
 			auto transaction = graph.BeginTransaction() iferr_return;
 			stage = "surface instantiation";
 			PopulateSurface(graph, _standard) iferr_return;
+			if (_particles)
+			{
+				stage = "particle attributes";
+				PopulateParticleMaterial(graph, _standard) iferr_return;
+			}
 			transaction.Commit() iferr_return;
 		}
 		stage = "surface end node";
@@ -239,16 +267,28 @@ public:
 				"Created graph has no Cyclex surface end node."_s);
 			validation iferr_return;
 		}
-		material->SetName(_standard ? "Cyclex"_s : "Cycles (Blender)"_s);
+		material->SetName(_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Cycles (Blender)"_s));
 		stage = "document insertion";
 		StopAllThreads(); // Explicit command only; never from the native Add graph callback.
-		doc->StartUndo();
-		doc->InsertMaterial(material);
-		inserted = true;
-		doc->AddUndo(UNDOTYPE::NEWOBJ, material);
-		doc->SetActiveMaterial(material);
-		doc->EndUndo();
+		{
+			if (!doc->StartUndo())
+			{
+				const maxon::Result<void> failed = maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Cannot start material Undo group."_s);
+				failed iferr_return;
+			}
+			finally { doc->EndUndo(); };
+			doc->InsertMaterial(material);
+			if (!doc->AddUndo(UNDOTYPE::NEWOBJ, material))
+			{
+				material->Remove(); // Detached material remains owned by the outer finally.
+				const maxon::Result<void> failed = maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+				failed iferr_return;
+			}
+			inserted = true;
+			doc->SetActiveMaterial(material);
+		}
 		material->Message(MSG_UPDATE);
+		material->Update(false, true);
 		EventAdd();
 		return true;
 	}
@@ -321,6 +361,23 @@ ReadCinecyclesMaterial(BaseMaterial *material, MaterialValues& values, String& e
 }
 
 #include "material_image_paths.inc"
+maxon::Result<Bool> ResolveLightResource(const String& source,BaseDocument *document,maxon::BaseArray<MaterialImagePath>& paths,String& local,Bool& rejected)
+{
+ iferr_scope_handler
+ {
+  if(err.IsInstanceOf<maxon::IoError>() ||
+      (err.IsInstanceOf<maxon::IllegalArgumentError>() && !err.IsInstanceOf<maxon::NullptrError>()))rejected=true;
+  return err;
+ };
+ Int32 position=0;
+ if(source.FindFirst("://"_s,&position))
+ {
+  const auto url=maxon::Url(source);
+  return ResolveImagePath(url,document,&paths,local,&rejected);
+ }
+ const auto url=cinema::MaxonConvert(Filename(source),MAXONCONVERTMODE::NONE);
+ return ResolveImagePath(url,document,&paths,local,&rejected);
+}
 UInt64 NativeShaderStamp(BaseShader *shader,UInt32 depth=0)
 {
  if(depth>=256)return 0;
@@ -380,8 +437,10 @@ MaterialNodeSpace::Init(maxon::DataDictionary data)
     // Keep the existing asset/port IDs so saved Image Texture graphs survive.
     data.Set(maxon::nodes::NODESPACE::IMAGENODEASSETID, maxon::Id("org.cinecycles.node.image")) iferr_return;
     maxon::nodes::NODESPACE::ImageNodePortTuple imagePorts;
-    const maxon::InternedId color("color"), filename("filename");
-    const maxon::InternedId start("sequence_start"), end("sequence_end");
+    const auto color=maxon::InternedId::Create("color") iferr_return;
+    const auto filename=maxon::InternedId::Create("filename") iferr_return;
+    const auto start=maxon::InternedId::Create("sequence_start") iferr_return;
+    const auto end=maxon::InternedId::Create("sequence_end") iferr_return;
     imagePorts.first = maxon::NodePath::Create(maxon::ToSingletonBlock(color)) iferr_return;
     imagePorts.second = maxon::NodePath::Create(maxon::ToSingletonBlock(filename)) iferr_return;
     imagePorts.third = maxon::NodePath::Create(maxon::ToSingletonBlock(start)) iferr_return;
@@ -503,7 +562,11 @@ InitNodeSpace()
 		g_spaceReady = false;
 		g_spaceInitError = err.ToString();
 		ApplicationOutput("Cyclex node space initialization failed at @: @", g_spaceInitStep, err);
-		return err;
+        FeedbackDeferred(FeedbackLevel::Error,"nodespace.initialization"_s,
+            String("Cyclex node space initialization failed at ")+String(g_spaceInitStep)+String(": ")+String(g_spaceInitError));
+        // Preserve the initialization failure; commands refuse conversion
+        // before any document change and expose the original stage/error.
+        return err;
 	};
 	g_spaceInitStep = "UV Context datatype";
 	if (!maxon::GetDataType<UvContextToken>())
@@ -564,6 +627,25 @@ Bool CollectRenderAssets(BaseDocument* doc,AssetData* assets)
   convert::Plan plan;plan.source=source;convert::CollectSourceImages(plan,none,true) iferr_return;
   for(const auto& image:plan.sourceImages){const Filename file=cinema::MaxonConvert(image.url);if(!assets->Find(file,source)&&!assets->Add(file,source,NOTOK,false))return false;}
  }
+ // SDK/native callbacks own source-file relocation. Also declare RS light
+ // resources when their custom RSFile callbacks did not report a reference.
+ // NOTOK avoids replacing a compound RSFile value with a bare Filename.
+ for(BaseObject *object=doc->GetFirstObject();object;)
+ {
+  if(object->IsInstanceOf(Orslight))
+   for(Int32 id:{REDSHIFT_LIGHT_PHYSICAL_TEXTURE,REDSHIFT_LIGHT_DOME_TEX0,REDSHIFT_LIGHT_IES_PROFILE})
+   {
+    const String path=LightFileParameter(object,id);
+    if(path.IsPopulated())
+    {
+     const Filename file(path);
+     if(!assets->Find(file,object) && !assets->Add(file,object,NOTOK,false))return false;
+    }
+   }
+  if(object->GetDown()){object=object->GetDown();continue;}
+  while(object && !object->GetNext())object=object->GetUp();
+  if(object)object=object->GetNext();
+ }
  return true;
 }
 Bool
@@ -579,9 +661,13 @@ RegisterMaterialCommands()
 			"Cyclex"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Create Cyclex: Cinema / Redshift-style node material"_s,
 			NewObjClear(CreateMaterialCommand, true)) &&
+		RegisterCommandPlugin(kCinecyclesParticleMaterialCommandId,
+			"Cyclex Particle Material"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Particle Color/Alpha material; assign it explicitly to a particle group"_s,
+			NewObjClear(CreateMaterialCommand, true, true)) &&
 		RegisterCommandPlugin(kCinecyclesConvertMaterialCommandId,
-			"Convert Materials to Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
-			"Analyze and convert selected or scene materials to Cyclex / Cycles (Blender)"_s,
+			"Convert Scene to Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Convert materials, prepare light/camera tags and select the Cyclex renderer"_s,
 			NewObjClear(convert::Command));
 }
 }

@@ -95,6 +95,7 @@ Finite(float f, float bound = 1.0e9f)
 {
 	return f == f && f >= -bound && f <= bound;
 }
+#include "light_desc_wire.inc"
 inline U64
 Hash(const unsigned char *p, unsigned n, U64 h = 14695981039346656037ull)
 {
@@ -149,7 +150,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 	if (key.kind == Material && key.field == 1)
 		return R32(p) <= 1;
 	if (key.kind == Light && (key.field == 4 || key.field == 11))
-		return R32(p) <= (key.field == 4 ? 2u : 1u);
+		return R32(p) <= (key.field == 4 ? unsigned(lighting::Dome) : 1u);
 	if (key.kind == Particle)
     {
         switch (key.field)
@@ -280,6 +281,20 @@ ValidUv(const unsigned char *p, unsigned n)
 		previous = ordinal;
 	}
 	return cursor == n;
+}
+inline bool RequiresLightDesc(const unsigned char *p,unsigned n)
+{
+ if(!p || n<kHeader || R32(p+24)!=kMagic)return false;
+ unsigned cursor=kHeader;
+ for(unsigned i=0;i<R32(p+56);++i)
+ {
+  if(cursor>n || n-cursor<kOperation)return false;
+  const unsigned kind=R32(p+cursor)&65535u,field=R32(p+cursor)>>16,bytes=R32(p+cursor+4);
+  cursor+=kOperation;if(bytes>n-cursor)return false;
+  if(kind==Light && (field>=lighting::kField || (field==4 && bytes==4 && R32(p+cursor)>2)))return true;
+  cursor+=bytes;
+ }
+ return false;
 }
 // A persistent session offers the capability up front; a scene without particles
 // remains compatible with an older worker. Check later revisions as well.

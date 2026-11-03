@@ -51,6 +51,10 @@ void Record(Stage stage, UInt64 instance, const String& detail, const FeedbackCo
 void Error(UInt64 instance, const char *where, const maxon::Error& error, const FeedbackContext& context)
 {
  if (Enabled()) Record(Failure, instance, String(where) + String(": ") + String(error.ToString()), context);
+ // Addressed historical status also survives outside an explicitly enabled V0
+ // window. Info avoids leaving an unmanaged active-warning counter after edits.
+ FeedbackDeferred(FeedbackLevel::Info, String("viewport.exchange.error.") + String(where),
+  String(where) + String(": ") + String(error.ToString()) + String(" | viewport uses available fallback"), context);
 }
 void Stop(const String& reason)
 {

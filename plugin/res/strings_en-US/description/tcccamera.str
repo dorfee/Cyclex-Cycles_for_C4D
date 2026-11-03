@@ -1,17 +1,42 @@
 STRINGTABLE tcccamera
 {
  tcccamera "Cyclex Camera";
- CC_TAG_ENABLED "Enable Cycles overrides";
+ CC_CAMERA_TAG_ENABLED "Enable Cyclex Tag";
+ CC_CAMERA_NOTE "Override OFF: read source camera. Override ON: use this group. Transform stays on the object.";
+ CC_CAMERA_GROUP_LENS "Lens / Framing";
+ CC_CAMERA_OVERRIDE_LENS "Override";
+ CC_CAMERA_FOCAL "Focal Length (mm)";
+ CC_CAMERA_SENSOR "Effective Sensor Size (mm; selected fit axis)";
+ CC_CAMERA_FIT "Sensor Fit (source normalized to Horizontal)";
+ CC_CAMERA_SHIFT_X "Lens Shift X";
+ CC_CAMERA_SHIFT_Y "Lens Shift Y";
+ CC_CAMERA_GROUP_FOCUS "Depth of Field / Focus";
+ CC_CAMERA_OVERRIDE_FOCUS "Override";
+ CC_CAMERA_DOF "Depth of Field";
+ CC_CAMERA_FNUMBER "F-Number (DOF only)";
+ CC_CAMERA_DISTANCE "Focus Distance";
+ CC_CAMERA_TARGET "Focus Object";
+ CC_CAMERA_OFFSET "Focus Offset";
+ CC_CAMERA_GROUP_BOKEH "Bokeh";
+ CC_CAMERA_OVERRIDE_BOKEH "Override";
+ CC_CAMERA_BLADES "Blades (0 = circular, otherwise 3-128)";
+ CC_CAMERA_ROTATION "Blade Rotation";
+ CC_CAMERA_ASPECT "Aperture Aspect";
  CC_CAMERA_PROJECTION "Projection";
- CC_CAMERA_NATIVE "Use Cinema 4D camera";
+ CC_CAMERA_UNSUPPORTED "[X] Source projection requires an explicit supported choice";
+ CC_CAMERA_NATIVE "Perspective";
  CC_CAMERA_PANORAMA "Cycles equirectangular panorama";
 
- CC_FUTURE_GROUP_CAMERA "Camera translation roadmap";
- CC_FUTURE_CAMERA_DOF "[X] Export native C4D DOF / focus / aperture";
- CC_FUTURE_CAMERA_ORTHO "[X] Export native orthographic camera";
- CC_FUTURE_CAMERA_SHIFT "[X] Export native film shift";
- CC_FUTURE_CAMERA_FISHEYE "[X] Fisheye / mirror-ball / cubemap panorama";
- CC_FUTURE_PANORAMA_LATITUDE "[X] Panorama latitude range";
- CC_FUTURE_PANORAMA_LONGITUDE "[X] Panorama longitude range";
- CC_FUTURE_CAMERA_STEREO "[X] Stereo panorama";
+ CC_CAMERA_RESOURCE_GROUP_CAMERA "Unsupported camera features";
+ CC_CAMERA_RESOURCE_CAMERA_DOF "[X] Export native C4D DOF / focus / aperture";
+ CC_CAMERA_RESOURCE_CAMERA_ORTHO "[X] Orthographic projection";
+ CC_CAMERA_RESOURCE_CAMERA_SHIFT "[X] Export native film shift";
+ CC_CAMERA_RESOURCE_CAMERA_FISHEYE "[X] Fisheye / mirror-ball / cubemap panorama";
+ CC_CAMERA_RESOURCE_PANORAMA_LATITUDE "[X] Panorama latitude range";
+ CC_CAMERA_RESOURCE_PANORAMA_LONGITUDE "[X] Panorama longitude range";
+ CC_CAMERA_RESOURCE_CAMERA_STEREO "[X] Stereo panorama";
+
+ CC_CAMERA_FIT_AUTO "Auto";
+ CC_CAMERA_FIT_HORIZONTAL "Horizontal";
+ CC_CAMERA_FIT_VERTICAL "Vertical";
 }

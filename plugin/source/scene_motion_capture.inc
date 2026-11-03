@@ -46,7 +46,7 @@ maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false)
         if (root.particleOn) { ParticleObjectFields(root,object,inheritance) iferr_return; }
         return maxon::OK;
     }
-	if (object->IsInstanceOf(Olight))
+	if (IsSceneLight(object))
 	{
 		if (ConsumedLightSource(object))
 		{

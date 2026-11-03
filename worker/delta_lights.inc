@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapter for ready Cycles Point/Spot/Area/Sun/Background and shader nodes.
+// Included inside DeltaScene. Session cancellation/drain remains at the existing caller.
+static unsigned LightWord(const d::Model& m,d::U64 id,unsigned offset,unsigned fallback)
+{const auto *v=m.Get(d::Light,id,d::lighting::kField);return v?d::R32(v->data()+offset):fallback;}
+static float LightFloat(const d::Model& m,d::U64 id,unsigned offset,float fallback)
+{const auto *v=m.Get(d::Light,id,d::lighting::kField);return v?d::RF(v->data()+offset):fallback;}
+static std::string LightPath(const d::Model& m,d::U64 id,unsigned field)
+{const auto *v=m.Get(d::Light,id,field);return v?std::string(reinterpret_cast<const char*>(v->data())):std::string();}
+static ccl::ustring LightColorspace(const d::Model& m,d::U64 id)
+{const unsigned c=LightWord(m,id,16,0);return c==1?ccl::u_colorspace_srgb:c==2?ccl::u_colorspace_scene_linear:ccl::u_colorspace_auto;}
+static ccl::Transform LightTransform(const d::Model& model,d::U64 id,unsigned type)
+{
+ const auto p=Vec(Data(model,d::Light,id,1));
+ if(type==d::lighting::Point && LightPath(model,id,d::lighting::kImage).empty() && LightPath(model,id,d::lighting::kIes).empty())return ccl::transform_translate(p);
+ const auto u=Vec(Data(model,d::Light,id,5)),v=Vec(Data(model,d::Light,id,6)),n=Vec(Data(model,d::Light,id,7));
+ return ccl::make_transform(u.x,v.x,-n.x,p.x,u.y,v.y,-n.y,p.y,u.z,v.z,-n.z,p.z);
+}
+static bool IesText(const std::string& path,std::string& text)
+{
+ FILE *file=ccl::path_fopen(path,"rb");if(!file)return false;
+ std::vector<char> bytes(4*1024*1024+1);
+ const size_t count=std::fread(bytes.data(),1,bytes.size(),file);const bool failed=std::ferror(file)!=0;std::fclose(file);
+ if(failed || !count || count==bytes.size())return false;
+ text.assign(bytes.data(),count);ccl::IESFile check;return check.load(text);
+}
+template<class ImageNode> void LightImage(ccl::Scene& scene,ImageNode *node,d::U64 id)
+{
+ if(diagnostic)
+ {
+  const auto report=diagnostic;
+  auto loader=ccl::make_unique<DiagnosticImageLoader>(node->get_filename().string(),
+      [report,id](unsigned state,const std::string& text){report(cinecycles::diagnostic::Light,state,id,0,0,d::lighting::kImage,0,0,"Light image: "+text);});
+  node->handle=scene.image_manager->add_image(std::move(loader),node->image_params(),false);
+ }
+ else node->handle=scene.image_manager->add_image(node->get_filename().string(),node->image_params());
+}
+ccl::unique_ptr<ccl::ShaderGraph> LampGraph(ccl::Scene& scene,const d::Model& model,d::U64 id,LampHandle *retained)
+{
+ auto graph=ccl::make_unique<ccl::ShaderGraph>();
+ auto *emission=graph->create_node<ccl::EmissionNode>();
+ emission->set_color(ccl::make_float3(1,1,1));emission->set_strength(1);
+ const std::string image=LightPath(model,id,d::lighting::kImage),ies=LightPath(model,id,d::lighting::kIes);
+ if(!image.empty() && (retained?ccl::path_is_file(image):lights.at(id).image!=nullptr))
+ {
+  auto *texture=graph->create_node<ccl::ImageTextureNode>();
+  texture->set_filename(ccl::ustring(image));texture->set_colorspace(LightColorspace(model,id));
+  if(retained)LightImage(scene,texture,id);else texture->handle=lights.at(id).image->handle;
+  auto *uv=graph->create_node<ccl::TextureCoordinateNode>();
+  graph->connect(uv->output("UV"),texture->input("Vector"));
+  graph->connect(texture->output("Color"),emission->input("Color"));
+  if(retained)retained->image=texture;
+ }
+ else if(!image.empty() && retained)Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,id,0,0,d::lighting::kImage,0,0,"Light texture unavailable on worker; uniform color retained: "+image);
+ if(!ies.empty())
+ {
+  std::string text;
+  const bool valid=retained?IesText(ies,text):lights.at(id).ies!=nullptr;
+  if(!retained && valid)text=lights.at(id).ies->get_ies().string();
+  if(valid)
+  {
+   auto *profile=graph->create_node<ccl::IESLightNode>();profile->set_filename(ccl::ustring(ies));profile->set_ies(ccl::ustring(text));
+   profile->set_strength(LightFloat(model,id,32,1));
+   graph->connect(profile->output("Fac"),emission->input("Strength"));
+   if(retained)retained->ies=profile;
+  }
+  else
+  {
+   emission->set_strength(0); // A missing photometric distribution must not become a point light.
+   if(retained)Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,id,0,0,d::lighting::kIes,0,0,"IES profile missing, invalid or above 4 MiB; emitter disabled: "+ies);
+  }
+ }
+ graph->connect(emission->output("Emission"),graph->output()->input("Surface"));
+ return graph;
+}
+void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U64 id)
+{
+ const unsigned type=d::R32(Data(model,d::Light,id,4));if(type==d::lighting::Dome)return;
+ auto& h=lights[id];bool changed=!h.light;
+ for(unsigned f=1;f<=d::lighting::kIes;++f)changed=changed||Changed(previous,model,d::Light,id,f);
+ if(!changed)return;
+ if(!h.light || h.type!=type)
+ {
+  auto *old=h.light;
+  if(type==d::lighting::Spot)h.light=scene.create_node<ccl::SpotLight>();
+  else if(type==d::lighting::Sun)h.light=scene.create_node<ccl::SunLight>();
+  else if(type==d::lighting::Rectangle || type==d::lighting::Ellipse)h.light=scene.create_node<ccl::AreaLight>();
+  else h.light=scene.create_node<ccl::PointLight>();
+  if(!h.object){h.object=scene.create_node<ccl::Object>();h.object->name=ccl::ustring("CinecyclesLight:"+std::to_string(id));}
+  h.object->set_geometry(h.light);h.type=type;if(old)scene.delete_node(old);
+ }
+ if(!h.shader || Changed(previous,model,d::Light,id,d::lighting::kField) ||
+     Changed(previous,model,d::Light,id,d::lighting::kImage) || Changed(previous,model,d::Light,id,d::lighting::kIes))
+ {
+  if(!h.shader)h.shader=scene.create_node<ccl::Shader>();h.image=nullptr;h.ies=nullptr;
+  h.editable=LampGraph(scene,model,id,&h);h.shader->set_graph(LampGraph(scene,model,id,nullptr));h.shader->tag_update(&scene);
+ }
+ ccl::array<ccl::Node*> shaders;shaders.push_back_slow(h.shader);h.light->set_used_shaders(shaders);
+ h.light->set_strength(Vec(Data(model,d::Light,id,2)));
+ const unsigned flags=LightWord(model,id,4,d::lighting::CastShadow|d::lighting::Mis|d::lighting::Normalize);
+ h.light->set_cast_shadow((flags&d::lighting::CastShadow)!=0);h.light->set_use_mis((flags&d::lighting::Mis)!=0);
+ h.light->set_use_caustics((flags&d::lighting::Caustics)!=0);h.light->set_normalize((flags&d::lighting::Normalize)!=0);
+ h.light->set_max_bounces(int(LightWord(model,id,8,1024)));
+ if(type==d::lighting::Rectangle || type==d::lighting::Ellipse)
+ {
+  auto *area=static_cast<ccl::AreaLight*>(h.light);
+  area->set_sizeu(d::RF(Data(model,d::Light,id,8)));area->set_sizev(d::RF(Data(model,d::Light,id,9)));
+  area->set_spread(d::RF(Data(model,d::Light,id,10)));area->set_ellipse(type==d::lighting::Ellipse);
+  area->set_is_portal((flags&d::lighting::Portal)!=0);
+ }
+ else if(type==d::lighting::Sun)static_cast<ccl::SunLight*>(h.light)->set_angle(LightFloat(model,id,28,0.00918043f));
+ else
+ {
+  static_cast<ccl::PointLight*>(h.light)->set_radius(d::RF(Data(model,d::Light,id,3)));
+  if(type==d::lighting::Spot)
+  {auto *spot=static_cast<ccl::SpotLight*>(h.light);spot->set_angle(LightFloat(model,id,20,0.785398163f));spot->set_smooth(LightFloat(model,id,24,0));}
+ }
+ h.object->set_tfm(LightTransform(model,id,type));
+ h.object->set_visibility(d::R32(Data(model,d::Light,id,11))?ccl::PATH_RAY_VISIBILITY_ALL:ccl::PATH_RAY_VISIBILITY_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
+ h.light->tag_update(&scene);h.object->tag_update(&scene);++lightUpdates;
+}
+ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& model,std::map<d::U64,DomeNodes> *retained)
+{
+ auto graph=ccl::make_unique<ccl::ShaderGraph>();ccl::ShaderOutput *combined=nullptr;
+ for(const auto& [key,value]:model.fields)
+ {
+  if(key.kind!=d::Light || key.field || !d::R32(value->data()) || d::R32(Data(model,d::Light,key.id,4))!=d::lighting::Dome)continue;
+  const auto id=key.id;DomeNodes nodes;
+  auto *background=graph->create_node<ccl::BackgroundNode>();background->set_strength(1);nodes.background=background;
+  nodes.tint=graph->create_node<ccl::VectorMathNode>();nodes.tint->set_math_type(ccl::NODE_VECTOR_MATH_MULTIPLY);
+  nodes.tint->set_vector1(ccl::make_float3(1,1,1));nodes.tint->set_vector2(Vec(Data(model,d::Light,id,2)));
+  const std::string path=LightPath(model,id,d::lighting::kImage);
+  if(!path.empty() && (retained?ccl::path_is_file(path):domes.at(id).image!=nullptr))
+  {
+   nodes.image=graph->create_node<ccl::EnvironmentTextureNode>();nodes.image->set_filename(ccl::ustring(path));
+   nodes.image->set_colorspace(LightColorspace(model,id));
+   if(retained)LightImage(scene,nodes.image,id);else nodes.image->handle=domes.at(id).image->handle;
+   nodes.image->set_projection(LightWord(model,id,12,0)?ccl::NODE_ENVIRONMENT_MIRROR_BALL:ccl::NODE_ENVIRONMENT_EQUIRECTANGULAR);
+   auto *coordinates=graph->create_node<ccl::TextureCoordinateNode>();auto *combine=graph->create_node<ccl::CombineXYZNode>();
+   const auto u=Vec(Data(model,d::Light,id,5)),v=Vec(Data(model,d::Light,id,6)),n=Vec(Data(model,d::Light,id,7));
+   const bool flip=(LightWord(model,id,4,0)&d::lighting::Flip)!=0;
+   const ccl::float3 basis[3]={flip?-u:u,-n,v};const char *axis[3]={"X","Y","Z"};
+   for(unsigned i=0;i<3;++i)
+   {
+    nodes.basis[i]=graph->create_node<ccl::VectorMathNode>();nodes.basis[i]->set_math_type(ccl::NODE_VECTOR_MATH_DOT_PRODUCT);
+    nodes.basis[i]->set_vector2(basis[i]);graph->connect(coordinates->output("Generated"),nodes.basis[i]->input("Vector1"));
+    graph->connect(nodes.basis[i]->output("Value"),combine->input(axis[i]));
+   }
+   graph->connect(combine->output("Vector"),nodes.image->input("Vector"));graph->connect(nodes.image->output("Color"),nodes.tint->input("Vector1"));
+  }
+  else if(!path.empty() && retained)Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,id,0,0,d::lighting::kImage,0,0,"Dome image unavailable on worker; uniform background retained: "+path);
+  graph->connect(nodes.tint->output("Vector"),background->input("Color"));
+  if(!d::R32(Data(model,d::Light,id,11)))
+  {
+   auto *pathNode=graph->create_node<ccl::LightPathNode>();auto *subtract=graph->create_node<ccl::MathNode>();
+   subtract->set_math_type(ccl::NODE_MATH_SUBTRACT);subtract->set_value1(1);nodes.cameraMask=subtract;
+   graph->connect(pathNode->output("Is Camera Ray"),subtract->input("Value2"));graph->connect(subtract->output("Value"),background->input("Strength"));
+  }
+  if(combined)
+  {auto *add=graph->create_node<ccl::AddClosureNode>();graph->connect(combined,add->input("Closure1"));graph->connect(background->output("Background"),add->input("Closure2"));combined=add->output("Closure");}
+  else combined=background->output("Background");
+  if(retained)retained->emplace(id,nodes);
+ }
+ if(combined)graph->connect(combined,graph->output()->input("Surface"));
+ return graph;
+}
+void World(ccl::Scene& scene,const d::Model& model)
+{
+ d::U64 hash=14695981039346656037ull;unsigned count=0;
+ for(const auto& [key,value]:model.fields)
+  if(key.kind==d::Light && !key.field && d::R32(value->data()) && d::R32(Data(model,d::Light,key.id,4))==d::lighting::Dome)
+  {
+   ++count;unsigned char identity[8];d::W64(identity,key.id);hash=d::Hash(identity,8,hash);
+   for(unsigned f:{2u,5u,6u,7u,11u,d::lighting::kField,d::lighting::kImage})if(const auto *p=model.Get(d::Light,key.id,f))hash=d::Hash(p->data(),unsigned(p->size()),hash);
+  }
+ if(!count)
+ {
+  if(worldShader)
+  {
+   scene.background->set_shader(scene.default_background);scene.background->tag_update(&scene);
+   scene.delete_node(worldObject);scene.delete_node(static_cast<ccl::Light*>(worldLight));scene.delete_node(worldShader);
+   worldObject=nullptr;worldLight=nullptr;worldShader=nullptr;worldEditable.reset();domes.clear();worldHash=0;
+  }
+  return;
+ }
+ if(worldShader && hash==worldHash)return;
+ if(!worldShader)
+ {
+  worldShader=scene.create_node<ccl::Shader>();worldLight=scene.create_node<ccl::BackgroundLight>();worldObject=scene.create_node<ccl::Object>();
+  worldObject->set_geometry(worldLight);worldObject->set_is_shadow_catcher(true);
+ }
+ domes.clear();worldEditable=WorldGraph(scene,model,&domes);worldShader->set_graph(WorldGraph(scene,model,nullptr));worldShader->tag_update(&scene);
+ ccl::array<ccl::Node*> shaders;shaders.push_back_slow(worldShader);worldLight->set_used_shaders(shaders);
+  unsigned flags=0,bounces=0,firstFlags=~0u,firstBounces=~0u;bool mixed=false;
+ for(const auto& [id,nodes]:domes)
+ {
+  (void)nodes;const unsigned current=LightWord(model,id,4,d::lighting::CastShadow|d::lighting::Mis)&
+      (d::lighting::CastShadow|d::lighting::Mis|d::lighting::Caustics);
+  const unsigned currentBounces=LightWord(model,id,8,1024);
+  if(firstFlags==~0u){firstFlags=current;firstBounces=currentBounces;}
+  else mixed=mixed||firstFlags!=current||firstBounces!=currentBounces;
+  flags|=current;bounces=std::max(bounces,currentBounces);
+ }
+ worldLight->set_strength(ccl::make_float3(1,1,1));worldLight->set_use_mis((flags&d::lighting::Mis)!=0);
+ worldLight->set_cast_shadow((flags&d::lighting::CastShadow)!=0);worldLight->set_use_caustics((flags&d::lighting::Caustics)!=0);
+ worldLight->set_max_bounces(int(bounces));worldLight->set_map_resolution(1024);
+ if(mixed)Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,0,0,0,12,0,0,"Dome sampling/shadow flags differ: combined World uses any enabled flag and maximum bounce limit (approximation).");
+ worldLight->tag_update(&scene);worldObject->tag_update(&scene);
+ scene.background->set_shader(worldShader);scene.background->set_use_shader(true);scene.background->tag_update(&scene);
+ worldHash=hash;++lightUpdates;
+}

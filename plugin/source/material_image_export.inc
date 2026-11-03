@@ -60,6 +60,8 @@ struct GraphCapture
   if (asset == maxon::Id("org.cinecycles.node.mask_multiply")) return delta::material::MaskMultiply;
   if (asset == maxon::Id("org.cinecycles.node.mix_shader")) return delta::material::MixClosure;
   if (asset == maxon::Id("org.cinecycles.node.transparent")) return delta::material::Transparent;
+  if (asset == maxon::Id("org.cinecycles.node.particle_color")) return delta::material::ParticleColor;
+  if (asset == maxon::Id("org.cinecycles.node.particle_alpha")) return delta::material::ParticleAlpha;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -103,7 +105,7 @@ struct GraphCapture
  {
   iferr_scope;
   const Int size = value.GetCStringLen(STRINGENCODING::UTF8) + 1;
-  if (size < 1 || size > 32768) return RejectMaterialInput(&result.inputRejected, "UV map name too long."_s);
+  if (size < 1 || size > 32768) return RejectMaterialInput(&result.inputRejected, "Material attribute name too long."_s);
   maxon::BaseArray<UChar> p; p.Resize(size) iferr_return;
   value.GetCString(reinterpret_cast<Char *>(p.GetFirst()), size, STRINGENCODING::UTF8);
   return Parameter(id, socket, delta::material::Utf8, p.GetFirst(), size);
@@ -354,7 +356,18 @@ struct GraphCapture
   {
    id = AddNode(type) iferr_return;
    entries.Append(Entry{node,context,id,type,usage,0,0,0,-1,true}) iferr_return;
-   if (type == delta::material::Principled)
+   if (type == delta::material::ParticleColor || type == delta::material::ParticleAlpha)
+   {
+    Text(id,1,type == delta::material::ParticleColor ? "cinecycles_particle_color"_s : "cinecycles_particle_alpha"_s) iferr_return;
+    if (viewport)
+    {
+     FeedbackContext address; address.path=String(node.GetPath().ToString());
+     if (GeIsMainThreadAndNoDrawThread() && document) address.document=document->GetDocumentName().GetString();
+     FeedbackDeferred(FeedbackLevel::Info,"viewport.particle.approximation"_s,
+      "Particle Color/Alpha use white/opaque in the uniform viewport material; per-particle attributes are evaluated by Cycles."_s,address);
+    }
+   }
+   else if (type == delta::material::Principled)
    { Surface(node,id,context) iferr_return; }
    else { if (type == delta::material::MixColor || type == delta::material::MaskMultiply ||
     type == delta::material::MixClosure || type == delta::material::Transparent)
@@ -512,6 +525,11 @@ struct GraphCapture
   { if (outputId!=maxon::Id("value")) return RejectMaterialInput(&result.inputRejected,"Expected Mask Multiply Value output."_s); }
   else if (type==delta::material::ColorAdjust || type==delta::material::MixColor)
   { if (outputId!=maxon::Id("color")) return RejectMaterialInput(&result.inputRejected,"Expected Color Adjust Color output."_s); }
+  else if (type==delta::material::ParticleColor || type==delta::material::ParticleAlpha)
+  {
+   if (outputId!=maxon::Id(type==delta::material::ParticleColor ? "color" : "alpha"))
+    return RejectMaterialInput(&result.inputRejected,"Expected Particle Color/Alpha output."_s);
+  }
   else if (outputId!=maxon::Id("normal")) return RejectMaterialInput(&result.inputRejected,"Expected Normal output."_s);
   return Spec{id,out};
  }

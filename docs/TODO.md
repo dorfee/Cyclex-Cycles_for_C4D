@@ -1,32 +1,339 @@
 # Единая очередь работы
 
-Состояния: **исправить** — дефект; **проверить** — код есть, результат не доказан;
-**разработать** — функции нет; **проанализировать** — сначала установить контракт.
-Каждая сборка и каждый автоматический запуск — только по отдельной команде.
+Здесь все действия, приоритеты и критерии приёмки. Будущий объём/порядок —
+[ROADMAP](ROADMAP.md), поставка и фактические наблюдения — [STATE](STATE.md).
+Слова «исправить / проверить / разработать / проанализировать» различают тип работы.
+Таблицы и сценарии не являются разрешением: каждая сборка, установка и конкретный
+автоматический/host/render запуск требуют отдельной команды пользователя.
 
-| ID / приоритет | Действие | Критерий завершения |
+## Сейчас
+
+По явному разрешению выполнен первый этап приёмки I3/I4/I5/P2/M1/D1:
+Release Plugin+Worker собраны и упакованы local-20261103-151921-182 /
+local-worker-20261103-151921-182; 34 files + source receipt сверены SHA.
+Один прогон шести shared tests — 6/6 PASS (protocol_v1, pass_buffer,
+scene_snapshot, preview_foundation, scene_delta, render_settings).
+Это compile/wire/model prerequisites, не host/visual/performance-приёмка шести функций.
+Установленная пара прежняя; установки/Cinema/worker/render запусков не было.
+
+При сборке исправлены iferr scope, SDK namespace/DescLevel/const/String/integer
+перегрузки и Windows PowerShell receipt replacement. Failed attempts сохранены;
+после упаковки тесты повторно не запускались. Результаты — STATE и
+build/acceptance/20261103-151921-182/receipt.json.
+Прежние I2/I3/I4/I5/P2/M1/M2/M4/D1 и базовый R5 вошли в непоставленный пакет;
+R6 только catalog/dependencies, export=false. Typed User Data не реализован;
+M3 остаётся отложенной. Следующий этап — отдельная установка/host приёмка;
+alpha gate и S1–S4 не закрыты. Автономная source-работа допускается до остатка5%
+пятичасового окна, новые build/test/install/host команды разрешаются отдельно.
+S1–S4 блокируют приёмку/выпуск соответствующих маршрутов, а не чтение исходников
+или независимую подготовку альфы. Диагностика S4 остаётся одной задачей;
+ручное сообщение о работе Test не является PASS всей host-приёмки.
+
+## P0 — устойчивость и блокеры приёмки
+
+| ID | Действие | Готово когда |
 |---|---|---|
-| S1 P0 | Локализовать CUDA illegal address | Первый отказ + device/driver/VRAM/ring; доказанный trigger, проверенное исправление |
-| S2 P0 | Разобрать Cancel/Session::wait hang и teardown | pre-join partial dump, milestones Cleanup, отсутствие зависания/каскада; CPU/OptiX сравниваются только по разрешению |
-| S3 P0 | Локализовать execute-null host crash при Asset Browser | Точное действие/asset, matching stack и SDK lifecycle; не обвинять Maxon по одному стеку |
-| M1 P1 | Исправить первую загрузку собственных viewport textures | Текстуры появляются без добавления чужого объекта/Reload; правильная инвалидация и освобождение |
-| M2 P1 | Найти причину высветления части IPR | Сопоставлены image decode, source color space, linear frame и view transform; без слепой gamma-компенсации |
-| M3 P1 | Исправить Corn Plant MissingUv | Путь source → Cloner/cache → binding/UV доказан; нет magenta и потери исходных назначений |
-| A1 P1 | Собрать/принять подготовленный Cyclex authoring | Native drop/category EN/RU, Undo/Redo, Asset Browser URL, совместимость .47; [план](plans/authoring.md) |
-| R1 P1 | Принять Picture Viewer/Render Settings | CPU/OptiX, settings migration, Region, PNG/EXR Straight Alpha, отмена/закрытие, два Final и Final после IPR |
-| R2 P1 | Принять Team Render animation/single-frame | >=2 машины, assets/versions, tile assembly без швов, disconnect/retry/denoise/VRAM |
-| P1 P1 | Принять исправления частиц .47 | count/channel removal, tombstone/late ACK, matrix/material/rays, IPR/Final/Undo, старый worker |
-| D1 P2 | Уменьшить лишние обновления и Feedback repeats | Объяснены 102 graphs/6490 ops; повторный Draw не создаёт revision; повтор камеры/reflectance не спамит |
-| L1 P2 | Перевести согласованные типы native/RS света | L0 inventory → mapping/units/tags → готовые Cycles nodes → адресная приёмка; [план](plans/materials-rendering.md) |
-| M4 P2 | Закрыть материалы/проекции/C4D Layers | Livery/Monstera/native↔converted parity, nested shaders, projected Normal/Bump, selection/tag-stack/Undo |
-| P2 P2 | Particle Material, UI Color/Alpha и typed User Data | Явный preset варианта A, Scalar/Color/Vector, настоящие defaults, сохранённые IDs |
-| P3 P2 | Custom Objects + simulation/cache/Cloner аудит | Native prototype links, group/Cloner conflict, Download On/Auto/Off и render-copy; без молчаливых сфер |
-| R3 P2 | Distributed frame-wide Time Limit | Корректный общий бюджет; до этого отклонять только эту опцию задания |
-| R4 P2 | Stereo/Multi-Pass/AOV, затем scripts/CLI/Queue | Отдельная реализация и capability/acceptance; сейчас явный отказ, без тихой подмены |
-| B1 P2 | Воспроизводимая сборка и community workflow | Чистый checkout, presets/lockfile, общие scripts, PR/review, пакет pair+manifest; [план](plans/platforms-community.md) |
-| B3 P2 | Подготовить публичную поставку | Выданные Maxon IDs/совместимая миграция dev IDs, SDK/dependency licensing, подпись и полный runtime package |
-| B2 P3 | Аудит macOS Apple Silicon | Платформенный IPC/lifecycle, CPU → Metal → IPR/PV; не объявлять поддержку до Mac-проверок |
+| S1 | Локализовать CUDA illegal address | Сохранены первый отказ/device/driver/VRAM/ring, проверены cancel/drain barrier и trigger; нет auto-restart/каскада |
+| S2 | Разобрать Cancel/Session::wait hang и teardown | pre-join partial dump/milestones, нет зависания и обращения к освобождённым данным; CPU/OptiX по отдельным разрешениям |
+| S3 | Локализовать host execute-null при Asset Browser | Точный action/asset, matching stack и lifecycle; причина не приписана Maxon по одному стеку |
+| S4 | Локализовать вылет settings/restart в одной задаче | Учтён последний legacy trigger и ранние отчёты, получен виновный вызов и проверено исправление. Перед новыми UI-изменениями учесть этот путь; bounded phases/type diagnostics требуют отдельной сборки/host-команды |
+| I2-gate | Подтвердить premultiplied/straight на границе Cinema | VPBuffer::SetLine + PNG/EXR Straight Alpha ON/OFF дают корректные края; контракт подтверждён и записан в render.alpha_contract |
 
-Подробные доказательства: [устойчивость](issues/stability.md),
-[материалы/viewport](issues/materials-viewport.md). Долгосрочные направления —
-[ROADMAP](ROADMAP.md). Выполненные шаги не накапливаются здесь: они в STATE.
+Доказательства/гипотезы S1–S4 — только [issues/stability](issues/stability.md).
+Совпадение fault site не доказывает общую причину или исключительную вину legacy.
+
+## P1 — исправить и принять текущую реализацию
+
+| ID | Действие | Критерий |
+|---|---|---|
+| I2 | Принять RGBA/alpha, этап1 | Восемь сценариев ниже, Float32 до кодирования, нет checker/ошибок ассоциации |
+| I1 | Принять два IPR и PV profiles | Пять сценариев ниже; lifecycle/CM/Undo, без stale frame и второго worker |
+| M1 | Принять source-fix раннего final; локализовать initial texture load | Empty provider poll не финален; текстуры без чужого объекта/Reload, правильная инвалидация/освобождение |
+| M2 | Принять source-space handling и объяснить высветление IPR | sRGB/Raw/Linear Rec.709 сохраняются; unsupported profile адресен; сопоставлены decode/source/working/view, нет слепой gamma-компенсации |
+| M3 | Принять UV provenance и исправить Corn Plant MissingUv | Доказан source→Cloner/cache→binding/UV, нет magenta/потери назначений |
+| A0 | Принять исправление пустых tag descriptions | Три layouts/choices/численные границы и Undo, numeric IDs сохранены |
+| A1 | Принять native drop/category/names | Сценарии authoring ниже, EN/RU и совместимость .47 |
+| A2 | Принять Scene Converter | Defaults, Lights/Cameras/Renderer ON, Analyze/Convert/Undo и scope по сценариям ниже |
+| T1 | Принять Camera/Light/Object Override и иконки | Source/OFF→seed/ON→OFF/ON, наследование/анимация/Undo, IPR/Final и три иконки |
+| L1 | Принять native/RS Spot/Sun/Dome/IES | Units/projection/resources/generated lights, CPU/OptiX/NET и no geometry resend |
+| R1 | Принять Picture Viewer/Render Settings | Output/Region/camera/color/alpha, settings migration, два Final/отмена/закрытие |
+| R2 | Принять Team animation/single-frame | >=2 машины, frames/tiles/assets/version/retry/cancel/denoise/VRAM |
+| P1 | Принять PointCloud fixes | Counts/channels/tombstones/late ACK, matrix/material/rays, IPR/Final/.47 |
+
+## P2–P3 —  работа над рендером
+
+| ID / приоритет | Действие | Критерий |
+|---|---|---|
+| I3 P2 | Принять подготовленные native tabs, этап2 (source only) | Вкладки и Cyclex без Prototype, только подключённые controls, прежние значения старых сцен |
+| I4 P2 | Принять общий Look/corrections toggle, этап3 (source only) | Одни настройки/processor документа, Linear/sRGB/OCIO, одно преобразование и неизменная alpha |
+| R5 P2 | Завершить и принять source-only Save Here, этап4 | Local Beauty PNG8/16/EXR16/32 + Separate Alpha подготовлены; alpha allocation/association gate открыт; post layers/dithering/format options/NET/Region не реализованы |
+| R6 P2 | Подключить AOV после базового Saver | Catalog pinned Cycles/dependencies подготовлен, export=false для всех; нужны pass requests/capabilities/transport/EXR layers, linear color/technical values/opt-in denoise |
+| I5 P2 | Принять подготовленный Pause/resume Test | Native pause + latest request/ACK, тот же worker/Session/samples, current work boundary и безопасный Stop; сценарии ниже |
+| M4 P2 | Материалы/проекции/C4D Layers | Livery/Monstera/Office, nested shaders, projected Normal/Bump, selection/tag-stack и native↔converted parity |
+| D1 P2 | Принять Feedback и polling/readiness; продолжить graph observer | Adjacent counts/order/severity/resolve/export верны; нет double check/IO spin/starvation, edits/Undo/resources видны; graph ops/rereads и отсутствие revisions от Draw измерены отдельно |
+| D2 P2 | Измерить интерактивность IPR | Метрики и сценарии ниже; P0 важнее FPS |
+| P2 P2 | Принять подготовленные Color/Alpha/preset; реализовать typed User Data | Явная команда/Undo/EN-RU и Color/Alpha в IPR/Final; Scalar/Color/Vector/defaults пока не реализованы, без скрытой подстановки |
+| P3 P2 | Custom Objects и cache/Cloner audit | Native prototypes, согласован конфликт Cloner, Download On/Auto/Off и render-copy; нет молчаливых сфер |
+| R3 P2 | Distributed frame-wide Time Limit | Общий бюджет кадра; до реализации отклонять только эту опцию |
+| R4 P2 | Stereo/штатный Multi-Pass, scripts/CLI/Queue | Отдельный safe capture/capability/acceptance; без тихой подмены Combined |
+| B1 P3 | Принять source receipts; продолжить воспроизводимую Windows сборку | Helper source-only: archive/hash/worker ID/input guards; остаются clean checkout, matching PDB/full runtime, installer/rollback, presets и приёмка; CI отдельно |
+| B3 P3 | Подготовить публичную поставку | Maxon-issued IDs/совместимая миграция, licensing, подпись и полный runtime package |
+| B2 P3 | Apple Silicon CPU→Metal→IPR/PV | Platform IPC, Mac SDK/package/lifecycle/color; до Mac-приёмки нет заявления о поддержке |
+
+## Приёмка альфы I2
+
+Контракт данных — [reference/ipr](reference/ipr.md#rgba-и-граница-сохранения).
+Все восемь сценариев требуют отдельных разрешений, сейчас не пройдены.
+
+| № | Сценарий | Проверить |
+|---|---|---|
+| 1 | Alpha0/0.5/1 и текстурный cutout | Float32 без 8-bit ступени, RGB/alpha одного epoch/revision/generation |
+| 2 | Transparent Background + HDRI/World | A=0 на фоне, окружение продолжает освещать/отражаться |
+| 3 | Края на белом/чёрном | Нет второго premultiply/ореолов; transmission и denoise ON/OFF |
+| 4 | RenderView PNG | Настоящая alpha без checker, сохраняется RGBA независимо от inspection channel |
+| 5 | Cinema PNG8/PNG16/EXR × Straight Alpha ON/OFF | Native association/precision и отдельная alpha; C4D2026.3 и 2027 отдельно |
+| 6 | Подложка/верхний слой, opacity0/50/100 обоих | Alpha-over, reference alpha8/16/32 без дополнительной 8-bit ступени, visibility/use-alpha |
+| 7 | Save во время кадров, после Stop/смены presentation | Закреплённая целая публикация, нет смешения IDs, IO вне draw lock |
+| 8 | Закрытие/документ/повторный Start | Нет чужого/неполного кадра, CPU frames освобождаются, legacy IPR сохранён |
+
+## Приёмка IPR I1
+
+1. Два окна/RestoreLayout, один observer/worker, второй Start отклоняется до cleanup;
+   Final/закрытие/документы из обоих путей. Test dock/resize/settings show-hide при
+   IPR/Stop/loading, controls/scroll/Fit/1:1 без Undo/revision/restart; icon fallback.
+2. RGB/Alpha/RGBA/BW, под/над, opacity0/50/100/use-alpha/cover-contain-stretch,
+   Clear/missing/oversized/ICC image, PNG с пробелами/кириллицей.
+3. CM из IPR/Render Settings, Undo/Redo, document/explicit config, ошибочный view,
+   Basic/OCIO и реальные AgX/ACES, display/view OFF; нейтральный Look без скрытой gamma.
+4. Последний frame после Stop/completion, быстрые правки/смена документа/повторное
+   открытие/память; presentation-only без geometry/revision/restart/stale generation.
+5. IPR↔PV color parity, PNG/EXR/Straight Alpha, свой/основной config, два Final;
+   GetColorProfileInfo callback order и NET отдельно, профиль применяется один раз.
+
+## Приёмка authoring и конвертера A0–A2
+
+- A0: startup NodeSpace/tag registration, все три descriptions/choices/bounds,
+  значения после Undo/save/load, восстановление не маскируется неверным renderer.
+- A1: PNG/JPEG/EXR Explorer→canvas/совместимые Color/value ports, URL/options/links;
+  несколько unrelated stills, в том числе numbered names, пробелы/кириллица и Undo.
+  Asset Browser ready/downloading, viewport/IPR сразу без постороннего объекта/Reload;
+  unconnected images не уходят worker. Явный sequence/UDIM — warning+constant,
+  не ложная поддержка. Cyclex category/поиск/EN/RU/оба семейства и старая .47 сцена
+  после save/reopen: IDs, links, assignments, custom names без изменений.
+- A2: Cyclex/All/inside-source, guessing+guessed PBR ON, strict/reconvert OFF и
+  Lights/Cameras/Renderer ON; selected/all materials не ограничивает обход tags.
+  Native/RS hidden/nested objects, нулевой scope/tags-only без NodeSpace, existing
+  Override ON и disabled/already Cyclex VideoPost, renderer OFF/ON/профили сохранены.
+  Analyze не меняет сцену/renderer/Undo, Convert одна Undo/rollback group,
+  повторная пустая операция без дублей/Undo, смена документа modeless панели.
+  V0/V1a отсутствуют в двух меню; rebuild/Commander и техническая регистрация IDs сохранены.
+
+## Приёмка тегов T1
+
+- Native/RS source OFF edits, первый ON/seed, последующие OFF/ON, Master Enable,
+  animation/Undo/Redo/copy/save/load; seed и его Undo в одной parameter edit.
+- Lens fit landscape/portrait/pixel aspect/shift, moving focus target, bokeh/aspect,
+  DOF не меняет exposure. Матрица остаётся source camera.
+- Light type/size/energy и пять Override groups, disabled parent/layer остаётся hidden.
+  Object child Override атомарно заменяет inherited ancestor state; rays/holdout/
+  terminator/ID/exclusion/particles одинаковы в IPR/Final.
+- Edits без unchanged geometry, повторный Draw без revision; иконки трёх тегов и
+  обоих меню с alpha/#00FFC4. .47 сцены сохраняют animated/native source behavior.
+
+## Приёмка света L1
+
+1. CPU/OptiX IPR/Final native/RS Point/Spot/Area/Sphere/Sun/Dome/Portal+World/IES,
+   смешанные и unsupported-source сцены.
+2. Cone/blend/Sun angle/size/normalization/EV/color space/camera visibility,
+   сравнение native units без скрытой energy compensation.
+3. Axis-marked HDRI/asymmetric IES rotation, mirror-ball/flip, multiple Domes,
+   deletion/type changes; Portal не излучает.
+4. Image/IES spaces/Cyrillic/relative/asset/NET paths, missing/invalid/delayed IO,
+   Stop/cancel/close, generated lights/Cloner и незавершённый Final capture.
+5. Override OFF/first ON/animation/Undo/.47, source shaders/assignments без изменений.
+6. Draw без revision, правки без geometry resend; pending loading не публикует
+   частичный generated light, ready Final не сохраняет camera fill.
+7. Старый worker отклонён на первой и последующей extended revision; native
+   Spot/Sun/Dome сверены с независимой моделью.
+8. Team >=2 hosts, Save Project/relocation/tag paths/native RSFile compound values;
+   missing client resources адресно диагностируются.
+
+## Приёмка остальных маршрутов
+
+- M4: Livery.2 Color OFF/Lambertian nested Bitmap/Normal, Monstera Normal Map→
+  Bump.Base Normal→Surface.Normal, Office/Sprite/RaySwitch; это не обещание полной
+  поддержки промежуточных узлов. Flat/Cubic offsets/axes/tiling/selected UV,
+  GetMaterial()/ID вместо index, selection/Side/tag stack/C4D Layers, Undo и live edits.
+- M1: первый/повторный TakeOutput до Compute не завершает запрос; последний
+  iteration и terminal failure завершают его. Texture load без чужих объектов,
+  cancellation/close, диагностика fallback и повторные redraw без revisions.
+- M2/M4: RS image spaces sRGB/Raw с разным регистром, explicit Linear Rec.709,
+  unknown/ACEScg address; URL/links и Cubic/Smart сохраняются после конвертации,
+  IPR/native converted parity без слепого gamma fix.
+- P2: явная команда/один Undo/Redo/no reassign в обоих меню, EN/RU assets;
+  Color/Alpha0/.5/1 из ParticleGroup в IPR/Final, изменение attrs без topology,
+  нейтральное приближение только viewport; missing material предлагает preset.
+  Typed User Data отдельно требует реализации, не входит в эту source-приёмку.
+- R1: settings save/migration, CPU/OptiX, resolution/pixel aspect/Region borders/
+  Stage/RS camera, alpha gateI2, animation camera/geometry/material; denoise passes
+  внутренние. Два Final и Final после Stop IPR: процессы/VRAM освобождены и записаны.
+  Close PV/exit Cinema/cancel/device error: нет host-crash, first-error context сохранён.
+- R2: >=2 машины, frame distribution и single-frame tiles без швов/пропусков,
+  job/frame/region/attempt identities/late results/retry/disconnect/cancel,
+  full-frame denoise, assets/version/backend checks, без молчаливого fallback.
+- P1: 1k/10k/100k, count/position/radius/color/alpha/frame, Field/Noise/Color Mapper/
+  Data Mapper/Conditions/Switch Group/multi-group; channel loss/count-only growth,
+  Disabled/delete/Undo/late ACK, parent transform/visibility/material/Clay,
+  IPR/Final render-doc/old worker, capture/IPC/memory без симуляции ради observer.
+- B1/B2/B3: чистый checkout/pair install+rollback/manifest/lock, shared change
+  пересобирает обоих; missing SDK/unsupported target адресно, старые сцены/IDs
+  сохраняются; Mac-приёмка отдельно, signing/публикация отдельными действиями.
+- R5/R6 (после реализации): RenderView↔Beauty/каждый processing toggle, alpha/края/
+  Straight Alpha, token/frame/Take/sequence без IPR, collision/error/cancel,
+  multilayer/separate EXR names/channels, неизменные technical и linear color AOV,
+  реальная доступность и явный denoise export. Сетевые маршруты отдельно.
+
+## Приёмка Feedback D1 и ошибок Look I4
+
+- Одинаковые code/text/context с Warning→Error и Error→Warning дают новую
+  серьёзность и правильный active warning count; одинаковая серьёзность — repeats.
+- Соседний burst одинаковых local сообщений сохраняет точное число, A/B/A и смена
+  severity/document/epoch/entity/path/layer/parameter не переставляют события.
+  Проверить полный ring, чередование local/worker/observation и distinct overflow.
+- Первый message/resolved записываются сразу; repeat aggregates не чаще1s/entry,
+  итоговые counts есть в Export JSONL, resolve, trim и штатном shutdown.
+  UI показывает актуальный xN; один drain даёт одно итоговое UI-уведомление.
+  Непрерывный producer не продлевает drain бесконечно: entry-prefix/cooperative
+  dequeue/continuation, forced prefix при export/shutdown без потери counts.
+- Reentrant FeedbackFlush и открытие Feedback по Error не нарушают очередь;
+  нет disk/UI работы под queue lock и из Draw. Worker fault ring/первые ошибки
+  не объединяются и не заменяются общим счётчиком.
+- OCIO config GetParameter failure/неожиданный datatype/dummy converter/пустой
+  required profile дают адресный отказ до публикации Look; валидные string/filename
+  config, document config и смена display/view работают с прежними данными.
+  Display OFF с недоступным config даёт linear target без OCIO списка; ON
+  проверяет сохранённый config. При отказе контролы восстановлены, settings/Undo
+  не изменены; после FileSelect в другом документе нет записи в прежний документ.
+  Последний готовый preview сохраняется; это не проверка причины S4.
+
+## Приёмка material polling D1
+
+Контракт — [материалы и ресурсы](reference/materials.md#наблюдение-материала-и-готовность-ресурсов).
+
+- Selected + registry обрабатывают материал один раз за проход PollMaterials,
+  включая новый/ожидающий IO/force. Первая capture сохраняет graph stamp;
+  full capture, изменения graph topology/parameters/classic shader/анимации,
+  Undo/Redo/delete/reinsert и переключение Clay не теряются.
+- Пока image job не готов, нет повторного полного graph capture на каждый poll.
+  Новые ready success/failure/retry/shared images пробуждают ожидающие материалы;
+  ready на границе capture не теряется. Проверить несколько последовательных
+  карт в одном графе, >4 jobs и очередь от другого/закрытого документа.
+  Резервный sweep2s остаётся, missing asset retry5s не обходится.
+- Те же ресурсы завершаются с Live OFF и в Final; готовый shader сохраняется
+  при ожидании новой карты. Expired material освобождает pending counter.
+  Снимок ресурсов удерживает файл до teardown, граф/документ не читается из jobs/Draw.
+- Дорогой selected material не останавливает вращение background registry;
+  бюджет2ms кооперативный, длительность единичного SDK/capture не ограничивается
+  этим числом. materialCaptures включает actual initial/resource-only/Final
+  translations, а не количество registry visits. Замерять на тех же сценах D2,
+  без объявления исправленной причины initial viewport load/CUDA/host crashes.
+
+## Приёмка source-only Save Here R5 и продолжение R6
+
+- Сначала сборка/ресурсы/host только по отдельным командам. I2-gate остаётся
+  блокером приёмки: SDK internal alpha allocation должен быть Float32; если
+  AddChannel возвращает иной depth, Saver явно отказывает до записи. Нужны
+  проверенный public floating-alpha path и Native PNG8/16/EXR16/32 Straight ON/OFF.
+- Очень малая positive alpha (включая <1e-8), HDR и negative RGB, alpha0/.5/1;
+  Display/Corrections/View один раз, отдельная alpha остаётся grayscale data.
+- Effect ON/OFF, один/два enabled instances, без открытого RenderView, секвенция
+  с реальным render-doc/time/Take. File tokens, negative frames, relative paths,
+  Cyrillic/spaces, unknown token/empty file/missing directory/collision.
+- Номер кадра всегда дописывается перед suffix, даже если template содержит
+  $frame. При включённом Cinema Save пока требуются разные directories; native
+  numbering parity и filesystem aliases отдельно до снятия ограничения.
+- Stop до/после encoding, existing file + Overwrite OFF/ON, отказ rename/permissions,
+  ошибочный encoder, alpha-file publish failure: нет false success; temporary files
+  удаляются. Пара Beauty/Separate Alpha не атомарна как группа: если второй rename
+  не удался, уже опубликованный Beauty отмечается неполным кадром.
+- Прогрессивные кадры не пишут файлы; сохранение только после успешного worker
+  completion/cleanup. При Region/NET Save Here явно отказывает, остальные задания
+  доступны после выключения эффекта. Штатный Save не меняется автоматически.
+- Следующая исходная работа R5: document-owned RenderView layers + shared composite,
+  dithering/codec settings, независимый linear view без output encoding, проверенный
+  cancellation-aware codec путь. R6: public Cycles pass extraction, versioned request/
+  mapped-frame ownership/ACK/capability, separate/multilayer EXR и границы памяти.
+  Каталог и отключённые галочки не являются экспортом AOV; служебные buffers не выходят.
+
+## Приёмка исходной доработки упаковки B1
+
+Release All helper завершился успешно после исправления File.Replace backup path.
+Это не PASS всех error-path/CheckOnly/clean-checkout сценариев. По отдельным разрешениям:
+
+- CheckOnly: нет package/архива/смены IDs, проверяется выбранная конфигурация;
+  Plugin-only не требует worker cache, Worker-only не требует SDK build cache.
+- Plugin/Worker/All: правильные новые IDs и прежние headers в логах; source.zip
+  совпадает с manifest, включает untracked shared/preview_control.h/resources;
+  SHA outputs/configs/tools и source receipt доступны без предположения о clean HEAD.
+- Неверный pin, tracked core patch, reparse point, compiler failure, изменение/
+  добавление/удаление исходника или конфигурации: нет complete=true, установленная
+  пара и прежний latest.json целы, partial package сохраняется для разбора.
+- Совпадение package path и отказ записи receipt не портят прежний package/latest;
+  чужая правка version header после preflight не перезаписывается.
+- Проверка полной пары/runtime и matching PDB отдельно; symbols_collected=false
+  и граница observed inputs/external dependencies не выдаются за reproducible build.
+
+## Приёмка Pause/Resume I5
+
+- CPU и OptiX: пауза на loading/compiling, между samples и после готового preview.
+  UI отличает request от Applied, допускает текущую порцию работы; продолжение
+  без restart/reset/sample loss, тот же PID/Session и render/scene revisions,
+  если документ/quality не менялись. Подтверждённая пауза дольше120s не timeout.
+- Быстрые Pause→Resume→Pause, включая возврат к исходному состоянию до первого ACK;
+  retired/duplicate ACK, неверный sequence/epoch/state/reserved/length,
+  duplicate/conflicting command и исчерпание sequence. Ни один старый ответ
+  не показывает новое намерение выполненным; отсутствующий ACK завершается адресно.
+- Camera/material/light/settings/анимация меняются во время паузы: нет capture,
+  geometry resend или revision от Draw; после Resume применено текущее состояние,
+  pre-pause pending mailbox packet не потерян. Clay/Validate заблокированы.
+- Stop, Reload, смена/закрытие документа/окна, выход Cinema и Final из паузы:
+  cancel будит native wait-for-work, cleanup освобождает callback/frame/worker;
+  первый device error сохраняется, авто-restart отсутствует. Это не закрывает S1–S4
+  без их собственной приёмки; в fault log остаётся порядок control/cancel/join.
+- Last RGBA frame/Save PNG и Look/layers работают на паузе, без checker в файле;
+  допустим один завершающий work batch/frame. После полного preview sample limit
+  idle продолжает обслуживать control/diagnostics/поздний SceneApplied ACK,
+  включая гонку final frame перед ACK; нет spin на ready mailbox.
+- Старый worker без точного PreviewControl=1: Pause `[X]`, неизвестные пакеты не
+  отправляются, обычный IPR доступен. Legacy IPR/Final/Team не включают этот control;
+  протокол envelope1/MaterialDesc6 и прежние serialized IDs сохранены.
+
+## Приёмка UV provenance M3
+
+- На Corn Plant сопоставить object/binding IDs в source binding.uv_source и
+  worker.binding: chosen_on_mesh/owner/domain, captured_maps, exported_uv_count,
+  selected ordinal и coordinate_node/type. Найти конкретную границу потери UV,
+  а не считать само появление диагностического текста исправлением.
+- Отдельно missing tag, data count != polygon count, no data и non-finite карты;
+  inherited author UV и cache UV с одинаковыми именами. Никакой подмены первым
+  доступным UV и изменения polygon/selection/material IDs.
+- Named UV отсутствует / имя неоднозначно / выбран другой ordinal / атрибут
+  отсутствует; tangent Normal и implicit Image Vector. Текст описывает последний
+  неразрешённый coordinate node, не заявляет полный перечень ошибок всех веток.
+- Длинные имена и кириллица: весь diagnostic packet валиден UTF-8; inventory
+  ограничен8 элементами/список, но UV capture и выбор видят полный набор карт.
+- Одинаковые snapshots/Draw/сохранившаяся ошибка не создают поток repeats;
+  изменение inventory при тех же flags публикуется, корректный UV resolve закрывает
+  source Info/worker Warning. Constant material без координат не получает ложного
+  worker placeholder из-за source Info. IPR/Final и Undo/cache rebuild отдельно.
+
+## Метрики интерактивности D2
+
+Цели, не измеренные результаты: тёплая лёгкая сцена observation→SceneApplied ACK
+P95≤150ms, raw frame→Draw P95≤150ms, ориентир≥5 новых кадров/с; при drag минимум
+два новых camera-кадра за2s до отпускания. Учитывать poll→delta→reset→frame→commit→Draw,
+затраты capture/OCIO/display на100ms, memory/VRAM и хвосты ожиданий.
+Superseded/no-ACK не удалять из статистики, cold/settle/recovery отдельно.
+Burst/ranges/structural edits/Undo/generated caches/Stop/Reload/IPC loss не теряют
+данные до ACK; incremental scene совпадает с independent full capture.
+Process.Responding и повтор старого frame не доказывают отзывчивость.

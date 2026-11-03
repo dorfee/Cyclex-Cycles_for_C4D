@@ -97,8 +97,14 @@ public:
 		if (!node)
 			return false;
 		const cinema::Int32 parameter = id[0].id;
-        if(parameter==cinecycles::kUnsupportedText)return false;
+        if(parameter==cinecycles::kUnsupportedText || parameter==cinecycles::presentation::Info)return false;
         const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
+        if(parameter==cinecycles::presentation::Exposure || parameter==cinecycles::presentation::Gamma || parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
+        const auto* doc=node->GetDocument();
+        const cinema::Bool ocio=bc.GetFilename(cinecycles::presentation::ConfigFile).IsPopulated() ||
+          (doc && doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO);
+        if(parameter==cinecycles::presentation::ToneEnabled || parameter==cinecycles::presentation::DisplayName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&ocio;
+        if(parameter==cinecycles::presentation::ViewName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&bc.GetBool(cinecycles::presentation::ToneEnabled,true)&&ocio;
         for(unsigned profile=0;profile<2;++profile)for(unsigned f=0;f<cinecycles::render::Count;++f)
           if(parameter==cinecycles::SettingId(cinecycles::render::Field(f),profile!=0)){
             cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(bc,profile!=0,0,settings);
@@ -115,6 +121,22 @@ public:
 	}
 
 
+    void GetColorProfileInfo(cinema::BaseVideoPost* node,cinema::VideoPostStruct* vps,cinema::ColorProfileInfo& info) override
+    {
+      // Native PV owns the display transform. Supply profiles, never pre-bake its view.
+      if(!node || !cinecycles::presentation::HasSettings(node->GetDataInstanceRef()))return;
+      auto* doc=vps && vps->doc?vps->doc:node->GetDocument();if(!doc)return;
+      iferr(auto view=cinecycles::presentation::Make(doc,cinecycles::presentation::Read(node->GetDataInstance())))
+      {
+        cinecycles::FeedbackDeferred(cinecycles::FeedbackLevel::Error,"render.color_profile"_s,cinema::String(err.ToString()));return;
+      }
+      else
+      {
+        if(info.renderingColorSpace)info.renderingColorSpace->SetInternalProfile(maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile());
+        if(info.viewColorSpace)info.viewColorSpace->SetInternalProfile(view->viewProfile);
+        if(info.displayColorSpace)info.displayColorSpace->SetInternalProfile(view->displayProfile);
+      }
+    }
     cinema::Bool Message(cinema::GeListNode* node,cinema::Int32 type,void* data) override
     {
       if(type==MSG_GETALLASSETS&&node&&data)return cinecycles::CollectRenderAssets(node->GetDocument(),static_cast<cinema::AssetData*>(data));
@@ -129,6 +151,18 @@ public:
     cinema::Bool GetDParameter(const cinema::GeListNode* node,const cinema::DescID& id,cinema::GeData& value,cinema::DESCFLAGS_GET& flags) const override
     {
       const auto* p=static_cast<const cinema::BaseVideoPost*>(node);
+      if(p && id[0].id==cinecycles::presentation::Info){
+        value.SetString(cinecycles::presentation::SettingsSummary(cinecycles::presentation::Read(p->GetDataInstance())));
+        flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
+      }
+      if(p && !p->GetDataInstanceRef().GetDataPointer(id[0].id) && id[0].id>=cinecycles::presentation::DisplayEnabled && id[0].id<=cinecycles::presentation::CorrectionsEnabled) {
+        const auto parameter=id[0].id;
+        value=parameter==cinecycles::presentation::DisplayEnabled||parameter==cinecycles::presentation::ToneEnabled||parameter==cinecycles::presentation::CorrectionsEnabled?cinema::GeData(true):
+          parameter==cinecycles::presentation::ConfigFile?cinema::GeData(cinema::Filename()):
+          parameter==cinecycles::presentation::DisplayName||parameter==cinecycles::presentation::ViewName?cinema::GeData(cinema::String()):
+          cinema::GeData(cinema::Float(parameter==cinecycles::presentation::Exposure?0:1));
+        flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
+      }
       if(p && !p->GetDataInstanceRef().GetDataPointer(id[0].id))
         for(unsigned profile=0;profile<2;++profile)for(unsigned f=0;f<cinecycles::render::Count;++f)
           if(id[0].id==cinecycles::SettingId(cinecycles::render::Field(f),profile!=0)){
@@ -189,11 +223,13 @@ public:
 };
 }
 
+#include "save_here.inc"
+
 cinema::Bool
 RegisterCinecyclesRenderer()
 {
-	return cinema::RegisterVideoPostPlugin(kCinecyclesRendererId,
-																				 "Cyclex (Prototype)"_s,
+	return cinecycles::save_here::Register() && cinema::RegisterVideoPostPlugin(kCinecyclesRendererId,
+																				 "Cyclex"_s,
 																				 PLUGINFLAG_VIDEOPOST_ISRENDERER | PLUGINFLAG_VIDEOPOST_ISRENDERER_NET,
 																				 CinecyclesRenderer::Alloc,
 																				 "vpcinecycles"_s,

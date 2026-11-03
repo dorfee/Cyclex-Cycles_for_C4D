@@ -58,9 +58,20 @@ maxon::Result<Bool> RsFileField(Plan& p,const maxon::GraphNode& node,const maxon
  if(color.IsValid())
  {
   const auto space=color.GetValue(maxon::PortValue,maxon::DataType::DefaultValue()) iferr_return;
-  String name=String(space.ToString());Int32 found=0;
-  if(name.FindFirst(String("RAW"),&found))field.colorspace=String("non_color");
-  else if(name.FindFirst(String("SRGB"),&found))field.colorspace=String("srgb");
+  String source;
+  if(space.GetType()==maxon::GetDataType<maxon::String>())
+  { const auto value=space.Get<maxon::String>() iferr_return;source=String(value); }
+  else source=String(space.ToString());
+  const String name=source.ToUpper();
+  const auto contains=[&](const char *token)->Bool {Int32 found=0;return name.FindFirst(String(token),&found);};
+  // Preserve an explicitly linear Rec.709/sRGB source; generic "Linear" may
+  // mean the RS rendering space (e.g. ACEScg) and cannot be assumed Rec.709.
+  if(contains("RAW"))field.colorspace="non_color"_s;
+  else if(!contains("ACES") && contains("LINEAR") && (contains("SRGB") || contains("REC.709") || contains("REC709")))
+   field.colorspace="linear_srgb"_s;
+  else if(!contains("LINEAR") && !contains("ACES") && contains("SRGB"))field.colorspace="srgb"_s;
+  else if(source.IsPopulated() && !contains("AUTO"))
+   Issue(p,path+String(" unsupported explicit image color space '")+source+String("'; image link retained with adapter fallback. No source-gamut conversion was applied."));
  }
  field.path=path;
  RememberImage(p,field.image,path) iferr_return;

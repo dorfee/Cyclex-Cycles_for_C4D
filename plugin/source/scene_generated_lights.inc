@@ -11,7 +11,7 @@ Bool HasSourceLight(BaseObject *first, Int depth = 0)
 {
 	if (depth >= 64) return false;
 	for (BaseObject *o = first; o; o = o->GetNext())
-		if (o->IsInstanceOf(Olight) || HasSourceLight(o->GetDown(), depth + 1)) return true;
+		if (IsSceneLight(o) || HasSourceLight(o->GetDown(), depth + 1)) return true;
 	return false;
 }
 Bool LightOnlySourceTree(BaseObject *first, Int depth = 0)
@@ -19,7 +19,7 @@ Bool LightOnlySourceTree(BaseObject *first, Int depth = 0)
 	if (depth >= 64) return false;
 	for (BaseObject *o = first; o; o = o->GetNext())
 	{
-		if (!o->IsInstanceOf(Olight) && !o->IsInstanceOf(Onull) && !o->IsInstanceOf(Omgcloner)) return false;
+		if (!IsSceneLight(o) && !o->IsInstanceOf(Onull) && !o->IsInstanceOf(Omgcloner)) return false;
 		if (!LightOnlySourceTree(o->GetDown(), depth + 1)) return false;
 	}
 	return true;
@@ -78,7 +78,7 @@ maxon::Result<void> GeneratedLightNode(Root& root, BaseObject *source,
 	item.seen = true;
     DiagnosticEntity(item.id,source,item.path);
 	LightFields(source, item.id, item.lightState, inheritance, &world, &item.on, item.record, item.initialized) iferr_return;
-	item.initialized = true;
+	item.initialized = item.lightState.haveLight;
 	return maxon::OK;
 }
 maxon::Result<void> RetireGeneratedLights(Root& root, Bool all = false)
@@ -88,7 +88,7 @@ maxon::Result<void> RetireGeneratedLights(Root& root, Bool all = false)
 		if (item.active && (all || !item.seen))
 		{
 			Word(delta::Light, item.id, 0, 0) iferr_return;
-			ResolveLightWarning(item.lightState);
+			ResolveLightWarning(item.lightState);RetireLightResources(item.lightState);
 			item.active = item.on = false;
 		}
 	root.generatedPresent = root.generatedOn = false;
@@ -114,7 +114,7 @@ maxon::Result<void> LightReference(Root& root, BaseObject *object, const Matrix&
 	state.layerExcluded = state.layerExcluded || (layer && !layer->render);
 	state.objectProperties = ResolveObjectSettings(object, inheritance.objectProperties);
 	state.excluded = state.layerExcluded || state.objectProperties.excluded;
-	if (object->IsInstanceOf(Olight))
+	if (IsSceneLight(object))
 	{
 		if (referenced || !object->GetBit(BIT_CONTROLOBJECT))
 			GeneratedLightNode(root, object, world, path, state) iferr_return;

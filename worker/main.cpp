@@ -18,6 +18,7 @@
 #include <vector>
 #include <deque>
 #include "shared/worker_diagnostics.h"
+#include "shared/preview_control.h"
 #include "shared/protocol_v1.h"
 #include "shared/build_identity.h"
 #include "device/device.h"
@@ -76,6 +77,8 @@ static void configure_image_working_space() {
 }
 
 namespace p = cinecycles::protocol;
+static_assert(unsigned(p::MessageType::PreviewControl)==cinecycles::preview_control::kRequest &&
+  unsigned(p::MessageType::PreviewControlApplied)==cinecycles::preview_control::kApplied, "Preview control IDs differ");
 namespace d = cinecycles::delta;
 using Bytes = std::vector<std::byte>;
 using Clock = std::chrono::steady_clock;
@@ -158,6 +161,9 @@ struct Job {
     if(diagnostics.size()<1024)diagnostics.push_back(std::move(bytes));else ++diagnostics_lost;
   }
   std::atomic<bool> cancel{false}, done{false};
+  // One atomic snapshot couples sequence and desired flag; only render() calls
+  // Session::set_pause while a revision is active. Control thread owns the pipe.
+  std::atomic<std::uint64_t> pause_requested{0}, pause_applied{0};
   std::atomic<bool> final_written{false};
   std::thread thread;
   Bytes pixels;
@@ -408,7 +414,9 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     trace_timing("reset_begin",revision);
     session.set_navigating(navigating);
     session.reset(params, buffer);
-    session.set_pause(false);
+    const auto initial_pause=job.pause_requested.load(std::memory_order_acquire);
+    session.set_pause(interactive_session && (initial_pause&1));
+    if(interactive_session)job.pause_applied.store(initial_pause,std::memory_order_release);
     if (delta_model) {
       job.applied_epoch=delta_model->epoch; job.applied_scene=delta_model->revision;job.applied_render=revision;
       job.applied.store(true,std::memory_order_release);
@@ -437,11 +445,25 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
         // Interactive Cycles waits after its final tile. Wake and park it without
         // cancelling the device/compiler or destroying its cached state.
         while (!job.cancel && !job.final_written.load(std::memory_order_acquire) &&
-               !session.progress.get_error()) Sleep(5);
+               !session.progress.get_error())
+        {
+          const auto wanted=job.pause_requested.load(std::memory_order_acquire);
+          if(wanted!=job.pause_applied.load(std::memory_order_relaxed))
+          {
+            session.set_pause((wanted&1)!=0);
+            job.pause_applied.store(wanted,std::memory_order_release);
+            trace_timing((wanted&1)?"pause_applied":"resume_applied",revision,0,("sequence="+std::to_string(wanted>>1)).c_str());
+          }
+          Sleep(5);
+        }
         if(job.cancel.load() && !job.cancel_observed.exchange(true))trace_timing("cancel_observed",revision);
         trace_timing("session_cancel_requested",revision,0,job.cancel.load()?"client superseded/cancelled":"final tile or error");
         session.progress.set_cancel("Revision complete or superseded");
-        session.set_pause(true); // Notify the native Cycles wait-for-work condition.
+        // At least one transition must notify wait-for-work, including when
+        // the user already paused it. A repeated set_pause(true) alone would
+        // not wake that condition variable after progress cancellation.
+        session.set_pause(true);
+        session.set_pause(false);
         trace_timing("session_wait_begin",revision);
         session.wait();
         trace_timing("session_wait_returned",revision,0,"Cycles session thread parked/ending; no independent GPU queue drain assertion");
@@ -499,6 +521,8 @@ int main(int argc, char** argv) {
     bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false, material_graph = false, object_properties = false, material_bindings = false, material_images = false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
+    std::uint64_t control_epoch = 0, pause_notified = 0;
+    bool preview_route = false;
     std::uint32_t start_request = 0, width = 0, height = 0;
     auto publish = [&](bool final) {
       if (job.progressive) {
@@ -553,6 +577,22 @@ int main(int argc, char** argv) {
         Bytes ack(24);p::WriteU64LE(job.applied_epoch,ack,0);p::WriteU64LE(job.applied_scene,ack,8);p::WriteU64LE(job.applied_render,ack,16);
         send(pipe.value,p::MessageType::SceneApplied,session_id,start_request,ack);applied_notified=true;
         trace_timing("scene_applied_ack_sent",revision);
+      }
+      if(started && preview_route && control_epoch)
+      {
+        // A finished revision is already idle. Retain the pause policy for its
+        // successor; do not touch its Session from the transport/control thread.
+        if(job.done.load(std::memory_order_acquire) && (job.error.empty() || job.error_code==9))
+          job.pause_applied.store(job.pause_requested.load(std::memory_order_acquire),std::memory_order_release);
+        const auto applied=job.pause_applied.load(std::memory_order_acquire);
+        if(applied && applied!=pause_notified && applied==job.pause_requested.load(std::memory_order_acquire))
+        {
+          Bytes ack(cinecycles::preview_control::kBytes);
+          cinecycles::preview_control::Encode(reinterpret_cast<unsigned char*>(ack.data()),control_epoch,applied>>1,(applied&1)!=0);
+          send(pipe.value,p::MessageType::PreviewControlApplied,session_id,start_request,ack);
+          pause_notified=applied;
+          trace_timing("preview_control_ack",revision,0,("sequence="+std::to_string(applied>>1)).c_str());
+        }
       }
       if(started&&!job.done.load(std::memory_order_acquire)&&job.cancel.load()&&job.cancel_tick.load()&&!job.partial_dumped&&GetTickCount64()-job.cancel_tick.load()>1000){
         job.partial_dumped=true;const auto report=cinecycles::worker::FaultLog().Dump("Cancellation still pending; partial cached snapshot before render join",9,false);
@@ -646,7 +686,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6";
+          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1";
           Bytes bytes(sizeof(info));std::memcpy(bytes.data(),info,sizeof(info));
           send(pipe.value,p::MessageType::BuildInfo,session_id,h.request_id,bytes);
         }
@@ -675,6 +715,23 @@ int main(int argc, char** argv) {
       if(job.device_failed) {
         trace_timing("request_rejected_device_fault",revision);
         send_error(pipe.value,session_id,h.request_id,job.error_code,terminal_error,revision);
+        continue;
+      }
+      if(h.type==p::MessageType::PreviewControl)
+      {
+        namespace pc=cinecycles::preview_control;
+        const auto* data=reinterpret_cast<const unsigned char*>(payload.data());
+        if(!persistent || !incremental || !started || !preview_route ||
+            !pc::Valid(data,unsigned(payload.size())) || d::R64(data)!=control_epoch)
+        {send_error(pipe.value,session_id,start_request,3,"Invalid PreviewControl epoch/route/payload",revision);continue;}
+        const auto incoming=(d::R64(data+8)<<1)|d::R32(data+16);
+        const auto previous=job.pause_requested.load(std::memory_order_acquire);
+        if((incoming>>1)<(previous>>1))continue; // Retired command, never undo a newer click.
+        if((incoming>>1)==(previous>>1) && incoming!=previous)
+        {send_error(pipe.value,session_id,start_request,3,"Conflicting PreviewControl sequence",revision);continue;}
+        if(incoming==previous)pause_notified=0; // Idempotent retry may receive the ACK again.
+        else job.pause_requested.store(incoming,std::memory_order_release);
+        trace_timing((incoming&1)?"pause_requested":"resume_requested",revision,0,("sequence="+std::to_string(incoming>>1)).c_str());
         continue;
       }
       const bool denoise_request=h.type==p::MessageType::DenoiseFrame;
@@ -752,7 +809,7 @@ int main(int argc, char** argv) {
         }else if(delta_request) {
           Bytes combined(payload.begin(),payload.begin()+24);combined.insert(combined.end(),scene_data.begin(),scene_data.end());
           d::Transaction transaction;std::string error;
-          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images,(agreed_features & d::kFeatureParticle)!=0) ||
+          if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images,(agreed_features & d::kFeatureParticle)!=0,true) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
             send_error(pipe.value,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
           }
@@ -809,6 +866,9 @@ int main(int argc, char** argv) {
         trace_timing("decode_done",requested_revision);
         }
       }
+      preview_route=persistent && delta_model &&
+        cinecycles::worker::RenderJob(delta_model.get(),int(requested_width),int(requested_height)).route==cinecycles::render::Ipr;
+      control_epoch=delta_model?delta_model->epoch:0;
       revision=requested_revision;width=requested_width;height=requested_height;
       job.cancel_observed=false;job.cancel_tick=0;job.partial_dumped=false;
       job.cancel=false; job.done=false; job.final_written=false; job.generation=0; job.samples=0;

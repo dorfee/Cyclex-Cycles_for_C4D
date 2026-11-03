@@ -59,6 +59,8 @@ maxon::Result<maxon::DataDictionary> Snapshot(GraphCapture& capture,UInt32 root,
 			if(p.node!=entry.id) continue;
 			if(p.type==Wire::Utf8)
 			{
+				// Fixed particle attributes have a documented uniform approximation.
+				if(entry.type==Wire::ParticleColor || entry.type==Wire::ParticleAlpha) continue;
 				// Native viewport texture exchange does not carry an object UV-map
 				// selection. Never silently substitute the first UV for a named one.
 				if(p.bytes.GetCount()>1) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Named UV maps need a viewport assignment adapter."_s);
@@ -121,6 +123,10 @@ maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode& surfac
 	{
 		// Per-channel fallback: an unsupported Normal input must not erase a
 		// valid Base Color image. Unknown varying inputs use their stored default.
+		FeedbackContext address; address.path=String(surface.GetPath().ToString())+String(" / ")+String(port);
+		if(GeIsMainThreadAndNoDrawThread() && document) address.document=document->GetDocumentName().GetString();
+		FeedbackDeferred(FeedbackLevel::Info,"viewport.channel.approximation"_s,
+			String("Constant viewport fallback: ")+String(err.ToString()),address);
 		return ConstantProgram(fallback,hash);
 	};
 	const auto constant=ConstantProgram(fallback,hash) iferr_return;
@@ -240,7 +246,8 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 		// a closure mixture is not advertised as an exact viewport BRDF.
 		if(_solo.IsEmpty()) return defaults("end source is not a Cyclex or Cycles (Blender) surface");
 		const UInt32 type=GraphCapture::NodeType(surfaceAsset);
-		const char *output=type==v::Wire::ImageTexture?"color":type==v::Wire::MaskMultiply?"value":
+		const char *output=type==v::Wire::ImageTexture||type==v::Wire::ParticleColor?"color":
+			type==v::Wire::ParticleAlpha?"alpha":type==v::Wire::MaskMultiply?"value":
 			type==v::Wire::NormalMap||type==v::Wire::Bump?"normal":"color";
 		maxon::DataDictionary program;
 		program.Set(v::kFallback,maxon::Vector(.8)) iferr_return;program.Set(v::kDynamic,false) iferr_return;
@@ -339,13 +346,18 @@ MAXON_METHOD maxon::Result<void> MaterialViewport::ConfigureTextureProviderReque
 
 MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::DataDictionaryObjectRef request,maxon::Int)
 {
-	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"Provider Initialize",err,_diagnosticContext); _programs.Reset();return maxon::OK; };
+	iferr_scope_handler
+	{
+		viewportdiag43::Error(_diagnosticId,"Provider Initialize",err,_diagnosticContext);
+		_programs.Reset();_images.Reset();_resolutions.Reset();_pending.Reset();
+		_prepared=false;_terminal=true;_last=-1;return maxon::OK;
+	};
 	namespace v=viewport39;
 	_diagnosticId=request.Get(viewportdiag43::kTraceId,UInt64(0));
 	_diagnosticContext=FeedbackContext();
 	_diagnosticContext.document=String(request.Get(viewportdiag43::kTraceDocument,maxon::String()));
 	_diagnosticContext.path=String(request.Get(viewportdiag43::kTraceMaterial,maxon::String()));
-	_programs.Reset();_images.Reset();_resolutions.Reset();_pending.Reset();_last=-1;_prepared=false;
+	_programs.Reset();_images.Reset();_resolutions.Reset();_pending.Reset();_last=-1;_prepared=false;_terminal=false;
 	const auto channels=request.Get(v::kPlan,maxon::DataDictionary());
 	const auto ids=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTUREIDS,maxon::Array<maxon::Id>());
 	_requested=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURESIZE,maxon::IntVector2d(256,256));
@@ -402,9 +414,17 @@ maxon::Result<void> ViewportTextureProvider::Decode(ViewportDecodedImage& image,
 	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"Decode",err,_diagnosticContext); image.pixels=nullptr;image.loaded=false;return maxon::OK; };
 	if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"Decode entry"_s,_diagnosticContext);return maxon::OK;}
 	if(image.url.IsEmpty()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Empty image URL"_s,_diagnosticContext);return maxon::OK;}
-	// URL cache handles asset/preset I/O without a C4D document or scene graph.
-	const auto pin=maxon::UrlFileCacheInterface::FindOrCreateUrl(image.url) iferr_return;
-	const auto texture=maxon::ImageTextureInterface::LoadTexture(pin.GetCacheUrl()) iferr_return;
+	// Follow the public UrlFileCache contract: native files are already directly
+	// accessible. Avoid a redundant temp copy (and a stale copy after replacement).
+	// Keep the pin alive through decoding for asset/preset/other virtual URLs.
+	maxon::Url decodedUrl=image.url;
+	maxon::UrlFileCacheEntry pin;
+	if(!maxon::UrlFileCacheInterface::IsAccessible(decodedUrl))
+	{
+		pin=maxon::UrlFileCacheInterface::FindOrCreateUrl(decodedUrl) iferr_return;
+		decodedUrl=pin.GetCacheUrl();
+	}
+	const auto texture=maxon::ImageTextureInterface::LoadTexture(decodedUrl) iferr_return;
 	const Int width=texture.GetWidth(),height=texture.GetHeight();
 	if(width<1 || height<1 || width>65536 || height>65536) return maxon::OK;
 	const Float reduction=Min(1.0,1024.0/Float(Max(width,height)));
@@ -485,6 +505,7 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 	namespace q=viewport39;namespace m=delta::material;
 	if(!id || id>=UInt32(p.nodes.GetCount()) || depth>32) return q::Pixel(p.fallback);
 	const auto& n=p.nodes[id];
+	if(n.type==m::ParticleColor || n.type==m::ParticleAlpha) return q::Pixel(Vector(1));
 	if(n.type==m::UvMap) return q::Sample(Float32(u),Float32(v),0,1);
 	if(n.type==m::Mapping)
 	{
@@ -562,7 +583,12 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 
 MAXON_METHOD maxon::Result<void> ViewportTextureProvider::ComputeIteration(const maxon::JobRef parent)
 {
-	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"ComputeIteration",err,_diagnosticContext); _pending.Reset();_last=_resolutions.GetCount();return maxon::OK; };
+	iferr_scope_handler
+	{
+		viewportdiag43::Error(_diagnosticId,"ComputeIteration",err,_diagnosticContext);
+		_pending.Reset();_terminal=true;return maxon::OK;
+	};
+	if(_terminal) return maxon::OK;
 	if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"ComputeIteration entry"_s,_diagnosticContext);return maxon::OK;}
 	if(!_prepared) {Prepare(parent) iferr_return;}
 	if(parent.IsCancelled() || !_prepared || _last+1>=_resolutions.GetCount()) return maxon::OK;
@@ -603,7 +629,9 @@ MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> ViewportTex
 {
 	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"TakeOutput",err,_diagnosticContext);return err;};
 	maxon::nodes::PreviewImageProviderOutput output;
-	const Bool final=_pending.IsEmpty() || _last+1>=_resolutions.GetCount();
+	// An empty poll before ComputeIteration is not completion. Publish final only
+	// after the last scheduled iteration or an explicit terminal failure.
+	const Bool final=_terminal || (_prepared && _last+1>=_resolutions.GetCount());
 	Int emitted=0;
 	for(const auto& result:_pending)
 	{

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "shared/protocol_v1.h"
+#include "shared/preview_control.h"
+#include <array>
+#include <cstring>
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
@@ -84,6 +87,45 @@ void HeaderTests()
     }
 }
 
+// A literal command fixture checks the independently documented 24-byte ABI,
+// including reserved fields. Never executes the worker or Cinema.
+void PreviewControlTests()
+{
+    namespace pc = cinecycles::preview_control;
+    const std::array<unsigned char, 24> golden = {
+        1,0,0,0,0,0,0,0, 2,0,0,0,0,0,0,0, 1,0,0,0, 0,0,0,0
+    };
+    CHECK(pc::Valid(golden.data(), unsigned(golden.size())));
+    CHECK(!pc::Valid(nullptr, 24));
+    for (unsigned n = 0; n < 24; ++n) CHECK(!pc::Valid(golden.data(), n));
+    CHECK(!pc::Valid(golden.data(), 25));
+    std::array<unsigned char, 24> encoded{};
+    pc::Encode(encoded.data(), 1, 2, true);
+    CHECK(encoded == golden);
+    for (unsigned offset : {0u, 8u}) {
+        auto bad = golden; bad[offset] = 0;
+        CHECK(!pc::Valid(bad.data(), 24)); // zero epoch/sequence
+    }
+    for (unsigned offset : {17u,18u,19u,20u,21u,22u,23u}) {
+        auto bad = golden; bad[offset] = 1;
+        CHECK(!pc::Valid(bad.data(), 24));
+    }
+    auto bad = golden; bad[16] = 2;
+    CHECK(!pc::Valid(bad.data(), 24));
+    bad = golden; bad[15] = 0x80;
+    CHECK(!pc::Valid(bad.data(), 24)); // packed sequence cannot overflow
+    pc::Encode(encoded.data(), 1, pc::kMaxSequence, false);
+    CHECK(pc::Valid(encoded.data(), 24));
+    for (const char* text : {"PreviewControl=1", "worker=x PreviewControl=1 LightDesc=1"})
+        CHECK(pc::HasCapability(text, unsigned(std::strlen(text))));
+    for (const char* text : {"", "PreviewControl=10", "XPreviewControl=1", "PreviewControl=1X", "PreviewControl=0"})
+        CHECK(!pc::HasCapability(text, unsigned(std::strlen(text))));
+    CHECK(!pc::HasCapability(nullptr, 15));
+    CHECK(p::IsKnownMessageType(pc::kRequest) && p::IsKnownMessageType(pc::kApplied));
+    static_assert(unsigned(p::MessageType::PreviewControl) == pc::kRequest, "Request ID must match the transport");
+    static_assert(unsigned(p::MessageType::PreviewControlApplied) == pc::kApplied, "ACK ID must match the transport");
+}
+
 void HandshakeTests()
 {
     const auto golden = Bytes({1, 0, 1, 0, 3, 0, 0, 0});
@@ -163,6 +205,7 @@ void Utf8Tests()
 int main()
 {
     HeaderTests();
+    PreviewControlTests();
     HandshakeTests();
     ErrorTests();
     Utf8Tests();

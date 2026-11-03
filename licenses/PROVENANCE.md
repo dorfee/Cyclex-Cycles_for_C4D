@@ -1,5 +1,269 @@
 # Происхождение заимствованного кода
 
+## 2026-11-03 — RenderView Test Pause/Resume (source only)
+
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 public Session::set_pause,
+Session::run_wait_for_work / progress cancellation and existing worker Session reuse
+are the native basis (Apache-2.0, Blender Foundation attribution retained). Read-only
+source reference; no upstream files or SVM changed. Existing original GPL-3.0-or-later
+Windows client transfer/cleanup, named LightDesc capability pattern, GeDialog button/
+Timer/SpecialEventAdd and Interlocked owned-state snapshots are reused. Original glue
+adds optional PreviewControl=1 request/ACK with epoch/sequence, packed UI generation,
+idle servicing and bounded ACK timeout. All32 feature bits are occupied/retired;
+no retired bit reused. Existing envelope1/MaterialDesc6 and serialized plugin IDs
+remain. Native pause is cooperative and is not GPU drain proof; cancel transitions
+wake an already-paused wait condition before joining. No second renderer, scheduler,
+Python UI, new std types in plugin, build/install/host/worker/render or test run.
+
+## 2026-11-03 — UV provenance observations (source only)
+
+Existing original GPL-3.0-or-later IncrementalScene UV capture and Feedback
+are reused with public SDK2026.3 BaseTag::GetObject, VariableTag::GetDataCount,
+UVWTag::GetDataAddressR and the already-read native tag metadata. Owned bounded
+text records observed domains/map rejection; no second UV array traversal.
+Worker reuses its ObjectHandle UV registry, pinned Cycles AttributeSet::find,
+shared diagnostic UTF-8 validator and negotiated Binding observations. Original
+reporting glue adds named flags, failed consumer and bounded inventory, deduped by
+payload. No SDK/upstream code copied, new dependency/logger/decoder, material or
+coordinate selection, mesh/shader/SVM/IPC schema change. Runtime Corn Plant cause
+is not inferred. No build/install/test/host/worker run.
+
+## 2026-11-03 — material polling/readiness (source only)
+
+Existing original GPL-3.0-or-later IncrementalScene, MaterialImageResolution
+acquire/release completion, Maxon JobRef/service IO queue and UrlFileCacheEntry
+pins reused. Public SDK2026.3 GraphModel::GetModificationStamp and C4D GetDirty
+remain the source observation mechanisms. Original minimal glue tracks observed
+ready transitions on the main thread, records a pre-capture resource revision,
+deduplicates selected/background visits and retains rotating registry progress.
+The conservative2s sweep, four-job capacity and5s failure retry remain. The same
+gate serves IPR/resource-only/Final. No new scheduler, graph observer service,
+std types, scene mutation, worker/wire/SVM change or upstream implementation copied.
+No build/install/test/host/worker run or measured performance claim.
+
+## 2026-11-03 — Feedback/OCIO source-only continuation
+
+Existing original GPL-3.0-or-later Feedback queue, Maxon BaseArray/String/
+MessageData/GeDialog and Windows SRW/file/event APIs reused. Original glue adds
+severity-aware repeats, adjacent equal local payload occurrence counts, bounded
+journal aggregation/final count flush, entry-prefix/cooperative dequeue and batch
+notifications; worker diagnostic
+payloads, ring, first-error and wire protocols are unchanged. No new logger,
+service or third-party dependency. SDK c4d_basecontainer/GeData parameter typing
+and c4d_basedocument.h GetColorConverter documented dummy behavior inform checked
+OCIO config/profile error paths. Disabled output skips unused config/list setup;
+accepted controls are restored on refusal, and existing Undo/document checks guard
+publication. No runtime crash fix is claimed; no build,
+installation, host/worker/render or automated test run.
+
+## 2026-11-03 — autonomous source-only settings/Look preparation
+
+Public SDK2026.3 lib_description.h and example.main objectdata_descriptions,
+plus Maxon specialist VideoPost top-level tab pattern:
+https://developers.maxon.net/forum/topic/10999/how-access-to-the-listview-from-videopost
+Existing description/Maxon ColorProfileConvert adapter reused. Original
+GPL-3.0-or-later glue groups existing54 fields, retains serialized IDs/defaults,
+and shares adjustment/alpha association helpers across RenderView/PV. New document
+3910 corrections flag has compatible true default; no worker/wire/SVM changes.
+Particle Color/Alpha authoring also reuses existing JSON description processor,
+SDK graph AddChild/Connect/transaction and BaseDocument Undo; fixed attribute names
+route to existing pinned Cycles AttributeNode Color/Fac (already in worker).
+Original UI glue adds explicit preset and a labelled uniform viewport approximation;
+no SVM, typed User Data or wire contract extension. Viewport completion uses the
+existing SDK example.nodes iteration lifecycle, with original terminal-error glue.
+Public core.framework/urlfile_cache.h IsAccessible/UrlFileCacheEntry pattern is
+used for direct filesystem decode and pinned virtual URLs.
+RS image option preservation reuses existing Color Space/interpolation ports;
+no new decode/OCIO/gamut implementation or hidden gamma compensation.
+This is source preparation only: no build/install/test/host or worker run.
+
+## 2026-11-03 — Stage 1 Float32 RGBA / preview PNG alpha (source only)
+
+Existing pinned Cycles Combined/Background/Principled alpha and original
+GPL-3.0-or-later reader/transport retained. Public SDK2026.3 c4d_basebitmap.h
+BaseBitmap::AddChannel(internal, straight), SetPixelCnt and SAVEBIT::ALPHA reused
+for the existing PNG8 saver; c4d_tools.h VPBuffer Float32 SetLine and existing
+separate alpha allocation retained, explicit alpha-buffer validation added.
+MultipassBitmap::SetMasterAlpha now also links preallocated Team alpha.
+
+Original glue: immutable prepared Float32 RGBA + display RGB/frame IDs, atomic
+publication, snapshot pin before FileSelect, standard associated alpha-over and
+one unassociation at the straight PNG encoder boundary. Reference layers now
+reuse SDK BaseBitmap::Init native allocation and GetPixelCnt RGBf/GRAYf, avoiding
+the previous 8-bit GetPixel/GetAlphaPixel intermediary before composition; ICC
+conversion is retained and never applied to alpha. Checker is display-only;
+no custom codec/tonemapper/foreign shader/wire changes. Maxon public bitmap and
+MultipassBitmap manuals consulted alongside installed SDK; SetLine association
+is undocumented, so existing native associated convention was not switched.
+Native PNG8/16/EXR and Straight Alpha acceptance remains required. Stage 2–4
+UI/color/sequence changes are deferred. No build/install/test or app/worker run.
+
+## 2026-11-02 — repeated dual IPR crash, passive phase diagnostics (source only)
+
+Native report/minidump read and archived locally, never public assets. Public
+SDK2026.3 c4d_basecontainer.h type contract, example.main asynctest/customdata
+BFM_ACTION pattern and liquidtool Float VSCROLL checked; no new foreign code
+copied. Original GPL-3.0-or-later glue reuses existing Feedback JSONL and
+BaseContainer::GetType for bounded UI/capture/color phase/type records outside
+Draw. No behavior/scene/worker/protocol change or claimed crash fix. Offline
+exception parsing is read-only diagnostics, not a host/test/repro execution.
+No build/install or app/worker/render run in this follow-up.
+
+
+## 2026-11-02 — authorized dual IPR release
+
+Explicit user build/replace command: Plugin Release local-20261102-213406-080
+completed (SDK2026.3). Installed only the changed Cyclex DLL; all 29 package files
+match SHA256. Worker 2026.11.02.worker-lights-v1 and INI unchanged. Full rollback,
+121-file source snapshot/manifest and matching PDB retained. Native reports are
+local private evidence; no host/UI/automated test, app/worker launch or render.
+Build success does not establish the crash cause or runtime correctness.
+See docs/releases/current.md for hashes, package, logs and backup.
+
+
+## 2026-11-02 — separate original IPR and RenderView (Test), source only
+
+Original GPL-3.0-or-later source from the saved installed package
+`build/manual/20261102-171814-090-all/source/plugin/source/preview.cpp` restored as
+`preview_legacy.inc`, with command name/route guard and one observer dispatch.
+Current RenderView preserved in `preview_test.inc`; `preview.cpp` registers both.
+Original command ID/RestoreLayout stay with IPR, additive dev ID is for Test.
+Capture/worker/protocol unchanged; independent UI ownership, mutual exclusion
+and final/shutdown routing are our glue, not another renderer implementation.
+
+Public SDK2026.3 c4d_gui.h GeUserArea member ownership, DrawRectangle/DrawBitmap,
+InputEvent/SendParentMessage, GeDialog HideElement/LayoutChanged and Timer/CoreMessage
+reused for square channel/settings controls and deferred layout after click.
+BitmapButtonCustomGui/AddRadioGroup were removed from the experimental module.
+Existing preferences artwork/PNG attribution below still applies. The crash cause
+is unproven; latest native report/minidump archived locally, never public assets.
+Read-only MCP/status and source/diff inspection only; no build/install, panel action,
+automated test or render. Python GeUserArea/GeDialog public SDK was consulted for
+architecture advice; no Python frontend/script renderer implemented or executed.
+
+
+
+## 2026-11-02 — authorized RenderView release
+
+Explicit user build/replace command, no tests. Release plugin
+`local-20261102-204927-917` and worker build completed; installation keeps
+INI and unchanged worker, adds preferences resources. Full rollback and receipt:
+[releases/current](../docs/releases/current.md). Two mixed String expressions
+were made explicitly cinema::String for SDK overload resolution. No app,
+MCP/UI/automated test or render was started. Earlier source-only entries below
+record preparation history; this paragraph records build/install only.
+
+## 2026-11-02 — Cyclex RenderView native panel and settings toggle (source only)
+
+Original GPL-3.0-or-later GeDialog/GeUserArea layout and presentation-only glue.
+Public SDK2026.3 customgui_bitmapbutton.h, example.assets bitmap-toggle usage,
+c4d_gui.h HideElement/LayoutChanged, AddRadioGroup/AddEditSlider and
+GeUserArea InputEvent/MouseDrag contracts reused. Existing Preview command ID,
+RestoreLayout, scene/worker lifecycle and protocol are unchanged. No HTML UI
+is embedded in Cinema. No build, install, app launch or automated test run.
+
+Settings artwork: user-referenced Blender Foundation/contributors
+`release/datafiles/icons_svg/preferences.svg`, GPL-2.0-or-later (same upstream
+icon source attribution as camera/light below). The original is copied unchanged
+as `plugin/res/icons/cyclex_preferences.svg`; bundled sharp rasterizes recolored
+#00FFC4/#B4B8BE transparent 64px PNG states. Upstream file is unchanged.
+
+## 2026-11-02 — native IPR Color & Layers (source only)
+
+Original GPL-3.0-or-later presentation glue extending the existing attributed
+Maxon examples_ocio.cpp profile conversion and async GeDialog/DisplayPreparation.
+Public SDK2026.3 headers checked: c4d_basedocument.h (CopyLinearWorkflow,
+UpdateOcioColorSpaces, profile/name access), c4d_basebitmap.h (PNG/ICC/alpha),
+c4d_videopostdata.h (GetColorProfileInfo), c4d_tagdata.h (RGB24 icon contract)
+and gui.h (SCROLLGROUP_VERT). No private OCIO factory/processor API, custom
+AgX/ACES curve, SDK changes, worker/protocol change or third-party decoder.
+Reference layers use ordinary display alpha-over; originals remain unchanged.
+Tag/menu loading explicitly resolves res/icons and copies into RGB24 + alpha;
+existing SVG/PNG attribution below remains applicable. Preparation was limited
+to source/resource reading, edits and diff; no build/install/app/test/render run.
+
+## 2026-11-02 — scene converter, passive Camera/Light tags and menu cleanup
+
+Original GPL-3.0-or-later UI/batch ownership glue. Reuses existing attributed
+modeless converter transaction/rollback, tag initialization and IsSceneLight
+adapter; public SDK2026.3 BaseTag::Alloc/BaseObject::InsertTag, BaseDocument
+AddUndo/NEWOBJ and BaseContainer::RemoveIndex menu-resource APIs checked in local
+headers. No new renderer/reader or third-party implementation. Technical IDs and generated caches unchanged. Follow-up user request enables
+Lights/Cameras and renderer switching by default. Existing public RenderData /
+BaseVideoPost lifecycle, InitRenderSettings and container/BITS/NEWOBJ Undo APIs
+are reused; renderer selection changes only through the explicit Convert action,
+not Analyze or checkbox toggling. No renderer implementation is introduced. Source/diff inspection
+only during preparation. Release follow-up: explicitly authorized build/install
+local-20261102-171814-090 completed, including prior tag resource grammar corrections.
+No automated/host/UI test, Cinema/worker launch or render was performed.
+
+
+## 2026-11-02 — tag CYCLE resource syntax (source only)
+
+Public Maxon LONG/CYCLE description grammar and existing attributed LuxC4D
+.res/.h/.str pattern reused. Inline labels moved into string tables; additive
+local enum aliases retain all numeric parameter/choice values. REAL initialization
+stays in existing InitObjectTag; display-unit bounds corrected without changing
+stored radians/fractions or capture code. Original GPL-3.0-or-later adapter glue,
+no SDK/upstream changes. Read-only existing-scene MCP only; no build/install,
+scene edits, automated test, app launch or new render.
+Primary references:
+https://developers.maxon.net/docs/cpp/2026_0_0/page_descriptionresource__l_o_n_g.html
+and https://developers.maxon.net/docs/cpp/2026_0_0/page_description_resource.html .
+
+## 2026-11-02 — startup resource correction
+
+Read-only user-authorized MCP inspection of existing descriptions/NodeSpace,
+SDK2026.3 datatype.h/datadescription_data.h and Description resource format.
+Own glue/aliases and serialized numeric-default correction, GPL-3.0-or-later;
+all previous numeric/plugin/node/port IDs retained. No SDK/upstream code modified.
+Primary references: https://developers.maxon.net/docs/cpp/25_113/page_description_resource.html
+and https://developers.maxon.net/docs/cpp/2026_2_0/page_manual_nodedata_getddescription.html .
+No scene edits or render/test run in this correction step. Follow-up explicitly
+authorized Release build/install: local-20261102-161804-192; no Cinema/worker launch.
+The existing SDK build and original packaging glue publish Cyclex.xdl64 under
+plugins/Cyclex by user request; stable numeric/asset/port/module IDs, INI and worker
+technical names remain unchanged. No new third-party implementation introduced.
+
+## 2026-11-02 — native / RS light adapter (source only)
+
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Blender Foundation,
+Apache-2.0: scene/light.{h,cpp}, shader_nodes, ShaderGraph, ImageManager/OIIO,
+util/ies and util/path are called directly. Ready Point/Spot/Area/Sun/Background,
+ImageTexture/EnvironmentTexture/IESLight/Background/AddClosure/LightPath and
+math nodes are reused. No kernel, image decoder or IES parser is copied/forked.
+Blender 3894a0daa57f61a2c73c20156ef50817c1808170 intern/cycles/blender/light.cpp
+is an API/mapping reference (Apache-2.0), including native World object setup.
+
+Public SDK2026.3 olight.h/orslight.h/drsfile.h, AssetData/MSG_GETALLASSETS and the
+existing SDK URL-file-cache / Team Render resolver supply source values/files.
+Existing attributed LuxC4D capture/tag hierarchy patterns remain in use. New
+source selection, light wire schema, capability guard, resource/state/World glue
+are original Cinecycles GPL-3.0-or-later. No SDK or reference checkout modified.
+[Contract and unverified acceptance](../docs/reference/light-settings.md).
+Source preparation performed no build/tests/launch. Release follow-up 2026-11-02:
+explicitly authorized build/install completed (local-20261102-153341-990, 2026.11.02.worker-lights-v1);
+no tests, application/worker launch or render. SDK signature corrections are
+own glue, upstream unchanged. See docs/releases/current.md.
+
+## 2026-11-02 — tag overrides and icons
+
+Own GPL-3.0-or-later source/tag selection and persistence glue, extending the
+existing attributed LuxC4D tag/export adapter. Public SDK2026.3 NodeData
+GetDParameter/SetDParameter/GetDEnabling, BaseContainer, AutoBitmap and plugin
+registration contracts checked against local headers/examples. Existing pinned
+Cycles camera/Point/Area/Object APIs and Blender lens aperture/sensor-axis
+conventions reused, no kernel or upstream changes and no new rasterizer.
+
+Camera/light artwork: Blender Foundation and contributors, GPL-2.0-or-later,
+Blender SHA 3894a0daa57f61a2c73c20156ef50817c1808170,
+release/datafiles/icons_svg/{outliner_ob_camera,outliner_ob_light}.svg.
+Copies recolored to #00FFC4 and rasterized to transparent PNG with bundled sharp;
+originals untouched. Object artwork supplied by the user in
+icons/Cyclex_object_tag.svg, resource copy recolored/resized; no claim of Blender
+authorship for it. SVG/PNG resources shipped in plugin/res/icons.
+[Fields and unverified acceptance](../docs/reference/tag-settings.md).
+
 ## 2026-11-02 — Cyclex native image drop and category
 
 Own GPL-3.0-or-later registration/metadata/presentation glue. Public Maxon
@@ -9,7 +273,7 @@ the SDK native texture node documentation and example.assets CategoryAsset
 creation pattern; no SDK implementation or upstream source was changed.
 Existing Maxon example.nodes attribution and image/viewport adapter provenance
 remain in place. No new renderer, shader kernel or image decoder added.
-[Scope](../docs/plans/authoring.md).
+[Scope](../docs/reference/node-authoring.md).
 
 ## 2026-11-01 — particles review fixes (source-only)
 
@@ -24,7 +288,7 @@ intern/cycles/blender/pointcloud.cpp, SHA
 Maxon SDK2026.3 lib_particlegroupobject.h read as the public API contract;
 SDK implementation not copied or redistributed. Existing LuxC4D attribution
 remains in scene_export.cpp. No custom particle simulator/rasterizer added.
-[Scope and limits](../docs/plans/particles.md).
+[Scope and limits](../docs/reference/particles.md).
 
 ## 2026-10-31 — converter panel .45
 
@@ -33,7 +297,7 @@ converter Fill/Plan/Undo and project Preview/Feedback CommandData ownership.
 Public Maxon SDK2026.3 AddRadioGroup/AddChild/ASYNC/RestoreLayout usage checked
 against c4d_gui.h and example.main/source/gui/gedialog_gadgets.cpp. No substantial
 new SDK implementation copied, no upstream/SDK source changed.
-[Scope](../docs/plans/materials-rendering.md).
+[Scope](../docs/reference/materials.md).
 
 
 ## 2026-10-31 — P0 CUDA diagnostics .45
@@ -61,7 +325,7 @@ local DunHouGo renderEngine AddSprite; no implementation copied or executed.
 Sprite semantics checked against Maxon help and public native description via
 GetBaseListForNode; retained raw diagnostic metadata is project evidence, not
 redistributed RS implementation. No upstream/vendor source changed.
-[Scope/status](../docs/plans/materials-rendering.md).
+[Scope/status](../docs/reference/materials.md).
 
 ## Viewport V0 diagnostics — 2026-10-31
 
@@ -77,7 +341,7 @@ The prior MCP inspection was read-only. [Scope](../docs/issues/materials-viewpor
 Own GPL-3.0-or-later boundary glue reuses public SDK2026.3 assets.h repository
 scope/dependency/FindLatestAsset, idandversion.h tuples and existing UrlFileCache.
 No foreign code copied, added dependency or vendor changes. Existing SDK example
-and resolver attributions remain. [Evidence](../docs/plans/materials-rendering.md).
+and resolver attributions remain. [Evidence](../docs/reference/materials.md).
 
 
 ## .42 Office materials/Flat — 2026-10-30
@@ -169,7 +433,7 @@ util/image_metadata.{h,cpp}, Mapping/NormalMap/Bump API are reused unchanged, Ap
 Local CV-ConvertToPBR, AR scripts and TexToMatO were read for API/design facts; no source
 text or renderer code copied. No license grant inferred for local proprietary/unknown
 packages. No downloads, packages, archived binaries or reference sources modified/run.
-Detailed source paths and limitations: docs/plans/materials-rendering.md.
+Detailed source paths and limitations: docs/reference/materials.md.
 
 | Файлы в Cinecycles | Источник и SHA | Исходная лицензия | Изменения / уведомления |
 |---|---|---|---|
@@ -235,7 +499,7 @@ SDK/upstream files are read-only and not copied wholesale. Existing Maxon SDK/sa
 
 ## Preview bulk conversion / bitmap reuse (2026-10-22)
 
-preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cinecycles GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/plans/materials-rendering.md.
+preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cinecycles GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/reference/materials.md.
 
 ## Build2026.10.22.05 source-only: normals/materials and responsive display
 
@@ -645,7 +909,7 @@ no code copied/executed), renderEngine material_maker role/valid-path rules,
 official Boghma/Poliigon pages and M-Jigar Megascans fix README. Public SDK APIs
 were used directly; third-party modules were not installed, copied or run.
 Read-only MCP scene diagnosis was user-requested. No scene edits, tests, build
-or installation in this source-preparation step. See docs/plans/materials-rendering.md (current scope; original checkpoint in Git/backup).
+or installation in this source-preparation step. See docs/reference/materials.md (current scope; original checkpoint in Git/backup).
 
 
 ## 2026-10-29 — PLAN-16 automatic PBR / Feedback / camera (.38 source)
@@ -696,4 +960,25 @@ existing corner/topology UV serializer and worker binding. Native geometry is no
 reimplemented; SDK code is called, not copied. New cache/publication/retry glue is
 Cinecycles GPL-3.0-or-later. The published opmg/texopmg contract and actual texture
 axis/offset behavior still require host acceptance. No upstream files were modified.
-[Details](E:/VIBECODE/Cinecycles/docs/plans/materials-rendering.md).
+[Details](E:/VIBECODE/Cinecycles/docs/reference/materials.md).
+
+## B1 source receipts — 2026-11-03, source only
+
+`tools/manual_build.ps1` extends the existing own GPL-3.0-or-later build helper.
+It uses built-in PowerShell Get-FileHash, public .NET ZipArchive/SHA256/File.Replace
+and read-only Git HEAD/diff commands. No archive format, compiler, installer,
+third-party SDK, renderer or runtime is reimplemented or copied. The observed
+working-tree snapshot does not claim isolated inputs, matching symbols or a full
+Cycles runtime. Script/source preparation only: no CheckOnly/build/test/install.
+
+## Save Here / alpha / AOV catalog — 2026-11-03, source only
+
+Own GPL-3.0-or-later adapter reuses the existing final-frame/common-Look code and
+public Maxon 2026.3 VideoPost, description, token, BaseBitmap::Save/AddChannel,
+MultipassBitmap::Alloc/GRAYf APIs, and Windows MoveFileEx. The SDK example.main
+vpcolorize/paint_saver_test and example.image color management patterns were
+consulted as API references; no SDK implementation/private UI/codecs copied.
+`shared/aov.h` records factual pass names/channels/dependencies from pinned Cycles
+Apache-2.0 scene/pass.cpp/get_info. All export routes remain unavailable; no new
+kernel/pass implementation or capability is claimed. Existing attribution retained.
+Source reading/diff only: no compilation, script/codec/host/render/test/install run.

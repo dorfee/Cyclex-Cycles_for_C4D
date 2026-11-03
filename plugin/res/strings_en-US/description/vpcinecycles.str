@@ -1,6 +1,6 @@
 STRINGTABLE vpcinecycles
 {
-	vpcinecycles "Cyclex (Prototype)";
+	vpcinecycles "Cyclex";
 	CC_GROUP_SAMPLING "Cycles settings";
 	CC_STATUS "Render Settings v1. [X] = unavailable. New routes require host acceptance.";
 	CC_DEVICE "Device";

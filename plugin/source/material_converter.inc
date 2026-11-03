@@ -67,8 +67,8 @@ maxon::Result<maxon::GraphNode> Image(const maxon::nodes::NodesGraphModelRef& gr
  const auto retained=stored.GetValueOrDefault().Get<maxon::Url>() iferr_return;
  if (retained!=field.image)
   return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Image URL was not retained by the target graph."_s);
- Option(image,"interpolation",field.interpolation=="closest"_s?"closest":"linear") iferr_return;
- const char *space=color=="non_color"_s?"non_color":(color=="srgb"_s?"srgb":"auto");
+ Option(image,"interpolation",field.interpolation=="closest"_s?"closest":(field.interpolation=="cubic"_s?"cubic":(field.interpolation=="smart"_s?"smart":"linear"))) iferr_return;
+ const char *space=color=="non_color"_s?"non_color":(color=="srgb"_s?"srgb":(color=="linear_srgb"_s?"linear_srgb":"auto"));
  Option(image,"colorspace",space) iferr_return;
  Option(image,"extension",field.extension=="clip"_s?"clip":(field.extension=="extend"_s?"extend":(field.extension=="mirror"_s?"mirror":"repeat"))) iferr_return;
  // Channel-packed maps never un-premultiply unrelated RGB data from alpha.
@@ -221,7 +221,12 @@ String ResultName(Action action)
  }
  return "Invalid result"_s;
 }
-struct Options { Bool standard=true,all=false,strict=false,textureNames=false,applyGuessed=false,rereadSource=false;Action action=Action::CopyAndAssign; };
+struct Options
+{
+ Bool standard=true,all=true,strict=false,textureNames=true,applyGuessed=true,rereadSource=false;
+ Bool lightTags=true,cameraTags=true,switchRenderer=true;
+ Action action=Action::AddSpace;
+};
 struct Assignment { TextureTag *tag=nullptr;BaseMaterial *oldMaterial=nullptr,*replacement=nullptr; };
 Bool AppliesShading(const Plan& plan) {return !plan.imagesOnly || (plan.textureSet && plan.applyTextureSet); }
 maxon::Result<void> GatherTags(BaseObject *object, const maxon::BaseArray<Plan>& plans, maxon::BaseArray<Assignment>& tags, UInt32 depth=0)
@@ -241,28 +246,91 @@ maxon::Result<void> GatherTags(BaseObject *object, const maxon::BaseArray<Plan>&
  }
  return maxon::OK;
 }
+// The converter owns only detached new tags until the common publication Undo.
+// Walk authored document objects, never generated caches or the editor camera.
+struct SceneTagPlan
+{
+ BaseObject *host=nullptr;
+ BaseTag *prepared=nullptr;
+ Int32 type=0;
+ Bool inserted=false;
+};
+struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0; };
+maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
+ maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,UInt32 depth=0)
+{
+ iferr_scope;
+ if(!options.lightTags && !options.cameraTags)return maxon::OK;
+ if(depth>1024)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Object hierarchy too deep for camera/light tag preparation."_s);
+ for(;object;object=object->GetNext())
+ {
+  Int32 type=0;
+  const Bool camera=object->IsInstanceOf(Ocamera)||object->IsInstanceOf(Orscamera);
+  if(options.cameraTags && camera){type=kCinecyclesCameraTagId;++counts.cameras;}
+  else if(options.lightTags && IsSceneLight(object)){type=kCinecyclesLightTagId;++counts.lights;}
+  if(type)
+  {
+   if(object->GetTag(type))
+   {if(type==kCinecyclesCameraTagId)++counts.cameraExisting;else ++counts.lightExisting;}
+   else
+   {auto& plan=tags.Append() iferr_return;plan.host=object;plan.type=type;}
+  }
+  GatherSceneTags(object->GetDown(),options,tags,counts,depth+1) iferr_return;
+ }
+ return maxon::OK;
+}
 maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool apply, String& report)
 {
  iferr_scope;
  if (!doc || !GeIsMainThreadAndNoDrawThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Conversion requires the main thread outside drawing."_s);
- if (!g_spaceReady) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Cyclex node space is not ready."_s);
  StopAllThreads();
  maxon::BaseArray<Plan> plans;Int skipped=0;
- finally {for (auto& plan:plans) if (plan.prepared && !plan.prepared->GetDocument()) BaseMaterial::Free(plan.prepared);StatusClear();};
+ maxon::BaseArray<SceneTagPlan> sceneTags;
+ SceneTagCounts sceneTagCounts;
+ RenderData *renderData=options.switchRenderer?doc->GetActiveRenderData():nullptr;
+ if(options.switchRenderer && !renderData)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"No active Render Settings; the scene was not changed."_s);
+ BaseVideoPost *renderSettings=options.switchRenderer?FindRenderSettings(doc):nullptr;
+ const Bool selectRenderer=renderData && renderData->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId;
+ const Bool createSettings=options.switchRenderer && !renderSettings;
+ const Bool enableSettings=renderSettings && renderSettings->GetBit(BIT_VPDISABLED);
+ const Bool rendererWork=selectRenderer||createSettings||enableSettings;
+ BaseVideoPost *preparedSettings=nullptr;
+ Bool settingsInserted=false;
+ finally
+ {
+  for(auto& plan:plans)if(plan.prepared && !plan.prepared->GetDocument())BaseMaterial::Free(plan.prepared);
+  for(auto& plan:sceneTags)if(plan.prepared && !plan.inserted)BaseTag::Free(plan.prepared);
+  if(preparedSettings && !settingsInserted)BaseVideoPost::Free(preparedSettings);
+  StatusClear();
+ };
  AutoAlloc<AtomArray> selected;
  if (!selected) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
  doc->GetActiveMaterials(*selected);
- report="Cyclex Material Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
+ const Bool materialsChosen=options.all?doc->GetFirstMaterial()!=nullptr:selected->GetCount()!=0;
+ if(materialsChosen && !g_spaceReady) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,
+     String("Cyclex node space initialization failed at ")+String(g_spaceInitStep)+String(": ")+String(g_spaceInitError)+
+     String(". Check the installed res/nodes database; source materials and assignments were not changed."));
+ report="Cyclex Scene Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
  report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender)")+
   String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action)+
   String(" strict=")+String::IntToString(options.strict?1:0)+String(" filename_guess=")+String::IntToString(options.textureNames?1:0)+
-  String(" apply_guessed=")+String::IntToString(options.applyGuessed?1:0)+String(" reread_source=")+String::IntToString(options.rereadSource?1:0)+String("\n");
- if (!options.all && !selected->GetCount()) {report+="Select materials in Material Manager or choose All materials.\n"_s;return maxon::OK;}
+  String(" apply_guessed=")+String::IntToString(options.applyGuessed?1:0)+String(" reread_source=")+String::IntToString(options.rereadSource?1:0)+
+  String(" light_tags=")+String::IntToString(options.lightTags?1:0)+String(" camera_tags=")+String::IntToString(options.cameraTags?1:0)+
+  String(" switch_renderer=")+String::IntToString(options.switchRenderer?1:0)+String("\n");
+ report+=options.switchRenderer?
+  (rendererWork?String("Renderer: prepare/select Cyclex on Convert; existing Cyclex settings are retained.\n"):
+                String("Renderer: Cyclex already selected and ready; no change needed.\n")):
+  String("Renderer: switch option is off.\n");
+ GatherSceneTags(doc->GetFirstObject(),options,sceneTags,sceneTagCounts) iferr_return;
+ report+=String("Scene tags (all document lights/cameras): Light new=")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
+  String(" existing=")+String::IntToString(sceneTagCounts.lightExisting)+String("; Camera new=")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+
+  String(" existing=")+String::IntToString(sceneTagCounts.cameraExisting)+String(". New tags: all Override groups OFF; existing tags unchanged.\n");
+ if(!materialsChosen)report+="No materials in the chosen scope; enabled camera/light tag preparation can still run.\n"_s;
  maxon::BaseArray<AssetEntry> sourceAssets;
  Filename lastAssetPath;
- const auto assetResult=GetAllAssets(doc,false,sourceAssets,lastAssetPath,
+ const auto assetResult=materialsChosen?GetAllAssets(doc,false,sourceAssets,lastAssetPath,
   ASSETDATA_FLAG::TEXTURESONLY|ASSETDATA_FLAG::NOSUBSTANCES|ASSETDATA_FLAG::MULTIPLEUSE|
-  ASSETDATA_FLAG::DONOTRESOLVE|ASSETDATA_FLAG::CURRENTTAKEONLY);
+  ASSETDATA_FLAG::DONOTRESOLVE|ASSETDATA_FLAG::CURRENTTAKEONLY):GETALLASSETSRESULT::OK;
  if (assetResult==GETALLASSETSRESULT::FAILED)
   report+="[!] SDK asset inventory failed; owned classic Bitmaps are still inspected. Node-provider resources may be incomplete.\n"_s;
  for (BaseMaterial *material=doc->GetFirstMaterial();material;material=material->GetNext())
@@ -329,8 +397,19 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
   plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
- if (!apply || !ready)
- {report+=String("Ready: ")+String::IntToString(ready)+String("; skipped: ")+String::IntToString(skipped)+String("; scene unchanged.\n");return maxon::OK;}
+ if (!apply || (!ready && sceneTags.IsEmpty() && !rendererWork))
+ {report+=String("Ready materials: ")+String::IntToString(ready)+String("; ready new tags: ")+String::IntToString(sceneTags.GetCount())+
+   String("; skipped materials: ")+String::IntToString(skipped)+String("; scene unchanged.\n");return maxon::OK;}
+ for(auto& plan:sceneTags)
+ {
+  plan.prepared=BaseTag::Alloc(plan.type); // Existing TagData::Init: enabled, current version, all Override OFF.
+  if(!plan.prepared)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+ }
+ if(createSettings)
+ {
+  preparedSettings=BaseVideoPost::Alloc(kCinecyclesRendererId); // Existing renderer Init owns new-profile defaults.
+  if(!preparedSettings)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+ }
  maxon::BaseArray<Assignment> tags;
  if (options.action==Action::CopyAndAssign) { GatherTags(doc->GetFirstObject(),plans,tags) iferr_return; }
  if (Cancelled()) {report+="Cancelled before publication; scene unchanged.\n"_s;return maxon::OK;}
@@ -373,6 +452,33 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
    if (!doc->AddUndo(UNDOTYPE::CHANGE,item.tag)) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
    ++undoCount;item.tag->SetMaterial(item.replacement);item.tag->Message(MSG_UPDATE);
   }
+  for(auto& plan:sceneTags)
+  {
+   plan.host->InsertTag(plan.prepared);
+   if(!doc->AddUndo(UNDOTYPE::NEWOBJ,plan.prepared))
+   {plan.prepared->Remove();return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);}
+   ++undoCount;plan.inserted=true;changed=true;plan.prepared->Message(MSG_UPDATE);
+  }
+  if(preparedSettings)
+  {
+   renderData->InsertVideoPostLast(preparedSettings);
+   if(!doc->AddUndo(UNDOTYPE::NEWOBJ,preparedSettings))
+   {preparedSettings->Remove();return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);}
+   ++undoCount;settingsInserted=true;changed=true;preparedSettings->Message(MSG_UPDATE);
+  }
+  if(enableSettings)
+  {
+   if(!doc->AddUndo(UNDOTYPE::BITS,renderSettings))return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+   ++undoCount;changed=true;renderSettings->DelBit(BIT_VPDISABLED);renderSettings->Message(MSG_UPDATE);
+  }
+  if(selectRenderer)
+  {
+   // Container-only Undo preserves VideoPost ownership and the previous renderer.
+   if(!doc->AddUndo(UNDOTYPE::CHANGE_SMALL,renderData))return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+   ++undoCount;changed=true;
+   renderData->GetDataInstanceRef().SetInt32(RDATA_RENDERENGINE,kCinecyclesRendererId);
+   renderData->Message(MSG_UPDATE);
+  }
   return maxon::OK;
  };
  iferr (publish())
@@ -382,6 +488,8 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   // Undo may have freed inserted copies. Detached, not-yet-inserted copies
   // remain owned by the outer finally and must still be freed there.
   for (auto& plan:plans) if (plan.inserted) {plan.prepared=nullptr;plan.inserted=false;}
+  for(auto& plan:sceneTags)if(plan.inserted)plan.prepared=nullptr;
+  if(settingsInserted)preparedSettings=nullptr;
   report+=restored?String("Publication failed; this conversion was rolled back.\n"):
    String("Publication failed and automatic rollback failed. Check the document before saving.\n");
   return err;
@@ -398,6 +506,11 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   if(plan.imagesOnly && !plan.textureSet)++imagesOnly;
  }
  for (auto& plan:plans) if(plan.inserted) plan.prepared=nullptr; // Document owns inserted copies; finally frees detached preflight cards.
+ for(auto& plan:sceneTags)if(plan.inserted)plan.prepared=nullptr; // Document owns inserted tags.
+ if(settingsInserted)preparedSettings=nullptr; // RenderData owns the new settings node.
+ if(options.switchRenderer)report+="Cyclex Renderer selected; renderer/settings changes share this conversion Undo.\n"_s;
+ report+=String("Added Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
+  String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; all new Override groups OFF.\n");
  report+=String("Outcomes: edited originals=")+String::IntToString(edited)+String("; assigned copies=")+String::IntToString(assigned)+
   String("; unassigned copies=")+String::IntToString(unassigned)+String("; applied guessed PBR=")+String::IntToString(guessedApplied)+
   String("; images-only copies=")+String::IntToString(imagesOnly)+String("; skipped=")+String::IntToString(skipped)+String("\n");
@@ -408,10 +521,10 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
 class Dialog final : public GeDialog
 {
  Bool _busy=false;
- enum { Family=1000,Scope,Mode,Strict,TextureNames,Analyze,Run,Close,Report,ApplyGuessed,RereadSource,DocumentLabel };
+ enum { Family=1000,Scope,Mode,Strict,TextureNames,Analyze,Run,Close,Report,ApplyGuessed,RereadSource,DocumentLabel,LightTags,CameraTags,SwitchRenderer };
  void RefreshOptions()
  {
-  Int32 mode=Int32(Action::CopyAndAssign);Bool names=false;
+  Int32 mode=Int32(Action::AddSpace);Bool names=true;
   GetInt32(Mode,mode);GetBool(TextureNames,names);
   const Bool copies=mode!=Int32(Action::AddSpace);
   Enable(RereadSource,!_busy && copies);
@@ -429,12 +542,13 @@ class Dialog final : public GeDialog
   _busy=value;
   Enable(Family,!value);Enable(Scope,!value);Enable(Mode,!value);
   Enable(Strict,!value);Enable(TextureNames,!value);Enable(Close,!value);
+  Enable(LightTags,!value);Enable(CameraTags,!value);Enable(SwitchRenderer,!value);
   RefreshOptions();RefreshDocument();
  }
 public:
  Bool CreateLayout() override
  {
-  SetTitle("Cyclex Material Converter"_s);
+  SetTitle("Cyclex Scene Converter"_s);
   AddStaticText(DocumentLabel,BFH_SCALEFIT,0,0,""_s,BORDER_NONE);
   GroupBegin(0,BFH_SCALEFIT,2,0,""_s,0);
   AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Target"_s,BORDER_NONE);AddRadioGroup(Family,BFH_SCALEFIT,1);
@@ -450,6 +564,9 @@ public:
   AddCheckbox(Strict,BFH_SCALEFIT,0,0,"Skip unsupported shading; retain all images in copies"_s);
   AddCheckbox(TextureNames,BFH_SCALEFIT,0,0,"Connect unique texture filenames in fallback materials (approximate)"_s);
   AddCheckbox(ApplyGuessed,BFH_SCALEFIT,0,0,"Apply guessed PBR using Result mode (approximate)"_s);
+  AddCheckbox(LightTags,BFH_SCALEFIT,0,0,"Lights: add Cyclex Light tags to all lights (Override OFF)"_s);
+  AddCheckbox(CameraTags,BFH_SCALEFIT,0,0,"Cameras: add Cyclex Camera tags to all cameras (Override OFF)"_s);
+  AddCheckbox(SwitchRenderer,BFH_SCALEFIT,0,0,"Switch to Cyclex Renderer"_s);
   AddStaticText(0,BFH_SCALEFIT,0,0,"Existing Cycles graphs are preserved. In-source mode adds no cards; Undo restores the source. Images-only fallback requires copies."_s,BORDER_NONE);
   GroupBegin(0,BFH_SCALEFIT,3,0,""_s,0);
   AddButton(Analyze,BFH_SCALEFIT,0,0,"Analyze"_s);AddButton(Run,BFH_SCALEFIT,0,0,"Convert"_s);AddButton(Close,BFH_SCALEFIT,0,0,"Close"_s);
@@ -459,9 +576,11 @@ public:
  }
  Bool InitValues() override
  {
-  SetInt32(Family,0);SetInt32(Scope,0);SetInt32(Mode,Int32(Action::CopyAndAssign));
-  SetBool(Strict,false);SetBool(RereadSource,false);SetBool(TextureNames,false);SetBool(ApplyGuessed,false);
-  SetString(Report,"Choose Target, Materials and Result. Analyze reads only. Each click uses the active document and current Material Manager selection. All collected images are retained; source-only mode skips images-only fallback.\nA conversion is one Undo operation."_s);
+  const Options defaults;
+  SetInt32(Family,defaults.standard?0:1);SetInt32(Scope,defaults.all?1:0);SetInt32(Mode,Int32(defaults.action));
+  SetBool(Strict,defaults.strict);SetBool(RereadSource,defaults.rereadSource);SetBool(TextureNames,defaults.textureNames);SetBool(ApplyGuessed,defaults.applyGuessed);
+  SetBool(LightTags,defaults.lightTags);SetBool(CameraTags,defaults.cameraTags);SetBool(SwitchRenderer,defaults.switchRenderer);
+  SetString(Report,"Choose Target, Materials and Result. Analyze reads only. Each click uses the active document and current Material Manager selection. All collected images are retained; source-only mode skips images-only fallback.\nCamera/light options cover all document objects, regardless of the Materials scope; existing tags are preserved. Renderer switching also happens on Convert and shares the same Undo."_s);
   Busy(false);return true;
  }
  Bool CoreMessage(Int32 id,const BaseContainer& message) override
@@ -479,8 +598,8 @@ public:
   // Do not retain document/material pointers across modeless panel events.
   BaseDocument *doc=GetActiveDocument();
   if(!doc){RefreshDocument();SetString(Report,"Open a document before conversion."_s);return true;}
-  Int32 family=0,scope=0,mode=Int32(Action::CopyAndAssign);Bool strict=false,textureNames=false,applyGuessed=false,rereadSource=false;
-  GetInt32(Family,family);GetInt32(Scope,scope);GetInt32(Mode,mode);GetBool(Strict,strict);GetBool(TextureNames,textureNames);GetBool(ApplyGuessed,applyGuessed);GetBool(RereadSource,rereadSource);
+  Int32 family=0,scope=1,mode=Int32(Action::AddSpace);Bool strict=false,textureNames=true,applyGuessed=true,rereadSource=false,lightTags=true,cameraTags=true,switchRenderer=true;
+  GetInt32(Family,family);GetInt32(Scope,scope);GetInt32(Mode,mode);GetBool(Strict,strict);GetBool(TextureNames,textureNames);GetBool(ApplyGuessed,applyGuessed);GetBool(RereadSource,rereadSource);GetBool(LightTags,lightTags);GetBool(CameraTags,cameraTags);GetBool(SwitchRenderer,switchRenderer);
   Options options;
   switch(mode)
   {
@@ -492,6 +611,7 @@ public:
   options.standard=family==0;options.all=scope==1;options.strict=strict;
   options.rereadSource=rereadSource && options.action!=Action::AddSpace;
   options.textureNames=textureNames;options.applyGuessed=textureNames && applyGuessed;
+  options.lightTags=lightTags;options.cameraTags=cameraTags;options.switchRenderer=switchRenderer;
   Busy(true);
   finally {Busy(false);};
   const String documentName=doc->GetDocumentName().GetString();

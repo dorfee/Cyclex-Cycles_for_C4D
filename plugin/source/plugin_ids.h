@@ -27,3 +27,11 @@ inline constexpr cinema::Int32 kCinecyclesRenderCommandId=1987654358;
 inline constexpr cinema::Int32 kCinecyclesAdvancedCommandId=1987654359;
 // Private completion notification, not a command or a worker protocol ID.
 inline constexpr cinema::Int32 kCinecyclesPreviewEventId = 1987654334;
+
+// Experimental UI command only. Original Preview command and layouts stay intact.
+inline constexpr cinema::Int32 kCinecyclesRenderViewTestCommandId=1987654360;
+// Explicit creation only: does not assign or replace a particle group material.
+inline constexpr cinema::Int32 kCinecyclesParticleMaterialCommandId=1987654361;
+
+// Development VideoPost ID; replace with issued ID before public distribution.
+inline constexpr cinema::Int32 kCyclexSaveHereId=1987654362;

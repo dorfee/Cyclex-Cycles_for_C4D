@@ -14,6 +14,7 @@
 #include "../shared/scene_limits.h"
 #include "../shared/build_identity.h"
 #include "../shared/worker_diagnostics.h"
+#include "../shared/preview_control.h"
 #include "../shared/scene_delta_wire.h"
 #include "../shared/material_graph_wire.h"
 #include "../shared/material_binding_wire.h"
@@ -41,6 +42,8 @@ using AuxFrame=bool (*)(void*,const float*,const float*,unsigned,unsigned);
 using EndRevision=bool (*)(void*);
 using Finished=bool (*)(void*);
 using Diagnostic = void (*)(void *, const unsigned char *, unsigned);
+using PauseRequest = unsigned long long (*)(void *);
+using PauseApplied = void (*)(void *, unsigned long long);
 struct Options
 {
 	const wchar_t *executable;
@@ -74,6 +77,8 @@ struct Options
 	Error error = nullptr;
 	Identity identity = nullptr;
 	Diagnostic diagnostic = nullptr;
+	PauseRequest pause_request = nullptr; // Atomic UI generation<<1 | desired flag.
+	PauseApplied pause_applied = nullptr; // Latest command ACK; not a GPU drain barrier.
 };
 enum class Result
 {
@@ -357,9 +362,12 @@ Run(const Options& initial)
  if(o.payload_size>=24&&!(agreed&(Get32(o.payload+20)==1?2u:1u))){const char text[]="Requested render device is unavailable in this worker; select an available backend explicitly.";if(o.error)o.error(o.context,6,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
  if((agreed&o.required_features)!=o.required_features || (o.final_scene&&!(agreed&render::kFinalFeature)))
  {const char text[]="Worker lacks required Render Settings / final scene / region capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
+ bool lightDesc=false, pause_capability=false;
  if (agreed & identity::kFeature)
  {
   if (!Receive(identity::kMessage,1,size) || !size || size>=sizeof(response) || response[size-1]!=0) return Result::ProtocolFailed;
+  lightDesc=delta::lighting::HasCapability(reinterpret_cast<const char*>(response),size-1);
+  pause_capability=preview_control::HasCapability(reinterpret_cast<const char*>(response),size-1);
   if (o.identity) o.identity(o.context,o.executable,reinterpret_cast<const char*>(response),size-1,agreed);
  }
  else if (o.identity) o.identity(o.context,o.executable,"unknown",7,agreed);
@@ -404,9 +412,106 @@ Run(const Options& initial)
 	const bool streaming = o.progressive && (agreed & 8) != 0;
 	if (persistent && (agreed & 2047u) != 2047u)
 		return Result::UnsupportedFeature;
+	const bool pause_control=persistent && o.incremental && pause_capability && o.pause_request && o.pause_applied;
+	unsigned long long control_epoch=0, control_sequence=0, control_acked=0, control_request=0;
+	bool control_wanted=false, control_effective=false;
+	ULONGLONG control_deadline=0;
+	Result control_error=Result::Ok;
+	auto ServiceControls = [&]() -> bool
+	{
+		if(Cancel(o)){control_error=Result::Cancelled;return false;}
+		const auto request=o.pause_request?o.pause_request(o.context):0ull;
+		const bool wanted=(request&1)!=0;
+		if(!pause_control)
+		{
+			if(request)
+			{
+				const char text[]="Worker/route lacks PreviewControl=1; Pause is unavailable. Update plugin and worker together.";
+				if(o.error)o.error(o.context,5,text,unsigned(sizeof(text)-1));
+				control_error=Result::UnsupportedFeature;return false;
+			}
+			return true;
+		}
+		const auto now=GetTickCount64();
+		const auto epoch=o.payload_size>=delta::kHeader?Get64(o.payload+32):0;
+		if(!epoch){control_error=Result::ProtocolFailed;return false;}
+		if(control_epoch!=epoch || control_request!=request)
+		{
+			if(control_sequence==preview_control::kMaxSequence){control_error=Result::ProtocolFailed;return false;}
+			control_epoch=epoch;control_wanted=wanted;control_request=request;++control_sequence;
+			control_deadline=now+o.timeout_ms;
+			deadline=control_deadline; // Resume/command ACK gets its own bounded wait.
+			unsigned char packet[preview_control::kBytes];
+			preview_control::Encode(packet,epoch,control_sequence,wanted);
+			if(!Send(pipe.h,preview_control::kRequest,3,packet,sizeof(packet),o,deadline))
+			{control_error=Cancel(o)?Result::Cancelled:(GetTickCount64()>=deadline?Result::Timeout:Result::TransportFailed);return false;}
+		}
+		if(control_acked!=control_sequence && now>=control_deadline)
+		{
+			const char text[]="PreviewControl ACK timed out; pause/resume was not confirmed. Reload Scene is required.";
+			if(o.error)o.error(o.context,7,text,unsigned(sizeof(text)-1));
+			control_error=Result::Timeout;return false;
+		}
+		// Confirmed pause may last indefinitely; a missing command ACK may not.
+		if(control_wanted && control_acked==control_sequence)deadline=now+o.timeout_ms;
+		return true;
+	};
+	auto PauseHeld = [&]() -> bool
+	{
+		return pause_control && ((o.pause_request(o.context)&1) || o.pause_request(o.context)!=control_request ||
+			control_acked!=control_sequence || control_effective);
+	};
+	auto ControlReply = [&](unsigned bytes) -> bool
+	{
+		if(!pause_control || !preview_control::Valid(response,bytes))return false;
+		const auto epoch=Get64(response),sequence=Get64(response+8);
+		if(epoch!=control_epoch)return true; // Retired epoch cannot alter current UI.
+		if(sequence>control_sequence)return false;
+		if(sequence<control_sequence)return true; // A newer click supersedes this ACK.
+		const bool paused=Get32(response+16)!=0;
+		if(paused!=control_wanted)return false;
+		if(sequence!=control_acked)
+		{
+			control_acked=sequence;control_effective=paused;
+			o.pause_applied(o.context,control_request);
+		}
+		return true;
+	};
+	// Side packets can race a final FrameReady. Drain them both while rendering
+	// and while idle, before asking the mailbox for the next revision.
+	auto SidePacket = [&](unsigned bytes) -> int
+	{
+		if(header[6]==preview_control::kApplied)return ControlReply(bytes)?1:-1;
+		if(header[6]==diagnostic::kMessage)
+		{
+			if(!(agreed&diagnostic::kFeature) || !diagnostic::Valid(response,bytes) || !o.diagnostic)return -1;
+			if(Get64(response+32)==o.revision)o.diagnostic(o.context,response,bytes);
+			return 1;
+		}
+		if(o.incremental && header[6]==delta::kValidated)
+		{
+			if(bytes<32 || bytes>1056 || Get64(response+16)!=o.revision || Get32(response+24)>1 ||
+				Get32(response+28)!=bytes-32 || !o.validated ||
+				!o.validated(o.context,Get64(response),Get64(response+8),Get64(response+16),Get32(response+24)!=0,
+					reinterpret_cast<const char*>(response+32),bytes-32))return -1;
+			return 1;
+		}
+		if(o.incremental && header[6]==delta::kApplied)
+		{
+			if(bytes!=24 || Get64(response+16)!=o.revision || !o.applied ||
+				!o.applied(o.context,Get64(response),Get64(response+8),Get64(response+16)))return -1;
+			return 1;
+		}
+		return 0;
+	};
 	unsigned long long previous_sequence = 0;
 	for (;;) // Many revisions, one process/device connection. Offline callers still render once.
 	{
+        if(o.incremental && delta::RequiresLightDesc(o.payload,o.payload_size) && !lightDesc)
+        {
+            const char message[]="Worker lacks LightDesc=1 (Spot/Sun/Dome/textures/IES). Update plugin and worker together.";
+            if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;
+        }
         if (o.incremental && delta::RequiresParticles(o.payload, o.payload_size) && !(agreed & delta::kFeatureParticle))
         {
             const char message[] = "Worker lacks ParticleSetDesc v1 capability. Update plugin and worker together.";
@@ -481,6 +586,7 @@ Run(const Options& initial)
 		bool superseded = false;
 		for (;;)
 		{
+			if(!ServiceControls())return control_error;
 			if (persistent)
 			{
 				// Poll only the pipe on this background thread; never call host document APIs here.
@@ -488,12 +594,13 @@ Run(const Options& initial)
 				{
 					if (Cancel(o))
 						return Result::Cancelled;
+					if(!ServiceControls())return control_error;
 					DWORD available = 0;
 					if (!PeekNamedPipe(pipe.h, nullptr, 0, nullptr, &available, nullptr))
 						return Result::TransportFailed;
 					if (available)
 						break;
-					if (!superseded && o.changed(o.context))
+					if (!superseded && !PauseHeld() && o.changed(o.context))
 					{
 						unsigned char cancel[8];
 						Put64(cancel, o.revision);
@@ -508,26 +615,11 @@ Run(const Options& initial)
 			}
 			if (!Receive(9, 2, size))
 			{
-				if(received_packet && header[6]==diagnostic::kMessage)
-                {
-                    if(!(agreed&diagnostic::kFeature) || !diagnostic::Valid(response,size) || !o.diagnostic) return Result::ProtocolFailed;
-                    // Receive checked transport session/request. Late observations must not
-                    // change diagnostics for a newer in-flight render revision.
-                    if(Get64(response+32)!=o.revision)continue;
-                    o.diagnostic(o.context,response,size);continue;
-                }
-				if(o.incremental && received_packet && header[6]==delta::kValidated && size>=32 && size<=1056)
+				if(received_packet)
 				{
-					if(Get64(response+16)!=o.revision || Get32(response+24)>1 || Get32(response+28)!=size-32 || !o.validated ||
-						!o.validated(o.context,Get64(response),Get64(response+8),Get64(response+16),Get32(response+24)!=0,reinterpret_cast<const char*>(response+32),size-32))return Result::ProtocolFailed;
-					continue;
-				}
-				if (o.incremental && received_packet && header[6] == delta::kApplied && size == 24)
-				{
-					if (Get64(response + 16) != o.revision || !o.applied ||
-						!o.applied(o.context, Get64(response), Get64(response + 8), Get64(response + 16)))
-						return Result::ProtocolFailed;
-					continue;
+					const int side=SidePacket(size);
+					if(side>0)continue;
+					if(side<0)return Result::ProtocolFailed;
 				}
 				if (Cancel(o))
 					return Result::Cancelled;
@@ -612,15 +704,33 @@ Run(const Options& initial)
 		if (!persistent)
 			break;
 		const unsigned long long old_revision = o.revision;
-		while (!o.next(o.context, o))
+		for (;;)
 		{
+			if (Cancel(o))return Result::Cancelled;
+			if(!ServiceControls())return control_error;
+			if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0)return Result::WorkerFailed;
+			DWORD available=0;
+			if(!PeekNamedPipe(pipe.h,nullptr,0,nullptr,&available,nullptr))return Result::TransportFailed;
+			if(available)
+			{
+				// A finished frame does not suspend the command/diagnostic channel.
+				deadline=GetTickCount64()+o.timeout_ms;
+				(void)Receive(preview_control::kApplied,2,size);
+				if(received_packet)
+				{
+					const int side=SidePacket(size);
+					if(side>0)continue;
+					if(side<0)return Result::ProtocolFailed;
+				}
+				if(Cancel(o))return Result::Cancelled;
+				return received_packet && header[6]==10?Result::WorkerFailed:Result::ProtocolFailed;
+			}
+			if(!PauseHeld() && o.next(o.context,o))break;
 			if(o.finished&&o.finished(o.context))return Result::Ok;
-			if (Cancel(o))
-				return Result::Cancelled;
-			if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0)
-				return Result::WorkerFailed;
-			if (o.wait_changes) o.wait_changes(o.context, 5);
-			else Sleep(5); // Independent timeout also delivers trailing/settle.
+			// A signalled scene mailbox stays signalled while paused. Do not spin
+			// on that event; still service Stop/pipe/control every bounded sleep.
+			if(!PauseHeld() && o.wait_changes)o.wait_changes(o.context,5);
+			else Sleep(5);
 		}
 		if (!o.payload || o.payload_size < 24 || o.payload_size > scene_limits::kMaxSnapshotBytes + 24u ||
 				o.revision <= old_revision || Get64(o.payload) != o.revision || !o.width || !o.height ||

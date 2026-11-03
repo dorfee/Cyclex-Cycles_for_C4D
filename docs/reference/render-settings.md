@@ -63,3 +63,61 @@ Samples default is IPR 1024 / Final 4096 for new documents. Denoise device chang
 OptiX ignores OIDN quality/prefilter settings, so these are not exposed as working controls.
 Device is the existing CC_DEVICE frame-envelope word, not an extra float field.
 Legacy IDs are retained. Old future/placeholder IDs are not used for activation.
+
+
+## Native description layout
+
+Source-only I3: top-level Description groups (parent DescLevel0) form Sampling,
+Light Paths, Denoising, Film/Alpha, Color/Output, Performance, System. Final/IPR
+subgroups share existing SettingId/wire definitions; no document-value migration.
+Device remains CC_DEVICE in System, interactive quality/camera in Sampling;
+Picture Viewer launch remains in the first tab, Advanced/Team in System.
+Old placeholder IDs are not activated. Label is Cyclex. Runtime acceptance is TODO/I3.
+
+Document-only Look flag3910 CorrectionsEnabled defaults true when missing; existing
+3901–3908 IDs/defaults stay intact. Readonly processing summary uses existing Info3909. Corrections OFF retains authored Exposure/Gamma/Saturation
+and uses neutral adjustment. Native PV and RenderView share the same associated/
+straight helper; output view is applied once by the respective public SDK path.
+
+## Cyclex Save Here — compiled/uninstalled, implemented/unverified
+
+Отдельный VideoPost development ID1987654362, ресурс vpcyclexsavehere, регистрация
+в renderer.cpp через save_here.inc. Existing IDs/wire/MaterialDesc не меняются.
+Effect хранит собственные settings в render document; не меняет Cinema Save.
+Renderer preflight делает owned Look snapshot на main/no-draw; frame callback
+копирует raw associated Float32 RGBA. Файл кодируется после успешного worker Run,
+а не при progressive updates и не из Draw. Нет зависимости от открытого IPR.
+
+| IDs | Содержание |
+|---|---|
+| 1000–1005 | Save, File, PNG/EXR, depth, embedded Alpha, Straight |
+| 1006 | Separate Alpha; grayscale Float32, тот же encoder depth |
+| 1007 / 1013 | Dithering / RenderView Post Effects: [X], не подключены |
+| 1010–1012 | Маски общих Corrections / Tone / Display; не включают выключенный общий этап |
+| 1014 / 1015 | Explicit Overwrite (default OFF) / readonly processing chain |
+| 2000 / 2100+ | AOV catalog group / disabled requested passes |
+
+PNG8/16, EXR16/32 используют BaseBitmap::Save/SAVEBIT через SDK, RGBf и floating
+coverage до encoder. AddChannel(internal,straight) задаёт association; depth guard
+не допускает скрытой 8-bit coverage. Реальный GetBt/encoder association ещё не принят.
+Separate Alpha использует MultipassBitmap GRAYf/GREYSCALE без Look/color profile.
+При отдельной alpha Straight применяется также к RGB без embedded alpha.
+
+File menu использует FILENAME_TOKENPOPUP/FilenameConvertTokens/RenderPathData с
+render-doc/time/Take. Реальный signed frame всегда добавляется перед suffix.
+Relative path разрешается от document path, unsaved document требует absolute path.
+Неизвестные tokens, отсутствующая directory, неподдержанный format/depth и конфликт
+output диагностируются до worker. Пока Cinema Save ON требует отдельную directory:
+полная native numbering/alias parity не доказана. Overwrite не включается скрыто.
+
+Temporary file рядом с destination получает уникальный marker, SDK encode затем
+Windows MoveFileEx публикует один файл. Worker не пишет images. Отказ/cancel не
+выдаёт success; прежний destination сохраняется до rename. Beauty/alpha — два rename,
+не транзакционная группа. Codec вызов синхронный; отмена проверяется до/после него
+и на каждой строке подготовки, но не прерывает внутренний codec вызов.
+
+Текущие ограничения: local full-frame only; Region/NET, Post Effects/dithering и
+Tone ON при Display OFF вызывают адресный отказ, если явно запрошены. Каталог
+shared/aov.h отражает pinned pass.cpp (включая internal/debug и light group family),
+но ExportAvailable=false для всех. Нет новых worker caps, pass requests, buffers
+или EXR layers. Это начало R6, не поддержка экспорта. Приёмка только в TODO.

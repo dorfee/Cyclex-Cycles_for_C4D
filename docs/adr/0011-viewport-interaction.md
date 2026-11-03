@@ -11,4 +11,5 @@ Matrix-only observer не читает mesh/UV/material/particle arrays и не 
 ограниченное ожидание не заменяются ручным pump UI/GeSleep/StopAllThreads.
 Повторные viewport notifications не должны умножать конвертацию и revisions.
 Используются существующие capture/mailbox/native SDK механизмы. Текущие цели
-latency/FPS и непроверенные сценарии — plans/live-ipr.md, проблемы — issues/.
+latency/FPS и непроверенные сценарии — [TODO/D2](../TODO.md#метрики-интерактивности-d2),
+контракт — [IPR](../reference/ipr.md), доказательства — issues/.

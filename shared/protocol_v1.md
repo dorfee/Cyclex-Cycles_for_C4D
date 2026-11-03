@@ -1,38 +1,55 @@
-# Cinecycles wire protocol v1
+# Cinecycles wire envelope v1
 
-> 2026-10-25, PLAN-15 foundation: active source protocol is the preserved .13
-> baseline. Optional .14 UpdateCamera/feature 2048 is withdrawn from active source.
-> Local UI epoch is not serialized and is not a worker SceneAppliedACK.
-> The negotiated epoch/delta extension is still pending; see docs/PLAN-15.md.
+Фактическое кодирование и допустимые значения — [protocol_v1.h](protocol_v1.h),
+scene delta — [scene_delta_wire.h](scene_delta_wire.h). Историческое обоснование —
+[ADR0001](../docs/adr/0001-worker-ipc-contract.md); актуальные расширения и limits —
+[SDK/wire](../docs/reference/sdk-notes.md#wire--limits). Это не план будущих сообщений.
 
-Нормативное описание начального протокола между плагином и worker находится в [ADR 0001](../docs/adr/0001-worker-ipc-contract.md). Реализация кодирования заголовка находится в [`protocol_v1.h`](protocol_v1.h).
+## Envelope и проверки
 
-## Принципы
+- Little-endian, header24B, control payload≤16MiB, session ID64/request ID32.
+  Handshake8B: min/max version16 + feature mask32; версии/capabilities проверяются
+  до вычислений. BuildInfo сообщает фактические независимые build IDs/named capabilities.
+- Никаких указателей, SDK/Maxon/std containers, compiler layout или sizeof(struct)
+  на wire. Длины/арифметика/enum/reserved/UTF-8 валидируются до allocation/read.
+- Error prefix8B: code16/recoverable8/reserved8/text-length32; UTF-8≤1024B.
+  Codec не выделяет память. Декодер header требует точный размер, известные
+  magic/version/type и допустимый payload.
 
-- Только последовательности байтов с явно заданным порядком little-endian.
-- Никаких указателей, C++ object layout, контейнеров Maxon, `std::string` или `sizeof(struct)` на wire.
-- Любое поле длины проверяется до чтения, выделения и арифметики смещений.
-- В каждом сообщении — версия протокола, тип, размер payload, session ID и request ID.
-- Все асинхронные результаты помечаются ревизией сцены/кадра; устаревшие результаты отбрасываются.
-- Команды жизненного цикла идемпотентны там, где это возможно: cancel/stop можно повторить.
+## Группы сообщений
 
-## План типов
+Hello/HelloAck; StartRender/UpdateScene/UpdateSettings; Cancel/Stop;
+Progress/FrameReady/FrameAck/Error; LoadScene/SceneDelta/SceneApplied;
+ValidateScene/SceneValidated; BuildInfo/Diagnostic/DenoiseFrame;
+PreviewControl/PreviewControlApplied.
+Числа берутся из enum, не назначаются по этой строке документации.
 
-| Тип | Направление | Содержимое |
-|---|---|---|
-| `HELLO` / `HELLO_ACK` | обе стороны | версия, возможности worker и выбранное устройство |
-| `START_RENDER` | plugin → worker | полная сцена, настройки, новая ревизия |
-| `UPDATE_SCENE` | plugin → worker | базовая/новая ревизия и изменения объектов |
-| `UPDATE_SETTINGS` | plugin → worker | настройки рендера и ревизия настроек |
-| `CANCEL` / `STOP` | plugin → worker | отмена запроса или завершение сессии |
-| `PROGRESS` | worker → plugin | состояние, samples, тайминг и ревизия |
-| `FRAME_READY` | worker → plugin | метаданные и дескриптор разделяемого пиксельного буфера |
-| `ERROR` | обе стороны | код, краткое UTF-8 описание, recoverable |
+Epoch/base/scene/render revision и SceneApplied ACK реально используются в
+современном delta route, не являются локальным UI-only намерением. Наличие
+определения MessageType не доказывает поддержку конкретного entry point/backend.
+Transport код — core/worker_client.h и worker/main.cpp; MaterialDesc/RenderSettings/
+LightDesc/ParticleSetDesc имеют собственные shared contracts/capability checks.
+Mapped scene имеет отдельный лимит256MiB, его нельзя путать с control payload.
+Новые formats/outputs требуют согласования обеих сторон; прежний envelope сохраняется.
 
-Числа типов и предел control payload (16 MiB) закреплены в ADR. Схема сериализации сцены и точный формат пиксельного буфера определяются до реализации соответствующих сообщений.
+## PreviewControl v1 (source prepared)
 
-В `protocol_v1.h` реализованы кодировщики/декодеры заголовка, handshake и префикса ошибки. Handshake имеет фиксированные 8 байт: минимальная/максимальная версия и битовая маска возможностей (`CPU=1`, `OptiX=2`). Стороны выбирают наибольшую общую версию; при отсутствии пересечения worker отвечает `ERROR(UnsupportedProtocol)` и закрывает канал.
+Именованная capability `PreviewControl=1` в BuildInfo. 32-bit feature mask занят,
+retired bit16 не переиспользуется. Без точного токена клиент не отправляет новые
+сообщения; остальные IPR/Final/NET маршруты не требуют этой опции.
 
-Payload `ERROR` имеет 8-байтовый префикс (код `u16`, recoverable `u8`, reserved `u8`, длина текста `u32`) и UTF-8 текст до 1024 байт. `DecodeErrorPrefix` получает целиком payload, проверяет длину, код, флаги, зарезервированное поле и UTF-8 без аллокации. Сам текст остаётся срезом исходного payload у вызывающей стороны.
+Request21 и Applied22 имеют payload24B: epoch U64 + connection-wide sequence U64
+(1..2^63−1) + paused U32(0/1) + reserved U32=0. Формат задаёт preview_control.h,
+header24B/envelope1 и MaterialDesc6 прежние. Request использует request ID3,
+Applied — ID текущего render request, как прочие observations при frame stream.
+Epoch/sequence/state/reserved проверяются; retired ACK/command не отменяет новое
+намерение, конфликт состояния на том же sequence отклоняется.
 
-Декодер заголовка требует ровно 24 байта и отклоняет неверный magic, неподдерживаемую версию, неизвестный тип и payload свыше 16 MiB. Ошибки возвращаются через `ProtocolError`; функции не выделяют память.
+Только persistent incremental IPR. Native worker render thread применяет public
+Session::set_pause; control thread публикует ACK по atomic snapshot. В idle ACK
+подтверждает сохранённую политику для следующей работы. Это не GPU drain barrier:
+текущая порция работы/компиляция может завершиться. Подробности владения/таймаутов
+и UI — [IPR](../docs/reference/ipr.md#pauseresume-renderview-test).
+
+Фактическая поставка/приёмка — [STATE](../docs/STATE.md),
+действия/проверки — [TODO](../docs/TODO.md). Сборки/тесты по этому документу не запускаются.

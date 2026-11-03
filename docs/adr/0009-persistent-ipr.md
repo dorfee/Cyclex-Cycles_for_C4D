@@ -11,4 +11,5 @@ Scene revision меняется только по данным сцены, rende
 из-за качества/settle. Повторный Draw не генерирует правку. Transform/material
 не пересылают прежнюю geometry. Tombstone освобождает heavy data, поздний ACK
 не воскрешает payload. Независимый full capture сравнивает нормализованную сцену.
-Ограничения и performance acceptance — plans/live-ipr.md; S1/S2 не закрыты.
+[Текущий контракт](../reference/ipr.md); performance acceptance и S1/S2 —
+[TODO](../TODO.md), доказательства — issues/stability.md.

@@ -19,7 +19,7 @@ MAXON_DECLARATION_REGISTER(maxon::BuiltinAssetLoadersNew, "org.cinecycles.assets
             auto asset = maxon::CategoryAssetInterface::Create() iferr_return;
             // The owning built-in repository supplies its description through
             // receiver; avoid recursively looking it up while it is enumerating.
-            asset.SetId(maxon::IdAndVersion(category, maxon::Id("1")), 0, maxon::AssetRepositoryRef());
+            asset.SetId(maxon::IdAndVersion(category, maxon::Id("1")), 0, maxon::AssetRepositoryRef()) iferr_return;
             maxon::DataDictionary metadata;
             metadata.Set(maxon::OBJECT::BASE::NAME, "Cyclex"_s) iferr_return;
             return receiver(asset, metadata, maxon::Url());

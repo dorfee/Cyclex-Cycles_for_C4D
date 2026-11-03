@@ -1,0 +1,13 @@
+STRINGTABLE vpcyclexsavehere
+{
+ vpcyclexsavehere "Cyclex Save Here";
+ SH_SAVE "Сохранять"; SH_FILE "Файл (токены; номер кадра добавляется автоматически)";
+ SH_FORMAT "Формат"; SH_PNG "PNG"; SH_EXR "OpenEXR";
+ SH_DEPTH "Глубина"; SH_BITS8 "8 Bit/Channel"; SH_BITS16 "16 Bit/Channel"; SH_BITS32 "32 Bit Float/Channel";
+ SH_ALPHA "Альфа-канал"; SH_STRAIGHT "Прямая альфа";
+ SH_SEPARATE "Отдельная альфа"; SH_DITHER "[X] Дизеринг";
+ SH_CORRECTIONS "Цветокоррекция общего Look"; SH_TONE "Тональное преобразование общего Look";
+ SH_DISPLAY "Преобразование дисплея / вывода"; SH_POST "[X] Композиция RenderView";
+ SH_OVERWRITE "Заменять существующие файлы"; SH_SUMMARY "Обработка";
+ SH_AOV "AOV — каталог; экспорт пока не подключён";
+}

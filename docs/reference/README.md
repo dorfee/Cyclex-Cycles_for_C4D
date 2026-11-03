@@ -1,15 +1,22 @@
 # Технические справочники
 
-- [SDK / wire / threads](sdk-notes.md)
-- [Зависимости и закреплённые ревизии](dependencies.md)
-- [Карта повторного использования](reuse.md) · [полное происхождение](../../licenses/PROVENANCE.md)
+API/поля/контракты находятся здесь, реализация/поставка — в [STATE](../STATE.md).
+Направления и этапы — только [ROADMAP](../ROADMAP.md), задачи и вся актуальная
+приёмка — только [TODO](../TODO.md). Здесь нет отдельного списка «ещё сделать».
+
+- [IPR, RenderView, ownership и RGBA](ipr.md)
+- [Материалы, назначения и Scene Converter](materials.md)
+- [NodeSpace/drop/category/compatibility](node-authoring.md)
+- [PointCloud / ParticleSetDesc](particles.md)
+- [SDK/wire/threads](sdk-notes.md)
 - [Render Settings: поля/API/defaults](render-settings.md)
 - [Render compatibility](render-compatibility.json)
-- [Light parameters](light-parameters.md) · [runtime/SDK inventory](light-parameters.json)
-- [Каталог будущих Cycles controls](cycles-features.json)
-- [Внешние исследования](research.md)
+- [Camera/Light/Object tags](tag-settings.md)
+- [Light mapping/units/resources/LightDesc](light-settings.md)
+- [Light parameters](light-parameters.md) · [captured inventory](light-parameters.json)
+- [Dependencies/pinned revisions](dependencies.md)
+- [Повторное использование](reuse.md) · [происхождение](../../licenses/PROVENANCE.md)
+- [Каталог Cycles controls](cycles-features.json) · [исследования](research.md)
 
-Инвентари — факты конкретного захвата/справочник, а не текущий support matrix.
-Текущая установка и реализация находятся в STATE. Локальные assets/SDK не
-распространяются через эти файлы. Старые численные code-size оценки Hydra
-сохранены только в backup: текущий no-go изложен в ARCHITECTURE.
+Инвентарь не является support matrix. Исторические ADR/measurements не заменяют
+текущие shared headers/верифицированные сценарии. Личные assets/SDK сюда не публикуются.

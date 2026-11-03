@@ -1,4 +1,4 @@
-# Build configuration for the Cinecycles Cinema 4D module.
+# Build configuration for the Cyclex Cinema 4D module (stable internal ModuleId).
 Platform=windows
 Type=DLL
 

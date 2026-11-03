@@ -394,6 +394,55 @@ static void NodeLayerContract()
  const auto independent=Apply({},Packet(fresh));
  Require(Same(state,independent),"layered delta differs from independent full state");
 }
+static void LightDescContract()
+{
+ namespace l=d::lighting;
+ d::Bytes spec(l::kBytes);d::W32(spec.data(),1);d::W32(spec.data()+4,l::CastShadow|l::Mis|l::Normalize);
+ d::W32(spec.data()+8,1024);d::WF(spec.data()+20,.8f);d::WF(spec.data()+24,.25f);d::WF(spec.data()+28,.009f);d::WF(spec.data()+32,1);
+ Require(l::Valid(spec.data(),unsigned(spec.size())),"LightDesc valid fixture");
+ auto bad=spec;d::W32(bad.data()+4,128);Require(!l::Valid(bad.data(),unsigned(bad.size())),"unknown light flags accepted");
+ bad=spec;d::WF(bad.data()+24,std::numeric_limits<float>::quiet_NaN());Require(!l::Valid(bad.data(),unsigned(bad.size())),"NaN spot blend accepted");
+ bad=spec;d::W32(bad.data()+8,1025);Require(!l::Valid(bad.data(),unsigned(bad.size())),"light bounce overflow accepted");
+ const char exact[]="worker=test LightDesc=1 protocol=1",wrong[]="worker=LightDesc=10 LightDesc=11";
+ Require(l::HasCapability(exact,sizeof(exact)-1),"named light capability missing");
+ Require(!l::HasCapability(wrong,sizeof(wrong)-1),"substring accepted as light capability");
+ const unsigned char empty[]={0},embedded[]={'a',0,'b',0};
+ Require(l::ValidPath(empty,1),"empty light resource path rejected");Require(!l::ValidPath(embedded,4),"embedded NUL light resource accepted");
+ d::Transaction source;source.render=1;source.epoch=1;source.scene=1;source.flags=d::kFull;source.width=64;source.height=64;source.samples=1;
+ source.operations.push_back({{10,d::Light,4},std::make_shared<const d::Bytes>(Word(l::Spot))});
+ source.operations.push_back({{10,d::Light,l::kField},std::make_shared<const d::Bytes>(spec)});
+ d::Bytes packet(d::kHeader);d::W64(packet.data(),1);d::W32(packet.data()+8,64);d::W32(packet.data()+12,64);d::W32(packet.data()+16,1);
+ d::W32(packet.data()+24,d::kMagic);d::W32(packet.data()+28,d::kFull);d::W64(packet.data()+32,1);d::W64(packet.data()+48,1);d::W32(packet.data()+56,2);
+ for(const auto& op:source.operations){const size_t off=packet.size();packet.resize(off+d::kOperation+op.value->size());
+  d::W32(packet.data()+off,op.key.kind|(op.key.field<<16));d::W32(packet.data()+off+4,unsigned(op.value->size()));d::W64(packet.data()+off+8,op.key.id);
+  std::memcpy(packet.data()+off+d::kOperation,op.value->data(),op.value->size());}
+ Require(d::RequiresLightDesc(packet.data(),unsigned(packet.size())),"extended revision not gated");
+ d::Transaction decoded;std::string error;
+ Require(!d::Decode(packet.data(),unsigned(packet.size()),decoded,error),"unnegotiated extended light decoded");
+ Require(d::Decode(packet.data(),unsigned(packet.size()),decoded,error,true,true,true,true,true,false,true),"negotiated light description rejected");
+ // A complete baseline makes the following rejection about light resources,
+ // rather than an unrelated missing camera/settings in an empty scene.
+ d::Model model;
+ for(const auto& [key,value]:Fixture())model.fields[key]=std::make_shared<const d::Bytes>(value);
+ Fields light;
+ light[{10,d::Light,0}]=Word(1);light[{10,d::Light,1}]=Floats({0,0,0});light[{10,d::Light,2}]=Floats({1,1,1});
+ light[{10,d::Light,3}]=Floats({.1f});light[{10,d::Light,4}]=Word(l::Spot);
+ light[{10,d::Light,5}]=Floats({1,0,0});light[{10,d::Light,6}]=Floats({0,1,0});light[{10,d::Light,7}]=Floats({0,0,1});
+ light[{10,d::Light,8}]=Floats({1});light[{10,d::Light,9}]=Floats({1});light[{10,d::Light,10}]=Floats({3.14159265f});light[{10,d::Light,11}]=Word(0);
+ light[{10,d::Light,l::kField}]=spec;
+ for(const auto& [key,value]:light)model.fields[key]=std::make_shared<const d::Bytes>(value);
+ Require(!model.Validate(error) && error=="Incomplete extended light resources","missing resources not rejected at light contract");
+ model.fields[{10,d::Light,l::kImage}]=std::make_shared<const d::Bytes>(d::Bytes{0});
+ model.fields[{10,d::Light,l::kIes}]=std::make_shared<const d::Bytes>(d::Bytes{0});
+ Require(model.Validate(error),"complete Spot light model rejected");
+ source.operations.clear();
+ for(const auto& [key,value]:model.fields)source.operations.push_back({key,value});
+ d::Model emptyModel,candidate;Require(emptyModel.Apply(source,candidate,error),"complete light full transaction rejected");
+ auto portal=spec;d::W32(portal.data()+4,l::Portal);
+ candidate.fields[{10,d::Light,l::kField}]=std::make_shared<const d::Bytes>(portal);
+ Require(!candidate.Validate(error) && error=="Portal requires area light","Spot portal accepted");
+}
+
 int main()
 {
 	const auto fixture=Fixture();d::Quality q;q.width=640;q.height=400;
@@ -457,6 +506,7 @@ int main()
 	Require(cinecycles::LightColor(red,green,blue)&&red==1.3&&green==.2&&blue==0,"gamut clamp destroyed HDR or retained negative radiance");
 	red=std::numeric_limits<double>::quiet_NaN();Require(!cinecycles::LightColor(red,green,blue),"nonfinite color accepted");
 	red=1.;green=std::numeric_limits<double>::infinity();Require(!cinecycles::LightColor(red,green,blue),"infinite color accepted");
+	LightDescContract();
 	ExtendedPbrCameraContract();
 	MaterialContract();
 	ContextNormalContract();

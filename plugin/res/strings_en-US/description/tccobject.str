@@ -1,8 +1,8 @@
 STRINGTABLE tccobject
 {
  tccobject "Cyclex Object";
- CC_TAG_ENABLED "Enable Cycles overrides";
- CC_OBJECT_SCOPE_NOTE "Live IPR: Override replaces this group; otherwise inherit the nearest ancestor.";
+ CC_OBJECT_TAG_ENABLED "Enable Cyclex Tag";
+ CC_OBJECT_SCOPE_NOTE "IPR / Final: Override replaces this group; OFF shows inherited values. Hierarchy/layer visibility still applies.";
  CC_OBJECT_GROUP_VISIBILITY "Visibility";
  CC_OBJECT_OVERRIDE_VISIBILITY "Override Visibility";
  CC_OBJECT_RAY_CAMERA "Camera (Primary Rays)";
@@ -14,29 +14,38 @@ STRINGTABLE tccobject
  CC_OBJECT_GROUP_MATTE "Matte";
  CC_OBJECT_OVERRIDE_MATTE "Override Matte";
  CC_OBJECT_HOLDOUT "Holdout (Matte)";
- CC_FUTURE_SHADOW_CATCHER "[X] Shadow Catcher: separate pass / film integration pending";
+ CC_OBJECT_RESOURCE_SHADOW_CATCHER "[X] Shadow Catcher: separate pass / film integration pending";
  CC_OBJECT_GROUP_GEOMETRY "Geometry";
  CC_OBJECT_OVERRIDE_GEOMETRY "Override Geometry";
  CC_OBJECT_TERMINATOR_GEOMETRY "Shadow Terminator Geometry Offset";
  CC_OBJECT_TERMINATOR_SHADING "Shadow Terminator Shading Offset";
- CC_FUTURE_OBJECT_CAUSTICS_CAST "[X] Cast Shadow Caustics: integrator settings pending";
- CC_FUTURE_OBJECT_CAUSTICS_RECEIVE "[X] Receive Shadow Caustics: integrator settings pending";
- CC_FUTURE_OBJECT_DISPLACEMENT "[X] Subdivision / Displacement Override";
+ CC_OBJECT_RESOURCE_OBJECT_CAUSTICS_CAST "[X] Cast Shadow Caustics: integrator settings pending";
+ CC_OBJECT_RESOURCE_OBJECT_CAUSTICS_RECEIVE "[X] Receive Shadow Caustics: integrator settings pending";
+ CC_OBJECT_RESOURCE_OBJECT_DISPLACEMENT "[X] Subdivision / Displacement Override";
  CC_OBJECT_GROUP_ID "Object ID";
  CC_OBJECT_OVERRIDE_ID "Override Object ID";
  CC_OBJECT_PASS_ID "Pass Index (Object ID; AOV output pending)";
  CC_OBJECT_GROUP_MOTION "Motion Blur";
  CC_OBJECT_OVERRIDE_MOTION "[X] Override Motion Blur";
- CC_FUTURE_OBJECT_DEFORMATION "[X] Deformation Motion Blur";
- CC_FUTURE_OBJECT_MOTION_STEPS "[X] Motion Steps";
+ CC_OBJECT_RESOURCE_OBJECT_DEFORMATION "[X] Deformation Motion Blur";
+ CC_OBJECT_RESOURCE_OBJECT_MOTION_STEPS "[X] Motion Steps";
  CC_OBJECT_GROUP_EXCLUSION "Exclusion";
  CC_OBJECT_OVERRIDE_EXCLUSION "Override Exclusion";
  CC_OBJECT_EXCLUDE "Exclude from Cycles";
- CC_FUTURE_OBJECT_LIGHT_LINKING "[X] Light / Shadow Linking";
+ CC_OBJECT_RESOURCE_OBJECT_LIGHT_LINKING "[X] Light / Shadow Linking";
  CC_OBJECT_GROUP_PARTICLES "Particles";
  CC_OBJECT_OVERRIDE_PARTICLES "Override Particles (this Particle Group)";
  CC_OBJECT_PARTICLE_MODE "Mode";
  CC_OBJECT_PARTICLE_RADIUS_SCALE "Radius Scale";
  CC_OBJECT_PARTICLE_PROTOTYPE_ORDER "[X] Prototype Order: Custom Objects pending";
  CC_OBJECT_PARTICLE_PROTOTYPE_COUNT "[X] Prototype Count: Custom Objects pending";
+
+ CC_OBJECT_PARTICLE_MODE_OPTIMIZED_SPHERES "Optimized Spheres";
+ CC_OBJECT_PARTICLE_MODE_SPHERE_INSTANCES "Sphere Instances";
+ CC_OBJECT_PARTICLE_MODE_CUSTOM_OBJECTS "[X] Custom Objects (group skipped)";
+ CC_OBJECT_PARTICLE_MODE_DISABLED "Disabled";
+ CC_OBJECT_PARTICLE_MODE_POINT_INSTANCES "[X] Point Instances (group skipped)";
+ CC_OBJECT_PARTICLE_MODE_QUAD_INSTANCES "[X] Quad Instances (group skipped)";
+ CC_OBJECT_PARTICLE_PROTOTYPE_ORDER_SEQUENTIAL "Sequential";
+ CC_OBJECT_PARTICLE_PROTOTYPE_ORDER_RANDOM "Random";
 }

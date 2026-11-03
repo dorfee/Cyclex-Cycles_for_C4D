@@ -32,7 +32,7 @@ struct Transaction
 inline bool
 Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& error,
 		bool allowUv = true, bool allowMaterialGraph = true, bool allowObjectProperties = true,
-		bool allowBindings = true, bool allowImages = true, bool allowParticle = false)
+		bool allowBindings = true, bool allowImages = true, bool allowParticle = false, bool allowLights = false)
 {
 	auto fail = [&](const char *why)
 	{
@@ -73,7 +73,17 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		return fail("Object properties not negotiated");
 	if (!allowParticle && key.kind == Particle)
 		return fail("Particle fields not negotiated");
-		if (key.kind == Settings && key.field == render::kSettingsField)
+        if(key.kind==Light && (key.field>=lighting::kField || (key.field==4 && n==4 && R32(p+cursor)>2)))
+        {
+            if(!allowLights)return fail("LightDesc v1 not negotiated");
+            if(key.field==lighting::kField){if(!lighting::Valid(p+cursor,n))return fail("Invalid LightDesc v1");}
+            else if(key.field==lighting::kImage || key.field==lighting::kIes)
+            {
+                if(!lighting::ValidPath(p+cursor,n) || !protocol::IsValidUtf8(std::span<const std::byte>(reinterpret_cast<const std::byte*>(p+cursor),n-1)))return fail("Invalid light resource path");
+            }
+            else if(!ValidScalar(key,p+cursor,n))return fail("Invalid extended light type/field");
+        }
+        else if (key.kind == Settings && key.field == render::kSettingsField)
         {render::Settings settings;if(!render::Decode(p+cursor,n,settings)){error="Invalid renderer settings";return false;}}
         else if (key.kind == Settings && key.field == render::kJobField)
         {render::Job job;if(!render::Decode(p+cursor,n,job)){error="Invalid render window/job";return false;}}
@@ -371,6 +381,17 @@ struct Model
 						}
 						continue; // Graph materials do not require legacy fields 1..9.
 					}
+                if(key.kind==Light)
+                {
+                    const auto *type=Get(Light,key.id,4),*ext=Get(Light,key.id,lighting::kField);
+                    if(type && R32(type->data())>2 && !ext){error="Extended light lacks LightDesc v1";return false;}
+                    if(ext)
+                    {
+                        const auto *image=Get(Light,key.id,lighting::kImage),*ies=Get(Light,key.id,lighting::kIes);
+                        if(!lighting::Valid(ext->data(),unsigned(ext->size())) || !image || !ies){error="Incomplete extended light resources";return false;}
+                        if((R32(ext->data()+4)&lighting::Portal) && (!type || (R32(type->data())!=1 && R32(type->data())!=2))){error="Portal requires area light";return false;}
+                    }
+                }
 				for (unsigned f = 1; f <= (key.kind == Material ? 9u : 11u); ++f)
 					if (!Get(key.kind, key.id, f))
 					{

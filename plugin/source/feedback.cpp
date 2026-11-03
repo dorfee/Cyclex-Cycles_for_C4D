@@ -10,23 +10,26 @@
 #endif
 #include <windows.h>
 #include <wchar.h>
+#include <string.h>
 namespace cinecycles
 {
 using namespace cinema;
+static void DrainFeedback(Bool force);
 namespace
 {
-struct Entry { FeedbackLevel level=FeedbackLevel::Info; String code,text; FeedbackContext context; UInt64 ms=0; Int repeats=1; Bool active=true,seen=true; };
+struct Entry { FeedbackLevel level=FeedbackLevel::Info; String code,text; FeedbackContext context; UInt64 ms=0,loggedAt=0; Int repeats=1,loggedRepeats=0; Bool active=true,seen=true; };
 maxon::BaseArray<Entry> entries;
 UInt64 serial=0, viewSerial=0;
 Int warnings=0;
 HANDLE journal=INVALID_HANDLE_VALUE;
 wchar_t journalPath[MAX_PATH]{};
-Bool stopping=false;
+Bool stopping=false,flushing=false,dirtyRepeats=false;
+constexpr UInt64 kRepeatJournalIntervalMs=1000,kDrainSliceMs=4;
 struct Pending { char text[65536]{}; char document[4096]{}; UInt64 epoch=0; Bool error=false;
- unsigned char observation[diagnostic::kMaxBytes]{};unsigned observationSize=0;
+ unsigned char observation[diagnostic::kMaxBytes]{};unsigned observationSize=0;UInt32 occurrences=1;
  Bool local=false;FeedbackLevel localLevel=FeedbackLevel::Info;
  char localCode[128]{};char localPath[1024]{};UInt64 localEntity=0;Int32 localLayer=0,localParameter=0; };
-Pending pending[128]; UInt32 first=0,count=0,lost=0;
+Pending pending[128],overflowScratch; UInt32 first=0,count=0,lost=0;
 String diagnosticDocument;
 UInt64 diagnosticEpoch=0;
 maxon::HashMap<UInt64,String> diagnosticEntities;
@@ -63,7 +66,7 @@ String Json(const Entry& e,const String& action)
   String(",\"path\":\"")+Escape(e.context.path)+String("\",\"repeat\":")+String::IntToString(e.repeats)+
   String(",\"message\":\"")+Escape(e.text)+String("\"}\n");
 }
-void Log(const Entry& e,const String& action)
+void Log(Entry& e,const String& action)
 {
  if (journal==INVALID_HANDLE_VALUE && !journalPath[0])
  {
@@ -77,6 +80,24 @@ void Log(const Entry& e,const String& action)
  }
  if (journal!=INVALID_HANDLE_VALUE && !WriteUtf8(journal,Json(e,action)))
   GePrint(String("Cyclex Feedback: journal write failed."));
+ e.loggedAt=GetTickCount64();e.loggedRepeats=e.repeats;
+}
+void FlushRepeats(Bool force=false)
+{
+ if(!dirtyRepeats)return;
+ const UInt64 now=GetTickCount64();dirtyRepeats=false;
+ for(auto& e:entries)if(e.repeats!=e.loggedRepeats)
+ {
+  if(force || now-e.loggedAt>=kRepeatJournalIntervalMs)Log(e,"repeat"_s);
+  else dirtyRepeats=true;
+ }
+}
+Bool SameLocal(const Pending& a,const Pending& b)
+{
+ return a.local && b.local && a.localLevel==b.localLevel && a.epoch==b.epoch &&
+  a.localEntity==b.localEntity && a.localLayer==b.localLayer && a.localParameter==b.localParameter &&
+  strcmp(a.localCode,b.localCode)==0 && strcmp(a.text,b.text)==0 &&
+  strcmp(a.document,b.document)==0 && strcmp(a.localPath,b.localPath)==0;
 }
 Bool Same(const Entry& e,const String& code,const FeedbackContext& c)
 { return e.active && e.code==code && e.context.document==c.document && e.context.epoch==c.epoch && e.context.entity==c.entity && e.context.path==c.path && e.context.layer==c.layer && e.context.parameter==c.parameter; }
@@ -122,7 +143,7 @@ public:
    Filename file;
    if (file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::SAVE,String("Export full Cyclex Feedback journal")))
    {
-    FeedbackFlush(); if (journal!=INVALID_HANDLE_VALUE) FlushFileBuffers(journal);
+    DrainFeedback(true);FlushRepeats(true); if (journal!=INVALID_HANDLE_VALUE) FlushFileBuffers(journal);
     maxon::Utf16CharBuffer path;
     iferr (file.GetString().GetUtf16(path)) { return true; }
     maxon::BaseArray<wchar_t> wide;
@@ -154,23 +175,36 @@ class Pump final:public MessageData
  Bool CoreMessage(Int32,const BaseContainer&) override { FeedbackFlush();return true; }
 };
 }
-void Feedback(FeedbackLevel level,const String& code,const String& text,const FeedbackContext& context)
+static void PublishFeedback(FeedbackLevel level,const String& code,const String& text,const FeedbackContext& context,UInt32 occurrences)
 {
  if (stopping || !GeIsMainThreadAndNoDrawThread()) return;
  for (auto& e:entries)
-  if (Same(e,code,context) && e.text==text)
-  { e.seen=true;++e.repeats;e.ms=GetTickCount64();Log(e,String("repeat"));++serial;return; }
+  if (Same(e,code,context) && e.level==level && e.text==text)
+  {
+   e.seen=true;e.repeats+=Int(Min(UInt64(occurrences),UInt64(LIMIT<Int>::MAX-e.repeats)));
+   e.ms=GetTickCount64();
+   if(e.ms-e.loggedAt>=kRepeatJournalIntervalMs)Log(e,"repeat"_s);
+   else if(e.repeats!=e.loggedRepeats)dirtyRepeats=true;
+   ++serial;return;
+  }
  for(auto& e:entries)if(Same(e,code,context)) {e.active=false;if(e.level!=FeedbackLevel::Info)--warnings;Log(e,String("resolved"));}
  if (entries.GetCount()>=10000)
  {
-  if (entries[0].active && entries[0].level!=FeedbackLevel::Info) --warnings;
-  iferr(entries.Erase(0)){GePrint(String("Cyclex Feedback: cannot trim message view."));return;}++viewSerial;
+  if (entries[0].repeats!=entries[0].loggedRepeats)Log(entries[0],"repeat"_s);
+  const Bool warningRemoved=entries[0].active && entries[0].level!=FeedbackLevel::Info;
+  iferr(entries.Erase(0)){GePrint(String("Cyclex Feedback: cannot trim message view."));return;}
+  if(warningRemoved)--warnings;
+  ++viewSerial;
  }
- Entry e;e.level=level;e.code=code;e.text=text;e.context=context;e.ms=GetTickCount64();
+ Entry e;e.level=level;e.code=code;e.text=text;e.context=context;e.ms=GetTickCount64();e.repeats=Int(Min(UInt64(occurrences),UInt64(LIMIT<Int>::MAX)));
  iferr (entries.Append(e)) { GePrint(String("Cyclex Feedback: out of memory."));return; }
- Log(e,String("message"));++serial;SpecialEventAdd(kCinecyclesFeedbackEventId);
+ Log(entries[entries.GetCount()-1],"message"_s);++serial;if(!flushing)SpecialEventAdd(kCinecyclesFeedbackEventId);
  if (level!=FeedbackLevel::Info) ++warnings;
  if (level==FeedbackLevel::Error) OpenFeedback();
+}
+void Feedback(FeedbackLevel level,const String& code,const String& text,const FeedbackContext& context)
+{
+ PublishFeedback(level,code,text,context,1);
 }
 void FeedbackBeginSnapshot(const FeedbackContext& c)
 {
@@ -179,42 +213,51 @@ void FeedbackBeginSnapshot(const FeedbackContext& c)
 void FeedbackEndSnapshot(const FeedbackContext& c)
 {
  for(auto& e:entries)if(e.active && !e.seen && e.context.document==c.document && e.context.entity==c.entity && e.context.epoch==c.epoch && Contains(e.code,String("material.")))
- {e.active=false;if(e.level!=FeedbackLevel::Info)--warnings;Log(e,String("resolved"));++serial;SpecialEventAdd(kCinecyclesFeedbackEventId);}
+ {e.active=false;if(e.level!=FeedbackLevel::Info)--warnings;Log(e,String("resolved"));++serial;if(!flushing)SpecialEventAdd(kCinecyclesFeedbackEventId);}
 }
 void FeedbackResolved(const String& code,const FeedbackContext& c)
 {
  if (!GeIsMainThreadAndNoDrawThread()) return;
  for (auto& e:entries) if (Same(e,code,c))
- { e.active=false;if(e.level!=FeedbackLevel::Info)--warnings;Log(e,String("resolved"));++serial;SpecialEventAdd(kCinecyclesFeedbackEventId); }
+ { e.active=false;if(e.level!=FeedbackLevel::Info)--warnings;Log(e,String("resolved"));++serial;if(!flushing)SpecialEventAdd(kCinecyclesFeedbackEventId); }
 }
 void FeedbackDeferred(FeedbackLevel level,const String& code,const String& text,const FeedbackContext& context)
 {
  AcquireSRWLockExclusive(&queueLock);
- if(count<128)
+ const Bool wake=count==0;
+ // Encode into the unused ring slot; only a full queue needs a scratch slot.
+ // Compare the tail only: A,B,A must preserve event order and state transitions.
+ auto& p=count<128?pending[(first+count)%128]:overflowScratch;
+ p.local=true;p.observationSize=0;p.localLevel=level;p.occurrences=1;
+ p.localCode[0]=p.text[0]=p.document[0]=p.localPath[0]=0;
+ code.GetCString(p.localCode,sizeof(p.localCode),STRINGENCODING::UTF8);
+ text.GetCString(p.text,sizeof(p.text),STRINGENCODING::UTF8);
+ context.document.GetCString(p.document,sizeof(p.document),STRINGENCODING::UTF8);
+ context.path.GetCString(p.localPath,sizeof(p.localPath),STRINGENCODING::UTF8);
+ p.localCode[sizeof(p.localCode)-1]=p.text[sizeof(p.text)-1]=p.document[sizeof(p.document)-1]=p.localPath[sizeof(p.localPath)-1]=0;
+ p.epoch=context.epoch;p.localEntity=context.entity;p.localLayer=context.layer;p.localParameter=context.parameter;
+ Bool merged=false;
+ if(count)
  {
-  auto& p=pending[(first+count)%128];p.local=true;p.observationSize=0;p.localLevel=level;
-  p.localCode[0]=p.text[0]=p.document[0]=p.localPath[0]=0;
-  code.GetCString(p.localCode,sizeof(p.localCode),STRINGENCODING::UTF8);
-  text.GetCString(p.text,sizeof(p.text),STRINGENCODING::UTF8);
-  context.document.GetCString(p.document,sizeof(p.document),STRINGENCODING::UTF8);
-  context.path.GetCString(p.localPath,sizeof(p.localPath),STRINGENCODING::UTF8);
-  p.localCode[sizeof(p.localCode)-1]=p.text[sizeof(p.text)-1]=p.document[sizeof(p.document)-1]=p.localPath[sizeof(p.localPath)-1]=0;
-  p.epoch=context.epoch;p.localEntity=context.entity;p.localLayer=context.layer;p.localParameter=context.parameter;++count;
+  auto& tail=pending[(first+count-1)%128];
+  if(tail.occurrences!=~UInt32(0) && SameLocal(tail,p)){++tail.occurrences;merged=true;}
  }
- else ++lost;
- ReleaseSRWLockExclusive(&queueLock);SpecialEventAdd(kCinecyclesFeedbackEventId);
+ if(!merged){if(count<128)++count;else ++lost;}
+ ReleaseSRWLockExclusive(&queueLock);
+ if(wake)SpecialEventAdd(kCinecyclesFeedbackEventId);
 }
 void FeedbackWorker(const char *text,unsigned size,UInt64 epoch,bool error,const char *document)
 {
  AcquireSRWLockExclusive(&queueLock);
+ const Bool wake=count==0;
  if (count<128)
  {
-  auto& p=pending[(first+count)%128];const unsigned n=size<sizeof(p.text)-1?size:unsigned(sizeof(p.text)-1);
+  auto& p=pending[(first+count)%128];p.occurrences=1;const unsigned n=size<sizeof(p.text)-1?size:unsigned(sizeof(p.text)-1);
   p.local=false;p.observationSize=0;memcpy(p.text,text,n);p.text[n]=0;p.document[0]=0;if(document)strncpy_s(p.document,document,_TRUNCATE);p.epoch=epoch;p.error=error;++count;
  }
  else ++lost;
  ReleaseSRWLockExclusive(&queueLock);
- SpecialEventAdd(kCinecyclesFeedbackEventId);
+ if(wake)SpecialEventAdd(kCinecyclesFeedbackEventId);
 }
 void FeedbackSession(const String& document,UInt64 epoch)
 {
@@ -231,19 +274,32 @@ void FeedbackWorkerDiagnostic(const unsigned char *data,unsigned size,const char
 {
  if(!diagnostic::Valid(data,size))return; // Transport already validates before dispatch.
  AcquireSRWLockExclusive(&queueLock);
+ const Bool wake=count==0;
  if(count<128)
  {
-  auto& p=pending[(first+count)%128];p.local=false;p.observationSize=size;memcpy(p.observation,data,size);
+  auto& p=pending[(first+count)%128];p.occurrences=1;p.local=false;p.observationSize=size;memcpy(p.observation,data,size);
   p.document[0]=0;if(document)strncpy_s(p.document,document,_TRUNCATE);++count;
  }
  else ++lost;
- ReleaseSRWLockExclusive(&queueLock);SpecialEventAdd(kCinecyclesFeedbackEventId);
+ ReleaseSRWLockExclusive(&queueLock);if(wake)SpecialEventAdd(kCinecyclesFeedbackEventId);
 }
-void FeedbackFlush()
+static void DrainFeedback(Bool force)
 {
- if (!GeIsMainThreadAndNoDrawThread() || stopping) return;
- for (;;)
+ if (!GeIsMainThreadAndNoDrawThread() || stopping || flushing) return;
+ const UInt64 serialBefore=serial,started=GetTickCount64();flushing=true;
+ AcquireSRWLockShared(&queueLock);const UInt32 available=count;ReleaseSRWLockShared(&queueLock);
+ // Only drain the prefix present at entry. New producers cannot extend this
+ // call indefinitely; a cooperative slice leaves the rest to the next event.
+ const UInt32 limit=Max(UInt32(1),available);
+ finally
  {
+  flushing=false;
+  AcquireSRWLockShared(&queueLock);const Bool remaining=count!=0 || lost!=0;ReleaseSRWLockShared(&queueLock);
+  if(serial!=serialBefore || remaining)SpecialEventAdd(kCinecyclesFeedbackEventId);
+ };
+ for (UInt32 drained=0;drained<limit;++drained)
+ {
+  if(!force && drained && GetTickCount64()-started>=kDrainSliceMs)break;
   Pending p; UInt32 dropped=0;
   AcquireSRWLockExclusive(&queueLock);
   const Bool ready=count!=0;
@@ -255,7 +311,7 @@ void FeedbackFlush()
   {
    FeedbackContext c;c.document=String(p.document,STRINGENCODING::UTF8);c.path=String(p.localPath,STRINGENCODING::UTF8);
    c.epoch=p.epoch;c.entity=p.localEntity;c.layer=p.localLayer;c.parameter=p.localParameter;
-   Feedback(p.localLevel,String(p.localCode,STRINGENCODING::UTF8),String(p.text,STRINGENCODING::UTF8),c);continue;
+   PublishFeedback(p.localLevel,String(p.localCode,STRINGENCODING::UTF8),String(p.text,STRINGENCODING::UTF8),c,p.occurrences);continue;
   }
   if(p.observationSize)
   {
@@ -282,8 +338,10 @@ void FeedbackFlush()
   FeedbackContext c;c.epoch=p.epoch;c.document=String(p.document,STRINGENCODING::UTF8);
   Feedback(p.error?FeedbackLevel::Error:FeedbackLevel::Info,p.error?String("worker.error"):String("worker.identity"),String(p.text,STRINGENCODING::UTF8),c);
  }
+ FlushRepeats();
 }
-void FeedbackShutdown() { FeedbackFlush();stopping=true;if(display)display->Close();if(journal!=INVALID_HANDLE_VALUE){CloseHandle(journal);journal=INVALID_HANDLE_VALUE;} }
+void FeedbackFlush() { DrainFeedback(false); }
+void FeedbackShutdown() { DrainFeedback(true);FlushRepeats(true);stopping=true;if(display)display->Close();if(journal!=INVALID_HANDLE_VALUE){CloseHandle(journal);journal=INVALID_HANDLE_VALUE;} }
 Int FeedbackWarnings() { return warnings; }
 Bool OpenFeedback() { return display && display->Open(DLG_TYPE::ASYNC,kCinecyclesFeedbackCommandId,-1,-1,820,500); }
 Bool RegisterFeedback()

@@ -20,6 +20,7 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
  // IO jobs own URLs/cache entries only. Main-thread slices retain the capture
  // and pin resolved assets until worker teardown, without blocking the UI on IO.
  if(!initial){
+  fresh.ObserveMaterialImages();
   // Each main-thread slice takes its own public draw barrier. The previous
   // Poll already scheduled the matching redraw before returning to the UI.
   fresh.viewsStopped=false;
@@ -31,11 +32,18 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
   // no evaluation of the editor document or repeated full scene capture.
   if(fresh.stats.pendingGeometry)
    for(auto& item:fresh.roots)if(item.active&&item.waitingCache){fresh.CheckRoot(item) iferr_return;}
+  if(fresh.stats.pendingImages)
+   for(auto& item:fresh.roots)if(item.active){
+    Bool waiting=item.lightState.pending;for(const auto& light:item.generatedLights)waiting=waiting||light.lightState.pending;
+    if(waiting)fresh.CheckRoot(item) iferr_return;
+   }
   if(fresh.stats.pendingImages||fresh.stats.deferredMaterials)
-   for(auto& item:fresh.materials)if(item.active&&(item.imagePending||item.deferred)){
+   for(auto& item:fresh.materials)if(item.active&&(item.deferred ||
+       (item.imagePending&&fresh.MaterialRetryDue(item,GetTickCount64())))){
     auto* source=static_cast<BaseMaterial*>(item.link->GetLink(document));
     if(source){fresh.MaterialFields(source,item.id,&item) iferr_return;}
    }
+  fresh.CameraFields() iferr_return; // Disable automatic fill after an authored light finishes loading.
  }
  if(fresh.stats.pendingGeometry||fresh.stats.pendingImages||fresh.stats.deferredMaterials){
   pending=true;
@@ -47,6 +55,10 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
    String path=source?source->GetName():String("<expired>");
    for(auto* parent=source?source->GetUp():nullptr;parent&&path.GetLength()<4096;parent=parent->GetUp())path=parent->GetName()+String("/")+path;
    error+=String("\ngeometry entity=")+String::IntToString(Int64(item.id))+String(" path=")+path;
+  }
+  for(const auto& item:fresh.roots)if(item.active && item.lightState.pending && error.GetLength()<12000){
+   auto *source=static_cast<BaseObject*>(item.link->GetLink(document));
+   error+=String("\nlight resource entity=")+String::IntToString(Int64(item.id))+String(" name=")+(source?source->GetName():String("<expired>"));
   }
   for(const auto& item:fresh.materials)if(item.active&&(item.imagePending||item.deferred)&&error.GetLength()<12000){
    auto* source=static_cast<BaseMaterial*>(item.link->GetLink(document));

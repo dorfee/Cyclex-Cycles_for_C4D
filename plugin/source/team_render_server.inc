@@ -24,7 +24,9 @@ Bool BeginTeamFrame(TeamFrame*& state,BaseVideoPost* node,BaseDocument* doc,Rend
  if(!node||!doc||!job||!bitmap)return false;state=NewObjClear(TeamFrame);if(!state)return false;
  state->job=job;state->thread=thread;state->bitmap=bitmap;depth=32;
  state->alpha=bitmap->GetAlphaLayerNum(0);
- if(!state->alpha){state->alpha=bitmap->AddAlpha(nullptr,COLORMODE::GRAYf);if(!state->alpha)return false;bitmap->SetMasterAlpha(state->alpha);}
+ if(!state->alpha){state->alpha=bitmap->AddAlpha(nullptr,COLORMODE::GRAYf);if(!state->alpha)return false;}
+ // A preallocated alpha layer also has to be the image's master alpha.
+ bitmap->SetMasterAlpha(state->alpha);
  auto& region=state->region;region.route=render::TeamSingleFrame;region.frame=unsigned(doc->GetTime().GetFrame(doc->GetFps()));region.fullWidth=region.width=unsigned(rd->GetWidth());region.fullHeight=region.height=unsigned(rd->GetHeight());
  const auto& data=rd->GetData();
  if(data.GetBool(RDATA_STEREO)||data.GetBool(RDATA_MULTIPASS_ENABLE)){state->error="[X] Requested Stereo/user Multi-Pass is not implemented for this job. Team Render remains available for supported jobs."_s;state->failed=true;FeedbackDeferred(FeedbackLevel::Error,"net.unsupported"_s,state->error);return false;}

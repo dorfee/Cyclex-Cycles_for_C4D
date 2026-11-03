@@ -39,6 +39,8 @@ namespace cinecycles::protocol
 		BuildInfo = 18,
 		Diagnostic = 19,
 		DenoiseFrame = 20,
+		PreviewControl = 21,
+		PreviewControlApplied = 22,
 	};
 
 	enum class ProtocolError : std::uint8_t
@@ -129,7 +131,7 @@ namespace cinecycles::protocol
 	{
 		return (value >= static_cast<std::uint16_t>(MessageType::Hello) &&
 			value <= static_cast<std::uint16_t>(MessageType::FrameAck)) ||
-			(value >= 13 && value <= 20);
+			(value >= 13 && value <= 22);
 	}
 
 	[[nodiscard]] constexpr bool IsKnownErrorCode(const std::uint16_t value) noexcept

@@ -13,7 +13,7 @@ struct IncrementalScene
 	{
 		BaseLink *tag = nullptr, *owner = nullptr;
 		UInt64 id = 0, material = 1;
-		String key;
+		String key, uvDiagnostic;
 		Bool native = false;
 		Int32 cacheDepth = 0, cacheOrdinal = 0;
         Bytes projectedUv;
@@ -40,15 +40,19 @@ struct IncrementalScene
 		maxon::BaseArray<BindingIdentity> assignments;
 		maxon::BaseArray<Int> usedAssignments;
 		Bytes bindingMetadata, nativeUvs;
+		String uvAudit; // Owned capture facts; never source pointers or guessed UVs.
         UInt64 geometryHash = 0, publishedUvHash = 0;
         Bool uvPublished = false;
 		UInt32 warningFlags = 0;
 	};
 	struct LightState
 	{
-		Bool skipped = false;
-		String reason, readerAudit, translationAudit;
-		FeedbackContext context;
+		Bool skipped = false, pending=false, haveLight=false;
+        PointLight captured;
+        String image,ies;
+        maxon::BaseArray<MaterialImagePath> paths;
+		String reason, readerAudit, translationAudit, warningAudit, resourceAudit;
+		FeedbackContext context, resources;
 	};
 	struct GeneratedLight
 	{
@@ -84,6 +88,7 @@ struct IncrementalScene
 	{
 		BaseLink *link = nullptr;
 		UInt64 id = 0, lastCheck = 0, graphStamp = 0;
+		UInt64 checkedPass = 0, imageRevision = 0;
 		UInt32 dirty = 0;
 		Bool hasGraph = false;
 		Bool initialized = false, active = true, placeholder = false, deferred = false, imagePending = false;
@@ -102,6 +107,8 @@ struct IncrementalScene
 	maxon::HashMap<BaseList2D *, Int> rootLookup, materialLookup;
 	maxon::BaseArray<Update> updates;
 	UInt64 nextId = 2, lastStructure = 0, cycleStarted = 0;
+	UInt64 materialPass = 0, materialImageRevision = 0;
+	Bool pollingMaterials = false;
 	UInt32 hierarchyDirty = 0;
 	Int cursor = 0, materialCursor = 0, motionCursor = 0;
 	Bool motionOnly = false, viewsStopped = false, forceDataCapture = false;
@@ -443,6 +450,15 @@ struct IncrementalScene
 			if (item && !item->deferred) { item->deferred = true; ++stats.deferredMaterials; }
 			return maxon::OK;
 		}
+		// Count actual translations, including initial/final/resource-only paths.
+		// Record the revision BEFORE capture: a completion racing this attempt
+		// must remain visible to the next main-thread observation.
+		++stats.materialCaptures;
+		if (item)
+		{
+			item->lastCheck = GetTickCount64();
+			item->imageRevision = materialImageRevision;
+		}
 		maxon::BaseArray<Update> draft;
 		Bool placeholder = false, rejected = false, pending = false;
 		iferr (BuildMaterialFields(source, id, draft, reason, rejected, pending))
@@ -503,9 +519,36 @@ struct IncrementalScene
 		}
 		return maxon::OK;
 	}
+	void ObserveMaterialImages()
+	{
+		// Only acquire the existing owned completion flags. No graph walk, file IO
+		// or job Wait here; one scan serves every material in this polling slice.
+		for (auto& path : imagePaths)
+		{
+			if (!path.asset || path.completionObserved ||
+				!path.asset->ready.load(std::memory_order_acquire)) continue;
+			path.completionObserved = true;
+			if (++materialImageRevision == 0)
+			{
+				materialImageRevision = 1;
+				for (auto& item : materials) item.imageRevision = 0;
+			}
+		}
+	}
+	Bool MaterialRetryDue(const MaterialSource& item, UInt64 now) const
+	{
+		// Retain the conservative recovery sweep, including global IO queue
+		// capacity freed by jobs belonging to another scene and asset retries.
+		// A poll's now may precede a material created later in its Structure step.
+		return (now >= item.lastCheck && now - item.lastCheck >= 2000) ||
+			(item.imagePending && item.imageRevision != materialImageRevision);
+	}
 	maxon::Result<void> CheckMaterial(BaseMaterial *source, MaterialSource& item, UInt64 now, Bool force = false)
 	{
 		iferr_scope;
+		// Selected materials are also present in the background registry. Visit
+		// once per pass, even when a selected material is still waiting on IO.
+		if (pollingMaterials && item.checkedPass == materialPass) return maxon::OK;
 		UInt64 stamp = 0;
 		// No graph access from Draw or while Clay bypasses user shading.
 		Bool hasGraph = item.hasGraph;
@@ -513,19 +556,27 @@ struct IncrementalScene
 		const UInt32 dirty = source->GetDirty(DIRTYFLAGS::DATA);
 		const Bool wasInactive = !item.active;
 		if (force || wasInactive || !item.initialized || dirty != item.dirty || hasGraph != item.hasGraph ||
-			stamp != item.graphStamp || item.imagePending || (now >= item.lastCheck && now - item.lastCheck >= 2000))
+			stamp != item.graphStamp || MaterialRetryDue(item, now))
 		{
 			if (wasInactive) item.initialized = false; // Undo/reinsert must publish a complete descriptor.
 			MaterialFields(source, item.id, &item) iferr_return;
-			++stats.materialCaptures;
 			item.lastCheck = now; item.dirty = dirty; item.graphStamp = stamp;
 			item.hasGraph = hasGraph; item.initialized = true; item.active = true;
 		}
+		if (pollingMaterials) item.checkedPass = materialPass;
 		return maxon::OK;
 	}
 	maxon::Result<void> PollMaterials(UInt64 now, Bool full)
 	{
 		iferr_scope;
+		if (++materialPass == 0)
+		{
+			materialPass = 1;
+			for (auto& item : materials) item.checkedPass = 0;
+		}
+		pollingMaterials = true;
+		finally { pollingMaterials = false; };
+		ObserveMaterialImages();
 		// Prioritize the material being authored, even when its native DATA stamp
 		// did not change. All other graphs are checked in a bounded background slice.
 		AutoAlloc<AtomArray> selected;
@@ -539,11 +590,16 @@ struct IncrementalScene
 			(void)id;
 			if (Int *index = materialLookup.FindValue(material)) { CheckMaterial(material, materials[*index], now, full) iferr_return; }
 		}
-		Int visited = 0;
-		while (visited < materials.GetCount() && (full || GetTickCount64() - start < 2))
+		Int visited = 0, backgroundChecked = 0;
+		// A slow selected capture must not starve the rotating registry forever.
+		// The 2ms target is cooperative: allow one unvisited background entry,
+		// passing already-selected duplicates without counting them as work.
+		while (visited < materials.GetCount() && (full || backgroundChecked == 0 || GetTickCount64() - start < 2))
 		{
 			if (materialCursor >= materials.GetCount()) materialCursor = 0;
 			auto& item = materials[materialCursor++]; ++visited;
+			if (item.checkedPass == materialPass) continue;
+			++backgroundChecked;
 			auto *material = static_cast<BaseMaterial *>(item.link->GetLink(document));
 			if (material) { CheckMaterial(material, item, now, full) iferr_return; continue; }
 			// Delete only after assignment reconciliation has removed all references.
@@ -569,7 +625,16 @@ struct IncrementalScene
 			return false;
 		};
 		if (!Flush()) return false;
-		if (!updates.IsEmpty() || clay || !stats.pendingImages) return true;
+		if (!updates.IsEmpty() || !stats.pendingImages) return true;
+		ObserveMaterialImages();
+        const UInt64 lightStart=GetTickCount64();
+        for(auto& root:roots)
+        {
+            if(GetTickCount64()-lightStart>=2)break;
+            Bool pending=root.lightState.pending;
+            for(const auto& generated:root.generatedLights)pending=pending||generated.lightState.pending;
+            if(root.active && pending)CheckRoot(root) iferr_return;
+        }
 		const UInt64 started = GetTickCount64();
 		Int visited = 0;
 		while (visited < materials.GetCount() && GetTickCount64() - started < 2)
@@ -580,9 +645,11 @@ struct IncrementalScene
 			if (!item.active || !item.imagePending) continue;
 			auto *material = static_cast<BaseMaterial *>(item.link->GetLink(document));
 			if (!material) { item.imagePending = false; --stats.pendingImages; continue; }
+			if (!MaterialRetryDue(item, GetTickCount64())) continue;
 			MaterialFields(material, item.id, &item) iferr_return;
 			item.lastCheck = GetTickCount64();
 		}
+		CameraFields() iferr_return;
 		return Flush();
 	}
 	Bool SetClay(Bool value)
@@ -632,10 +699,9 @@ struct IncrementalScene
 		const Int index = materials.GetCount();
 		iferr (materials.Append(item)) { BaseLink::Free(item.link); return err; }
 		materialLookup.Insert(source, index) iferr_return;
-		MaterialFields(source, item.id, &materials[index]) iferr_return;
-		materials[index].initialized = true;
-		materials[index].dirty = source->GetDirty(DIRTYFLAGS::DATA);
-		materials[index].lastCheck = GetTickCount64();
+		// Capture the initial graph stamp with the descriptor, rather than
+		// immediately translating the new material again on the next poll.
+		CheckMaterial(source, materials[index], GetTickCount64()) iferr_return;
 		return item.id;
 	}
 	Bool Flush()
@@ -724,6 +790,7 @@ struct IncrementalScene
 		Put32(bytes.GetFirst() + 4, UInt32(surface.triangleSources.GetCount()));
 		delta::W64(bytes.GetFirst() + 8, surface.topology);
 		UInt32 ordinal = 0, maps = 0;
+		String audit;
 		for (BaseTag *tag = mesh->GetFirstTag(); tag; tag = tag->GetNext())
 		{
 			if (!tag->IsInstanceOf(Tuvw))
@@ -733,12 +800,21 @@ struct IncrementalScene
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "More than 64 UVW tags on one mesh."_s);
 			auto *uvTag = static_cast<UVWTag *>(tag);
 			const auto handle = uvTag->GetDataAddressR();
-			if (!handle || uvTag->GetDataCount() != mesh->GetPolygonCount())
+			const Int32 dataCount = uvTag->GetDataCount();
+			const String name = tag->GetName();
+			auto note = [&](const char *status)
 			{
+				if (current >= 8) return; // Bound text; capture still handles every map.
+				audit += String(" [") + String::IntToString(Int64(current)) + String(":'") +
+					(name.GetLength() > 64 ? name.SubStr(0, 64) : name) + String("' uv_polygons=") +
+					String::IntToString(dataCount) + String(" status=") + String(status) + String("]");
+			};
+			if (!handle || dataCount != mesh->GetPolygonCount())
+			{
+				note(!handle ? "no_data" : "polygon_domain_mismatch");
 				GePrint(String("Cyclex: UVW polygon domain unavailable on '") + mesh->GetName() + String("'."));
 				continue; // No guessed source/cache UVs and no fabricated zero coordinates.
 			}
-			const String name = tag->GetName();
 			const Int32 nameBytes = name.GetCStringLen(STRINGENCODING::UTF8);
 			if (nameBytes < 0 || UInt32(nameBytes) > delta::kMaxUvName)
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "UVW name exceeds UTF-8 limit."_s);
@@ -780,10 +856,12 @@ struct IncrementalScene
 			}
 			if (!valid)
 			{
+				note("non_finite");
 				bytes.Resize(start) iferr_return;
 				GePrint(String("Cyclex: non-finite UVW map ignored on '") + mesh->GetName() + String("'."));
 				continue;
 			}
+			note("captured");
 			++maps;
 			surface.validUvs |= UInt64(1) << current;
 		}
@@ -793,6 +871,9 @@ struct IncrementalScene
         // BindingFields appends private SDK-generated maps before publication.
         // The native map ordinals/names remain intact for explicit UV Map nodes.
         surface.nativeUvs.CopyFrom(bytes) iferr_return;
+		surface.uvAudit = String("mesh_polygons=") + String::IntToString(mesh->GetPolygonCount()) +
+			String(" uvw_tags=") + String::IntToString(Int64(ordinal)) + String(" captured_maps=") +
+			String::IntToString(Int64(maps)) + String(" native_maps=") + audit + (ordinal > 8 ? String(" ...") : String());
 		surface.uvStamp = stamp;
 		surface.uvInitialized = true;
 		return maxon::OK;
@@ -830,7 +911,7 @@ struct IncrementalScene
 			for (BaseTag *tag = value.owner->GetFirstTag(); tag && tag != value.tag; tag = tag->GetNext())
 				if (tag->IsInstanceOf(Ttexture)) ++ordinal;
 		for (BaseObject *owner = mesh; owner && owner != value.owner; owner = AssignmentParent(owner)) ++depth;
-		const String key = value.tag ? String("cache/") + String::IntToString(depth) + String("/") + String::IntToString(ordinal) : String("default");
+		const String key = value.tag ? String("cache/") + String::IntToString(depth) + String("/") + String::IntToString(Int64(ordinal)) : String("default");
 		Int found = -1;
 		for (Int i = 0; i < surface.assignments.GetCount(); ++i)
 			if (surface.assignments[i].native == native &&
@@ -950,6 +1031,51 @@ struct IncrementalScene
         Put32(output.GetFirst() + 16, delta::R32(output.GetFirst() + 16) + 1);
         return true;
     }
+	void ObserveBindingUv(Surface& surface, BindingIdentity& binding, PolygonObject *mesh,
+		TextureTag *tag, BaseObject *owner, BaseTag *chosen, UInt32 uv, UInt32 projection, UInt32 flags)
+	{
+		if (referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread()) return;
+		const Bool missing = (flags & (delta::binding::MissingUv | delta::binding::UnresolvedUv)) != 0;
+		if (!missing && binding.uvDiagnostic.IsEmpty()) return; // No diagnostic work on the healthy path.
+		FeedbackContext context;
+		context.document = document->GetDocumentName().GetString();
+		context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0);
+		context.entity = binding.id; // Stable key even when the source is renamed.
+		context.path = "Material Tag UV capture"_s;
+		if (!missing)
+		{
+			if (binding.uvDiagnostic.IsPopulated())
+			{
+				FeedbackResolved("binding.uv_source"_s, context);
+				binding.uvDiagnostic = String();
+			}
+			return;
+		}
+		auto label = [](BaseList2D *node) -> String
+		{
+			if (!node) return String("<none>");
+			const String name = node->GetName();
+			return name.GetLength() > 96 ? name.SubStr(0, 96) : name;
+		};
+		const String detail = String("UV capture snapshot: object=") + String::IntToString(Int64(surface.id)) +
+			String(" binding=") + String::IntToString(Int64(binding.id)) + String(" mesh='") + label(mesh) +
+			String("' tag='") + label(tag) + String("' owner='") + label(owner) +
+			String("' owner_is_mesh=") + String::IntToString(owner == mesh ? 1 : 0) +
+			String(" identity=") + (binding.native ? String("linked_tag") : String("cache_path")) +
+			String(" cache_depth=") + String::IntToString(binding.cacheDepth) +
+			String(" tag_ordinal=") + String::IntToString(binding.cacheOrdinal) +
+			String(" chosen_uv='") + label(chosen) + String("' chosen_owner='") +
+			label(chosen ? chosen->GetObject() : nullptr) + String("' chosen_on_mesh=") +
+			String::IntToString(chosen && chosen->GetObject() == mesh ? 1 : 0) +
+			String(" chosen_uv_polygons=") + String::IntToString(chosen ? static_cast<UVWTag *>(chosen)->GetDataCount() : 0) +
+			String(" selected_uv_ordinal=") +
+			String::IntToString(Int64(uv)) + String(" projection=") + String::IntToString(Int64(projection)) +
+			String(" metadata_flags=") + String::IntToString(Int64(flags)) + String(" | ") + surface.uvAudit +
+			String(" | observation only; worker decides whether the material requires these coordinates.");
+		if (detail == binding.uvDiagnostic) return;
+		Feedback(FeedbackLevel::Info, "binding.uv_source"_s, detail, context);
+		binding.uvDiagnostic = detail;
+	}
 	maxon::Result<void> BindingFields(Surface& surface, PolygonObject *mesh, const Matrix& world, const Inherited& inheritance)
 	{
 		BaseTag *diagnosticTag = nullptr;
@@ -1112,6 +1238,7 @@ struct IncrementalScene
                 flags &= ~(delta::binding::ProjectionPending | delta::binding::MissingUv | delta::binding::UnresolvedUv);
             }
             else if (wasProjected) b.projectedUv.Reset();
+			ObserveBindingUv(surface, b, mesh, tag, owner, chosen, uv, projection, flags);
 			UChar *record = meta.GetFirst() + delta::binding::kMetaHeader + slot * delta::binding::kRecord;
 			delta::W64(record, b.id); Put32(record + 8, uv); Put32(record + 12, projection); Put32(record + 16, flags);
 			RawMatrix(record + 24, axis); RawMatrix(record + 72, relative); PutVector(record + 120, scale); PutFloat(record + 132, kScale);
@@ -1475,7 +1602,7 @@ struct IncrementalScene
         if (mode == CC_OBJECT_PARTICLE_MODE_SPHERE_INSTANCES)
             warning = "Sphere Instances uses Cycles native PointCloud spheres (equivalent geometry); custom prototypes are not applied."_s;
         if (!inheritance.material)
-            warning += String(warning.IsEmpty() ? "" : " | ") + String("No assigned material: neutral material used. The explicit Particle Material preset is not implemented yet.");
+            warning += String(warning.IsEmpty() ? "" : " | ") + String("No assigned material: neutral material used. Create Cyclex Particle Material in the Materials menu and assign it explicitly to the particle group.");
         ParticleDiagnostic(root,object,warning);
         return maxon::OK;
     }
@@ -1651,7 +1778,7 @@ struct IncrementalScene
 									forceGeometry,
 									layoutOnly) iferr_return;
 			}
-			else { if (object->IsInstanceOf(Olight) && !object->GetBit(BIT_CONTROLOBJECT))
+			else { if (IsSceneLight(object) && !object->GetBit(BIT_CONTROLOBJECT))
 			{
 				if (!layoutOnly && !root.moDataLights)
 					{ GeneratedLightNode(root, object, world, path, current) iferr_return; }
@@ -1707,7 +1834,7 @@ struct IncrementalScene
             const Int32 type=read?value.GetType():DA_NIL;
             message+=String(" | parameter[")+String::IntToString(parameter)+String("] datatype=")+String::IntToString(type)+String(" source=");
             if(type==DA_LONG)message+=String::IntToString(value.GetInt32());
-            else if(type==DA_LLONG){message+=String::IntToString(value.GetInt64())+String(" (legacy GetInt32 accessor unverified)");unknown=true;}
+            else if(type==DA_LLONG){message+=String::IntToString(value.GetInt64())+String(" (typed Int64)");}
             else if(type==DA_REAL)message+=String::FloatToString(value.GetFloat());
             else if(type==DA_VECTOR){const auto v=value.GetVector();message+=String("(")+String::FloatToString(v.x)+String(",")+String::FloatToString(v.y)+String(",")+String::FloatToString(v.z)+String(")");}
             else {message+=String("unreadable/unsupported; no diagnostic fallback substituted");unknown=true;}
@@ -1717,26 +1844,37 @@ struct IncrementalScene
         c.path=light->GetName();BaseObject *parent=AssignmentParent(light);
         for(Int depth=0;parent && depth<64;++depth,parent=AssignmentParent(parent))c.path=parent->GetName()+String("/")+c.path;
         c.parameter=rs?REDSHIFT_LIGHT_TYPE:LIGHT_TYPE;
-        if(rs && !light->IsInstanceOf(Olight)){unknown=true;message+=String(" | direct native reader unavailable: source is not Olight; dedicated RS adapter pending L1-L4; evaluated cache result not asserted");}
-        Feedback(unknown?FeedbackLevel::Warning:FeedbackLevel::Info,"light.reader"_s,message+String(" | observation only; emitter translation unchanged"),c);
+        Feedback(unknown?FeedbackLevel::Warning:FeedbackLevel::Info,"light.reader"_s,message+String(" | public parameter inventory; shared native/RS light reader"),c);
     }
 	void ResolveLightWarning(LightState& state)
 	{
 		if (!state.skipped) return;
 		if (!referenceOnly && GeIsMainThreadAndNoDrawThread())
 			FeedbackResolved("light.unsupported"_s, state.context);
-		state = LightState();
+        state.skipped=false;state.reason=String();
 	}
+ void RetireLightResources(LightState& state)
+ {
+  if(state.pending){state.pending=false;--stats.pendingImages;}
+  if(!referenceOnly && state.resources.entity && GeIsMainThreadAndNoDrawThread())
+  {
+   FeedbackResolved("light.loading"_s,state.resources);FeedbackResolved("light.approximation"_s,state.resources);FeedbackResolved("light.resource"_s,state.resources);
+  }
+  state.warningAudit=String();state.resourceAudit=String();state.resources=FeedbackContext();
+  state.paths.Reset();state.image=String();state.ies=String();state.haveLight=false;state.captured=PointLight();
+ }
 	maxon::Result<void> SkipUnsupportedLight(BaseObject *light, UInt64 id, LightState& state,
 		const Exporter& exporter, Bool *on)
 	{
 		iferr_scope;
 		if (on) *on = false;
+        RetireLightResources(state);
 		if (!state.skipped) { Word(delta::Light, id, 0, 0) iferr_return; }
 		if (!state.skipped || state.reason != exporter.error)
 		{
 			ResolveLightWarning(state);
 			state.reason = exporter.error;
+            state.context=FeedbackContext();
 			state.context.document = document->GetDocumentName().GetString();
 			state.context.epoch = mailbox ? mailbox->Epoch() : 0;
 			state.context.entity = id;
@@ -1752,6 +1890,7 @@ struct IncrementalScene
 		state.skipped = true;
 		return maxon::OK;
 	}
+#include "scene_light_resources.inc"
 	maxon::Result<void> LightFields(BaseObject *light, UInt64 id, LightState& lightState, const Inherited& inheritance,
 		const Matrix *world = nullptr, Bool *on = nullptr, UChar *previous = nullptr, Bool initialized = false)
 	{
@@ -1762,38 +1901,45 @@ struct IncrementalScene
 		};
 		// Capability transitions and Feedback wait for the safe data observer.
 		// Draw keeps the last known light and never reads names for warnings.
-		if (motionOnly)
-		{
-			const Int32 type = lux::Integer(*light, LIGHT_TYPE);
-			if (lightState.skipped || (type != LIGHT_TYPE_OMNI && type != LIGHT_TYPE_AREA)) return maxon::OK;
-			if (type == LIGHT_TYPE_AREA)
-			{
-				const Int32 shape = lux::Integer(*light, LIGHT_AREADETAILS_SHAPE);
-				if (shape != LIGHT_AREADETAILS_SHAPE_RECTANGLE && shape != LIGHT_AREADETAILS_SHAPE_DISC) return maxon::OK;
-			}
-		}
+		if(motionOnly && (lightState.skipped || lightState.pending))return maxon::OK;
         DiagnosticEntity(id,light);
         AuditLightReader(light,id,lightState);
-		Exporter exporter;
-		exporter.document = document;
-		exporter.ocio = ocio;
-		exporter.renderInit.Init(document);
-		exporter.readonly = true;
-		exporter.includeHidden = true;
-		Inherited state = inheritance;
-		if (!exporter.Do(&state, light, world ? *world : light->GetMg(), false) || exporter.lights.GetCount() != 1)
-		{
-			if (exporter.unsupportedLight)
-				return SkipUnsupportedLight(light, id, lightState, exporter, on);
-			error = exporter.error.IsPopulated() ? exporter.error : String("Light is not supported by Cycles.");
-			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-		}
-		// The same stable entity can return after a type/shape edit. Recreate it
-		// with every field instead of reusing a deleted generated-light record.
-		if (lightState.skipped) initialized = false;
-		PointLight value = exporter.lights[0];
-		const Bool enabled = inheritance.visible && !inheritance.excluded && light->GetDeformMode() &&
-			!lux::Integer(*light, LIGHT_NOLIGHTRADIATION);
+        PointLight value;
+        if(motionOnly)
+        {
+            if(!lightState.haveLight)return maxon::OK;
+            // Draw only moves the last complete description. In particular it
+            // cannot lose a Sky material tint or re-enable an unresolved IES.
+            value=lightState.captured;
+            const Matrix matrix=world?*world:light->GetMg();
+            const Float sx=matrix.sqmat.v1.GetLength(),sy=matrix.sqmat.v2.GetLength(),sz=matrix.sqmat.v3.GetLength();
+            if(!(sx>1e-12 && sy>1e-12 && sz>1e-12))return maxon::OK;
+            value.position=value.type==5?Vector(0):matrix.off*kScale;value.u=matrix.sqmat.v1/sx;
+            value.v=matrix.sqmat.v2/sy;value.normal=matrix.sqmat.v3/sz;
+        }
+        else
+        {
+            Exporter exporter;
+            exporter.document=document;exporter.ocio=ocio;exporter.renderInit.Init(document);
+            exporter.readonly=true;exporter.includeHidden=true;
+            Inherited state=inheritance;
+            if(!exporter.Do(&state,light,world?*world:light->GetMg(),false) || exporter.lights.GetCount()!=1)
+            {
+                if(exporter.unsupportedLight)return SkipUnsupportedLight(light,id,lightState,exporter,on);
+                error=exporter.error.IsPopulated()?exporter.error:String("Light is not supported by Cycles.");
+                return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+            }
+            if(lightState.skipped || !lightState.haveLight)initialized=false;
+            value=exporter.lights[0];
+            Bool pending=false;ExtendedLightFields(id,value,lightState,pending) iferr_return;
+            if(pending)return maxon::OK;
+            lightState.captured=value;lightState.haveLight=true;
+        }
+		BaseTag *settings=FindRenderTag(light,kCinecyclesLightTagId);
+        const Bool emitting=TagOverrides(settings,CC_LIGHT_OVERRIDE_VISIBILITY)?
+            settings->GetDataInstanceRef().GetBool(CC_LIGHT_EMISSION_ENABLED,true):
+            (light->GetDeformMode() && (light->IsInstanceOf(Orslight)||light->IsInstanceOf(Osky)||!lux::Integer(*light,LIGHT_NOLIGHTRADIATION)));
+        const Bool enabled = inheritance.visible && !inheritance.excluded && emitting;
 		if (on) *on = enabled;
 		if (!enabled) value.strength = Vector(0);
         if(!referenceOnly && !motionOnly && GeIsMainThreadAndNoDrawThread())
@@ -1801,7 +1947,10 @@ struct IncrementalScene
             const String actual=String("translated type=")+String::IntToString(Int32(value.type))+
                 String(" strength=(")+String::FloatToString(value.strength.x)+String(",")+String::FloatToString(value.strength.y)+String(",")+String::FloatToString(value.strength.z)+
                 String(") radius_m=")+String::FloatToString(value.radius)+String(" size_m=(")+String::FloatToString(value.sizeU)+String(",")+String::FloatToString(value.sizeV)+
-                String(") spread_rad=")+String::FloatToString(value.spread)+String(" enabled=")+String::IntToString(enabled?1:0);
+                String(") spread_rad=")+String::FloatToString(value.spread)+String(" cone_rad=")+String::FloatToString(value.angle)+
+                String(" blend=")+String::FloatToString(value.blend)+String(" sun_rad=")+String::FloatToString(value.sunAngle)+
+                String(" flags=")+String::IntToString(Int64(value.flags))+String(" bounces=")+String::IntToString(Int64(value.bounces))+
+                String(" enabled=")+String::IntToString(enabled?1:0);
             if(actual!=lightState.translationAudit)
             {
                 lightState.translationAudit=actual;FeedbackContext c;c.document=document->GetDocumentName().GetString();
@@ -1872,14 +2021,16 @@ struct IncrementalScene
 		const UInt64 dataStamp = DataStamp(object);
 		// Recovery audit also notices assignment edits which did not propagate a
 		// coarse dirty stamp. SurfaceNode still skips unchanged vertices/normals.
-		if (!forceDataCapture && root.initialized && !root.waitingCache && dataStamp == root.dataStamp && object->GetType() != Ofpgroup &&
+		Bool lightPending=root.lightState.pending;
+        for(const auto& generated:root.generatedLights)lightPending=lightPending||generated.lightState.pending;
+        if (!forceDataCapture && !lightPending && root.initialized && !root.waitingCache && dataStamp == root.dataStamp && object->GetType() != Ofpgroup &&
 			GetTickCount64() - root.lastDataCheck < 500)
 		{
 			root.lastCheck = GetTickCount64();
 			++stats.checked;
 			return MotionRoot(root, root.lastCheck, true);
 		}
-		if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage) && !object->IsInstanceOf(Olight))
+		if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage) && !IsSceneLight(object))
 			{ SceneReadBarrier() iferr_return; }
 		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
@@ -1902,13 +2053,13 @@ struct IncrementalScene
             if (!root.surfaces.IsEmpty()) { RetireSurfaces(root) iferr_return; }
             ParticleFields(root,object,inheritance) iferr_return;
         }
-        else if (object->IsInstanceOf(Olight))
+        else if (IsSceneLight(object))
         {
             if (ConsumedLightSource(object))
 			{
 				Word(delta::Light, root.id, 0, 0) iferr_return;
 				root.lightOn = false;
-				ResolveLightWarning(root.lightState);
+				ResolveLightWarning(root.lightState);RetireLightResources(root.lightState);
 			}
 			else { LightFields(object, root.id, root.lightState, inheritance, nullptr, &root.lightOn) iferr_return; }
 		}
@@ -2040,7 +2191,7 @@ struct IncrementalScene
 				root.id = nextId++;
 				root.index = index;
 				root.dynamic = object->GetFirstCTrack() != nullptr;
-				root.light = object->IsInstanceOf(Olight);
+				root.light = IsSceneLight(object);
 				for (BaseTag *tag = object->GetFirstTag(); tag; tag = tag->GetNext())
 					root.dynamic = root.dynamic || (tag->GetInfo() & TAG_EXPRESSION) != 0;
 				rootLookup.Insert(object, index) iferr_return;
@@ -2066,7 +2217,7 @@ struct IncrementalScene
 				root.missingCacheSince = 0;
 				if (root.light)
 					{ Word(delta::Light, root.id, 0, 0) iferr_return; }
-				ResolveLightWarning(root.lightState);
+				ResolveLightWarning(root.lightState);RetireLightResources(root.lightState);
 				root.active = false;
 			} }
 		// Track/expression membership can change after IPR starts. Also include

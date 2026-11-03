@@ -51,6 +51,7 @@
 #include "scene_incremental.h"
 #include "render_settings.h"
 #include "object_settings.h"
+#include "tag_settings.h"
 #include "tcompositing.h"
 #include "../../shared/material_graph_wire.h"
 #include "../../shared/material_binding_wire.h"
@@ -58,6 +59,9 @@
 #include "tphong.h"
 #include "../../shared/scene_limits.h"
 #include "material_nodes.h"
+#include "xbitmap.h"
+#include "xslafilter.h"
+#include "xslacolorizer.h"
 #include "lux_parameter_access.h"
 #include "ttexture.h"
 #include "plugin_ids.h"
@@ -100,6 +104,10 @@ struct PointLight
 	Vector u = Vector(1, 0, 0), v = Vector(0, 1, 0), normal = Vector(0, 0, 1);
 	Float sizeU = 1, sizeV = 1, spread = 3.141592653589793;
 	Bool visible = false;
+ UInt32 flags=delta::lighting::CastShadow|delta::lighting::Mis|delta::lighting::Normalize;
+ UInt32 bounces=1024,projection=0,colorspace=0;
+ Float angle=0.7853981633974483,blend=0,sunAngle=0.00918043,iesStrength=1;
+ String image,ies,warning;
 };
 struct FaceAssignment
 {
@@ -422,6 +430,7 @@ public:
 		}
 		return maxon::OK;
 	}
+#include "scene_light_reader.inc"
 	Bool Do(void *scopeData, BaseObject *object, const Matrix& mg, Bool control) override
 	{
 		iferr_scope_handler
@@ -465,64 +474,16 @@ public:
 		if (!includeHidden && object->IsInstanceOf(Opolygon) && (props.rays != object_settings::All || props.holdout || props.passId ||
 				props.terminatorGeometry != 0.1f || props.terminatorShading != 0))
 			return Fail("Extended Cyclex Object Tag properties currently require Live IPR; legacy offline export is not connected."_s);
-		if (object->IsInstanceOf(Olight))
-		{
-			if (!includeHidden && (!object->GetDeformMode() || lux::Integer(*object, LIGHT_NOLIGHTRADIATION) != 0))
-				return true;
-			const Int32 lightType = lux::Integer(*object, LIGHT_TYPE);
-			if (lightType != LIGHT_TYPE_OMNI && lightType != LIGHT_TYPE_AREA)
-				return UnsupportedLight(LIGHT_TYPE, lightType, "Use native Omni or Area Rectangle/Disc lights; this light type is not translated yet."_s);
-			if (lights.GetCount() >= 4096)
-				return Fail("Scene exceeds 4096 lights."_s);
-			PointLight light;
-			light.position = mg.off * kScale;
-			Vector lightColor = Linear(lux::Vector(*object, LIGHT_COLOR));
-			const Float brightness = lux::Real(*object, LIGHT_BRIGHTNESS);
-			if (!LightColor(lightColor.x, lightColor.y, lightColor.z) ||
-					!(brightness >= 0 && brightness <= 1000000))
-				return Fail(String("Invalid light color/brightness on '") + object->GetName() + String("'."));
-			light.strength = lightColor * brightness * 100.0;
-			if (lightType == LIGHT_TYPE_AREA)
-			{
-				const Int32 shape = lux::Integer(*object, LIGHT_AREADETAILS_SHAPE);
-				if (shape != LIGHT_AREADETAILS_SHAPE_RECTANGLE && shape != LIGHT_AREADETAILS_SHAPE_DISC)
-					return UnsupportedLight(LIGHT_AREADETAILS_SHAPE, shape, String("Unsupported Area shape on '") + object->GetName() +
-											String("'. Use Rectangle or Disc."));
-				light.type = shape == LIGHT_AREADETAILS_SHAPE_DISC ? 2 : 1;
-				const Float sx = mg.sqmat.v1.GetLength(), sy = mg.sqmat.v2.GetLength();
-				const Float sz = mg.sqmat.v3.GetLength();
-				if (!(sx > 1.0e-12 && sy > 1.0e-12 && sz > 1.0e-12))
-					return Fail("Area light transform has a zero scale."_s);
-				light.u = mg.sqmat.v1 / sx;
-				light.v = mg.sqmat.v2 / sy;
-				light.normal = mg.sqmat.v3 / sz;
-				light.sizeU = lux::Real(*object, LIGHT_AREADETAILS_SIZEX) * kScale * sx;
-				light.sizeV = (light.type == 2 ? lux::Real(*object, LIGHT_AREADETAILS_SIZEX)
-																			 : lux::Real(*object, LIGHT_AREADETAILS_SIZEY)) *
-											kScale * sy;
-				light.visible = lux::Integer(*object, LIGHT_AREADETAILS_SHOWINRENDER) != 0;
-				if (!(light.sizeU > 0 && light.sizeU <= 1.0e6 && light.sizeV > 0 && light.sizeV <= 1.0e6))
-					return Fail("Area light size is invalid."_s);
-			}
-			if (BaseTag *tag = FindRenderTag(object, kCinecyclesLightTagId))
-			{
-				const BaseContainer& data = tag->GetDataInstanceRef();
-				if (data.GetBool(CC_TAG_ENABLED))
-				{
-					const Float multiplier = data.GetFloat(CC_LIGHT_MULTIPLIER, 1.0);
-					light.radius = data.GetFloat(CC_LIGHT_RADIUS, 10.0) * kScale;
-					if (!(multiplier >= 0 && multiplier <= 1000000 && light.radius >= 0 && light.radius <= 1000000))
-						return Fail("Invalid Cycles light multiplier/radius."_s);
-					light.spread = data.GetFloat(CC_LIGHT_SPREAD, 3.141592653589793);
-					if (!(light.spread >= 0 && light.spread <= 3.141592653589793))
-						return Fail("Invalid Cycles area spread."_s);
-					light.strength *= multiplier;
-				}
-			}
-			lights.Append(light) iferr_return;
-			lightSources.Append(object) iferr_return;
-			return true;
-		}
+
+        if(IsSceneLight(object))
+        {
+            if(lights.GetCount()>=4096)return Fail("Scene exceeds 4096 lights."_s);
+            PointLight light;
+            if(!ReadLight(object,mg,light))return false;
+            lights.Append(std::move(light)) iferr_return;lightSources.Append(object) iferr_return;
+            return true;
+        }
+
 		if (object->IsInstanceOf(Osky) || object->IsInstanceOf(Ofloor) || object->IsInstanceOf(Oenvironment))
 			return Fail(
 				"Sky, infinite Floor and Environment require a later scene schema; use polygon geometry and an Omni light for this bridge."_s);
@@ -851,24 +812,27 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
 	BaseObject *camera = RenderCamera(document, useStageCamera, &selected, sourceView, &resolutionError);
 	if (label) *label = selected;
 	if (!camera) return fail(resolutionError + String(" | ") + selected);
-	Int32 projection = 0;
-	if (BaseTag *tag = FindRenderTag(camera, kCinecyclesCameraTagId))
-		if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED))
-			projection = tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
+ BaseTag *cameraTag=FindRenderTag(camera,kCinecyclesCameraTagId);
+ const BaseContainer *td=cameraTag?&cameraTag->GetDataInstanceRef():nullptr;
+ const Bool lensOverride=TagOverrides(cameraTag,CC_CAMERA_OVERRIDE_LENS);
+ const Bool focusOverride=TagOverrides(cameraTag,CC_CAMERA_OVERRIDE_FOCUS);
+ const Bool bokehOverride=TagOverrides(cameraTag,CC_CAMERA_OVERRIDE_BOKEH);
+ const Bool legacy=cameraTag && td->GetBool(CC_TAG_ENABLED,true) && LegacyRenderTag(cameraTag);
+ Int32 projection=(lensOverride||legacy)?td->GetInt32(CC_CAMERA_PROJECTION):0;
 	// These native CameraObject getters also work for BaseDraw-owned editor
 	// cameras whose virtual values need not live in an authored BaseContainer.
 	const Bool native = camera->IsInstanceOf(Ocamera);
 	const Int32 nativeProjection = native ? static_cast<CameraObject *>(camera)->GetProjection() :
 		lux::Integer(*camera, CAMERA_PROJECTION, -1);
-	const Float aperture = native ? static_cast<CameraObject *>(camera)->GetAperture() : lux::Real(*camera, CAMERAOBJECT_APERTURE);
-	const Float focal = native ? static_cast<CameraObject *>(camera)->GetFocus() : lux::Real(*camera, CAMERA_FOCUS);
-	const Float shiftX = lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X);
-	const Float shiftY = lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y);
+	const Float aperture = lensOverride ? td->GetFloat(CC_CAMERA_SENSOR,36) : native ? static_cast<CameraObject *>(camera)->GetAperture() : lux::Real(*camera, CAMERAOBJECT_APERTURE);
+	const Float focal = lensOverride ? td->GetFloat(CC_CAMERA_FOCAL,36) : native ? static_cast<CameraObject *>(camera)->GetFocus() : lux::Real(*camera, CAMERA_FOCUS);
+	const Float shiftX = lensOverride?td->GetFloat(CC_CAMERA_SHIFT_X):lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_X);
+	const Float shiftY = lensOverride?td->GetFloat(CC_CAMERA_SHIFT_Y):lux::Real(*camera, CAMERAOBJECT_FILM_OFFSET_Y);
 	const String context = selected + String(" projection=") + String::IntToString(nativeProjection) +
 		String(" aperture=") + String::FloatToString(aperture) + String(" focal=") + String::FloatToString(focal) +
 		String(" shiftX=") + String::FloatToString(shiftX) + String(" shiftY=") + String::FloatToString(shiftY);
 	if (projection < 0 || projection > 1) return fail(String("Unsupported Cyclex camera projection. ") + context);
-	if (projection == 0 && nativeProjection != Pperspective)
+	if (!lensOverride && projection == 0 && nativeProjection != Pperspective)
 		return fail(String("Only Perspective is supported in this camera mode. ") + context);
 
 	if (!(aperture > 0 && aperture < 1e9 && focal > 0 && focal < 1e9))
@@ -882,11 +846,18 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
  const Float ax=ratio>=1?ratio:1,ay=ratio>=1?1:1/ratio;
  const Float correction=ratio>=1?1/ratio:1;
  Float fov=2*ATan(.5*aperture*correction/focal);
- const Int32 fit=rs?lux::Integer(*camera,RSCAMERAOBJECT_SENSOR_SIZE_FIT_MODE,RSCAMERAOBJECT_SENSOR_SIZE_FIT_MODE_HORIZONTAL):1;
+ const Int32 fit=lensOverride?td->GetInt32(CC_CAMERA_FIT,1):rs?lux::Integer(*camera,RSCAMERAOBJECT_SENSOR_SIZE_FIT_MODE,RSCAMERAOBJECT_SENSOR_SIZE_FIT_MODE_HORIZONTAL):1;
  // Public RS virtual FOV getters implement its sensor-fit model. Reuse them,
  // rather than guessing sensor-vector storage or copying private RS formulas.
  Bool fitFallback=false;
- if(rs) {const Float computed=lux::Real(*camera,ratio>=1?RSCAMERAOBJECT_FOV_VERTICAL:RSCAMERAOBJECT_FOV_HORIZONTAL,fov);if(computed>0 && computed<3.141592653589793)fov=computed;else fitFallback=true;}
+ if(rs && !lensOverride) {const Float computed=lux::Real(*camera,ratio>=1?RSCAMERAOBJECT_FOV_VERTICAL:RSCAMERAOBJECT_FOV_HORIZONTAL,fov);if(computed>0 && computed<3.141592653589793)fov=computed;else fitFallback=true;}
+ if(lensOverride)
+ {
+  if(fit<0 || fit>2)return fail("Invalid Cyclex sensor fit."_s);
+  const Bool horizontal=fit==1 || (fit==0 && ratio>=1);
+  const Float sensor=horizontal?aperture/Max(1.0,ratio):aperture*Min(1.0,ratio);
+  fov=2*ATan(.5*sensor/focal);
+ }
  if(!(fov>0 && fov<3.141592653589793))return fail(String("Invalid computed camera FOV. ")+context);
  if(!(shiftX>=-1e6 && shiftX<=1e6 && shiftY>=-1e6 && shiftY<=1e6))return fail(String("Invalid camera lens shift. ")+context);
  PutFloat(values+48,fov);Put32(values+52,UInt32(projection));
@@ -894,10 +865,11 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
  PutFloat(values+56,-ax+2*ax*shiftX);PutFloat(values+60,ax+2*ax*shiftX);
  PutFloat(values+64,-ay-2*ay*shiftY);PutFloat(values+68,ay-2*ay*shiftY);
  PutFloat(values+72,pixelAspect);Put32(values+76,UInt32(Max(0,Min(4,fit))));
- Float distance=lux::Real(*camera,rs?RSCAMERAOBJECT_FOCUS_DISTANCE:CAMERAOBJECT_TARGETDISTANCE,2000);
- const Float offset=rs?lux::Real(*camera,RSCAMERAOBJECT_FOCUS_OFFSET,0):0;
+ Float distance=focusOverride?td->GetFloat(CC_CAMERA_DISTANCE,2000):lux::Real(*camera,rs?RSCAMERAOBJECT_FOCUS_DISTANCE:CAMERAOBJECT_TARGETDISTANCE,2000);
+ const Float offset=focusOverride?td->GetFloat(CC_CAMERA_OFFSET):rs?lux::Real(*camera,RSCAMERAOBJECT_FOCUS_OFFSET,0):0;
  GeData target;
- if(camera->GetParameter(CreateDescID(DescLevel(rs?RSCAMERAOBJECT_TARGETOBJECT:CAMERAOBJECT_TARGETOBJECT)),target,DESCFLAGS_GET::NONE) && target.GetType()==DA_ALIASLINK)
+ if((focusOverride ? cameraTag->GetParameter(CreateDescID(DescLevel(CC_CAMERA_TARGET)),target,DESCFLAGS_GET::NONE):
+     camera->GetParameter(CreateDescID(DescLevel(rs?RSCAMERAOBJECT_TARGETOBJECT:CAMERAOBJECT_TARGETOBJECT)),target,DESCFLAGS_GET::NONE)) && target.GetType()==DA_ALIASLINK)
  {
   auto *linked=target.GetLink(document);
   if(linked && linked->IsInstanceOf(Obase))
@@ -908,14 +880,14 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
   }
  }
  distance=(distance+offset)*kScale;
- const Bool dof=rs && lux::Integer(*camera,RSCAMERAOBJECT_BOKEH_ENABLED,0)!=0 && projection==0;
- Float fnumber=lux::Real(*camera,rs?RSCAMERAOBJECT_FNUMBER_VALUE:CAMERAOBJECT_FNUMBER_VALUE,8);
+ const Bool dof=(focusOverride?td->GetBool(CC_CAMERA_DOF):(rs && lux::Integer(*camera,RSCAMERAOBJECT_BOKEH_ENABLED,0)!=0)) && projection==0;
+ Float fnumber=focusOverride?td->GetFloat(CC_CAMERA_FNUMBER,8):lux::Real(*camera,rs?RSCAMERAOBJECT_FNUMBER_VALUE:CAMERAOBJECT_FNUMBER_VALUE,8);
  if(!dof) {if(!(distance>0 && distance<=1e9))distance=10;if(!(fnumber>0 && fnumber<=1e9))fnumber=8;}
  if(!(distance>0 && distance<=1e9 && fnumber>0 && fnumber<=1e9))return fail(String("Invalid focus distance/f-number. ")+context+String(" focus=")+String::FloatToString(distance)+String(" f-number=")+String::FloatToString(fnumber));
  const Int32 shape=rs?lux::Integer(*camera,RSCAMERAOBJECT_APERTURE_SHAPE,RSCAMERAOBJECT_APERTURE_SHAPE_CIRCULAR):0;
- const UInt32 blades=dof && shape==RSCAMERAOBJECT_APERTURE_SHAPE_BLADED?UInt32(lux::Integer(*camera,RSCAMERAOBJECT_APERTURE_BLADES,6)):0;
- Float angle=rs?lux::Real(*camera,RSCAMERAOBJECT_APERTURE_ANGLE,0):0;
- Float aspect=rs?lux::Real(*camera,RSCAMERAOBJECT_APERTURE_ASPECT,1):1;
+ const UInt32 blades=!dof?0:bokehOverride?UInt32(td->GetInt32(CC_CAMERA_BLADES)):dof && shape==RSCAMERAOBJECT_APERTURE_SHAPE_BLADED?UInt32(lux::Integer(*camera,RSCAMERAOBJECT_APERTURE_BLADES,6)):0;
+ Float angle=bokehOverride?td->GetFloat(CC_CAMERA_ROTATION):rs?lux::Real(*camera,RSCAMERAOBJECT_APERTURE_ANGLE,0):0;
+ Float aspect=bokehOverride?td->GetFloat(CC_CAMERA_ASPECT,1):rs?lux::Real(*camera,RSCAMERAOBJECT_APERTURE_ASPECT,1):1;
  if(!dof) {if(!(aspect>0 && aspect<=1000))aspect=1;if(!(angle>=-1e9 && angle<=1e9))angle=0;}
  if((blades && (blades<3||blades>128)) || !(aspect>0 && aspect<=1000) || !(angle>=-1e9 && angle<=1e9))return fail(String("Invalid analytic bokeh parameters. ")+context);
  // Blender/Cycles perspective aperture radius = lens(mm)*1e-3/(2*f-stop).
@@ -925,9 +897,9 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
  if(warning)
  {
   *warning=String();
-  if(rs) *warning="RS focus uses saved manual distance or linked target; autofocus is not evaluated. Exposure/post effects are not translated."_s;
+  if(rs && !focusOverride) *warning="RS focus uses saved manual distance or linked target; autofocus is not evaluated. Exposure/post effects are not translated."_s;
   if(fitFallback)*warning+=" RS virtual sensor-fit FOV was unavailable; aperture/focal-length fallback used."_s;
-  if(rs && shape==RSCAMERAOBJECT_APERTURE_SHAPE_IMAGE)*warning+=" Image bokeh uses a circular aperture."_s;
+  if(rs && !bokehOverride && shape==RSCAMERAOBJECT_APERTURE_SHAPE_IMAGE)*warning+=" Image bokeh uses a circular aperture."_s;
   if(rs && lux::Integer(*camera,RSCAMERAOBJECT_LENS_DISTORTION_ENABLED,0))*warning+=" Lens distortion is not translated."_s;
  }
 	identity = UInt64(reinterpret_cast<UInt>(camera)); // Main-thread identity only.
@@ -1051,8 +1023,10 @@ RefreshPreviewSnapshot(PreviewSceneCache *cache,
 	if (!camera || width <= 0 || height <= 0)
 		return false;
 	Int32 projection = 0;
+ if(BaseTag *tag=FindRenderTag(camera,kCinecyclesCameraTagId))
+  if(TagOverrides(tag,CC_CAMERA_OVERRIDE_LENS) || TagOverrides(tag,CC_CAMERA_OVERRIDE_FOCUS) || TagOverrides(tag,CC_CAMERA_OVERRIDE_BOKEH))return false;
 	if (BaseTag *tag = FindRenderTag(camera, kCinecyclesCameraTagId))
-		if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED))
+		if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED) && LegacyRenderTag(tag))
 			projection = tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
 	const Float aperture = lux::Real(*camera, CAMERAOBJECT_APERTURE), focal = lux::Real(*camera, CAMERA_FOCUS);
 	if (projection < 0 || projection > 1 ||
@@ -1197,11 +1171,14 @@ ExportSnapshot(BaseDocument *document,
 		error = "No render camera is available."_s;
 		return false;
 	}
+ if(BaseTag *tag=FindRenderTag(camera,kCinecyclesCameraTagId))
+  if(TagOverrides(tag,CC_CAMERA_OVERRIDE_LENS) || TagOverrides(tag,CC_CAMERA_OVERRIDE_FOCUS) || TagOverrides(tag,CC_CAMERA_OVERRIDE_BOKEH))
+  {error="Cyclex camera overrides require the common IPR/Final capture; legacy snapshot cannot represent them."_s;return false;}
 	Int32 cameraProjection = 0;
 	if (BaseTag *tag = FindRenderTag(camera, kCinecyclesCameraTagId))
 	{
 		const BaseContainer& data = tag->GetDataInstanceRef();
-		if (data.GetBool(CC_TAG_ENABLED))
+		if (data.GetBool(CC_TAG_ENABLED) && LegacyRenderTag(tag))
 			cameraProjection = data.GetInt32(CC_CAMERA_PROJECTION);
 	}
 	if (cameraProjection < 0 || cameraProjection > 1)
@@ -1241,6 +1218,9 @@ ExportSnapshot(BaseDocument *document,
 		light.strength = Vector(100);
 		exporter.lights.Append(light) iferr_return;
 	}
+ for(const auto& light:exporter.lights)
+  if(light.type>2 || light.image.IsPopulated() || light.ies.IsPopulated())
+  {error="Extended lights require the common IPR/Final capture, not the legacy snapshot."_s;return false;}
 	const Int extraLights = exporter.lights.GetCount() - 1;
 	const Int geometryBytes = 156 + count * 12 + faces * 12;
 	Bool areaScene = options.cache != nullptr; // Stable schema/slot layout for cached IPR updates.
