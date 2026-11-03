@@ -107,7 +107,8 @@ public:
         if(parameter==cinecycles::presentation::ViewName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&bc.GetBool(cinecycles::presentation::ToneEnabled,true)&&ocio;
         for(unsigned profile=0;profile<2;++profile)for(unsigned f=0;f<cinecycles::render::Count;++f)
           if(parameter==cinecycles::SettingId(cinecycles::render::Field(f),profile!=0)){
-            cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(bc,profile!=0,0,settings);
+            cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(bc,profile!=0,0,settings,false);
+            if(profile!=0 && bc.GetBool(cinecycles::kIprUseFinalId,false))return false; // IPR previews Final values
             if(f==cinecycles::render::Noise||f==cinecycles::render::MinSamples)return settings.b(cinecycles::render::Adaptive);
             if(f==cinecycles::render::SubsetOffset||f==cinecycles::render::SubsetLength)return settings.b(cinecycles::render::Subset);
             if(f==cinecycles::render::LightThreshold)return !settings.b(cinecycles::render::LightTree);
@@ -166,7 +167,7 @@ public:
       if(p && !p->GetDataInstanceRef().GetDataPointer(id[0].id))
         for(unsigned profile=0;profile<2;++profile)for(unsigned f=0;f<cinecycles::render::Count;++f)
           if(id[0].id==cinecycles::SettingId(cinecycles::render::Field(f),profile!=0)){
-            cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(p->GetDataInstanceRef(),profile!=0,0,settings);
+            cinecycles::render::Settings settings;cinecycles::ReadRenderSettings(p->GetDataInstanceRef(),profile!=0,0,settings,false);
             const auto kind=cinecycles::render::definitions[f].type;
             if(kind==cinecycles::render::F)value.SetFloat(settings.values[f]);else if(kind==cinecycles::render::B)value.SetInt32(cinema::Int32(settings.values[f]!=0));else value.SetInt32(cinema::Int32(settings.values[f]));
             flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;

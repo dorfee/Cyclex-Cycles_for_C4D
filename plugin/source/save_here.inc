@@ -12,10 +12,14 @@ namespace cinecycles::save_here {
 namespace {
 String Chain(const BaseContainer& b,const BaseContainer* common) {
  const auto look=presentation::Read(common);
+ const Bool linear=OutputMode(b)==OutputLinear;
+ const String color=linear?String("Scene Linear: OCIO rendering space (e.g. ACEScg) or Linear Rec.709, no view"):
+  (look.display&&look.tone&&b.GetBool(Display,true)&&b.GetBool(Tone,true)?String("Common View"):String("Tonemap OFF"))+String(" -> ")+
+  (look.display&&b.GetBool(Display,true)?String("Common Display"):String("Linear"));
  return String("Scene Linear -> ")+(look.corrections&&b.GetBool(Corrections,true)?String("Common Corrections"):String("Corrections OFF"))+
-  String(" -> ")+(look.display&&look.tone&&b.GetBool(Display,true)&&b.GetBool(Tone,true)?String("Common View"):String("Tonemap OFF"))+String(" -> ")+
-  (look.display&&b.GetBool(Display,true)?String("Common Display"):String("Linear"))+String(" -> ")+
-  (b.GetBool(Alpha,true)?(b.GetBool(Straight,true)?String("Straight RGBA"):String("Associated RGBA")):String("RGB"))+
+  String(" -> ")+color+String(" -> ")+
+  (b.GetBool(Alpha,true)?(StraightFor(b)?String("Straight RGBA"):
+   (b.GetInt32(Format,FILTER_PNG)==FILTER_EXR?String("Associated RGBA (EXR convention)"):String("Associated RGBA"))):String("RGB"))+
   String(" -> ")+(b.GetInt32(Format,FILTER_PNG)==FILTER_PNG?String("PNG "):String("EXR "))+String::IntToString(b.GetInt32(Depth,16))+
   String(" | no checker; no RenderView layers; AOV export unavailable");
 }
@@ -45,6 +49,7 @@ public:
   auto& b=static_cast<BaseVideoPost*>(node)->GetDataInstanceRef();
   b.SetBool(Save,true);b.SetInt32(Format,FILTER_PNG);b.SetInt32(Depth,16);
   for(Int32 id:{Alpha,Straight,Corrections,Tone,Display})b.SetBool(id,true);
+  b.SetInt32(Output,OutputAuto);
   return true;
  }
  Bool GetDDescription(const GeListNode* node,Description* desc,DESCFLAGS_DESC& flags) const override {
@@ -63,7 +68,12 @@ public:
  Bool GetDEnabling(const GeListNode* node,const DescID& id,const GeData&,DESCFLAGS_ENABLE,const BaseContainer*) const override {
   if(!node)return false;const Int32 key=id[0].id;
   if(key==Summary||key==Dither||key==PostEffects||(key>=AovBase&&key<AovBase+Int32(aov::kCount)))return false;
-  return key==Save||static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef().GetBool(Save,true);
+  const auto& b=static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef();
+  if(key==Save)return true;
+  if(!b.GetBool(Save,true))return false;
+  if(key==Straight)return b.GetBool(Alpha,true)&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
+  if(key==Tone||key==Display)return OutputMode(b)==OutputDisplay;
+  return true;
  }
  Bool RenderEngineCheck(const BaseVideoPost*,Int32 renderer) const override{return renderer==kCinecyclesRendererId;}
  VIDEOPOSTINFO GetRenderInfo(BaseVideoPost*) override{return VIDEOPOSTINFO::NONE;}
@@ -84,7 +94,7 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
  out.format=b.GetInt32(Format,FILTER_PNG);out.depth=b.GetInt32(Depth,16);
  if(!((out.format==FILTER_PNG&&(out.depth==8||out.depth==16))||(out.format==FILTER_EXR&&(out.depth==16||out.depth==32))))
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Select PNG8/16 or EXR16/32 explicitly."));
- out.separate=b.GetBool(Separate,false);out.alpha=b.GetBool(Alpha,true);out.straight=b.GetBool(Straight,true);out.overwrite=b.GetBool(Overwrite,false);
+ out.separate=b.GetBool(Separate,false);out.alpha=b.GetBool(Alpha,true);out.straight=StraightFor(b);out.overwrite=b.GetBool(Overwrite,false);
  const Filename authored=b.GetFilename(File);
  if(!authored.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here File is empty."));
  const BaseContainer effective=vps->render->GetRenderData();
@@ -111,9 +121,14 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
  }
  auto options=presentation::Read(renderer->GetDataInstance());
  options.corrections=options.corrections&&b.GetBool(Corrections,true);
- options.tone=options.tone&&b.GetBool(Tone,true);options.display=options.display&&b.GetBool(Display,true);
- if(options.tone&&!options.display)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("A view without its display encoding is not separable with this adapter. Disable Tone Mapping for linear output."));
- out.look=presentation::Make(vps->doc,options) iferr_return;out.enabled=true;
+ if(OutputMode(b)==OutputLinear) {
+  out.look=presentation::MakeSceneLinear(vps->doc,options) iferr_return;
+ } else {
+  options.tone=options.tone&&b.GetBool(Tone,true);options.display=options.display&&b.GetBool(Display,true);
+  if(options.tone&&!options.display)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("A view without its display encoding is not separable with this adapter. Disable Tone Mapping for linear output."));
+  out.look=presentation::Make(vps->doc,options) iferr_return;
+ }
+ out.enabled=true;
  FeedbackContext context;context.document=vps->doc->GetDocumentName().GetString();
  FeedbackDeferred(FeedbackLevel::Info,String("save_here.processing"),Chain(b,renderer->GetDataInstance())+
   String(" | resolved view=")+out.look->viewLabel+String(" display=")+out.look->displayLabel+String(" file=")+out.file.GetString(),context);
@@ -137,7 +152,11 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
  if(job.separate&&GeFExist(alphaTemporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary alpha already exists."));
  Bool ownAlpha=false;
  finally {if(GeFExist(temporary))GeFKill(temporary);if(ownAlpha&&GeFExist(alphaTemporary))GeFKill(alphaTemporary);};
- image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),job.look->viewProfile,thread) iferr_return;
+ Bool profileAttached=false;
+ image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),job.look->viewProfile,thread,&profileAttached) iferr_return;
+ if(job.look->viewProfile&&!profileAttached)
+  FeedbackDeferred(FeedbackLevel::Warning,String("save_here.profile"),String("The encoder did not accept the output color profile (")+job.look->displayLabel+
+   String("); pixels are written in that space without an embedded profile: ")+job.file.GetString());
  if(job.separate){ownAlpha=true;image_output::SaveAlpha(job.raw.GetFirst(),w,h,alphaTemporary,job.format,job.depth,thread) iferr_return;}
  if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
  wchar_t from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;

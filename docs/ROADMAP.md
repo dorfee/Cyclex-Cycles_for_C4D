@@ -25,6 +25,8 @@
 | 1 | RGBA и прозрачность от worker до RenderView/PV/файла | I2 |
 | 2 | Порядок в Render Settings, название Cyclex без Prototype | I3 |
 | 3 | Общий Look RenderView/Render Settings | I4 |
+| 3б | RenderView v2 по макету, Post-FX в Render Settings с пинами в файл | I6 (закрыт) → I7 |
+| 3в | Один профиль Render Settings + IPR only, Alpha Channel → прозрачный фон | I8, I2 |
 | 4 | Cyclex Save Here для Beauty и секвенции | R5 |
 | 5 | AOV после базового Saver | R6 |
 
@@ -40,6 +42,36 @@ Performance, System. Только реально подключённые worker
 Linear/sRGB, Tone Mapping, Exposure/Gamma/Saturation, OCIO из реального конфига.
 Никакой слепой gamma-компенсации и двойного display transform. Alpha — data,
 не объект цветокоррекции. Настройки работают без открытого окна IPR.
+
+### Этап 3б — RenderView v2 и закрепление Post-FX
+
+Макет Cinecycles/Cyclex-RenderView-v2.html: toolbar (Channel/Compare/zoom/Save),
+transport (state/spp/Time/ETA/Noise, Full/Compact/Minimal), inspector Look·Layers·Render
+с гистограммой. Цепочка Look: White balance → Exposure & tone → Color wheels →
+View transform → Curves → Creative look (LUT) → Vignette. Все регулировки хранятся
+в Cyclex Render Settings документа, RenderView их только редактирует.
+
+Решение пользователя 2026-11-03: **пин «в файл» на каждой стадии**. Scene-linear
+стадии пишутся в linear buffer до view transform Cinema. Если запинена хотя бы
+одна display-referred стадия (Curves/Look/Vignette), view transform запекается в
+файл, а Cinema получает display-профиль, чтобы не применить его второй раз.
+Render Settings явно показывает режим и фактическую цепочку файла, включая
+незапиненные (только просмотр) стадии.
+
+Inspector нативный: спайк I6 (HtmlViewerCustomGui) показал быстрый мост, но
+неприемлемые DPI/вёрстку. Look — нативные controls/DescriptionCustomGui, кривые SplineData.
+
+Этап 3б-1 установлен (I7): раскладка v2, гистограмма, параллельная подготовка с
+прерыванием, Add-кнопки. Этап 3б-2: цепочка Look в Render Settings с пинами, сведение
+всей цепочки в один 3D LUT (тот же LUT — для RenderView и запекания в файл), колёса
+и SplineData. GPU-вывод (своё D3D/GL окно через private GetWindowHandle) отложен:
+снова «чужое окно» (DPI/dock/фокус); вернуться, если после LUT p95 > 100 мс.
+
+### Этап 3в — один профиль Render Settings (I8, установлено)
+
+Как в Blender Viewport/Render: общий профиль (Final), отдельно только качество/шум
+IPR в группе «IPR only». «Final quality» — быстрый просмотр финального качества в IPR.
+Save > Alpha Channel — запрос прозрачного фона, как у штатных рендереров.
 
 ### Этап 4 — Cyclex Save Here
 
@@ -89,6 +121,10 @@ Pause/resume RenderView — отдельная I5. Python frontend потреб�
 Довести native/RS/Classic, C4D Layers, normal/UV/projected bindings, image chains,
 первую загрузку viewport. Затем Ramp, полный необходимый OpenPBR/узлы;
 OSL — отдельный этап. Не объявлять прохождение неизвестных узлов их поддержкой.
+Authoring без лишних шагов: создание материала/камеры/света с Cyclex-тегом из
+RenderView (Add), теги с категориями-вкладками, точные слайдеры портов, новый
+материал без пустого UV Context. Обновления IPR материалов не должны занимать
+main thread плановыми полными ре-трансляциями (D1).
 
 ## Свет, камеры, Final и сеть
 

@@ -6,10 +6,17 @@
 
 ## Установленная пара
 
-- Plugin **local-20261102-213406-080**, worker **2026.11.02.worker-lights-v1**.
-  Plugin Release exit0 на SDK2026.3; 29 файлов поставки сверены SHA-256,
-  заменена только DLL, worker/INI прежние. Полный откат, source manifest и
-  matching PDB сохранены. Пути/хэши/пакет — [отчёт установки](releases/current.md).
+- Plugin **local-20261103-212936-732** + worker **local-worker-20261103-205846-914**.
+  Установил пользователь; агент подтвердил загрузку по Feedback `plugin.identity`/
+  `worker.identity` (журнал Cinecycles-Feedback-127840-*). Пакеты:
+  build/manual/20261103-212936-732-plugin (Cyclex.xdl64 SHA 779D154F…3551A6A2E) и
+  build/manual/20261103-205846-914-all (worker SHA 45722FA2…80B0E238); оба complete=true,
+  0 errors/0 warnings в изменённых файлах. Состав — раздел ниже.
+- Откат: прежняя пара plugin **local-20261102-213406-080** + worker
+  **2026.11.02.worker-lights-v1**, [отчёт установки](releases/current.md). Новый
+  receipt установки агентом не создавался (замену делал пользователь).
+- После замены RenderView однократно потребовал указать папку worker
+  («Select the folder containing cinecycles_worker.exe»): это настройка, не сбой.
 - Поставка содержит **Cyclex IPR** (1987654321, legacy code пакета171814) и
   **Cyclex RenderView (Test)** (1987654360), отдельные UI/frames/lifecycle,
   общие capture/worker, один observer, запрет второго worker до cleanup.
@@ -22,7 +29,10 @@
   a456b761034dda42c32eef9f4aae0fa5a5c9f604, kernel/SVM не изменялись.
   Git HEAD на начало упорядочения был583eff1; local build ID не является commit.
 
-## Подготовленные изменения — собраны, не установлены
+## Ранее подготовленное (I2–I5, P2, M1–M4, D1, B1, R5, R6) — теперь в установленной паре
+
+Ниже прежний список; всё это вошло в сборки 205846-914/212936-732. Host-приёмки
+каждого блока по TODO по-прежнему нет.
 
 - Автономное поручение2026-11-03: выбирать и реализовывать исходные задачи без
   build/test/host запусков, остановиться до остатка5% пятичасового окна. Backup
@@ -120,9 +130,61 @@
   provider TakeOutput/readiness и queue/severity/journal Feedback. Это чтение,
   не доказательство правильности в host. Новые literal/malformed PreviewControl
   cases добавлены в protocol_v1_tests; target собран, один прогон190 checks/0 failures.
-- Эти изменения **не входят в установленную DLL**, но вошли в непоставленный
-  Release package local-20261103-151921-182 / local-worker-20261103-151921-182.
-  Установки/Cinema/worker/GPU/render запусков агентом не было.
+- Впервые собраны в непоставленном пакете 151921-182, затем вошли в установленную пару.
+
+## Работа 2026-11-03 — в установленной паре, host-приёмки нет
+
+Статус каждого пункта: исходники → собрано → установлено пользователем. Агент
+тестов/render-сценариев не запускал; наблюдения ниже отмечены источником.
+
+- **RenderView Test, нативный v2 (I7 этап 1).** Раскладка по
+  Cinecycles/Cyclex-RenderView-v2.html: toolbar (каналы, камера, zoom/Fit/1:1, Add,
+  Save PNG, toggle inspector) / изображение + inspector (гистограмма, вкладки Look,
+  Layers, Render, строки label|control) / transport + статус. Control IDs/обработчики
+  прежние. Гистограмма — owned bins, DrawMsg не читает кадр. [Контракт](reference/ipr.md#два-интерфейса).
+- **Подготовка кадра.** ParallelFor полосами по 8 строк, общий const
+  ColorProfileConvert, новый Look snapshot прерывает начатую подготовку. Выигрыш
+  против прежних ~600 мс на 1920² не измерен; потокобезопасность конвертера выведена
+  из MAXON_REFERENCE_CONST/const Convert.
+- **I6 HTML-спайк — закрыт и удалён.** Собирался как 191639-928. Наблюдение
+  пользователя: мост JS↔C++ 3–5 мс, 0 потерь; Look→frame 608 мс (605 мс — CPU
+  подготовка, не мост); вёрстка/DPI/второй монитор неприемлемы. Решение: нативный UI.
+- **I8 один профиль Render Settings.** Final IDs — общий профиль; «IPR only»
+  (Samples/Adaptive/Noise/MinSamples/Denoise*/interactive) отдельной группой;
+  «Final quality»/«Preview with Final settings» (3814). Controls читают сырой
+  IPR-профиль (и legacy IPR). IPR старых сцен с отличавшимися Light Paths/Film/
+  Performance теперь берёт Final. [Справочник](reference/render-settings.md).
+- **I2 источник альфы.** Save > Alpha Channel или Cyclex Save Here Alpha включают
+  Cycles Film Transparent (раньше файл получал alpha=1); IPR/Final/Team server+client;
+  Feedback `render.alpha_source`. Associated RGB + Float32 alpha без изменений,
+  I2-gate (Straight ON/OFF в host) открыт. [Контракт](reference/ipr.md#rgba-и-граница-сохранения).
+- **R5 Save Here.** Output Color 1016 (Auto: EXR → Scene Linear в OCIO rendering
+  space, напр. ACEScg; PNG → Display), EXR всегда premultiplied, невстраиваемый
+  профиль → предупреждение. Gamut Cycles→ACEScg — допущение (M2).
+- **D1 расписание материалов.** Журнал подтвердил полную ре-трансляцию каждого
+  материала каждые ~2 с. Теперь здоровые — раз в 30 с и не больше одной за проход;
+  image IO/placeholder/Clay — 2 с. Mailbox и раньше отбрасывал одинаковые значения.
+- **Чёрный новый материал — исправлено в worker.** Наблюдение пользователя: новый
+  Cyclex материал чёрный до правки Base Color, после Reload нормальный. MCP-чтение:
+  граф цел, base 0.8. Причина: pinned Cycles компилирует шейдер с reference_count 0
+  пустым SVM; worker теперь вызывает `Shader::tag_used` перед `set_used_shaders`
+  (меш, pointcloud), как Blender. Диагностика Feedback `material.values`.
+  Наблюдение пользователя после установки 205846-914: в журнале новые материалы
+  приходят как Cyclex graph surface base 0.8; визуальное подтверждение не записано.
+- **Add в RenderView.** Cyclex Material (+назначение на выделенные, UVW, Undo),
+  Camera (из текущего вида + Cyclex Camera tag), Area/Dome (Redshift Orslight или
+  native Area/Sky + Cyclex Light tag), Converter.
+- **Теги** Cyclex Camera/Light/Object: категории — вкладки AM рядом с Basic/Tag;
+  IDs/значения не менялись.
+- **Node db.** 23 скалярных порта + Coat/Sheen двух поверхностей — Maxon number
+  slider, шаг 0.001, предел для весов 0..1. Новый материал без пустого UV Context
+  (неподключённый Context = основной UV).
+- **RS Dome HDRI.** Сообщение пользователя «EXR не подтягивается». MCP/журналы: asset
+  hdr-light-studio_14.exr разрешён во временный файл, worker загрузил (Updating Images
+  172 мс), camera contribution 1. Ошибка не подтверждена — студийная HDRI почти чёрная;
+  нужна проверка обычной HDRI.
+- **MCP Cinema** (127.0.0.1:5556, adapter 1.0.0.26, C4D 2027.0.0) использовался агентом
+  только для чтения сцены. Токен не сохранялся.
 
 ## Разрешённая сборка и shared-тесты
 
@@ -190,43 +252,17 @@ Source prepared и implemented_unverified не означают verified. Все
 собраны в TODO; список намерений и этапы2–5 находятся только в ROADMAP.
 
 
-## Продолжение автономной работы
+## Следующие шаги
 
-Текущая команда — приёмка I3/I4/I5/P2/M1/D1. Разрешённый compile/shared этап
-завершён: Release pair + 6/6 shared PASS. Выше точные package/IDs/hashes/logs.
-Предыдущие source-правки сохранены; R6 export не подключён. M3 отложена, UV
-диагностика получила только необходимые compile-time integer casts; выбор UV
-и причина Corn Plant MissingUv не менялись. Новых installation/host/render/GPU
-разрешений нет; user scenes/prefs не менялись. Установленная пара прежняя.
-Diff --check без замечаний; это не runtime acceptance шести UI/render функций.
-
-Пятичасовое окно обновилось между поручениями. Последняя проверка: использовано
-35%, осталось65%; порог5% не затронут. Для продолжения прочитать STATE/TODO,
-новые сборки/тесты отдельно и не приписывать compile/shared PASS причине S1–S4.
-
-Последний совокупный source snapshot:
-build/backups/20261103-acceptance-built/
-(prepared.zip, manifest.json, changes.diff, scope.json). Baselines текущего
-продолжения: acceptance-source-before, acceptance-compile-before,
-acceptance-compile-sdk-before и acceptance-receipt-before (в build/backups).
-Предыдущие совокупные пакеты: build/backups/20261103-acceptance-source-prepared,
-build/backups/20261103-savehere-source-prepared,
-build/backups/20261103-build-receipt-source-prepared,
-build/backups/20261103-pause-source-prepared,
-build/backups/20261103-uv-provenance-source-prepared,
-build/backups/20261103-material-poll-source-prepared,
-build/backups/20261103-feedback-source-prepared и
-build/backups/20261103-autonomous-source-prepared. Исходные baseline сохранены
-рядом с суффиксом source-before. Все снимки вне plugins.
-
-Следующие незавершённые части: приёмка D1 и дальнейший graph observer/host-perf,
-alpha gateI2, native tabs/Look/Particle acceptance, реальные причины S1–S4 и M1/M2/M3;
-typed User Data/Custom Objects не реализованы; I5 подготовлен и требует приёмки.
-Следующее по текущей команде: отдельная installation/host приёмка шести блоков,
-с сохранением rollback и согласованными конкретными сценариями. Compile/shared
-этап закрыт; эти тесты не закрывают GPU/host/visual критерии.
-Далее открыты Float32 alpha encoder/association gate, R5 post layers/dithering/
-codec settings и реальный R6 pass transport/EXR export.
-До отдельного разрешения продолжать только исходники; после source diff сохранить
-checkpoint до5% остатка. R5/R6 не приняты. Каждая сборка, установка и конкретный запуск
-требуют отдельной команды; тесты/сценарии TODO не являются разрешением.
+- Host-проверка установленной пары пользователем, по TODO: новый материал без
+  Reload (worker tag_used), вкладки тегов, слайдеры нодов, раскладка RenderView на
+  втором мониторе, Look-отклик 1920², Final quality, Alpha Channel → прозрачный
+  фон в PV/файле, Save Here EXR Auto, RS Dome на обычной HDRI.
+- I7 продолжение: цепочка Look (WB, Tone, Wheels, Curves через SplineData, LUT,
+  Vignette) в Render Settings с пином «в файл» на стадию, DescriptionCustomGui во
+  вкладке Look, сведение цепочки в 3D LUT. GPU-вывод отложен (private HWND).
+- Открыто прежнее: S1–S4, I2-gate, M1/M2/M3, R5 post layers/dithering, R6 AOV,
+  B1 matching PDB/receipt установки.
+- Каждая сборка, установка и host/render запуск — по отдельной команде пользователя.
+  MCP Cinema — только с разрешения на конкретное действие; чтение сцены разрешалось.
+  Прежние source snapshots и baseline — build/backups/20261103-*.

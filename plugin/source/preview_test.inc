@@ -12,6 +12,7 @@
 #include "ddoc.h"
 #include "drendersettings.h"
 #include "maxon/thread.h"
+#include "maxon/parallelfor.h"
 #include "maxon/gfx_image.h"
 #include "maxon/gfx_image_colorprofile.h"
 #include "maxon/gfx_image_colorspaces.h"
@@ -26,6 +27,9 @@
 #include "../../shared/build_identity.h"
 #include "../res/description/cc_future_ids.h"
 #include "lux_parameter_access.h"
+#include "olight.h"
+#include "orslight.h"
+#include "ttexture.h"
 
 namespace cinecycles_test
 {
@@ -49,7 +53,9 @@ constexpr Int32 kInteractiveEdge = 2016, kInteractiveSamples = 2017, kQualityInf
 constexpr Int32 kInputResolution = 2020;
 constexpr Int32 kFeedback = 2021;
 constexpr Int32 kSavePreview=2022,kChannel=2023,kZoomMode=2024,kZoom=2025,kDenoise=2026,kToggleSidebar=2027,kFit=2028,kOriginal=2029;
-constexpr Int32 kViewBody=120,kRightPanel=121,kFirstChannelButton=2050,kCorrections=2054,kPause=2055;
+constexpr Int32 kViewBody=120,kRightPanel=121,kFirstChannelButton=2050,kCorrections=2054,kPause=2055,kHistogram=2061;
+constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
+constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
 constexpr Int32 kExposure=2034,kGamma=2035,kSaturation=2036,kColorSummary=2037,kConfig=2038,kDocumentConfig=2039;
 constexpr Int32 kLoadImage=2040,kClearImage=2041,kImagePosition=2042,kImageOpacity=2043,
@@ -445,6 +451,73 @@ public:
     }
 };
 
+// Display-referred RGB histogram of the published frame. Bins are owned values set
+// on main/noDraw after publication; DrawMsg never reads frames, bitmaps or settings.
+class HistogramArea final : public GeUserArea {
+public:
+    static constexpr Int32 kBins=128;
+    UInt32 bins[3][kBins]{};
+    Float clipLow=0,clipHigh=0;
+    Bool valid=false;
+    void Clear(){valid=false;clipLow=clipHigh=0;}
+    static String Percent(Float v) {
+        const Int32 tenths=Int32(v*10+.5);
+        return String::IntToString(tenths/10)+String(".")+String::IntToString(tenths%10);
+    }
+    // RGB8 display pixels (after view transform); sampled to <=128K pixels.
+    void Update(const UChar* rgb,Int pixels) {
+        for(Int32 c=0;c<3;++c)for(Int32 k=0;k<kBins;++k)bins[c][k]=0;
+        Int64 low=0,high=0,count=0;
+        const Int step=Max(Int(1),pixels/131072);
+        for(Int i=0;i<pixels;i+=step) {
+            const UChar* p=rgb+i*3;
+            for(Int32 c=0;c<3;++c)++bins[c][p[c]>>1];
+            if(Max(p[0],Max(p[1],p[2]))>=254)++high;
+            if(Max(p[0],Max(p[1],p[2]))<=1)++low;
+            ++count;
+        }
+        clipLow=count?Float(low)*100/count:0;clipHigh=count?Float(high)*100/count:0;valid=count>0;
+    }
+    Bool GetMinSize(Int32& w,Int32& h) override {w=200;h=92;return true;}
+    void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
+        const Int32 w=GetWidth(),h=GetHeight();
+        if(w<8 || h<8)return;
+        OffScreenOn();SetClippingRegion(0,0,w-1,h-1);
+        DrawSetPen(Vector(.098,.11,.122));DrawRectangle(0,0,w-1,h-1);
+        DrawSetPen(Vector(.17,.185,.2));
+        for(Int32 q=1;q<4;++q)DrawLine(q*(w-1)/4,0,q*(w-1)/4,h-1);
+        if(!valid) {
+            DrawSetTextCol(Vector(.45,.49,.53),Vector(.098,.11,.122));
+            DrawText("No frame yet"_s,w/2,h/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);return;
+        }
+        // Ignore the end bins for the scale so clipped black/white does not flatten the shape.
+        UInt32 peak=1;
+        for(Int32 c=0;c<3;++c)for(Int32 k=1;k<kBins-1;++k)peak=Max(peak,bins[c][k]);
+        const Float top=2,height=Float(h-1)-top;
+        auto level=[&](Int32 c,Float x)->Int32 {
+            const Float u=x/Float(Max(1,w-1))*(kBins-1);const Int32 k=Int32(u);const Float f=u-k;
+            const Float v=bins[c][k]*(1-f)+bins[c][Min(kBins-1,k+1)]*f;
+            return Int32(Float(h-1)-Sqrt(Min(Float(1),v/peak))*height);
+        };
+        // Luminance-like fill (max of channels), then the three channel outlines.
+        DrawSetPen(Vector(.2,.22,.24));
+        for(Int32 x=0;x<w;++x){Int32 y=h-1;for(Int32 c=0;c<3;++c)y=Min(y,level(c,Float(x)));DrawLine(x,h-1,x,y);}
+        const Vector colors[3]={Vector(.92,.35,.37),Vector(.35,.82,.55),Vector(.37,.55,.94)};
+        for(Int32 c=0;c<3;++c) {
+            DrawSetPen(colors[c]);
+            Int32 previous=level(c,0);
+            for(Int32 x=1;x<w;++x){const Int32 y=level(c,Float(x));DrawLine(x-1,previous,x,y);previous=y;}
+        }
+        String clip;
+        if(clipLow>.05)clip+=String("Low ")+Percent(clipLow)+String("%  ");
+        if(clipHigh>.05)clip+=String("High ")+Percent(clipHigh)+String("%");
+        if(clip.IsPopulated()) {
+            DrawSetTextCol(Vector(.91,.74,.47),Vector(.098,.11,.122));
+            DrawText(clip,w-4,2,DRAWTEXT_HALIGN_RIGHT|DRAWTEXT_VALIGN_TOP);
+        }
+    }
+};
+
 struct PreparedFrameInfo
 {
 	Int32 width = 0, height = 0, total = 0;
@@ -595,6 +668,19 @@ class DisplayPreparation
 	PreparedFrameInfo _inputInfo;
 	volatile LONG _stop = 1, _inputReady = 0, _ready = 0, _failed = 0, _done = 1;
 	Bool _started = false, _working = false; // _working is protected by _inputLock.
+	// A newer Look snapshot always preempts (latest wins while dragging); a newer
+	// interactive image preempts a full one. Same-view interactive images finish,
+	// avoiding the former perpetual cancellation.
+	Bool Superseded(const PreparedFrameInfo& info, const maxon::StrongRef<presentation::Snapshot>& view)
+	{
+		if (!InterlockedCompareExchange(&_inputReady, 0, 0))
+			return false;
+		AcquireSRWLockShared(&_inputLock);
+		const Bool newerView = _view && view && _view->generation != view->generation;
+		const Bool newerImage = !info.interactive && _inputInfo.interactive && _inputInfo.sequence > info.sequence;
+		ReleaseSRWLockShared(&_inputLock);
+		return newerView || newerImage;
+	}
 	Bool Run()
 	{
 		iferr_scope_handler
@@ -630,55 +716,78 @@ class DisplayPreparation
 				ReleaseSRWLockExclusive(&_inputLock);
 			};
 			const ULONGLONG started = MonotonicUs();
-			colors.Resize(Int(info.width) * 16) iferr_return;
-            converted.Resize(Int(info.width)*16) iferr_return;
+			const Int pixels = Int(info.width) * info.height;
+			// Frame-sized scratch reused across frames: each parallel band owns its slice.
+			if (colors.GetCount() < pixels)
+			{
+				colors.Resize(pixels) iferr_return;
+				converted.Resize(pixels) iferr_return;
+			}
             maxon::StrongRef<PreparedPreviewFrame> prepared=NewObj(PreparedPreviewFrame) iferr_return;
             prepared->info=info;
-            prepared->rgb.Resize(Int(info.width)*info.height*3) iferr_return;
-            prepared->rgba.Resize(Int(info.width)*info.height*4) iferr_return;
-			Bool superseded = false;
-			for (Int32 row = 0; row < info.height;)
+            prepared->rgb.Resize(pixels*3) iferr_return;
+            prepared->rgba.Resize(pixels*4) iferr_return;
+			// 0 running, 1 stop, 2 superseded, 3 non-finite input.
+			volatile LONG outcome = 0;
+			constexpr Int32 bandRows = 8;
+			const Int32 bands = (info.height + bandRows - 1) / bandRows;
+			const Float32* rawPixels = raw->pixels.GetFirst();
+			Vector32* colorBase = colors.GetFirst();
+			Vector32* convertedBase = converted.GetFirst();
+			// Pure per-pixel work; the converter is a MAXON_REFERENCE_CONST processor
+			// with a const Convert, shared read-only by the bands.
+			maxon::ParallelFor::Dynamic(Int32(0), bands, [&](Int32 band) -> maxon::Result<void>
 			{
+				iferr_scope;
+				if (InterlockedCompareExchange(&outcome, 0, 0))
+					return maxon::OK;
 				if (InterlockedCompareExchange(&_stop, 0, 0))
-					return true;
-				// A new interactive image can preempt an expensive full-size preparation.
-				// Interactive images finish, avoiding the former perpetual cancellation.
-				if (!info.interactive && InterlockedCompareExchange(&_inputReady, 0, 0))
 				{
-					AcquireSRWLockShared(&_inputLock);
-					superseded = _inputInfo.interactive && _inputInfo.sequence > info.sequence;
-					ReleaseSRWLockShared(&_inputLock);
-					if (superseded)
-						break;
+					InterlockedCompareExchange(&outcome, 1, 0);
+					return maxon::OK;
 				}
-				const Int32 rows = Min(16, info.height - row), count = info.width * rows;
-				const Float32 *input = raw->pixels.GetFirst() + Int(row) * info.width * 4;
-				Vector32 *rgb = colors.GetFirst();
+				if (Superseded(info, view))
+				{
+					InterlockedCompareExchange(&outcome, 2, 0);
+					return maxon::OK;
+				}
+				const Int32 row = band * bandRows, rows = Min(bandRows, info.height - row), count = info.width * rows;
+				const Int first = Int(row) * info.width;
+				const Float32 *input = rawPixels + first * 4;
+				Vector32 *rgb = colorBase + first;
 				for (Int32 i = 0; i < count; ++i, input += 4)
 				{
 					if (!(input[0] > -1e30f && input[0] < 1e30f && input[1] > -1e30f && input[1] < 1e30f &&
 								input[2] > -1e30f && input[2] < 1e30f && input[3] > -1e30f && input[3] < 1e30f))
-						return false;
+					{
+						InterlockedCompareExchange(&outcome, 3, 0);
+						return maxon::OK;
+					}
 					// Cycles Combined is associated. Transform straight RGB, preserve raw alpha.
                     rgb[i]=presentation::PrepareStraight(*view,input);
 				}
 				const maxon::ImageConstBuffer source(reinterpret_cast<const maxon::Pix *>(rgb),
 																						 maxon::PixelFormats::RGB::F32());
 				const maxon::ImageMutableBuffer target(
-					reinterpret_cast<maxon::Pix *>(converted.GetFirst()),
+					reinterpret_cast<maxon::Pix *>(convertedBase + first),
 					maxon::PixelFormats::RGB::F32());
                 view->converter.Convert(source, target, count) iferr_return;
                 for(Int32 i=0;i<count;++i) {
                     const Int32 y=row+i/info.width,x=i%info.width;
-                    const Int pixel=Int(y)*info.width+x;
-                    const Float32* inputPixel=raw->pixels.GetFirst()+pixel*4;
+                    const Int pixel=first+i;
+                    const Float32* inputPixel=rawPixels+pixel*4;
                     Float32* rgba=prepared->rgba.GetFirst()+pixel*4;
-                    presentation::ComposeRgba(*view,converted[i],inputPixel,x,y,info.width,info.height,rgba);
-                    presentation::DisplayPixel(*view,converted[i],inputPixel,rgba,x,y,prepared->rgb.GetFirst()+pixel*3);
+                    presentation::ComposeRgba(*view,convertedBase[pixel],inputPixel,x,y,info.width,info.height,rgba);
+                    presentation::DisplayPixel(*view,convertedBase[pixel],inputPixel,rgba,x,y,prepared->rgb.GetFirst()+pixel*3);
                 }
-				row += rows;
-			}
-			if (superseded)
+				return maxon::OK;
+			}) iferr_return;
+			const LONG result = InterlockedCompareExchange(&outcome, 0, 0);
+			if (result == 1)
+				return true;
+			if (result == 3)
+				return false;
+			if (result == 2)
 				continue;
 			Trace(kTraceColorUs,
 						nullptr,
@@ -849,6 +958,9 @@ public:
 class PreviewDialog final : public GeDialog
 {
 	PreviewArea _area;
+ HistogramArea _histogram;
+ ULONGLONG _histogramTick=0;
+ UInt64 _histogramPresentation=0;
  SquareViewButton _settingsButton,_channelButtons[4];
  Int32 _selectedChannel=2;
  Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
@@ -922,6 +1034,7 @@ class PreviewDialog final : public GeDialog
 	SRWLOCK _pixelLock = SRWLOCK_INIT;
 	Bool _pending = false;
 	Bool _clay = false;
+	Bool _iprUseFinal = false; // Mirrors kIprUseFinalId of the active Cyclex settings.
 	Bool _live = false;
 	BaseDocument *_sourceDocument = nullptr; // Identity comparison only; never retained for worker access.
 	UInt32 _sourceStamp = 0;
@@ -1231,7 +1344,7 @@ class PreviewDialog final : public GeDialog
             next->imageEnabled=_view->imageEnabled;next->renderEnabled=_view->renderEnabled;next->useAlpha=_view->useAlpha;
         } else {
             _reference=nullptr;_referenceFile=Filename();SetString(kImageName,"No image"_s);
-            _prepare.ClearFrame();_displayActive=false;_hasFrame=false;
+            _prepare.ClearFrame();_displayActive=false;_hasFrame=false;_histogram.Clear();_histogram.Redraw();
             _displayFrame=nullptr;
             AcquireSRWLockExclusive(&_area.bitmapLock);_area.frame=nullptr;if(_area.bitmap)_area.bitmap->FlushAll();ReleaseSRWLockExclusive(&_area.bitmapLock);
             _area.Redraw();
@@ -1287,6 +1400,81 @@ class PreviewDialog final : public GeDialog
         AcquireSRWLockShared(&_area.bitmapLock);
         auto frame=_area.frame;
         ReleaseSRWLockShared(&_area.bitmapLock);return frame;
+    }
+    // ---- Scene authoring shortcuts: main/noDraw, explicit user action, Undo. ----
+    Bool AddCyclexMaterial() {
+        auto* doc=GetActiveDocument();if(!doc)return false;
+        AutoAlloc<AtomArray> selected;if(!selected)return false;
+        doc->GetActiveObjects(*selected,GETACTIVEOBJECTFLAGS::NONE);
+        BaseMaterial* before=doc->GetFirstMaterial();
+        // Existing native Add path: graph, end node, validation and its own Undo.
+        CallCommand(kCinecyclesStandardMaterialCommandId);
+        if(GetActiveDocument()!=doc){SetString(kStatus,"Document changed; material was not assigned."_s);return true;}
+        BaseMaterial* material=doc->GetFirstMaterial();
+        if(!material || material==before){SetString(kStatus,"Cyclex material was not created; see Cyclex Feedback / console."_s);return false;}
+        if(!selected->GetCount()){SetString(kStatus,String("Created '")+material->GetName()+String("'. Select objects before Add to assign it."));return true;}
+        if(!doc->StartUndo()){SetString(kStatus,"Cannot start Undo; material was created but not assigned."_s);return false;}
+        Int32 assigned=0;
+        for(Int32 i=0;i<selected->GetCount();++i) {
+            auto* object=static_cast<BaseObject*>(selected->GetIndex(i));
+            if(!object)continue;
+            auto* tag=static_cast<TextureTag*>(object->MakeTag(Ttexture,object->GetLastTag()));
+            if(!tag)continue;
+            tag->SetMaterial(material);
+            tag->SetParameter(ConstDescIDLevel(TEXTURETAG_PROJECTION),GeData(Int32(TEXTURETAG_PROJECTION_UVW)),DESCFLAGS_SET::NONE);
+            doc->AddUndo(UNDOTYPE::NEWOBJ,tag);++assigned;
+        }
+        doc->EndUndo();EventAdd();
+        SetString(kStatus,String("Created '")+material->GetName()+String("' and assigned it to ")+String::IntToString(assigned)+String(" object(s)."));
+        return true;
+    }
+    Bool AddSceneObject(Int32 id) {
+        auto* doc=GetActiveDocument();if(!doc)return false;
+        BaseObject* object=nullptr;Int32 tagId=kCinecyclesLightTagId;String name,family;
+        if(id==kAddCamera){object=BaseObject::Alloc(Ocamera);tagId=kCinecyclesCameraTagId;name="Cyclex Camera"_s;family="Camera"_s;}
+        else {
+            // Redshift light first (one Orslight with a type); native Area/Sky when
+            // Redshift is not installed. Both are read by the existing light adapter.
+            object=BaseObject::Alloc(Orslight);
+            if(object) {
+                object->SetParameter(ConstDescIDLevel(REDSHIFT_LIGHT_TYPE),
+                    GeData(Int32(id==kAddArea?REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA:REDSHIFT_LIGHT_TYPE_DOME)),DESCFLAGS_SET::NONE);
+                family="Redshift"_s;
+            } else if(id==kAddArea) {
+                object=BaseObject::Alloc(Olight);
+                if(object)object->SetParameter(ConstDescIDLevel(LIGHT_TYPE),GeData(Int32(LIGHT_TYPE_AREA)),DESCFLAGS_SET::NONE);
+                family="native Area"_s;
+            } else {object=BaseObject::Alloc(Osky);family="native Sky"_s;}
+            name=id==kAddArea?"Cyclex Area Light"_s:"Cyclex Dome Light"_s;
+        }
+        if(!object){SetString(kStatus,"Cannot allocate the object."_s);return false;}
+        object->SetName(name);
+        if(id==kAddCamera) {
+            // Start from the current view, so the new camera frames what is visible now.
+            if(BaseDraw* view=doc->GetActiveBaseDraw())if(BaseObject* editor=view->GetEditorCamera())object->SetMg(editor->GetMg());
+        } else if(id==kAddArea) {
+            object->SetRelPos(Vector(0,300,0));object->SetRelRot(Vector(0,-maxon::PI05,0)); // above origin, facing down
+        }
+        if(!object->MakeTag(tagId)){BaseObject::Free(object);SetString(kStatus,"Cyclex tag plugin is unavailable; nothing was created."_s);return false;}
+        if(!doc->StartUndo()){BaseObject::Free(object);SetString(kStatus,"Cannot start Undo; nothing was created."_s);return false;}
+        doc->InsertObject(object,nullptr,nullptr);
+        doc->AddUndo(UNDOTYPE::NEWOBJ,object);
+        doc->EndUndo();
+        doc->SetActiveObject(object,SELECTION_NEW);
+        EventAdd();
+        SetString(kStatus,String("Created ")+name+String(" (")+family+String(") with Cyclex tag."));
+        return true;
+    }
+    void UpdateHistogram() {
+        // Main/noDraw after publication; at most ~10 Hz while samples stream in.
+        const ULONGLONG now=GetTickCount64();
+        const auto frame=PublishedFrame();
+        if(!frame || frame->rgb.GetCount()!=Int(frame->info.width)*frame->info.height*3)return;
+        const Bool newLook=frame->info.presentation!=_histogramPresentation;
+        if(!newLook && now-_histogramTick<100)return;
+        _histogramTick=now;_histogramPresentation=frame->info.presentation;
+        _histogram.Update(frame->rgb.GetFirst(),Int(frame->info.width)*frame->info.height);
+        _histogram.Redraw();
     }
     Bool SavePreview() {
         // Pin before FileSelect: incoming frames or Stop cannot change this image.
@@ -1365,7 +1553,9 @@ class PreviewDialog final : public GeDialog
 		Enable(kStop, (busy || _live || _reloadRequested) && !_closing);
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
-		Enable(kSamples, !stopping);
+		Enable(kSamples, !stopping && !_iprUseFinal);
+		Enable(kNoise, !stopping && !_iprUseFinal);
+		Enable(kDenoise, !_iprUseFinal);
 		Enable(kInteractiveEdge, !stopping);
 		Enable(kInteractiveSamples, !stopping);
 		Enable(kInputResolution, !stopping);
@@ -1618,6 +1808,7 @@ class PreviewDialog final : public GeDialog
 					_displayScene);
 		_area.Redraw();
 		_hasFrame = true;
+		UpdateHistogram();
 		_life.SnapshotDisplayed();
 		_displayActive = false;
 		String quality = _displayInteractive ? "Interactive "_s : "Full "_s;
@@ -2186,7 +2377,20 @@ class PreviewDialog final : public GeDialog
 public:
  Bool BackendBusy() const {return _pending || _capturing || bool(_thread);}
  Bool StopForFinal(){if(_pending){Command(kStop,BaseContainer());DrainCompletion();}return !_pending&&!_capturing&&!_thread;}
- void SyncRenderControls(BaseDocument* doc){auto* p=FindRenderSettings(doc);render::Settings s;if(!ReadDocumentRenderSettings(doc,true,s))return;SetInt32(kSamples,s.i(render::Samples),1,1048576);SetBool(kDenoise,s.b(render::Denoise));SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,1):1);const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;SetInt32(kScale,scale<=13?8:scale<=25?4:scale<=50?2:1);if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}}
+ // Controls edit the stored IPR-only values (raw profile), never the effective
+ // Final-preview copy; otherwise a later edit would write Final values into IPR.
+ void SyncRenderControls(BaseDocument* doc){
+  auto* p=FindRenderSettings(doc);render::Settings s;
+  if(p){if(!ReadRenderSettings(p->GetDataInstanceRef(),true,0,s,false))return;}
+  else{BaseContainer defaults;InitRenderSettings(defaults);if(!ReadRenderSettings(defaults,true,0,s,false))return;}
+  SetInt32(kSamples,s.i(render::Samples),1,1048576);SetBool(kDenoise,s.b(render::Denoise));
+  SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);
+  _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);SetBool(kIprUseFinal,_iprUseFinal);
+  SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,1):1);
+  const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;SetInt32(kScale,scale<=13?8:scale<=25?4:scale<=50?2:1);
+  if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
+  Controls(_pending);
+ }
 	// Public CommandData subcommands for reproducible tests and scripting. They
 	// use the same UI actions; no renderer work occurs in a Python callback.
 	Bool Automation(Int32 subid)
@@ -2337,64 +2541,147 @@ public:
         PreviewUiPhase(PreviewRoute::RenderViewTest, "layout.enter");
         SetTitle("Cyclex RenderView (Test)"_s);
         _panelLayoutInitialized=false;
-        // Native C4D controls; no HTML/browser panel or separate window toolkit.
-        // Two compact toolbar rows keep the transport controls in the mockup order
-        // without forcing the image/settings body to a very wide minimum size.
-        GroupBegin(100,BFH_SCALEFIT,1,0,String(),0);
-        GroupBegin(132,BFH_SCALEFIT,0,1,String(),0);
-        AddButton(kRender,BFH_LEFT,0,0,"Start IPR"_s);AddButton(kPause,BFH_LEFT,0,0,"Pause"_s);AddButton(kStop,BFH_LEFT,0,0,"Stop"_s);
-        AddButton(kReload,BFH_LEFT,0,0,"Reload Scene"_s);AddButton(kSavePreview,BFH_LEFT,0,0,"Save preview PNG"_s);
-        AddComboBox(kDevice,BFH_LEFT,90,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,1,"OptiX"_s);
-        AddButton(kClay,BFH_LEFT,0,0,"Clay: OFF"_s);AddCheckbox(kDenoise,BFH_LEFT,0,0,"Denoise"_s);
-        AddButton(kFeedback,BFH_LEFT,0,0,"Feedback"_s);GroupEnd();
-        GroupBegin(133,BFH_SCALEFIT,0,1,String(),0);
-        GroupBegin(136,BFH_LEFT,4,1,String(),0);
+        // Native C4D layout after Cyclex-RenderView-v2: view toolbar / image + inspector /
+        // transport. Inspector = histogram + Look | Layers | Render tabs of label/control
+        // rows. No web view or foreign window toolkit; Cinema owns DPI, theme and docking.
+        const auto label=[this](Int32 id,const maxon::String& text){AddStaticText(id,BFH_LEFT|BFV_CENTER,92,0,text,0);};
+        const auto rows=[this](Int32 id){GroupBegin(id,BFH_SCALEFIT,2,0,String(),0);GroupBorderSpace(6,6,6,6);GroupSpace(8,5);};
+
+        // Layer 1 - view toolbar: viewer-only settings, never baked into the image.
+        GroupBegin(132,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,3);GroupSpace(6,0);
+        GroupBegin(136,BFH_LEFT|BFV_CENTER,4,1,String(),0);GroupSpace(0,0);
         const String channels[4]={"RGB"_s,"Alpha"_s,"RGBA"_s,"B/W"_s};
-        for(Int32 i=0;i<4;++i){_channelButtons[i].Label(channels[i]);AddUserArea(kFirstChannelButton+i,BFH_LEFT,48,28);AttachUserArea(_channelButtons[i],kFirstChannelButton+i);}
+        for(Int32 i=0;i<4;++i){_channelButtons[i].Label(channels[i]);AddUserArea(kFirstChannelButton+i,BFH_LEFT,48,24);AttachUserArea(_channelButtons[i],kFirstChannelButton+i);}
         GroupEnd();
-        AddComboBox(kCameraMode,BFH_LEFT,170,0);AddChild(kCameraMode,0,"Render View"_s);AddChild(kCameraMode,1,"Final Camera (Stage)"_s);
-        AddComboBox(kZoomMode,BFH_LEFT,120,0);AddChild(kZoomMode,0,"Fit Window"_s);AddChild(kZoomMode,1,"Fill Window"_s);AddChild(kZoomMode,2,"Fixed Scaling"_s);
-        AddStaticText(135,BFH_LEFT,0,0,"Zoom %"_s,0);AddEditNumberArrows(kZoom,BFH_LEFT,55,0);
-        AddButton(kFit,BFH_LEFT,0,0,"Fit"_s);AddButton(kOriginal,BFH_LEFT,0,0,"1:1"_s);
+        AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kCameraMode,BFH_LEFT|BFV_CENTER,150,0);AddChild(kCameraMode,0,"Render View"_s);AddChild(kCameraMode,1,"Final Camera (Stage)"_s);
+        AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kZoomMode,BFH_LEFT|BFV_CENTER,100,0);AddChild(kZoomMode,0,"Fit"_s);AddChild(kZoomMode,1,"Fill"_s);AddChild(kZoomMode,2,"Fixed"_s);
+        AddEditNumberArrows(kZoom,BFH_LEFT|BFV_CENTER,60,0);AddStaticText(135,BFH_LEFT|BFV_CENTER,0,0,"%"_s,0);
+        AddButton(kFit,BFH_LEFT|BFV_CENTER,0,0,"Fit"_s);AddButton(kOriginal,BFH_LEFT|BFV_CENTER,0,0,"1:1"_s);
+        // Scene authoring shortcuts: each creates native/RS objects with the Cyclex tag
+        // and one Undo step; nothing is created implicitly by rendering.
+        AddSeparatorV(20,BFV_CENTER);
+        AddStaticText(176,BFH_LEFT|BFV_CENTER,0,0,"Add"_s,0);
+        AddButton(kAddMaterial,BFH_LEFT|BFV_CENTER,0,0,"Cyclex Material"_s);
+        AddButton(kAddCamera,BFH_LEFT|BFV_CENTER,0,0,"Camera"_s);
+        AddButton(kAddArea,BFH_LEFT|BFV_CENTER,0,0,"Area Light"_s);
+        AddButton(kAddDome,BFH_LEFT|BFV_CENTER,0,0,"Dome Light"_s);
+        AddButton(kSceneConverter,BFH_LEFT|BFV_CENTER,0,0,"Converter..."_s);
         AddStaticText(134,BFH_SCALEFIT,0,0,String(),0);
+        AddButton(kSavePreview,BFH_RIGHT|BFV_CENTER,0,0,"Save PNG"_s);
         if(!AddSettingsToggle())return false;
-        GroupEnd();GroupEnd();
+        GroupEnd();
+
+        // Layer 2 - image and inspector. kRightPanel is the element the toggle hides.
         GroupBegin(kViewBody,BFH_SCALEFIT|BFV_SCALEFIT,2,0,String(),0);
         AddUserArea(kImage,BFH_SCALEFIT|BFV_SCALEFIT,640,360);AttachUserArea(_area,kImage);
-        ScrollGroupBegin(kRightPanel,BFH_RIGHT|BFV_SCALEFIT,SCROLLGROUP_VERT,300,0);
+        GroupBegin(kRightPanel,BFH_RIGHT|BFV_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,0,4,0);GroupSpace(0,6);
+        AddUserArea(kHistogram,BFH_SCALEFIT,330,96);AttachUserArea(_histogram,kHistogram);
+        TabGroupBegin(139,BFH_SCALEFIT|BFV_SCALEFIT,TAB_TABS);
+
+        GroupBegin(140,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Look"_s,0);
+        ScrollGroupBegin(143,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
         GroupBegin(131,BFH_SCALEFIT,1,0,String(),0);
-        GroupBegin(122,BFH_SCALEFIT,1,0,"Display / Tonemap"_s,BFV_BORDERGROUP_FOLD_OPEN);
-        GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));
-        AddCheckbox(kDisplayEnabled,BFH_LEFT,0,0,"Display / Output (OFF = Linear)"_s);AddComboBox(kDisplayName,BFH_SCALEFIT,220,0);
-        AddCheckbox(kToneEnabled,BFH_LEFT,0,0,"Tone Mapping / OCIO view"_s);AddComboBox(kViewName,BFH_SCALEFIT,220,0);
-        AddStaticText(kColorSummary,BFH_SCALEFIT,260,0,String(),0);
-        AddButton(kConfig,BFH_LEFT,0,0,"Load OCIO config..."_s);AddButton(kDocumentConfig,BFH_LEFT,0,0,"Use document color settings"_s);
-        AddCheckbox(kCorrections,BFH_LEFT,0,0,"Color Corrections"_s);
-        AddStaticText(123,BFH_LEFT,0,0,"Exposure EV (before view)"_s,0);AddEditSlider(kExposure,BFH_SCALEFIT,220,0);
-        AddStaticText(124,BFH_LEFT,0,0,"Gamma"_s,0);AddEditSlider(kGamma,BFH_SCALEFIT,220,0);
-        AddStaticText(125,BFH_LEFT,0,0,"Saturation"_s,0);AddEditSlider(kSaturation,BFH_SCALEFIT,220,0);
+        rows(146);
+        label(150,"Output"_s);AddCheckbox(kDisplayEnabled,BFH_SCALEFIT,0,0,"Display transform (OFF = linear)"_s);
+        label(151,"Display"_s);AddComboBox(kDisplayName,BFH_SCALEFIT,160,0);
+        label(152,"Tone mapping"_s);AddCheckbox(kToneEnabled,BFH_SCALEFIT,0,0,"OCIO view"_s);
+        label(153,"View"_s);AddComboBox(kViewName,BFH_SCALEFIT,160,0);
+        label(154,"OCIO config"_s);
+        GroupBegin(155,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
+        AddButton(kConfig,BFH_SCALEFIT,0,0,"Load..."_s);AddButton(kDocumentConfig,BFH_SCALEFIT,0,0,"Use document"_s);
         GroupEnd();
-        GroupBegin(126,BFH_SCALEFIT,1,0,"Image layers (RGBA preview)"_s,BFV_BORDERGROUP_FOLD_OPEN);GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));
-        AddCheckbox(kImageEnabled,BFH_LEFT,0,0,"Image layer"_s);AddStaticText(kImageName,BFH_SCALEFIT,260,0,"No image"_s,0);
-        GroupBegin(127,BFH_SCALEFIT,2,0,String(),0);AddButton(kLoadImage,BFH_LEFT,0,0,"Load image..."_s);AddButton(kClearImage,BFH_LEFT,0,0,"Clear"_s);GroupEnd();
-        AddComboBox(kImagePosition,BFH_SCALEFIT,180,0);AddChild(kImagePosition,0,"Under render (background)"_s);AddChild(kImagePosition,1,"Over render (foreground)"_s);
-        AddComboBox(kImageFit,BFH_SCALEFIT,180,0);AddChild(kImageFit,0,"Fill / Cover"_s);AddChild(kImageFit,1,"Fit / Contain"_s);AddChild(kImageFit,2,"Stretch"_s);
-        AddStaticText(128,BFH_LEFT,0,0,"Image opacity %"_s,0);AddEditSlider(kImageOpacity,BFH_SCALEFIT,220,0);
-        AddCheckbox(kRenderEnabled,BFH_LEFT,0,0,"Render layer"_s);AddStaticText(129,BFH_LEFT,0,0,"Render opacity %"_s,0);AddEditSlider(kRenderOpacity,BFH_SCALEFIT,220,0);
-        AddCheckbox(kUseAlpha,BFH_LEFT,0,0,"Use render alpha"_s);GroupEnd();
-        GroupBegin(130,BFH_SCALEFIT,1,0,"Quality / Interaction"_s,BFV_BORDERGROUP_FOLD_OPEN);GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));
-        AddCheckbox(kLive,BFH_LEFT,0,0,"Live IPR"_s);AddStaticText(102,BFH_LEFT,0,0,"Samples"_s,0);AddEditNumberArrows(kSamples,BFH_SCALEFIT,70,0);
-        AddStaticText(106,BFH_LEFT,0,0,"Preview scale"_s,0);AddComboBox(kScale,BFH_SCALEFIT,70,0);
+        GroupEnd();
+        AddSeparatorH(0,BFH_SCALEFIT);
+        rows(147);
+        label(156,"Corrections"_s);AddCheckbox(kCorrections,BFH_SCALEFIT,0,0,"Before view transform"_s);
+        label(123,"Exposure EV"_s);AddEditSlider(kExposure,BFH_SCALEFIT,160,0);
+        label(124,"Gamma"_s);AddEditSlider(kGamma,BFH_SCALEFIT,160,0);
+        label(125,"Saturation"_s);AddEditSlider(kSaturation,BFH_SCALEFIT,160,0);
+        GroupEnd();
+        AddSeparatorH(0,BFH_SCALEFIT);
+        GroupBegin(149,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);
+        AddStaticText(157,BFH_LEFT,0,0,"Processing chain"_s,0);
+        AddMultiLineEditText(kColorSummary,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
+        GroupEnd();
+        GroupEnd();GroupEnd();GroupEnd(); // 131, scroll, Look
+
+        GroupBegin(141,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Layers"_s,0);
+        ScrollGroupBegin(144,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
+        rows(148);
+        label(158,"Reference"_s);AddCheckbox(kImageEnabled,BFH_SCALEFIT,0,0,"Show image layer"_s);
+        label(159,"File"_s);AddStaticText(kImageName,BFH_SCALEFIT,0,0,"No image"_s,0);
+        label(160,String());
+        GroupBegin(127,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
+        AddButton(kLoadImage,BFH_SCALEFIT,0,0,"Load image..."_s);AddButton(kClearImage,BFH_SCALEFIT,0,0,"Clear"_s);
+        GroupEnd();
+        label(161,"Position"_s);AddComboBox(kImagePosition,BFH_SCALEFIT,160,0);AddChild(kImagePosition,0,"Under render"_s);AddChild(kImagePosition,1,"Over render"_s);
+        label(162,"Fit"_s);AddComboBox(kImageFit,BFH_SCALEFIT,160,0);AddChild(kImageFit,0,"Fill / Cover"_s);AddChild(kImageFit,1,"Fit / Contain"_s);AddChild(kImageFit,2,"Stretch"_s);
+        label(128,"Opacity %"_s);AddEditSlider(kImageOpacity,BFH_SCALEFIT,160,0);
+        label(163,"Render"_s);AddCheckbox(kRenderEnabled,BFH_SCALEFIT,0,0,"Show render layer"_s);
+        label(129,"Opacity %"_s);AddEditSlider(kRenderOpacity,BFH_SCALEFIT,160,0);
+        label(164,"Alpha"_s);AddCheckbox(kUseAlpha,BFH_SCALEFIT,0,0,"Use render alpha"_s);
+        GroupEnd();
+        GroupEnd();GroupEnd(); // scroll, Layers
+
+        GroupBegin(142,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Render"_s,0);
+        ScrollGroupBegin(145,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
+        GroupBegin(130,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);
+        // IPR-only values: explicitly separated, never read by Final/PV/Team/Save.
+        GroupBegin(169,BFH_SCALEFIT,1,0,"IPR only - not used by Final"_s,0);
+        GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));GroupBorderSpace(4,4,4,4);
+        rows(165);
+        label(102,"Samples"_s);AddEditNumberArrows(kSamples,BFH_SCALEFIT,80,0);
+        label(170,"Noise threshold"_s);AddEditNumberArrows(kNoise,BFH_SCALEFIT,80,0);
+        label(171,"Denoise"_s);AddCheckbox(kDenoise,BFH_SCALEFIT,0,0,"OptiX / OIDN"_s);
+        label(106,"Preview scale"_s);AddComboBox(kScale,BFH_SCALEFIT,80,0);
         AddChild(kScale,1,"Full"_s);AddChild(kScale,2,"1/2"_s);AddChild(kScale,4,"1/4"_s);AddChild(kScale,8,"1/8"_s);
-        AddStaticText(kCameraSource,BFH_SCALEFIT,260,0,String(),0);AddStaticText(kSync,BFH_SCALEFIT,260,0,String(),0);
-        AddComboBox(kInputResolution,BFH_SCALEFIT,180,0);AddChild(kInputResolution,0,"Progressive resolution"_s);AddChild(kInputResolution,1,"Full preview resolution"_s);
-        AddStaticText(114,BFH_LEFT,0,0,"Interactive edge"_s,0);AddEditNumberArrows(kInteractiveEdge,BFH_SCALEFIT,70,0);
-        AddStaticText(115,BFH_LEFT,0,0,"Interactive samples"_s,0);AddEditNumberArrows(kInteractiveSamples,BFH_SCALEFIT,70,0);
-        AddButton(kValidate,BFH_LEFT,0,0,"Validate Scene State"_s);
-        AddStaticText(104,BFH_LEFT,0,0,"Cycles worker folder"_s,0);AddEditText(kWorker,BFH_SCALEFIT,220,0);AddButton(kBrowse,BFH_LEFT,0,0,"Browse..."_s);
-        GroupEnd();GroupEnd();GroupEnd();GroupEnd();
-        AddStaticText(kQualityInfo,BFH_SCALEFIT,0,0,String(),0);
-        AddStaticText(kStatus,BFH_SCALEFIT,0,0,String(),0);return true;
+        label(167,"Resolution"_s);AddComboBox(kInputResolution,BFH_SCALEFIT,160,0);AddChild(kInputResolution,0,"Progressive"_s);AddChild(kInputResolution,1,"Full preview"_s);
+        label(114,"Interactive edge"_s);AddEditNumberArrows(kInteractiveEdge,BFH_SCALEFIT,80,0);
+        label(115,"Interactive spp"_s);AddEditNumberArrows(kInteractiveSamples,BFH_SCALEFIT,80,0);
+        GroupEnd();
+        AddStaticText(172,BFH_SCALEFIT,0,0,"\"Final quality\" (transport bar) previews with Final values."_s,0);
+        GroupEnd();
+        // Everything else is the one shared profile edited in Render Settings.
+        GroupBegin(173,BFH_SCALEFIT,1,0,"Shared with Final"_s,0);
+        GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));GroupBorderSpace(6,4,6,6);GroupSpace(0,4);
+        AddStaticText(174,BFH_SCALEFIT,0,0,"Light paths, film, denoise inputs, performance"_s,0);
+        AddButton(kOpenRenderSettings,BFH_LEFT,0,0,"Render Settings..."_s);
+        GroupEnd();
+        rows(175);
+        label(166,"Live IPR"_s);AddCheckbox(kLive,BFH_SCALEFIT,0,0,"Follow scene edits"_s);
+        label(104,"Worker folder"_s);
+        GroupBegin(168,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
+        AddEditText(kWorker,BFH_SCALEFIT,120,0);AddButton(kBrowse,BFH_RIGHT,0,0,"..."_s);
+        GroupEnd();
+        GroupEnd();
+        AddSeparatorH(0,BFH_SCALEFIT);
+        GroupBegin(133,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);GroupSpace(0,4);
+        AddStaticText(kCameraSource,BFH_SCALEFIT,0,0,String(),0);AddStaticText(kSync,BFH_SCALEFIT,0,0,String(),0);
+        AddButton(kValidate,BFH_LEFT,0,0,"Validate scene state"_s);
+        GroupEnd();
+        GroupEnd();GroupEnd();GroupEnd(); // 130, scroll, Render
+
+        GroupEnd(); // tabs
+        GroupEnd(); // right panel
+        GroupEnd(); // body
+
+        // Layer 3 - transport: render state and quality live here.
+        GroupBegin(100,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,1);GroupSpace(6,0);
+        AddButton(kRender,BFH_LEFT|BFV_CENTER,0,0,"Start IPR"_s);AddButton(kPause,BFH_LEFT|BFV_CENTER,0,0,"Pause"_s);
+        AddButton(kStop,BFH_LEFT|BFV_CENTER,0,0,"Stop"_s);AddButton(kReload,BFH_LEFT|BFV_CENTER,0,0,"Reload Scene"_s);
+        AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kDevice,BFH_LEFT|BFV_CENTER,80,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,1,"OptiX"_s);
+        AddCheckbox(kIprUseFinal,BFH_LEFT|BFV_CENTER,0,0,"Final quality"_s);AddButton(kClay,BFH_LEFT|BFV_CENTER,0,0,"Clay: OFF"_s);
+        AddSeparatorV(20,BFV_CENTER);
+        AddStaticText(kQualityInfo,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
+        AddButton(kFeedback,BFH_RIGHT|BFV_CENTER,0,0,"Feedback"_s);
+        GroupEnd();
+        GroupBegin(137,BFH_SCALEFIT,1,1,String(),0);GroupBorderSpace(8,0,8,3);
+        AddStaticText(kStatus,BFH_SCALEFIT,0,0,String(),0);
+        GroupEnd();
+        return true;
     }
 	Bool InitValues() override
 	{
@@ -2457,6 +2744,11 @@ public:
             _area.zoomMode=id==kFit?0:2;_area.zoom=1;_area.panX=_area.panY=0;_area.Redraw();return true;
         }
         if (id==kFeedback) return OpenFeedback();
+        if(GeIsMainThreadAndNoDrawThread()) {
+            if(id==kAddMaterial)return AddCyclexMaterial();
+            if(id==kAddCamera || id==kAddArea || id==kAddDome)return AddSceneObject(id);
+            if(id==kSceneConverter){CallCommand(kCinecyclesConvertMaterialCommandId);return true;}
+        }
         if(id==kDenoise && GeIsMainThreadAndNoDrawThread()) {
             auto* doc=GetActiveDocument();auto* settings=FindRenderSettings(doc);
             if(!settings){SetString(kStatus,"Select Cyclex in Render Settings to change denoising."_s);return true;}
@@ -2525,9 +2817,11 @@ public:
 			_finalCamera = _cameraModeValue == 1;
 			ShowState();
 		}
-        if((id==kScale||id==kSamples||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
+        if((id==kScale||id==kSamples||id==kNoise||id==kIprUseFinal||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
           if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
             if(id==kSamples){GetInt32(kSamples,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SAMPLES,value);}
+            if(id==kNoise){Float noise=.01;GetFloat(kNoise,noise);p->GetDataInstanceRef().SetFloat(SettingId(render::Noise,true),ClampValue(noise,Float(0),Float(1)));}
+            if(id==kIprUseFinal){GetBool(kIprUseFinal,_iprUseFinal);p->GetDataInstanceRef().SetBool(kIprUseFinalId,_iprUseFinal);Controls(_pending);}
             if(id==kDevice){GetInt32(kDevice,value);p->GetDataInstanceRef().SetInt32(CC_DEVICE,value);}
             if(id==kScale){GetInt32(kScale,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SCALE,100/Max(1,value));}
             if(id==kInteractiveEdge){GetInt32(kInteractiveEdge,value);p->GetDataInstanceRef().SetInt32(kInteractiveEdgeId,value);}
@@ -2537,10 +2831,11 @@ public:
             p->GetDataInstanceRef().SetInt32(kSettingsSchemaId,1);p->SetDirty(DIRTYFLAGS::DATA);
           }
         }
-		if (id == kScale || id == kSamples || id == kDevice || id == kInteractiveEdge ||
+		if (id == kScale || id == kSamples || id == kNoise || id == kIprUseFinal || id == kDevice || id == kInteractiveEdge ||
 				id == kInteractiveSamples || id == kInputResolution || id == kCameraMode)
 			_lastScenePoll = 0; // Next allowed observer captures settings/camera, never calls Begin.
 
+        if(id==kOpenRenderSettings){CallCommand(12161);return true;} // Edit Render Settings: shared profile
 		if (id == kValidate && _pending && !_stopRequested && !_reloadRequested && !InterlockedCompareExchange(&_workerFault, 0, 0))
 		{
 			_capturing = true;

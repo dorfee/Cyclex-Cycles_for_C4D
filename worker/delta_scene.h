@@ -1040,6 +1040,11 @@ struct DeltaScene
 			}
 			if (bindingsChanged)
 			{
+				// Cycles compiles a shader with reference_count()==0 as an empty
+				// (black) program. A material created by an earlier/same delta is
+				// unreferenced at that point; tag it used as Blender's geometry sync
+				// does, so it is recompiled now that this mesh references it.
+				for (ccl::Node *node : shaders) static_cast<ccl::Shader *>(node)->tag_used(&scene);
 				h.mesh->set_used_shaders(shaders);
 				h.mesh->tag_update(&scene, false);
 			}
@@ -1139,6 +1144,9 @@ struct DeltaScene
         {
             ccl::array<ccl::Node *> shaders;
             shaders.push_back_slow(shader);
+            // Same rule as Blender sync: a shader compiled while unreferenced is
+            // an empty (black) SVM program until tagged used.
+            shader->tag_used(&scene);
             pc->set_used_shaders(shaders);
             for (unsigned i = 0; i < count; ++i) pc->get_shader()[i] = 0;
             pc->tag_shader_modified();

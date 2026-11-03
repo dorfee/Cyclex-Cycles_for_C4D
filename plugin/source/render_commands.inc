@@ -53,32 +53,43 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   BaseContainer p=GetCustomDataTypeDefault(DTYPE_BUTTON);p.SetString(DESC_NAME,"Render to Picture Viewer"_s);
   if(!desc->SetParameter(RenderDescId(kRenderPvButton,DTYPE_BUTTON),p,RenderDescId(tabs[0],DTYPE_GROUP)))return false;
  }
- for(Int32 tab:{0,1,2,3,5})for(unsigned profile=0;profile<2;++profile){
-  const Int32 profileId=kProfileLayoutBase+tab*20+Int32(profile)*10;
-  if(!addGroup(profileId,profile?"IPR"_s:"Final Render"_s,RenderDescId(tabs[tab],DTYPE_GROUP),true))return false;
-  const char* previous=nullptr;Int32 groupId=profileId;
+ // One shared profile (the existing Final IDs): no per-tab Final/IPR split. Only the
+ // Blender-style viewport noise/quality fields keep an IPR value, in one IPR-only group.
+ const auto addField=[&](render::Field field,Bool ipr,Int32 parent)->Bool {
+  const auto& d=render::definitions[field];
+  const Int32 type=d.type==render::F?DTYPE_REAL:d.type==render::B?DTYPE_BOOL:DTYPE_LONG;
+  BaseContainer p=GetCustomDataTypeDefault(type);p.SetString(DESC_NAME,String(d.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+  if(d.type==render::F){p.SetFloat(DESC_MIN,d.minimum);p.SetFloat(DESC_MAX,d.maximum);p.SetFloat(DESC_STEP,.01);p.SetFloat(DESC_DEFAULT,d.initial);}
+  else if(d.type==render::B)p.SetBool(DESC_DEFAULT,d.initial!=0);
+  else{p.SetInt32(DESC_MIN,Int32(d.minimum));p.SetInt32(DESC_MAX,Int32(d.maximum));p.SetInt32(DESC_STEP,1);p.SetInt32(DESC_DEFAULT,field==render::Samples?(ipr?1024:4096):Int32(d.initial));}
+  if(field==render::Pattern||field==render::Filter||field==render::DenoiseInputs){
+   BaseContainer cycle;
+   if(field==render::Pattern){cycle.SetString(0,"Sobol Burley"_s);cycle.SetString(1,"Tabulated Sobol"_s);cycle.SetString(2,"Blue Noise Pure"_s);cycle.SetString(3,"Blue Noise First"_s);cycle.SetString(4,"Blue Noise Round"_s);}
+   else if(field==render::Filter){cycle.SetString(0,"Box"_s);cycle.SetString(1,"Gaussian"_s);cycle.SetString(2,"Blackman-Harris"_s);}
+   else{cycle.SetString(0,"Color"_s);cycle.SetString(1,"Color + Albedo"_s);cycle.SetString(2,"Color + Albedo + Normal"_s);}
+   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);
+  }
+  return desc->SetParameter(RenderDescId(SettingId(field,ipr),type),p,RenderDescId(parent,DTYPE_GROUP));
+ };
+ for(Int32 tab:{0,1,2,3,5}){
+  const char* previous=nullptr;Int32 groupId=kProfileLayoutBase+tab*20;
   for(unsigned f=0;f<render::Count;++f){
    const auto field=render::Field(f);if(tabFor(field)!=tab)continue;const auto& d=render::definitions[f];
    if(!previous||strcmp(previous,d.group)){
     previous=d.group;++groupId;
-    if(!addGroup(groupId,String(d.group),RenderDescId(profileId,DTYPE_GROUP),true))return false;
+    if(!addGroup(groupId,String(d.group),RenderDescId(tabs[tab],DTYPE_GROUP),true))return false;
    }
-   const Int32 type=d.type==render::F?DTYPE_REAL:d.type==render::B?DTYPE_BOOL:DTYPE_LONG;
-   BaseContainer p=GetCustomDataTypeDefault(type);p.SetString(DESC_NAME,String(d.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
-   if(d.type==render::F){p.SetFloat(DESC_MIN,d.minimum);p.SetFloat(DESC_MAX,d.maximum);p.SetFloat(DESC_STEP,.01);p.SetFloat(DESC_DEFAULT,d.initial);}
-   else if(d.type==render::B)p.SetBool(DESC_DEFAULT,d.initial!=0);
-   else{p.SetInt32(DESC_MIN,Int32(d.minimum));p.SetInt32(DESC_MAX,Int32(d.maximum));p.SetInt32(DESC_STEP,1);p.SetInt32(DESC_DEFAULT,field==render::Samples?(profile?1024:4096):Int32(d.initial));}
-   if(field==render::Pattern||field==render::Filter||field==render::DenoiseInputs){
-    BaseContainer cycle;
-    if(field==render::Pattern){cycle.SetString(0,"Sobol Burley"_s);cycle.SetString(1,"Tabulated Sobol"_s);cycle.SetString(2,"Blue Noise Pure"_s);cycle.SetString(3,"Blue Noise First"_s);cycle.SetString(4,"Blue Noise Round"_s);}
-    else if(field==render::Filter){cycle.SetString(0,"Box"_s);cycle.SetString(1,"Gaussian"_s);cycle.SetString(2,"Blackman-Harris"_s);}
-    else{cycle.SetString(0,"Color"_s);cycle.SetString(1,"Color + Albedo"_s);cycle.SetString(2,"Color + Albedo + Normal"_s);}
-    p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);
-   }
-   if(!desc->SetParameter(RenderDescId(SettingId(field,profile!=0),type),p,RenderDescId(groupId,DTYPE_GROUP)))return false;
+   if(!addField(field,false,groupId))return false;
   }
  }
- if(!addGroup(kIprQualityGroup,"Interactive quality / camera"_s,RenderDescId(tabs[0],DTYPE_GROUP),true))return false;
+ // IPR-only, explicitly separated: never read by Picture Viewer, Team Render or Save.
+ if(!addGroup(kIprQualityGroup,"IPR only (RenderView) - not used by Final"_s,RenderDescId(tabs[0],DTYPE_GROUP),true))return false;
+ {
+  BaseContainer p=GetCustomDataTypeDefault(DTYPE_BOOL);p.SetString(DESC_NAME,"Preview with Final settings"_s);
+  p.SetBool(DESC_DEFAULT,false);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+  if(!desc->SetParameter(RenderDescId(kIprUseFinalId,DTYPE_BOOL),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
+ }
+ for(unsigned f=0;f<render::Count;++f)if(IprOnly(render::Field(f)) && !addField(render::Field(f),true,kIprQualityGroup))return false;
  {
   BaseContainer p=GetCustomDataTypeDefault(DTYPE_LONG),cycle;p.SetString(DESC_NAME,"IPR Scale"_s);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);
   cycle.SetString(100,"Full"_s);cycle.SetString(50,"1/2"_s);cycle.SetString(25,"1/4"_s);cycle.SetString(12,"1/8"_s);p.SetContainer(DESC_CYCLE,cycle);

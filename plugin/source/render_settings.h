@@ -6,6 +6,7 @@
 #include "../../shared/render_settings.h"
 #include "../res/description/vpcinecycles.h"
 #include "drendersettings.h"
+#include "save_here.h"
 namespace cinecycles {
 using namespace cinema;
 constexpr Int32 kSettingsSchemaId=3000,kDeviceId=CC_DEVICE,kScaleId=CC_PREVIEW_SCALE;
@@ -15,18 +16,64 @@ constexpr Int32 kTabPaths=4001,kTabDenoising=4002,kTabFilm=4003,kTabPerformance=
 constexpr Int32 kProfileLayoutBase=4100,kIprQualityGroup=4300;
 constexpr Int32 kRenderPvButton=3800,kAdvancedButton=3801,kUnsupportedText=3802;
 constexpr Int32 kInteractiveEdgeId=3810,kInteractiveSamplesId=3811,kInputResolutionId=3812,kIprCameraId=3813;
+// IPR "Final quality" preview: IPR uses every Final value, IPR-only fields stay stored.
+constexpr Int32 kIprUseFinalId=3814;
 inline Int32 SettingId(render::Field f,Bool ipr){if(f==render::Samples)return ipr?CC_PREVIEW_SAMPLES:CC_FINAL_SAMPLES;return (ipr?kIprBase:kFinalBase)+Int32(f);}
+// One shared profile (the Final IDs). Only noise/quality fields, as in Blender's
+// Viewport vs Render sampling/denoise split, have an explicit IPR-only value.
+// Old IPR copies of every other field stay in the container but are not read.
+inline Bool IprOnly(render::Field f){
+ return f==render::Samples||f==render::Adaptive||f==render::Noise||f==render::MinSamples||
+  f==render::Denoise||f==render::DenoiseStart||f==render::DenoiseInputs;
+}
 inline BaseVideoPost* FindRenderSettings(BaseDocument* doc){RenderData* rd=doc?doc->GetActiveRenderData():nullptr;for(auto* p=rd?rd->GetFirstVideoPost():nullptr;p;p=p->GetNext())if(p->GetType()==kCinecyclesRendererId)return p;return nullptr;}
-inline void InitRenderSettings(BaseContainer& bc){presentation::Write(bc,presentation::Options());bc.SetInt32(kSettingsSchemaId,1);bc.SetInt32(CC_DEVICE,1);bc.SetInt32(CC_PREVIEW_SCALE,50);bc.SetInt32(kInteractiveEdgeId,192);bc.SetInt32(kInteractiveSamplesId,4);bc.SetInt32(kInputResolutionId,0);bc.SetInt32(kIprCameraId,0);for(unsigned profile=0;profile<2;++profile)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,profile!=0);const Float value=f==render::Samples?(profile?1024:4096):d.initial;if(d.type==render::F)bc.SetFloat(id,value);else if(d.type==render::B)bc.SetBool(id,value!=0);else bc.SetInt32(id,Int32(value));}}
+inline void InitRenderSettings(BaseContainer& bc){presentation::Write(bc,presentation::Options());bc.SetInt32(kSettingsSchemaId,1);bc.SetInt32(CC_DEVICE,1);bc.SetInt32(CC_PREVIEW_SCALE,50);bc.SetInt32(kInteractiveEdgeId,192);bc.SetInt32(kInteractiveSamplesId,4);bc.SetInt32(kInputResolutionId,0);bc.SetInt32(kIprCameraId,0);bc.SetBool(kIprUseFinalId,false);for(unsigned profile=0;profile<2;++profile)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,profile!=0);const Float value=f==render::Samples?(profile?1024:4096):d.initial;if(d.type==render::F)bc.SetFloat(id,value);else if(d.type==render::B)bc.SetBool(id,value!=0);else bc.SetInt32(id,Int32(value));}}
 // Missing new fields use the pinned core's former effective values, never old disabled placeholders.
-inline Bool ReadRenderSettings(const BaseContainer& bc,Bool ipr,Int32 frame,render::Settings& out){
- out=render::Settings();out.values[render::Samples]=Float32(ipr&&bc.GetInt32(kSettingsSchemaId,0)==0?32:bc.GetInt32(ipr?CC_PREVIEW_SAMPLES:CC_FINAL_SAMPLES,ipr?1024:256));
- if(bc.GetInt32(kSettingsSchemaId,0)>=1)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,ipr);const GeData* item=bc.GetDataPointer(id);if(item)out.values[i]=Float32(d.type==render::F?bc.GetFloat(id,d.initial):d.type==render::B?(bc.GetBool(id,d.initial!=0)?1:0):bc.GetInt32(id,Int32(d.initial)));}
+// effective=true: what the worker renders (shared profile + IPR-only fields, or all
+// Final values when kIprUseFinalId is set). effective=false: the stored profile as-is,
+// for UI controls that edit the IPR-only values.
+inline Bool ReadRenderSettings(const BaseContainer& bc,Bool ipr,Int32 frame,render::Settings& out,Bool effective=true){
+ const Bool asFinal=ipr&&effective&&bc.GetBool(kIprUseFinalId,false);
+ const auto fromIpr=[&](render::Field f){return ipr&&!asFinal&&(!effective||IprOnly(f));};
+ const Bool iprSamples=fromIpr(render::Samples);
+ out=render::Settings();out.values[render::Samples]=Float32(iprSamples&&bc.GetInt32(kSettingsSchemaId,0)==0?32:bc.GetInt32(iprSamples?CC_PREVIEW_SAMPLES:CC_FINAL_SAMPLES,iprSamples?1024:256));
+ if(bc.GetInt32(kSettingsSchemaId,0)>=1)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,fromIpr(f));const GeData* item=bc.GetDataPointer(id);if(item)out.values[i]=Float32(d.type==render::F?bc.GetFloat(id,d.initial):d.type==render::B?(bc.GetBool(id,d.initial!=0)?1:0):bc.GetInt32(id,Int32(d.initial)));}
  if(ipr){out.values[render::TimeLimit]=0;out.values[render::AutoTile]=0;}
  if(out.b(render::AnimatedSeed)){out.values[render::Seed]=Float32((UInt32(out.i(render::Seed))^UInt32(frame)*0x9e3779b9u)&0xffffffu);out.values[render::AnimatedSeed]=0;}
  return render::Valid(out);
 }
-inline Bool ReadDocumentRenderSettings(BaseDocument* doc,Bool ipr,render::Settings& out){auto* node=FindRenderSettings(doc);const Int32 frame=doc?doc->GetTime().GetFrame(doc->GetFps()):0;if(node)return ReadRenderSettings(node->GetDataInstanceRef(),ipr,frame,out);BaseContainer defaults;InitRenderSettings(defaults);return ReadRenderSettings(defaults,ipr,frame,out);}
+// Host alpha request, as with Cinema's Standard/Redshift renderers: Save > Alpha Channel
+// (or an enabled Cyclex Save Here with Alpha) makes the camera-visible background
+// transparent (Cycles Film Transparent). World lighting stays; Transparent Glass and
+// the explicit Film > Transparent Background setting are unchanged. Returns the reason.
+enum class HostAlpha {None,Setting,SaveAlphaChannel,SaveHere};
+inline HostAlpha ApplyHostAlpha(const BaseContainer* renderData,const BaseVideoPost* firstPost,render::Settings& s){
+ if(s.b(render::Transparent))return HostAlpha::Setting;
+ HostAlpha reason=HostAlpha::None;
+ if(renderData && renderData->GetBool(RDATA_ALPHACHANNEL))reason=HostAlpha::SaveAlphaChannel;
+ for(const BaseVideoPost* vp=firstPost;vp && reason==HostAlpha::None;vp=vp->GetNext())
+  if(vp->GetType()==kCyclexSaveHereId && !vp->GetBit(BIT_VPDISABLED) &&
+     vp->GetDataInstanceRef().GetBool(save_here::Save,true) && vp->GetDataInstanceRef().GetBool(save_here::Alpha,true))
+   reason=HostAlpha::SaveHere;
+ if(reason!=HostAlpha::None)s.values[render::Transparent]=1;
+ return reason;
+}
+inline HostAlpha ApplyHostAlpha(BaseDocument* doc,render::Settings& s){
+ RenderData* rd=doc?doc->GetActiveRenderData():nullptr;
+ return ApplyHostAlpha(rd?&rd->GetDataInstanceRef():nullptr,rd?rd->GetFirstVideoPost():nullptr,s);
+}
+inline const char* HostAlphaName(HostAlpha a){
+ return a==HostAlpha::Setting?"Film > Transparent Background":a==HostAlpha::SaveAlphaChannel?"Save > Alpha Channel":
+  a==HostAlpha::SaveHere?"Cyclex Save Here > Alpha":"none (opaque background, alpha = 1)";
+}
+inline Bool ReadDocumentRenderSettings(BaseDocument* doc,Bool ipr,render::Settings& out){
+ auto* node=FindRenderSettings(doc);const Int32 frame=doc?doc->GetTime().GetFrame(doc->GetFps()):0;
+ Bool ok=false;
+ if(node)ok=ReadRenderSettings(node->GetDataInstanceRef(),ipr,frame,out);
+ else{BaseContainer defaults;InitRenderSettings(defaults);ok=ReadRenderSettings(defaults,ipr,frame,out);}
+ if(ok)ApplyHostAlpha(doc,out);
+ return ok;
+}
 Bool BuildRenderDescription(const GeListNode*,Description*,DESCFLAGS_DESC&);
 Bool RegisterRenderCommands();
 Bool RequestPictureViewer(BaseDocument*);

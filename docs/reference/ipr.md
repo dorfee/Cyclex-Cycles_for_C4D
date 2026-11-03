@@ -28,18 +28,28 @@ capture/worker APIs общие, UI/mailbox/owned scene независимы. О�
 обслуживает обе панели. Begin отклоняет второй IPR, пока первый захватывает сцену,
 рендерит или завершает cleanup. Final останавливает оба, auto-resume нет.
 
-Test — native modeless/dockable GeDialog/ScrollGroup/GeUserArea, начальный размер
-1280×780, изображение слева, параметры справа. Статусы вне изображения. Сверху
-Start/Pause-Resume/Stop/Reload/Save preview PNG/Device/Clay/Denoise, ниже каналы/камера/zoom/Fit/
-1:1/settings. Denoise редактирует настоящий IPR-профиль. Wheel zoom, MMB/RMB pan
+Test — native modeless/dockable GeDialog/GeUserArea, начальный размер 1280×780,
+три слоя по Cinecycles/Cyclex-RenderView-v2.html (source prepared, не собрано):
+toolbar просмотра (каналы, камера, zoom/Fit/1:1, Add: Cyclex Material / Camera / Area Light / Dome Light / Converter..., Save PNG, toggle inspector);
+изображение | inspector (гистограмма + вкладки Look/Layers/Render, строки
+label|control, scroll только при нехватке места); transport снизу (Start/Pause/Stop/
+Reload, Device/Denoise/Clay, качество/spp, Feedback) и строка статуса. Control IDs и
+обработчики прежние. Denoise редактирует настоящий IPR-профиль. Wheel zoom, MMB/RMB pan
 используют public MouseDrag; Fit и 1:1 сбрасывают pan.
+
+Гистограмма: 128 bins display RGB8 опубликованного кадра (в RGBA с checker), считается
+main/noDraw после публикации (≤10 Гц, сразу при новом Look), DrawMsg рисует только
+owned bins. Подготовка кадра: ParallelFor полосами по 8 строк, общий const
+ColorProfileConvert, frame-sized scratch; новый Look snapshot прерывает начатую
+подготовку (latest wins), новый interactive кадр — только full. Интерактивность
+не измерена. HTML-inspector (I6) удалён: мост 3–5 мс, но DPI/вёрстка неприемлемы.
 
 Квадратные channel/settings UserArea-кнопки владеют bitmap как members; до Attach
 Redraw не вызывается. Клик меняет желаемую видимость, HideElement/LayoutChanged
 отложены до Timer/CoreMessage под reentry guard. Нет пересоздания controls,
 CustomGui pointer или bitmap/file/scene чтения из Draw. Sidebar state живёт в
 диалоге; недоступная иконка даёт квадратный text fallback и диагностику.
-HTML-макет: E:/VIBECODE/cyclex-ipr-color-layers.html; HTML не встроен в Cinema.
+HTML не встроен в Cinema.
 Pause/resume для Test собран в непоставленном пакете20261103-151921-182; shared wire tests PASS, host не принят. Python UI bridge не подключён.
 
 ## Pause/Resume RenderView Test
@@ -136,6 +146,15 @@ Undo проверяется до записи. После image/config FileSelec
 
 ## RGBA и граница сохранения
 
+- **Источник прозрачности (source prepared 2026-11-03, не собрано).** Раньше Save >
+  Alpha Channel не был связан с Cycles: при выключенном Film > Transparent Background
+  фон рендерился непрозрачным и файл получал alpha=1. Теперь `ApplyHostAlpha`
+  (render_settings.h), как у Standard/Redshift: Film Transparent включается, если
+  включены Film > Transparent Background, **или** Save > Alpha Channel эффективных
+  RenderData, **или** активный Cyclex Save Here с Alpha. Правило общее для IPR/RenderView
+  (ReadDocumentRenderSettings), локального Final, Team server и Team client — хэш
+  настроек совпадает. Final пишет Feedback `render.alpha_source` с причиной и режимом
+  Straight/premultiplied. Мир продолжает освещать сцену; Transparent Glass отдельно.
 - Чтением проверено: `render::Transparent` → worker `IntegratorSettings` →
   Cycles `Background::transparent`. Граф World/BackgroundLight и его strength
   не выключаются. `transparent_glass` остаётся отдельной существующей опцией.

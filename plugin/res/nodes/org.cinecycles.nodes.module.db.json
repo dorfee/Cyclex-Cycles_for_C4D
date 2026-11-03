@@ -4634,6 +4634,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "roughness"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4643,6 +4663,281 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "coat"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "coat_roughness"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "coat_ior"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 3.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sheen"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sheen_roughness"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.node.base.group.inputs"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4663,6 +4958,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "metallic"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4672,6 +4987,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4692,6 +5012,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "ior"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 3.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4701,6 +5041,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4721,6 +5066,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "specular"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4730,6 +5095,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4750,6 +5120,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "transmission"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4759,6 +5149,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4779,6 +5174,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "alpha"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4788,6 +5203,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4837,6 +5257,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "emission_strength"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 10.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.01
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -4846,6 +5286,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5509,6 +5954,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "metallic"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5518,6 +5983,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5572,6 +6042,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "roughness"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5581,6 +6071,281 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "coat"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "org.cinecycles.standard_surface.group.reflection"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "coat_roughness"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "org.cinecycles.standard_surface.group.reflection"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "coat_ior"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 3.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "org.cinecycles.standard_surface.group.reflection"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sheen"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "org.cinecycles.standard_surface.group.reflection"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
+                  "content": "sheen_roughness"
+                },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
+                "net.maxon.description.ui.base.groupid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "org.cinecycles.standard_surface.group.reflection"
+                },
+                "net.maxon.description.ui.base.guitypeid",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5601,6 +6366,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "ior"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 3.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5610,6 +6395,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5630,6 +6420,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "specular"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5639,6 +6449,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5693,6 +6508,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "transmission"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5702,6 +6537,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5756,6 +6596,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "alpha"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5765,6 +6625,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5848,6 +6713,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "emission_strength"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 10.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.01
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -5857,6 +6742,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -6274,6 +7164,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "strength"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 2.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -6283,6 +7193,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -6463,6 +7378,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "height"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -6472,6 +7407,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -6492,6 +7432,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "strength"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 2.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -6501,6 +7461,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -6521,6 +7486,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "distance"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -6530,6 +7515,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -6579,6 +7569,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "filter_width"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -6588,6 +7598,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -6865,6 +7880,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "factor"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -6874,6 +7909,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -7025,6 +8065,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "mask"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -7034,6 +8094,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -7054,6 +8119,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "strength"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": false
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 2.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -7063,6 +8148,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -7156,6 +8246,26 @@
                   "dataType": "net.maxon.datatype.internedid",
                   "content": "factor"
                 },
+                "net.maxon.description.ui.base.addminmax.limitvalue",
+                {
+                  "dataType": "bool",
+                  "content": true
+                },
+                "net.maxon.description.ui.base.addminmax.maxvalue",
+                {
+                  "dataType": "float64",
+                  "content": 1.0
+                },
+                "net.maxon.description.ui.base.addminmax.minvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.0
+                },
+                "net.maxon.description.ui.base.addminmax.stepvalue",
+                {
+                  "dataType": "float64",
+                  "content": 0.001
+                },
                 "net.maxon.description.ui.base.groupid",
                 {
                   "dataType": "net.maxon.datatype.id",
@@ -7165,6 +8275,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.ui.number"
+                },
+                "net.maxon.description.ui.net.maxon.ui.number.slider",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }

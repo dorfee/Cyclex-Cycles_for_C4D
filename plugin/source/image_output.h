@@ -7,7 +7,8 @@ using namespace cinema;
 // Input is associated Float32, already in the requested output color space.
 // SDK AddChannel's explicit straight flag owns the encoder association contract.
 inline maxon::Result<void> Save(const Float32* rgba,Int32 w,Int32 h,const Filename& file,
- Int32 format,Int32 depth,Bool alpha,Bool straight,const maxon::ColorProfile& profile,BaseThread* thread) {
+ Int32 format,Int32 depth,Bool alpha,Bool straight,const maxon::ColorProfile& profile,BaseThread* thread,
+ Bool* profileAttached=nullptr) {
  iferr_scope;
  if(!rgba||w<1||h<1||Int64(w)*h>16777216 ||
     !((format==FILTER_PNG&&(depth==8||depth==16)) || (format==FILTER_EXR&&(depth==16||depth==32))))
@@ -18,8 +19,11 @@ inline maxon::Result<void> Save(const Float32* rgba,Int32 w,Int32 h,const Filena
  // Refuse an SDK/platform fallback that would quantize coverage before encoding.
  if(alpha&&(!coverage||coverage->GetBt()!=32))
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"SDK did not allocate Float32 alpha. No lower-precision file was written."_s);
+ // A profile the encoder cannot embed (e.g. an OCIO-only space) is metadata, not
+ // pixels: write the file without it and let the caller report the fact.
+ if(profileAttached)*profileAttached=false;
  if(profile) { AutoAlloc<ColorProfile> cp(ColorProfile::Alloc(profile));
-  if(!cp||!bitmap->SetColorProfile(cp))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot attach output color profile."_s); }
+  if(cp&&bitmap->SetColorProfile(cp)&&profileAttached)*profileAttached=true; }
  maxon::BaseArray<Float32> rgb,a;rgb.Resize(Int(w)*3) iferr_return;a.Resize(w) iferr_return;
  for(Int32 y=0;y<h;++y) {
   if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);

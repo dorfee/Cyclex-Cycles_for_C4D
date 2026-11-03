@@ -6,7 +6,16 @@ namespace cinecycles::save_here {
 using namespace cinema;
 constexpr Int32 Save=1000,File=1001,Format=1002,Depth=1003,Alpha=1004,Straight=1005,
  Separate=1006,Dither=1007,Corrections=1010,Tone=1011,Display=1012,PostEffects=1013,
- Overwrite=1014,Summary=1015,AovGroup=2000,AovBase=2100;
+ Overwrite=1014,Summary=1015,Output=1016,AovGroup=2000,AovBase=2100;
+// Output color: 0 Auto (EXR -> Scene Linear, PNG -> Display), 1 Display, 2 Scene Linear.
+constexpr Int32 OutputAuto=0,OutputDisplay=1,OutputLinear=2;
+inline Int32 OutputMode(const BaseContainer& b){
+ const Int32 mode=b.GetInt32(Output,OutputAuto);
+ if(mode==OutputDisplay||mode==OutputLinear)return mode;
+ return b.GetInt32(Format,FILTER_PNG)==FILTER_EXR?OutputLinear:OutputDisplay;
+}
+// EXR convention is associated (premultiplied) RGBA; Straight applies to PNG only.
+inline Bool StraightFor(const BaseContainer& b){return b.GetBool(Straight,true)&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;}
 struct Job {
  Bool enabled=false,alpha=true,straight=true,overwrite=false,separate=false;
  Int32 format=FILTER_PNG,depth=16;

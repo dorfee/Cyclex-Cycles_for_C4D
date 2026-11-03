@@ -96,6 +96,14 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
  if(!render::Valid(output.request))return Fail(output,"render.dimensions"_s,"Render extent exceeds the supported transport limit."_s);
  render::Settings settings;
  if(!ReadRenderSettings(node->GetDataInstanceRef(),false,Int32(output.request.frame),settings))return Fail(output,"render.settings"_s,"Invalid Final Render settings."_s);
+ {
+  // Same rule as the captured payload (ReadDocumentRenderSettings): the effective
+  // Save > Alpha Channel of this render requests a transparent camera background.
+  RenderData* rd=vps->doc->GetActiveRenderData();
+  const HostAlpha source=ApplyHostAlpha(&effective,rd?rd->GetFirstVideoPost():nullptr,settings);
+  FeedbackDeferred(FeedbackLevel::Info,"render.alpha_source"_s,String("Transparent background: ")+String(HostAlphaName(source))+
+   String(effective.GetBool(RDATA_ALPHACHANNEL)?(effective.GetBool(RDATA_STRAIGHTALPHA)?". Save writes straight alpha.":". Save writes premultiplied alpha."):". Save > Alpha Channel is off: files get no alpha."),output.context);
+ }
  requirements.denoise=settings.b(render::Denoise);requirements.timeLimit=settings.f(render::TimeLimit);requirements.pixels=UInt64(output.request.width)*output.request.height;
  const auto configuredIssue=capability::Validate(requirements);if(configuredIssue!=capability::Issue::None)return Fail(output,"render.unsupported"_s,String(capability::Explain(configuredIssue)));
  output.preparationWait.h=CreateEventW(nullptr,FALSE,FALSE,nullptr);if(!output.preparationWait.h)return false;

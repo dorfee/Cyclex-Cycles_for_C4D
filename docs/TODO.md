@@ -8,26 +8,17 @@
 
 ## Сейчас
 
-По явному разрешению выполнен первый этап приёмки I3/I4/I5/P2/M1/D1:
-Release Plugin+Worker собраны и упакованы local-20261103-151921-182 /
-local-worker-20261103-151921-182; 34 files + source receipt сверены SHA.
-Один прогон шести shared tests — 6/6 PASS (protocol_v1, pass_buffer,
-scene_snapshot, preview_foundation, scene_delta, render_settings).
-Это compile/wire/model prerequisites, не host/visual/performance-приёмка шести функций.
-Установленная пара прежняя; установки/Cinema/worker/render запусков не было.
+Установлена пара plugin local-20261103-212936-732 + worker
+local-worker-20261103-205846-914 (заменил пользователь, загрузка подтверждена по
+Feedback identity). В неё вошли прежние I2–I5/P2/M1–M4/D1/R5 и работа 2026-11-03:
+нативный RenderView v2 (I7 этап1), один профиль + IPR only (I8), источник альфы,
+Save Here Output Color/EXR premultiplied, расписание материалов (D1), worker
+`tag_used` (M5), Add-кнопки/вкладки тегов/слайдеры нодов (A3). Подробно — STATE.
 
-При сборке исправлены iferr scope, SDK namespace/DescLevel/const/String/integer
-перегрузки и Windows PowerShell receipt replacement. Failed attempts сохранены;
-после упаковки тесты повторно не запускались. Результаты — STATE и
-build/acceptance/20261103-151921-182/receipt.json.
-Прежние I2/I3/I4/I5/P2/M1/M2/M4/D1 и базовый R5 вошли в непоставленный пакет;
-R6 только catalog/dependencies, export=false. Typed User Data не реализован;
-M3 остаётся отложенной. Следующий этап — отдельная установка/host приёмка;
-alpha gate и S1–S4 не закрыты. Автономная source-работа допускается до остатка5%
-пятичасового окна, новые build/test/install/host команды разрешаются отдельно.
-S1–S4 блокируют приёмку/выпуск соответствующих маршрутов, а не чтение исходников
-или независимую подготовку альфы. Диагностика S4 остаётся одной задачей;
-ручное сообщение о работе Test не является PASS всей host-приёмки.
+Следующее: host-проверка пользователем сценариев I7/I8/M5/A3/L2 ниже и I2 alpha;
+затем I7 этап2 (Look-цепочка с пинами). Build/install/host запуски — только по
+отдельной команде; MCP Cinema — только разрешённые действия. S1–S4 и I2-gate
+по-прежнему блокируют приёмку соответствующих маршрутов.
 
 ## P0 — устойчивость и блокеры приёмки
 
@@ -46,7 +37,7 @@ S1–S4 блокируют приёмку/выпуск соответствую�
 
 | ID | Действие | Критерий |
 |---|---|---|
-| I2 | Принять RGBA/alpha, этап1 | Восемь сценариев ниже, Float32 до кодирования, нет checker/ошибок ассоциации |
+| I2 | Принять RGBA/alpha, этап1 | Восемь сценариев ниже + Save > Alpha Channel ON сам даёт прозрачный фон (Film Transparent, Feedback render.alpha_source) в IPR/PV/файле/Team; Float32 до кодирования, нет checker/ошибок ассоциации |
 | I1 | Принять два IPR и PV profiles | Пять сценариев ниже; lifecycle/CM/Undo, без stale frame и второго worker |
 | M1 | Принять source-fix раннего final; локализовать initial texture load | Empty provider poll не финален; текстуры без чужого объекта/Reload, правильная инвалидация/освобождение |
 | M2 | Принять source-space handling и объяснить высветление IPR | sRGB/Raw/Linear Rec.709 сохраняются; unsupported profile адресен; сопоставлены decode/source/working/view, нет слепой gamma-компенсации |
@@ -66,11 +57,17 @@ S1–S4 блокируют приёмку/выпуск соответствую�
 |---|---|---|
 | I3 P2 | Принять подготовленные native tabs, этап2 (source only) | Вкладки и Cyclex без Prototype, только подключённые controls, прежние значения старых сцен |
 | I4 P2 | Принять общий Look/corrections toggle, этап3 (source only) | Одни настройки/processor документа, Linear/sRGB/OCIO, одно преобразование и неизменная alpha |
-| R5 P2 | Завершить и принять source-only Save Here, этап4 | Local Beauty PNG8/16/EXR16/32 + Separate Alpha подготовлены; alpha allocation/association gate открыт; post layers/dithering/format options/NET/Region не реализованы |
+| R5 P2 | Принять Save Here, этап4 (установлено) | PNG8/16, EXR16/32, Separate Alpha; Output Color Auto/Display/Scene Linear (OCIO rendering space), EXR всегда premultiplied, профиль без отказа; открыто: alpha association gate, post layers/dithering/format options/NET/Region, gamut Cycles→ACEScg (M2) |
 | R6 P2 | Подключить AOV после базового Saver | Catalog pinned Cycles/dependencies подготовлен, export=false для всех; нужны pass requests/capabilities/transport/EXR layers, linear color/technical values/opt-in denoise |
+| I6 P2 | HTML inspector спайк — **закрыт** | Мост 3–5 мс, но DPI/вёрстка неприемлемы (наблюдение пользователя); HTML удалён, выбран нативный UI |
+| I7 P2 | RenderView v2 нативно и Post-FX пины | **Этап1 установлен** (раскладка v2, гистограмма, ParallelFor+preemption, Add). Принять: DPI/второй монитор/dock, Look→frame p95 <100 мс на 1920², все прежние controls работают. **Этап2**: Look-цепочка ROADMAP 3б в Render Settings, DescriptionCustomGui/SplineData, колёса, 3D LUT, пин «в файл» на стадию, файл = RenderView для запиненных, view transform один раз |
+| I8 P2 | Принять один профиль Render Settings + IPR only (установлено) | Вкладки без Final/IPR; IPR-only группа; Final quality даёт IPR = Final и блокирует IPR-поля; правка controls не пишет Final в IPR; Final/PV/Team не изменились; старые сцены — документированное изменение IPR без потери значений |
+| M5 P1 | Принять фикс чёрного нового материала (worker tag_used) | Add → Cyclex Material на выделенный куб в живом IPR сразу даёт серый 0.8 без Reload/правки; то же для Particle/pointcloud; `material.values` = Cyclex graph surface; нет лишних рекомпиляций |
+| A3 P2 | Принять Add-кнопки, вкладки тегов, слайдеры нодов | Add: Material (+назначение, Undo), Camera из вида, Area/Dome RS и native fallback с Cyclex tag, Converter; вкладки Emission/Shape/… в тегах, старые значения сохранены; слайдеры 0.001 и пределы; новый материал без UV Context, UV по умолчанию |
+| L2 P2 | Проверить RS Dome с HDRI | Обычная уличная HDRI (не студийная) видна в фоне и освещает; rotation/flip/mirror ball; asset:// URL и локальный EXR; при отказе — адресная диагностика worker |
 | I5 P2 | Принять подготовленный Pause/resume Test | Native pause + latest request/ACK, тот же worker/Session/samples, current work boundary и безопасный Stop; сценарии ниже |
 | M4 P2 | Материалы/проекции/C4D Layers | Livery/Monstera/Office, nested shaders, projected Normal/Bump, selection/tag-stack и native↔converted parity |
-| D1 P2 | Принять Feedback и polling/readiness; продолжить graph observer | Adjacent counts/order/severity/resolve/export верны; нет double check/IO spin/starvation, edits/Undo/resources видны; graph ops/rereads и отсутствие revisions от Draw измерены отдельно |
+| D1 P2 | Принять Feedback, polling/readiness и расписание материалов | Adjacent counts/order/severity/resolve/export верны; здоровые материалы не ре-транслируются чаще 30 с (журнал repeat), правки видны сразу; нет double check/IO spin/starvation; graph ops/rereads измерены |
 | D2 P2 | Измерить интерактивность IPR | Метрики и сценарии ниже; P0 важнее FPS |
 | P2 P2 | Принять подготовленные Color/Alpha/preset; реализовать typed User Data | Явная команда/Undo/EN-RU и Color/Alpha в IPR/Final; Scalar/Color/Vector/defaults пока не реализованы, без скрытой подстановки |
 | P3 P2 | Custom Objects и cache/Cloner audit | Native prototypes, согласован конфликт Cloner, Download On/Auto/Off и render-copy; нет молчаливых сфер |

@@ -60,6 +60,23 @@
 | UnalignedBvh | 1 | 0..1 | SceneParams.use_bvh_unaligned_nodes | yes |
 
 Samples default is IPR 1024 / Final 4096 for new documents. Denoise device changes can recreate Session.
+
+## Один профиль + IPR only (source prepared 2026-11-03, не собрано)
+
+Решение пользователя: один общий профиль — существующие Final IDs (3100+field,
+CC_FINAL_SAMPLES). IPR читает его целиком, кроме полей «IPR only», как Viewport/Render
+в Blender: Samples, Adaptive, Noise, MinSamples, Denoise, DenoiseStart, DenoiseInputs
+(IDs 3300+field, CC_PREVIEW_SAMPLES) и интерактивные IPR Scale/Edge/Samples/
+Motion Resolution/Camera Source. `kIprUseFinalId` 3814 «Preview with Final settings»
+(missing=false): IPR использует все Final значения, IPR-only значения сохраняются.
+`ReadRenderSettings(..., effective)`: true — то, что рендерит worker; false — сохранённый
+профиль для controls (иначе правка записала бы Final значение в IPR).
+
+Описание: вкладки без деления Final/IPR; одна группа «IPR only (RenderView) - not used
+by Final» во вкладке Sampling. Прежние IPR-копии остальных 47 полей остаются в контейнере
+без миграции/удаления, но больше не читаются: **IPR старых сцен, где IPR Light Paths/
+Film/Performance отличались от Final, теперь считает с Final значениями.** Final, PV,
+Team и Save Here не меняются (всегда effective Final).
 OptiX ignores OIDN quality/prefilter settings, so these are not exposed as working controls.
 Device is the existing CC_DEVICE frame-envelope word, not an extra float field.
 Legacy IDs are retained. Old future/placeholder IDs are not used for activation.
@@ -95,6 +112,16 @@ Renderer preflight делает owned Look snapshot на main/no-draw; frame cal
 | 1007 / 1013 | Dithering / RenderView Post Effects: [X], не подключены |
 | 1010–1012 | Маски общих Corrections / Tone / Display; не включают выключенный общий этап |
 | 1014 / 1015 | Explicit Overwrite (default OFF) / readonly processing chain |
+| 1016 | Output Color (source prepared, не собрано): 0 Auto = EXR → Scene Linear, PNG → Display; 1 Display; 2 Scene Linear |
+
+Source prepared 2026-11-03 (не собрано): **Scene Linear** — общие Corrections без view/
+display; для OCIO-документа целевое пространство — OCIO rendering profile документа
+(GetOcioProfiles render, напр. ACEScg), иначе Linear Rec.709. Исходным пространством
+Cycles по-прежнему считается linear Rec.709 — это допущение (M2), а не доказанный gamut.
+Tone/Display в этом режиме неактивны. **EXR всегда associated (premultiplied)** —
+конвенция EXR/Nuke; Straight неактивен и не применяется. Профиль, который encoder
+не смог встроить, больше не валит запись: файл пишется без него, Feedback
+`save_here.profile` сообщает пространство пикселей.
 | 2000 / 2100+ | AOV catalog group / disabled requested passes |
 
 PNG8/16, EXR16/32 используют BaseBitmap::Save/SAVEBIT через SDK, RGBf и floating

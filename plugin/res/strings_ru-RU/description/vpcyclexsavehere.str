@@ -6,6 +6,8 @@ STRINGTABLE vpcyclexsavehere
  SH_DEPTH "Глубина"; SH_BITS8 "8 Bit/Channel"; SH_BITS16 "16 Bit/Channel"; SH_BITS32 "32 Bit Float/Channel";
  SH_ALPHA "Альфа-канал"; SH_STRAIGHT "Прямая альфа";
  SH_SEPARATE "Отдельная альфа"; SH_DITHER "[X] Дизеринг";
+ SH_OUTPUT "Цвет вывода"; SH_OUT_AUTO "Авто (EXR: Scene Linear, PNG: дисплей)";
+ SH_OUT_DISPLAY "Дисплей (view/display общего Look)"; SH_OUT_LINEAR "Scene Linear (rendering space, напр. ACEScg)";
  SH_CORRECTIONS "Цветокоррекция общего Look"; SH_TONE "Тональное преобразование общего Look";
  SH_DISPLAY "Преобразование дисплея / вывода"; SH_POST "[X] Композиция RenderView";
  SH_OVERWRITE "Заменять существующие файлы"; SH_SUMMARY "Обработка";

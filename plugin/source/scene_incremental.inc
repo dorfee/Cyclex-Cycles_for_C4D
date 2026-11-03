@@ -109,6 +109,7 @@ struct IncrementalScene
 	UInt64 nextId = 2, lastStructure = 0, cycleStarted = 0;
 	UInt64 materialPass = 0, materialImageRevision = 0;
 	Bool pollingMaterials = false;
+	Int sweepTranslations = 0; // Recovery-sweep re-translations in the current material pass.
 	UInt32 hierarchyDirty = 0;
 	Int cursor = 0, materialCursor = 0, motionCursor = 0;
 	Bool motionOnly = false, viewsStopped = false, forceDataCapture = false;
@@ -300,6 +301,7 @@ struct IncrementalScene
 		if (!ownGraph)
 		{
 			const UInt32 slot = controls.MaterialSlot(source) iferr_return;
+			MaterialValuesDiagnostic(source, id, "legacy channels (no Cyclex/foreign graph)", controls.materials[slot], controls.materials[slot]);
 			return LegacyMaterialFields(draft, id, controls.materials[slot]);
 		}
 		namespace m = delta::material;
@@ -319,6 +321,7 @@ struct IncrementalScene
 			auto v = surface.values;
 			v.color = controls.Linear(v.color);
 			v.emission = controls.Linear(v.emission);
+			MaterialValuesDiagnostic(source, id, cinecyclesGraph ? "Cyclex graph surface" : "foreign graph surface", surface.values, v);
 			auto finite = [](const Vector& c) -> Bool
 			{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
 			if (!finite(v.color) || !finite(v.emission))
@@ -415,6 +418,25 @@ struct IncrementalScene
 			AppendField(draft, { id, delta::Material, m::Field(parameter.node, parameter.socket) }, value.GetFirst(), value.GetCount()) iferr_return;
 		}
 		return maxon::OK;
+	}
+	// Investigation of "new Cyclex material renders black until Base Color is edited":
+	// records what each translation actually sends (route, authored and linear base
+	// color, metallic/roughness/alpha/transmission/emission). Identical repeats are
+	// aggregated by Feedback; no graph/document access beyond the given values.
+	void MaterialValuesDiagnostic(BaseMaterial *source, UInt64 id, const char *route,
+		const MaterialValues& authored, const MaterialValues& linear)
+	{
+		if (referenceOnly || !GeIsMainThreadAndNoDrawThread()) return;
+		const auto f = [](Float v) { return String::FloatToString(v); };
+		const auto c = [&](const Vector& x) { return String("[") + f(x.x) + String(",") + f(x.y) + String(",") + f(x.z) + String("]"); };
+		FeedbackContext context; context.document = document->GetDocumentName().GetString();
+		context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0); context.entity = id;
+		context.path = source ? source->GetName() : String("default");
+		Feedback(FeedbackLevel::Info, "material.values"_s, String(route) + String(" base=") + c(authored.color) +
+			String(" linear=") + c(linear.color) + String(" metallic=") + f(authored.metallic) + String(" roughness=") + f(authored.roughness) +
+			String(" alpha=") + f(authored.alpha) + String(" transmission=") + f(authored.transmission) +
+			String(" emission=") + c(linear.emission) + String("x") + f(authored.emissionStrength) +
+			String(" principled=") + String::IntToString(authored.principled ? 1 : 0), context);
 	}
 	void MaterialDiagnostic(const String& message)
 	{
@@ -540,7 +562,12 @@ struct IncrementalScene
 		// Retain the conservative recovery sweep, including global IO queue
 		// capacity freed by jobs belonging to another scene and asset retries.
 		// A poll's now may precede a material created later in its Structure step.
-		return (now >= item.lastCheck && now - item.lastCheck >= 2000) ||
+		// Outstanding work (image IO, placeholder, Clay-deferred) retries every 2s.
+		// Healthy materials are covered by DATA dirty + graph modification stamps;
+		// their full re-translation was the dominant main-thread cost (every visit
+		// once a scene has more than ~25 materials), so their sweep is slow.
+		const UInt64 interval = (item.imagePending || item.placeholder || item.deferred) ? 2000 : 30000;
+		return (now >= item.lastCheck && now - item.lastCheck >= interval) ||
 			(item.imagePending && item.imageRevision != materialImageRevision);
 	}
 	maxon::Result<void> CheckMaterial(BaseMaterial *source, MaterialSource& item, UInt64 now, Bool force = false)
@@ -555,9 +582,15 @@ struct IncrementalScene
 		if (!clay) { hasGraph = ReadCinecyclesGraphStamp(source, stamp) iferr_return; }
 		const UInt32 dirty = source->GetDirty(DIRTYFLAGS::DATA);
 		const Bool wasInactive = !item.active;
-		if (force || wasInactive || !item.initialized || dirty != item.dirty || hasGraph != item.hasGraph ||
-			stamp != item.graphStamp || MaterialRetryDue(item, now))
+		const Bool changed = force || wasInactive || !item.initialized || dirty != item.dirty || hasGraph != item.hasGraph ||
+			stamp != item.graphStamp;
+		// At most one pure recovery-sweep translation per pass (image completions are
+		// not capped); a skipped one stays due and is retried on the next pass.
+		Bool sweep = !changed && MaterialRetryDue(item, now);
+		if (sweep && pollingMaterials && !item.imagePending && sweepTranslations >= 1) sweep = false;
+		if (changed || sweep)
 		{
+			if (sweep && pollingMaterials) ++sweepTranslations;
 			if (wasInactive) item.initialized = false; // Undo/reinsert must publish a complete descriptor.
 			MaterialFields(source, item.id, &item) iferr_return;
 			item.lastCheck = now; item.dirty = dirty; item.graphStamp = stamp;
@@ -574,7 +607,7 @@ struct IncrementalScene
 			materialPass = 1;
 			for (auto& item : materials) item.checkedPass = 0;
 		}
-		pollingMaterials = true;
+		pollingMaterials = true;sweepTranslations = 0;
 		finally { pollingMaterials = false; };
 		ObserveMaterialImages();
 		// Prioritize the material being authored, even when its native DATA stamp

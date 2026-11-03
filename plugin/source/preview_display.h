@@ -152,6 +152,31 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
  s->displayLabel=display;s->viewLabel=view;UpdateAdjustments(*s,o);
  return s;
 }
+// Scene-linear file output: common corrections, no view/display transform. OCIO
+// documents target the OCIO rendering space (e.g. ACEScg) through the public
+// GetOcioProfiles render profile; other documents stay linear Rec.709. The Cycles
+// source space is still assumed linear Rec.709 (open M2 question).
+inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* doc,const Options& o) {
+ iferr_scope;
+ Options linear=o;linear.tone=false;linear.display=false;
+ maxon::StrongRef<Snapshot> s=Make(doc,linear) iferr_return;
+ Options probe=o;probe.display=true;probe.displayName=String();probe.viewName=String();
+ AutoAlloc<BaseDocument> scratch;
+ Configure(doc,probe,scratch) iferr_return;
+ if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+  maxon::ColorProfile render,display,view,thumbnail;
+  scratch->GetOcioProfiles(render,display,view,thumbnail);
+  if(!render)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the rendering-space profile for scene-linear output."_s);
+  s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile(),
+   maxon::PixelFormats::RGB::F32(),render,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
+  s->viewProfile=render;s->displayProfile=render;s->ocio=true;
+  maxon::CString renderName,displayName,viewName,thumbnailName;
+  scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
+  s->displayLabel=String(renderName);
+ } else s->displayLabel="Linear Rec.709"_s;
+ s->viewLabel="Scene Linear (no view)"_s;
+ return s;
+}
 inline maxon::Result<maxon::StrongRef<Reference>> LoadReference(const Filename& file) {
  iferr_scope;
  // Let the SDK loader choose the native bitmap depth; read float scanlines below.

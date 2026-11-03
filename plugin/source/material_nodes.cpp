@@ -181,13 +181,11 @@ maxon::Result<void> PopulateSurface(const maxon::nodes::NodesGraphModelRef& grap
 	}
 	const auto templ = maxon::nodes::NodesLib::LoadTemplate(
 		maxon::AssetInterface::GetBuiltinRepository(), standard ? kStandardSurface : kSurface) iferr_return;
+	// Only the surface: an unconnected Context means the default UV set with identity
+	// mapping (reader EffectiveContext/Coordinates). UV Context nodes are added only
+	// where an image actually needs non-default coordinates (converter / user).
 	const auto surface = graph.AddChild(maxon::Id(standard ? "standard_surface" : "principled"), templ) iferr_return;
-	const auto contextTemplate = maxon::nodes::NodesLib::LoadTemplate(
-		maxon::AssetInterface::GetBuiltinRepository(), maxon::Id("org.cinecycles.node.uv_context")) iferr_return;
-	const auto context = graph.AddChild(maxon::Id("uv_context"), contextTemplate) iferr_return;
-	const auto output = context.GetOutputs().FindChild(maxon::Id("context")) iferr_return;
-	const auto input = surface.GetInputs().FindChild(maxon::Id("context")) iferr_return;
-	output.Connect(input) iferr_return;
+	(void)surface;
 	return maxon::OK;
 }
 maxon::Result<void> PopulateParticleMaterial(const maxon::nodes::NodesGraphModelRef& graph, Bool standard)
