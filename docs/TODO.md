@@ -44,7 +44,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | M3 | Принять UV provenance и исправить Corn Plant MissingUv | Доказан source→Cloner/cache→binding/UV, нет magenta/потери назначений |
 | A0 | Принять исправление пустых tag descriptions | Три layouts/choices/численные границы и Undo, numeric IDs сохранены |
 | A1 | Принять native drop/category/names | Сценарии authoring ниже, EN/RU и совместимость .47 |
-| A2 | Принять Scene Converter | Defaults, Lights/Cameras/Renderer ON, Analyze/Convert/Undo и scope по сценариям ниже |
+| A2 | Принять Scene Converter: native макет + Source/Auto (source only) | Панель GeDialog/иконки/сворачивание/три вкладки/2000 audit rows/узкий dock; Source sRGB/Linear/Raw, Auto, data Non-Color, fallback и конфликт профилей без случайного sRGB; skipped/partial/cancel/stale состояния. Defaults, Lights/Cameras/Renderer ON, Analyze/Convert/Undo и scope по сценариям ниже. Сборки/host приёмки этой правки нет |
 | T1 | Принять Camera/Light/Object Override и иконки | Source/OFF→seed/ON→OFF/ON, наследование/анимация/Undo, IPR/Final и три иконки |
 | L1 | Принять native/RS Spot/Sun/Dome/IES | Units/projection/resources/generated lights, CPU/OptiX/NET и no geometry resend |
 | R1 | Принять Picture Viewer/Render Settings | Output/Region/camera/color/alpha, settings migration, два Final/отмена/закрытие |

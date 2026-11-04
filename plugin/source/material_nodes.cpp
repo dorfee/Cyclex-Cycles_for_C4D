@@ -7,6 +7,8 @@
 #include "plugin_ids.h"
 #include "mmaterial.h"
 #include "c4d_shader.h"
+#include "c4d_listview.h"
+#include "customgui_bitmapbutton.h"
 #include "lib_net.h"
 #include "c4d_reflection.h"
 #include "lib_layershader.h"

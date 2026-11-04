@@ -62,6 +62,25 @@
   запускались). db изменены скриптами с проверкой JSON::PP. Подробно —
   [materials](reference/materials.md), [node-authoring](reference/node-authoring.md).
 
+## Converter — native layout и Texture Color Space, 2026-11-04; source only
+
+В ветке codex/converter макет перенесён в GeDialog: Target/Materials/Result,
+Scene toggles, Texture Color Space, скрываемый fallback-блок, Summary / Texture
+audit / Log. PNG Blender подготовлены через готовый sharp из сохранённых SVG;
+нативные bitmap buttons имеют прямоугольную рамку. Данные audit реальные,
+снимок строк без graph/document pointers, 2000 входов в таблице; остальное в Log.
+После изменения сцены/настроек отчёт помечается устаревшим. Undo/режимы публикации
+сохранены. Scope Lights/Cameras — весь документ, Override OFF, renderer switch ON.
+
+From source node по умолчанию сохраняет поддержанный профиль; отсутствует → Auto.
+Auto явно делегирует color decode Image Texture; data → Non-Color. Filename
+Base Color больше не принуждает sRGB. Исходные метаданные проходят и через
+fallback; неподдержанный/неоднозначный color profile в Source пропускает материал
+с адресным сообщением. Worker/wire/asset IDs и runtime IPR policy не менялись.
+Двойная gamma не доказана. Сверка исходников/SDK и diff; сборка, установка,
+тесты и Cinema не запускались. Контракт — [materials](reference/materials.md#converter-texture-input-policy).
+Standalone [макет](../prototypes/converter/Cyclex-Converter.html) остаётся демонстрацией.
+
 ## Собрано 2026-11-04, не установлено агентом — local-20261104-130535-391
 
 - По команде пользователя Release Plugin+Worker: build/manual/20261104-130535-391-all,

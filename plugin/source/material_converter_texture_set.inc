@@ -69,7 +69,9 @@ maxon::Result<void> ConnectTextureSet(Plan& p)
   field.port=ports[role];field.image=source.url;field.color=role==0;field.data=role!=0;
   field.normal=role==4;field.bump=role==5;
   field.value=role==4?Vector(.5,.5,1):(role==1?Vector(.5):(role==2?Vector(0):Vector(1)));
-  field.colorspace=role==0?"srgb"_s:"non_color"_s;
+  // A filename identifies a guessed channel, not its encoding or gamut.
+  // The converter's explicit Source/Auto policy restores known source metadata.
+  field.colorspace=role==0?"auto"_s:"non_color"_s;
   const String name=ImageDisplayName(source.url).ToLower();
   if(role==1 && (TextureWord(name,"glossiness") || TextureWord(name,"gloss")))
   {field.multiplier=Vector(-1);field.offset=Vector(1);}

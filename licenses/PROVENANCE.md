@@ -1012,3 +1012,28 @@ SDK and third_party unmodified, no SVM/kernel/BVH fork. Own CurveDesc LE validat
 snapshot/delta/lifetime/capability glue is GPL-3.0-or-later. Native resources extend
 the existing Object Tag without adopting any third-party UI code or icons.
 Prepared source, not compiled/installed/tested or verified in Cinema2027.
+
+## Scene Converter prototype / Blender SVG icons — 2026-11-04
+
+prototypes/converter retains 15 original icons from local Blender
+release/datafiles/icons_svg: node_material, file_image, material, duplicate,
+render_still, outliner_ob_light, outliner_ob_camera, color, image_data, forward,
+preferences, info, linked, viewzoom and node. Blender Foundation/contributors
+notices and supplied COPYING/GPL-license.txt accompany the originals. Exact
+paths and SHA-256 are in assets/icon-sources.json; no CC0 claim or relicensing.
+Inline SVG sprite strips editor metadata, prefixes IDs and uses currentColor;
+geometry is preserved. HTML/CSS/demo state glue is original Cyclex project code.
+This is a standalone source mockup, not copied Blender UI/editor implementation.
+
+## Native Scene Converter — 2026-11-04, source only
+
+Public Maxon SDK2026.3 GeDialog/Group/ScrollGroup/TabGroup, SimpleListView
+(example.main/source/gui/listview.cpp ownership pattern) and BitmapButtonCustomGui
+API are reused; no private Cinema UI code. Existing Cyclex reader/graph/Undo glue
+is extended, without worker/wire/SDK/upstream changes or pixel gamma algorithms.
+Nine Blender SVGs from the prototype originals plus a brand tint are rasterized
+by bundled sharp into ten64px PNG files under plugin/res/icons/converter_*.png.
+converter-sources.json records original hashes/tints; supplied Blender COPYING
+and GPL license text accompany the resources. Geometry unchanged, no CC0 claim.
+Originals and upstream attribution remain in prototypes/converter/assets/icons.
+Source preparation only; no build/test/host/install or visual compatibility claim.
