@@ -144,7 +144,8 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
  for(Int32 y=0;y<h;++y) {
   if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
   for(Int32 x=0;x<w;++x)input[x]=presentation::PrepareStraight(*job.look,job.raw.GetFirst()+(Int(y)*w+x)*4);
-  job.look->converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(input.GetFirst()),maxon::PixelFormats::RGB::F32()),
+  if(job.look->identity){for(Int32 x=0;x<w;++x)converted[x]=input[x];}
+  else job.look->converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(input.GetFirst()),maxon::PixelFormats::RGB::F32()),
    maxon::ImageMutableBuffer(reinterpret_cast<maxon::Pix*>(converted.GetFirst()),maxon::PixelFormats::RGB::F32()),w) iferr_return;
   for(Int32 x=0;x<w;++x){auto* p=job.raw.GetFirst()+(Int(y)*w+x)*4;for(Int32 c=0;c<3;++c)p[c]=converted[x][c]*p[3];}
  }

@@ -38,7 +38,7 @@ struct GraphCapture
   Int image = -1;
   Bool building = true;
  };
- struct ContextEntry { maxon::GraphNode node; UInt32 mapped = 0; };
+ struct ContextEntry { maxon::GraphNode node; UInt32 mapped = 0, procedural = 0; };
  MaterialGraphData& result;
  BaseDocument *document = nullptr;
  Bool viewport = false; // Snapshot URLs; no IPR resource jobs or OIIO row conversion.
@@ -69,6 +69,7 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.noise"))return delta::material::NoiseTexture;
   if(asset==maxon::Id("org.cinecycles.node.voronoi"))return delta::material::VoronoiTexture;
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
+  if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -184,10 +185,12 @@ struct GraphCapture
   if (value.IsEmpty()) return RejectMaterialInput(&result.inputRejected, "UV Map source requires a UVW tag name."_s);
   return String(value);
  }
- maxon::Result<UInt32> Coordinates(const maxon::GraphNode& context)
+ // procedural: the C4D-domain mapping (tag UV + UV Context) without the image-only
+ // OIIO row flip, for Noise/Voronoi/Gradient vectors.
+ maxon::Result<UInt32> Coordinates(const maxon::GraphNode& context, Bool procedural = false)
  {
   iferr_scope;
-  for (const auto& old : contexts) if (old.node == context) return old.mapped;
+  for (const auto& old : contexts) if (old.node == context) return procedural ? old.procedural : old.mapped;
   const String name = ContextName(context) iferr_return;
   const UInt32 uv = AddNode(delta::material::UvMap) iferr_return;
   const UInt32 mapping = AddNode(delta::material::Mapping) iferr_return;
@@ -199,12 +202,20 @@ struct GraphCapture
    offset = Value<Vector>(context, "offset", false, &result.inputRejected) iferr_return;
    rotation = Value<Vector>(context, "rotation", false, &result.inputRejected) iferr_return;
    tiling = Value<Vector>(context, "tiling", false, &result.inputRejected) iferr_return;
+   // Lock XYZ: one uniform scale/tiling value drives all three axes (vectors hidden in UI).
+   const Bool uniform = OptionalValue<Bool>(context, "uniform", true, false, &result.inputRejected) iferr_return;
+   if (uniform)
+   {
+    const Float s = OptionalValue<Float>(context, "uniform_scale", 1.0, false, &result.inputRejected) iferr_return;
+    const Float t = OptionalValue<Float>(context, "uniform_tiling", 1.0, false, &result.inputRejected) iferr_return;
+    scale = Vector(s); tiling = Vector(t);
+   }
   }
   VectorValue(mapping, 1, offset) iferr_return;
   VectorValue(mapping, 2, rotation * (3.141592653589793 / 180.0)) iferr_return;
   VectorValue(mapping, 3, Vector(scale.x * tiling.x, scale.y * tiling.y, scale.z * tiling.z)) iferr_return;
   LinkTo(uv, 0, mapping, 4) iferr_return;
-  if (viewport) { contexts.Append(ContextEntry{ context, mapping }) iferr_return; return mapping; }
+  if (viewport) { contexts.Append(ContextEntry{ context, mapping, mapping }) iferr_return; return mapping; }
   // Preserve C4D UVs and tangent frames. The pinned Cycles OIIO loader flips
   // pixel rows; convert the fully mapped C4D image coordinates exactly once.
   // Tag coverage/axes and UV Context stay in the original C4D domain.
@@ -213,7 +224,7 @@ struct GraphCapture
   VectorValue(imageCoordinates, 2, Vector(0)) iferr_return;
   VectorValue(imageCoordinates, 3, Vector(1, -1, 1)) iferr_return;
   LinkTo(mapping, 0, imageCoordinates, 4) iferr_return;
-  contexts.Append(ContextEntry{ context, imageCoordinates }) iferr_return; return imageCoordinates;
+  contexts.Append(ContextEntry{ context, imageCoordinates, mapping }) iferr_return; return procedural ? mapping : imageCoordinates;
  }
  maxon::Result<Bool> ImagePath(const maxon::GraphNode& node,const maxon::Url& url,String& filename)
  {
@@ -353,7 +364,8 @@ struct GraphCapture
    }
   }
   maxon::GraphNode context = inherited;
-  if (type == delta::material::ImageTexture || delta::material::IsPrincipled(type))
+  if (type == delta::material::ImageTexture || delta::material::IsPrincipled(type) || type == delta::material::NoiseTexture ||
+      type == delta::material::VoronoiTexture || type == delta::material::GradientTexture)
    { context = EffectiveContext(node, inherited) iferr_return; }
   const UInt32 usage = type == delta::material::ImageTexture && outputId == maxon::Id("alpha") ? 0u : role;
   Int index = 0;
@@ -494,9 +506,13 @@ struct GraphCapture
    entries[index].building=false;
   }
   UInt32 out=0;
-  if(type==delta::material::NoiseTexture || type==delta::material::VoronoiTexture || type==delta::material::ColorRamp) {
-   if(outputId==maxon::Id(type==delta::material::ColorRamp?"color":"factor"))out=0;
-   else if(outputId==maxon::Id(type==delta::material::ColorRamp?"alpha":"color"))out=1;
+  if(type==delta::material::NoiseTexture || type==delta::material::VoronoiTexture || type==delta::material::ColorRamp ||
+     type==delta::material::GradientTexture) {
+   // Wire output order: Noise/Voronoi Fac,Color; Ramp Color,Alpha; Gradient Color,Fac.
+   const Bool colorFirst=type==delta::material::ColorRamp || type==delta::material::GradientTexture;
+   const char *second=type==delta::material::ColorRamp?"alpha":(colorFirst?"factor":"color");
+   if(outputId==maxon::Id(colorFirst?"color":"factor"))out=0;
+   else if(outputId==maxon::Id(second))out=1;
    else return RejectMaterialInput(&result.inputRejected,"Unsupported procedural/Ramp output."_s);
    return Spec{id,out};
   }
@@ -573,12 +589,13 @@ struct GraphCapture
    MarkRole(link.from,link.output,inputRole,visited);
   }
  }
- maxon::Result<void> Finish(UInt32 surface)
+ maxon::Result<void> Finish(UInt32 surface, UInt32 displacement = 0)
  {
   iferr_scope;
   for (auto& entry:entries) entry.role=0;
   UInt32 visited[delta::material::kMaxId+1]{};
   MarkRole(surface,0,1,visited);
+  if (displacement) MarkRole(displacement,0,2,visited); // Height is data, not color.
   for (const auto& entry : entries) if (entry.image>=0)
   {
    auto& image=result.images[entry.image];
@@ -590,7 +607,7 @@ struct GraphCapture
   }
   // Coverage-only use may leave the RGB sampler unused. Keep canonical IDs but
   // omit unreachable nodes, values and paths from the accepted portable graph.
-  Bool live[delta::material::kMaxId+1]{}; live[surface]=true;
+  Bool live[delta::material::kMaxId+1]{}; live[surface]=true; if (displacement) live[displacement]=true;
   for (Int pass=0;pass<nodes.GetCount();++pass)
    for (const auto& link:links) if (live[link.target]) live[link.from]=true;
   for (Int i=links.GetCount()-1;i>=0;--i) { if (!live[links[i].target]) { links.Erase(i) iferr_return; } }
@@ -623,7 +640,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
  GraphCapture capture(result); capture.document=doc; capture.paths=paths;
  const auto asset=capture.Asset(end) iferr_return;
  capture.global=capture.EffectiveContext(end,maxon::GraphNode()) iferr_return;
- UInt32 surface=0;
+ UInt32 surface=0,displacement=0;
  if (asset==kMaterialOutput)
  {
   const auto input=end.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
@@ -634,6 +651,22 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
    return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
   surface=from.id;
+  // N6: Displacement height -> native Displacement node (Bump method), only when connected.
+  const auto heightPort=end.GetInputs().FindChild(maxon::Id("displacement")) iferr_return;
+  maxon::GraphNode heightWire;
+  if (heightPort.IsValid()) { heightWire=ImageSource(heightPort,&result.inputRejected) iferr_return; }
+  if (heightWire.IsValid())
+  {
+   namespace m=delta::material;
+   displacement=capture.AddNode(m::Displacement) iferr_return;
+   const Float mid=OptionalValue<Float>(end,"displacement_midlevel",0.5,true,&result.inputRejected) iferr_return;
+   const Float scale=OptionalValue<Float>(end,"displacement_scale",0.1,true,&result.inputRejected) iferr_return;
+   capture.Scalar(displacement,1,0) iferr_return;
+   capture.Scalar(displacement,2,mid) iferr_return;
+   capture.Scalar(displacement,3,scale) iferr_return;
+   capture.Input(end,"displacement",displacement,1,m::Scalar,2,capture.global) iferr_return;
+   if (result.pendingImages) return true;
+  }
  }
  else
  {
@@ -642,5 +675,5 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   if (result.pendingImages) return true;
   surface=from.id;
  }
- capture.Finish(surface) iferr_return; return true;
+ capture.Finish(surface,displacement) iferr_return; return true;
 }

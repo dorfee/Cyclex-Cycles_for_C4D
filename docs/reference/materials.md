@@ -188,14 +188,36 @@ stops/кривые ограничены разрешением256, точное 
 отсчётами не обещано. Preview bar учитывает SDK URANGE/TEXTURESIZE (width≤4096),
 в texture job нет document/graph pointers.
 
-Noise/Voronoi Vector без связи использует штатный LINK_TEXTURE_GENERATED Cycles.
-В текущем Mesh это fallback из локальных positions; нормализованный Blender ORCO/
-texspace не экспортируется. Для контролируемого масштаба подключать UV/Mapping
-явно; совпадение Generated с Blender/C4D не заявляется. Dimensions/type/metric
-кроме указанных presets не выведены. Ядро и SVM не менялись.
+Noise/Voronoi/Gradient Vector без связи (N4, MaterialNodes=2) получает те же
+координаты, что Image Texture: UvMap("") тега/проекции + Mapping UV Context (вход
+`context` нода, иначе Material Output/global), без image-only OIIO V-flip.
+Подключённый Vector используется как есть; Generated Cycles по умолчанию больше не
+применяется. UV Context не перезаписывает UV тега: passthrough берёт UV, которые
+даёт тег (UVW или проекция), и применяет scale/offset/rotation/tiling поверх;
+режим uv_map выбирает UVW-тег по имени. Dimensions/type/metric кроме указанных
+presets не выведены. Ядро и SVM не менялись.
 
-Native viewport умеет Ramp через owned table и прежний image/provider путь.
-Вычисление Noise/Voronoi там пока не подключено: constant fallback с Feedback.
-Новые BSDF через Material Output получают default viewport material с адресной
-диагностикой; SSS/anisotropy/thin film не объявляются точным viewport BRDF.
+Gradient Texture (N4) — native Cycles GradientTextureNode: Linear, Quadratic,
+Easing, Diagonal, Spherical, Quadratic Sphere, Radial (wire Word 0..6 в порядке UI
+Blender, worker отображает в enum Cycles), выходы Color/Fac (saturate). Тип
+GradientTexture=30 требует MaterialNodes=2.
+
+Bump displacement (N6): Material Output имеет `displacement` (height),
+`displacement_midlevel` (0.5) и `displacement_scale` (0.1). Только при подключённом
+height capture добавляет native DisplacementNode (Displacement=31, object space) —
+второй корень графа: ValidGraph допускает один такой нод, его выход ничему не
+подключается, worker связывает его с output Displacement; метод Shader по
+умолчанию Bump. True displacement/subdivision — ROADMAP.
+
+Capability: worker сообщает `MaterialNodes=2`; клиент сравнивает уровень графа
+(RequiredNodesLevel: 1 — прежние новые ноды, 2 — Gradient/Displacement) с уровнем
+worker и отклоняет граф до вычислений адресной ошибкой.
+
+Native viewport умеет Ramp через owned table и прежний image/provider путь, а
+также Gradient (формулы kernel/svm/gradient.h по u,v или подключённому вектору).
+Noise/Voronoi там не вычисляются: constant fallback с Feedback.
+Glass/Metallic/Toon/Translucent на end-пути (N5) приближаются Principled exchange:
+color, roughness (Glass/Metallic), Metallic→metal, Glass→transmission/IOR, с Info
+`viewport.closure.approximation`. Solo BSDF и extras Principled (SSS/anisotropy/
+thin film) точным viewport BRDF не объявляются.
 IPR/Final используют единый native Cycles shader path; их runtime-приёмка открыта.

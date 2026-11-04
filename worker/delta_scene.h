@@ -340,6 +340,9 @@ struct DeltaScene
 		const unsigned surface = d::R32(p + 12);
 		graph.connect(nodes.at(surface)->output(d::material::OutputName(d::material::TypeOf(p, surface))),
 				graph.output()->input("Surface"));
+		// MaterialNodes=2: the validated single Displacement root (Bump method).
+		if (const unsigned displacement = d::material::DisplacementRoot(p))
+			graph.connect(nodes.at(displacement)->output("Displacement"), graph.output()->input("Displacement"));
 	}
 	static void SetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket, const unsigned char *p)
 	{
@@ -1499,9 +1502,10 @@ struct DeltaScene
 					if (!MaterialConnection(input, wanted)) return fail("native material connection", id);
 				}
 			}
-			const unsigned surface = d::R32(p + 12);
+			const unsigned surface = d::R32(p + 12), displacement = d::material::DisplacementRoot(p);
+			ccl::ShaderOutput *wantedDisplacement = displacement ? h.nodes.at(displacement)->output("Displacement") : nullptr;
 			if (h.editable->output()->input("Surface")->link != h.nodes.at(surface)->output(d::material::OutputName(d::material::TypeOf(p, surface))) ||
-					h.editable->output()->input("Volume")->link || h.editable->output()->input("Displacement")->link ||
+					h.editable->output()->input("Volume")->link || h.editable->output()->input("Displacement")->link != wantedDisplacement ||
 					h.submittedHash != hash)
 				return fail("submitted material/surface", id);
 		}

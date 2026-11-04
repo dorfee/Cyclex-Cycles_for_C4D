@@ -168,6 +168,25 @@ ReadNode(const maxon::GraphNode& node, Bool defaults = false, Bool *rejected = n
  v.coatColor=Vector(coat.r,coat.g,coat.b);v.sheenColor=Vector(sheen.r,sheen.g,sheen.b);
 	return v;
 }
+// Blender-style default graph: <BSDF>.shader -> Material Output.surface. The output
+// node is the end node (MATERIALENDNODEIDS lists kMaterialOutput first). No UV
+// Context: an unconnected Context means the default UV set with identity mapping.
+// The caller owns the graph transaction.
+maxon::Result<void> PopulateBsdf(const maxon::nodes::NodesGraphModelRef& graph, const maxon::Id& asset, const maxon::Id& name)
+{
+	iferr_scope;
+	const auto repository = maxon::AssetInterface::GetBuiltinRepository();
+	const auto templ = maxon::nodes::NodesLib::LoadTemplate(repository, asset) iferr_return;
+	const auto bsdf = graph.AddChild(name, templ) iferr_return;
+	const auto outputTempl = maxon::nodes::NodesLib::LoadTemplate(repository, kMaterialOutput) iferr_return;
+	const auto output = graph.AddChild(maxon::Id("material_output"), outputTempl) iferr_return;
+	const auto from = bsdf.GetOutputs().FindChild(maxon::Id("shader")) iferr_return;
+	const auto to = output.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+	if (!from.IsValid() || !to.IsValid())
+		return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Cyclex BSDF/Material Output ports are missing."_s);
+	from.Connect(to) iferr_return;
+	return maxon::OK;
+}
 // Shared authoring setup. The NodeSpace callback already owns its write
 // transaction; explicit commands open and commit their own transaction outside.
 maxon::Result<void> PopulateSurface(const maxon::nodes::NodesGraphModelRef& graph, Bool standard)
@@ -182,14 +201,7 @@ maxon::Result<void> PopulateSurface(const maxon::nodes::NodesGraphModelRef& grap
 			[&](const maxon::GraphNode&) -> Bool { found = true; return false; }) iferr_return;
 		if (found) return maxon::OK;
 	}
-	const auto templ = maxon::nodes::NodesLib::LoadTemplate(
-		maxon::AssetInterface::GetBuiltinRepository(), standard ? kStandardSurface : kSurface) iferr_return;
-	// Only the surface: an unconnected Context means the default UV set with identity
-	// mapping (reader EffectiveContext/Coordinates). UV Context nodes are added only
-	// where an image actually needs non-default coordinates (converter / user).
-	const auto surface = graph.AddChild(maxon::Id(standard ? "standard_surface" : "principled"), templ) iferr_return;
-	(void)surface;
-	return maxon::OK;
+	return PopulateBsdf(graph, standard ? kStandardSurface : kSurface, maxon::Id(standard ? "standard_surface" : "principled"));
 }
 maxon::Result<void> PopulateParticleMaterial(const maxon::nodes::NodesGraphModelRef& graph, Bool standard)
 {
@@ -214,8 +226,10 @@ maxon::Result<void> PopulateParticleMaterial(const maxon::nodes::NodesGraphModel
 class CreateMaterialCommand final : public CommandData
 {
 	Bool _standard = false, _particles = false;
+	const char *_preset = nullptr, *_presetName = nullptr; // BSDF asset + material name
 public:
 	explicit CreateMaterialCommand(Bool standard = false, Bool particles = false) : _standard(standard), _particles(particles) {}
+	CreateMaterialCommand(const char *presetAsset, const char *presetName) : _standard(true), _preset(presetAsset), _presetName(presetName) {}
 	Bool Execute(BaseDocument *doc, GeDialog *) override
 	{
 		const char *stage = "node space availability";
@@ -251,7 +265,13 @@ public:
 		{
 			auto transaction = graph.BeginTransaction() iferr_return;
 			stage = "surface instantiation";
-			PopulateSurface(graph, _standard) iferr_return;
+			if (_preset)
+			{
+				const maxon::Id asset(_preset);
+				static constexpr char prefix[] = "org.cinecycles.node.";
+				PopulateBsdf(graph, asset, maxon::Id(_preset + sizeof(prefix) - 1)) iferr_return; // node id "glass" etc.
+			}
+			else { PopulateSurface(graph, _standard) iferr_return; }
 			if (_particles)
 			{
 				stage = "particle attributes";
@@ -268,7 +288,7 @@ public:
 				"Created graph has no Cyclex surface end node."_s);
 			validation iferr_return;
 		}
-		material->SetName(_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Cycles (Blender)"_s));
+		material->SetName(_preset ? String(_presetName) : (_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Cycles (Blender)"_s)));
 		stage = "document insertion";
 		StopAllThreads(); // Explicit command only; never from the native Add graph callback.
 		{
@@ -682,6 +702,66 @@ Bool CollectRenderAssets(BaseDocument* doc,AssetData* assets)
  }
  return true;
 }
+// Explicit authoring helper: every selected Cyclex node of the active material that has
+// an unconnected UV Context input ("context") gets its own UV Context node connected.
+// One graph transaction = one native Undo step; nothing else in the graph changes.
+class AddUvContextCommand final : public CommandData
+{
+public:
+	Bool Execute(BaseDocument *doc, GeDialog *) override
+	{
+		iferr_scope_handler
+		{
+			GePrint(String("Cyclex Add UV Context: ") + String(err.ToString()));
+			MessageDialog("Could not add UV Context. See the Console for details."_s);
+			return false;
+		};
+		if (!doc || !GeIsMainThreadAndNoDrawThread() || !g_spaceReady) return false;
+		BaseMaterial *material = doc->GetActiveMaterial();
+		auto *nodeMaterial = material && material->IsNodeBased() ? static_cast<NodeMaterial *>(material) : nullptr;
+		if (!nodeMaterial || !nodeMaterial->HasSpace(kSpace))
+		{
+			MessageDialog("Select a Cyclex material and the nodes that should get a UV Context."_s);
+			return false;
+		}
+		const auto& graph = nodeMaterial->GetGraph(kSpace) iferr_return;
+		maxon::BaseArray<maxon::GraphNode> targets;
+		maxon::GraphModelHelper::GetSelectedNodes(graph, maxon::NODE_KIND::NODE,
+			[&targets](const maxon::GraphNode& node) -> maxon::Result<Bool>
+			{
+				iferr_scope;
+				targets.Append(node) iferr_return;
+				return true;
+			}) iferr_return;
+		const auto repository = maxon::AssetInterface::GetBuiltinRepository();
+		const auto templ = maxon::nodes::NodesLib::LoadTemplate(repository, maxon::Id("org.cinecycles.node.uv_context")) iferr_return;
+		Int added = 0;
+		{
+			auto transaction = graph.BeginTransaction() iferr_return;
+			for (const auto& target : targets)
+			{
+				const auto input = target.GetInputs().FindChild(maxon::Id("context")) iferr_return;
+				if (!input.IsValid()) continue; // Node without UV coordinates.
+				const auto source = ImageSource(input, nullptr) iferr_return;
+				if (source.IsValid()) continue; // Already driven by a UV Context.
+				const auto context = graph.AddChild(maxon::Id(), templ) iferr_return;
+				const auto output = context.GetOutputs().FindChild(maxon::Id("context")) iferr_return;
+				if (!output.IsValid())
+					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "UV Context output port is missing."_s);
+				output.Connect(input) iferr_return;
+				++added;
+			}
+			if (added) { transaction.Commit() iferr_return; }
+		}
+		if (!added)
+		{
+			MessageDialog("No selected node has a free UV Context input (Image, Noise, Voronoi, Gradient, BSDF/Output)."_s);
+			return false;
+		}
+		EventAdd();
+		return true;
+	}
+};
 Bool
 RegisterMaterialCommands()
 {
@@ -699,6 +779,28 @@ RegisterMaterialCommands()
 			"Cyclex Particle Material"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Create Particle Color/Alpha material; assign it explicitly to a particle group"_s,
 			NewObjClear(CreateMaterialCommand, true, true)) &&
+		// Blender-style presets: one Cyclex material type, the BSDF node already wired
+		// to Material Output (Blender has no per-BSDF material types).
+		RegisterCommandPlugin(kCyclexToonMaterialCommandId,
+			"Cyclex Toon"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Toon BSDF -> Material Output"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.toon", "Cyclex Toon")) &&
+		RegisterCommandPlugin(kCyclexGlassMaterialCommandId,
+			"Cyclex Glass"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Glass BSDF -> Material Output"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.glass", "Cyclex Glass")) &&
+		RegisterCommandPlugin(kCyclexMetallicMaterialCommandId,
+			"Cyclex Metallic"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Metallic BSDF -> Material Output"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.metallic", "Cyclex Metallic")) &&
+		RegisterCommandPlugin(kCyclexTranslucentMaterialCommandId,
+			"Cyclex Translucent"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Translucent BSDF -> Material Output"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.translucent", "Cyclex Translucent")) &&
+		RegisterCommandPlugin(kCyclexAddUvContextCommandId,
+			"Cyclex: Add UV Context"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Connect a new UV Context to every selected Cyclex node with a free UV Context input"_s,
+			NewObjClear(AddUvContextCommand)) &&
 		RegisterCommandPlugin(kCinecyclesConvertMaterialCommandId,
 			"Convert Scene to Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Convert materials, prepare light/camera tags and select the Cyclex renderer"_s,

@@ -852,7 +852,7 @@ struct IncrementalScene
 			const UInt64 coordinateBytes = UInt64(surface.triangleSources.GetCount()) * 24;
 			const UInt64 size = UInt64(bytes.GetCount()) + 8 + UInt64(nameBytes) + coordinateBytes;
 			if (size > scene_limits::kMaxSnapshotBytes)
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "UVW data exceeds 256 MiB budget."_s);
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "UVW data exceeds 1 GiB budget."_s);
 			const Int start = bytes.GetCount();
 			bytes.Resize(Int(size)) iferr_return;
 			UChar *record = bytes.GetFirst() + start;
@@ -1408,7 +1408,7 @@ struct IncrementalScene
 		Bytes bytes;
 		const UInt64 size = 16 + UInt64(points) * 12 + UInt64(faces) * 60;
 		if (size > scene_limits::kMaxSnapshotBytes)
-			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Changed mesh exceeds the 256 MiB geometry limit."_s);
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Changed mesh exceeds the 1 GiB geometry limit."_s);
 		bytes.Resize(Int(size)) iferr_return;
 		UChar *data = bytes.GetFirst();
 		ClearMem(data, bytes.GetCount());
@@ -1565,7 +1565,7 @@ struct IncrementalScene
             sceneBytes + bytes > scene_limits::kMaxSnapshotBytes)
         {
             ParticleDiagnostic(root,object,String("Particle group skipped before allocation: count=") + String::IntToString(count) +
-                String("; limits: 1,048,576 particles/group, 64 MiB particle payload, 256 MiB scene. No truncation."));
+                String("; limits: 1,048,576 particles/group, 64 MiB particle payload, 1 GiB scene. No truncation."));
             return RetireParticles(root);
         }
         const auto radii = group->GetParticleRadiiR();

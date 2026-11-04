@@ -687,7 +687,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=1 CurveDesc=1";
+          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=2 CurveDesc=1";
           Bytes bytes(sizeof(info));std::memcpy(bytes.data(),info,sizeof(info));
           send(pipe.value,p::MessageType::BuildInfo,session_id,h.request_id,bytes);
         }

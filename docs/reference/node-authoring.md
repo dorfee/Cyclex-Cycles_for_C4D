@@ -22,12 +22,28 @@ Source/resource review не заменяет host-приёмку.
   warning counter after edits); IPR publishes Warning and uses
   the existing imageIssues snapshot/recovery. Plain numbered still filenames
   are not guessed to be animation or UDIM.
-- `org.cinecycles.assetcategory.cyclex` is supplied as a built-in CategoryAsset through the documented
-  BuiltinAssetLoadersNew registry. It is enumerated with type/id filtering,
-  fixed identity/version and name Cyclex. No user database or Uncategorized
-  metadata is modified. The category is tied to the module lifecycle.
-- All 14 node assets have UI Menu Category Cyclex, shared by both families.
-  NODE::BASE::CATEGORY is not used as a substitute for Asset Browser categories.
+- Categories (N1) are built-in CategoryAssets from BuiltinAssetLoadersNew
+  (`material_node_authoring.inc`): `org.cinecycles.assetcategory.cyclex` "Cyclex"
+  under Cinema's Nodes category (`category@52d8f01357834200aa0dc28f0e61bbb3`) and
+  Blender Add-menu subcategories `.shader`, `.texture`, `.color`, `.vector`,
+  `.input`, `.output`. Localized names and the parent come from read-only metadata
+  folders `res/assets/<id>/` (`strings_en-US.meta`, `strings_ru-RU.meta`,
+  `net.maxon.node.category.meta`, UTF-8 BOM, CRLF): GetMetaString does not read a
+  plain NAME string from the metadata dictionary. No user database is modified.
+- Each node's `_info.menucategory` names its subcategory: Shader — Principled,
+  Standard Surface, Translucent, Glass, Metallic, Toon, Mix Shader, Transparent;
+  Texture — Image, Noise, Voronoi, Gradient; Color — Color Adjust, Mix Color, Mask
+  Multiply, Color Ramp; Vector — Bump, Normal Map, UV Context; Input — Particle
+  Color/Alpha; Output — Material Output. NODE::BASE::CATEGORY is not used.
+- Node names: in EN/RU string tables the `net.maxon.object.base.name` entry must
+  follow the `include net.maxon.node.base` entry, otherwise "Node Base" wins.
+  Node `ui.info.defaultname` ids are not used.
+- Port groups (N3): Principled/Standard Surface ports are in collapsible groups
+  (`group` entries under `net.maxon.node.base.group.inputs`, 2 columns,
+  `groupdefaultopen` only for Base/Reflection); group names in EN/RU as `group`
+  translatedstring. Enum labels use `string` entries `<attr>#enum#<id>`.
+- New materials (N2) are BSDF → Material Output (`shader`→`surface`); presets
+  Cyclex Toon/Glass/Metallic/Translucent use the same command with another BSDF.
 - Visible node/space/renderer/menu/tag/converter/Preview/Feedback/Advanced Render
   labels, messages and new material names use Cyclex / Cycles (Blender).
   Image Texure typo is corrected in EN/RU. Worker-facing human messages also

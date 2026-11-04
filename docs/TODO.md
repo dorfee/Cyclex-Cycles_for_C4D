@@ -121,6 +121,21 @@ host/render/performance запуски и численный memory/latency base
 H1 runtime не принят. H2 отдельно: evaluated render strands и Principled Hair
 Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guides или Sweep.
 
+## Приёмка нодов N1–N6 (не собиралось)
+
+- Сборка Plugin+Worker и shared scene_delta тест (MaterialNodesLevel2Contract) —
+  по команде пользователя.
+- N1: Asset Browser — Cyclex в Nodes, 6 подкатегорий EN/RU, имена всех нодов.
+- N2: новый Cyclex Material = Standard Surface → Material Output; пресеты Toon/
+  Glass/Metallic/Translucent из меню Cyclex и Material Manager Create.
+- N3: группы портов сворачиваются, состояние по умолчанию; старые материалы
+  открываются без потери значений.
+- N4: плейн — Gradient → Ramp Fac даёт градиент; Noise/Gradient следуют tiling/
+  проекции тега и UV Context; подключённый Vector имеет приоритет.
+- N5: Glass/Metallic во вьюпорте приближённо, Gradient→Ramp виден во вьюпорте.
+- N6: Noise/Image → Material Output Displacement даёт Bump в IPR/Final; старый
+  worker (MaterialNodes=1) отклоняет граф адресной ошибкой.
+
 ## Приёмка материалов M6–M8 (не запускалась)
 
 Контракт/единицы — [materials](reference/materials.md#materialnodes1-подготовленные-исходники).

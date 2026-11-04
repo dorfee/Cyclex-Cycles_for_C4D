@@ -4,6 +4,64 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## Лимит сцены IPR 256 МБ → 1 ГБ — 2026-11-04
+
+- Наблюдение (сборка local-20261104-175141-061, Feedback/IPR trace): документ с
+  1,87 млн полигонов (Patio Furniture 2) давал «Delta transport state is invalid»
+  до запуска worker — первый пакет превышал `kMaxSnapshotBytes` 256 МБ
+  (~48 Б shading + 24 Б UV на треугольник). Не связано с N1–N6.
+- `scene_limits::kMaxSnapshotBytes` = 1 ГиБ (shared mapping, 32-битные размеры
+  без переполнения). Mailbox различает причину: 2 — переполнение пакета (понятное
+  сообщение «Scene is too large…»), 3 — чужой ack, 1 — аллокация.
+- Поэтапная загрузка (исходники, без сборки): `Mailbox::LimitToChunk` режет
+  ревизию до 256 МБ — сначала камера/материалы/свет/настройки, затем целые
+  единицы геометрии (Object+Mesh одного id, Particle/Curves). Невместившиеся слоты
+  остаются без ACK, `_deferred` шлёт следующую ревизию сразу после ACK и не
+  подтверждает generation до последней части; каждая ревизия проходит
+  SceneModel::Validate. Дальше (ROADMAP): компактный shading record.
+
+## Ноды: категории, группы, UV Context — исходники 2026-11-04, без сборки
+
+- Имена категорий: builtin-ассет получает метаданные `strings_en-US`/`strings_ru-RU`
+  (DataDescriptionDefinition с `net.maxon.object.base.name`) — формат, который читает
+  GetMetaString (проверено MCP: у категории Nodes так же; plain NAME и meta-файлы для
+  builtin игнорируются). Узлы Ramp: `exportedstring` имя «Knot/Узел» у бандла.
+- Группы портов в теле нода: `ui.base.showgroupinportlist=true` у групп Principled/
+  Standard Surface (без него группы только в Attribute Manager).
+- UV Context: замок `uniform` + `uniform_scale`/`uniform_tiling` (векторы скрыты при
+  замке, show-условия); команда «Cyclex: Add UV Context» (ID 1987654367) — выделенным
+  нодам со свободным входом context создаёт и подключает UV Context, один Undo.
+- Output Transform OFF: snapshot `identity`, без same-profile ColorProfileConvert.
+- UV Context: замок XYZ включён по умолчанию (новый плагин, старых сцен нет).
+
+## RenderView: раскладка v3 — исходники 2026-11-04, без сборки
+
+- Меню диалога (под ≡ docker'а): Cyclex ▸ Create (Material, Toon/Glass/Metallic/
+  Translucent, Camera, Area, Dome), Add UV Context, Scene Converter, Save Image,
+  Render Settings, Feedback/Log. Кнопки создания убраны из тулбара.
+- Тулбар слева: ▶ ❚❚ ■ ⟳ (рисованные глифы, Play/Pause с нажатым состоянием, Reload
+  подсвечен при Reload Required), устройство, Final quality, Clay (toggle); каналы —
+  меню RGBA/RGB/Alpha + toggle B/W (luminance поверх выбранного канала); камера; зум.
+- Низ: одна строка — статус, качество, кнопка Log (счётчик предупреждений).
+- Исправлен сдвиг подложки на 1 px: SetClippingRegion(x,y,w,h) получал w-1/h-1.
+
+## N1–N6 ноды — исходники 2026-11-04, без сборки
+
+- N1 Asset Browser: имена 7 новых нодов перенесены после include (было «Node Base»),
+  лишние `defaultname` удалены; категория Cyclex под Nodes + Shader/Texture/Color/
+  Vector/Input/Output из `res/assets/<id>/*.meta` (прежде сырой ID в Uncategorized).
+- N2: новый материал = BSDF → Material Output; пресеты Cyclex Toon/Glass/Metallic/
+  Translucent (command IDs 1987654363–366) в меню Cyclex и Material Manager.
+- N3: сворачиваемые группы портов Principled/Standard Surface (Base/Reflection
+  открыты), Coat/Sheen Color получили UI-записи.
+- N4: Noise/Voronoi/новый Gradient Texture берут UV тега + UV Context при
+  неподключённом Vector; вход `context`; GradientTexture=30.
+- N5: вьюпорт приближает Glass/Metallic/Toon/Translucent и вычисляет Gradient.
+- N6: Material Output `displacement`/midlevel/scale → Displacement=31 (Bump).
+- Протокол MaterialNodes=2 (worker/client уровень), shared tests дополнены (не
+  запускались). db изменены скриптами с проверкой JSON::PP. Подробно —
+  [materials](reference/materials.md), [node-authoring](reference/node-authoring.md).
+
 ## Собрано 2026-11-04, не установлено агентом — local-20261104-130535-391
 
 - По команде пользователя Release Plugin+Worker: build/manual/20261104-130535-391-all,

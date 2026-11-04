@@ -15,6 +15,7 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::Toon){const char *p[]={"color","size","smooth","normal","component"};return p[socket-1];}
  if(type==m::NoiseTexture){const char *p[]={"vector","scale","detail","roughness","lacunarity","distortion","normalize"};return p[socket-1];}
  if(type==m::VoronoiTexture){const char *p[]={"vector","scale","detail","roughness","lacunarity","randomness"};return p[socket-1];}
+ if(type==m::GradientTexture){const char *p[]={"vector","gradient_type"};return p[socket-1];}
  return "factor";
 }
 static Bool SameWireVector(const Vector& a,const Vector& b)
@@ -98,6 +99,7 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
     if(type==m::NoiseTexture){const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
     else if(type==m::PrincipledExtended){const char *choices[]={"burley","random_walk","random_walk_skin","random_walk_legacy"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
     else if(type==m::Toon){const char *choices[]={"diffuse","glossy"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
+    else if(type==m::GradientTexture){const char *choices[]={"linear","quadratic","easing","diagonal","spherical","quadratic_sphere","radial"};value=ImageOption(node,name,choices,7,&result.inputRejected) iferr_return;}
     else {const char *choices[]={"f82","physical_conductor"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
    }
    Word(id,socket,value) iferr_return;continue;
@@ -120,6 +122,13 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
   }
   if(port.IsValid()){Input(node,name,id,socket,expected,expected==m::Color3?1:2,context) iferr_return;}
   if(result.pendingImages)return maxon::OK;
+  // Procedural vector left unconnected: tag UV/projection (+ UV Context on top),
+  // like Image Texture, instead of Cycles' Generated coordinates.
+  if(socket==1 && (type==m::NoiseTexture || type==m::VoronoiTexture || type==m::GradientTexture)) {
+   maxon::GraphNode wire;
+   if(port.IsValid()){wire=ImageSource(port,&result.inputRejected) iferr_return;}
+   if(!wire.IsValid()){const UInt32 mapped=Coordinates(context,true) iferr_return;LinkTo(mapped,0,id,1) iferr_return;}
+  }
  }
  return maxon::OK;
 }

@@ -23,8 +23,53 @@ static d::Bytes NodePacket(const d::Bytes& graph)
  std::memcpy(packet.data()+d::kHeader+d::kOperation,graph.data(),graph.size());
  return packet;
 }
+// Node i has ID i+1; surface is node 1. Links: {from, output, to, socket}, canonical order.
+static d::Bytes Graph(std::initializer_list<unsigned> types, std::initializer_list<std::array<unsigned,4>> links)
+{
+ namespace m=d::material;
+ const unsigned nodes=unsigned(types.size()),count=unsigned(links.size());
+ d::Bytes graph(m::kHeader+nodes*m::kNode+count*m::kLink);
+ d::W32(graph.data(),m::kVersion);d::W32(graph.data()+4,nodes);d::W32(graph.data()+8,count);d::W32(graph.data()+12,1);
+ unsigned i=0;for(unsigned type:types){d::W32(graph.data()+m::kHeader+i*m::kNode,i+1);d::W32(graph.data()+m::kHeader+i*m::kNode+4,type);++i;}
+ i=0;for(const auto& l:links){auto *p=graph.data()+m::kHeader+nodes*m::kNode+i*m::kLink;d::W32(p,l[0]);d::W32(p+4,l[1]);d::W32(p+8,l[2]);d::W32(p+12,l[3]);++i;}
+ d::W64(graph.data()+16,m::StructureHash(graph.data(),unsigned(graph.size())));return graph;
+}
+static void MaterialNodesLevel2Contract()
+{
+ namespace m=d::material;
+ const char two[]="worker=x MaterialNodes=2 CurveDesc=1",one[]="MaterialNodes=1";
+ Require(m::NodesCapability(two,sizeof(two)-1)==2 && m::HasNodesCapability(two,sizeof(two)-1),"MaterialNodes=2 not reported");
+ Require(m::NodesCapability(one,sizeof(one)-1)==1,"MaterialNodes=1 level changed");
+ for(unsigned output=0;output<2;++output) {
+  auto graph=NodeGraph(m::Principled,m::GradientTexture,output);
+  Require(m::ValidGraph(graph.data(),unsigned(graph.size())),"Gradient Color/Fac link rejected");
+ }
+ auto badOut=NodeGraph(m::Principled,m::GradientTexture,2);Require(!m::ValidGraph(badOut.data(),unsigned(badOut.size())),"unknown Gradient output accepted");
+ Require(m::RequiredNodesLevel(NodePacket(NodeGraph(m::Principled,m::GradientTexture,1)).data(),unsigned(NodePacket(NodeGraph(m::Principled,m::GradientTexture,1)).size()))==2,"Gradient does not require level 2");
+ auto glass=NodePacket(NodeGraph(m::Glass));Require(m::RequiredNodesLevel(glass.data(),unsigned(glass.size()))==1,"level-1 closure requires level 2");
+ auto legacy=NodePacket(NodeGraph(m::Principled));Require(m::RequiredNodesLevel(legacy.data(),unsigned(legacy.size()))==0,"old graph requires node level");
+ // Displacement is the second root; it feeds only the shader output.
+ auto alone=Graph({m::Principled,m::Displacement},{});
+ Require(m::ValidGraph(alone.data(),unsigned(alone.size())) && m::DisplacementRoot(alone.data())==2,"Displacement root rejected");
+ auto driven=Graph({m::Principled,m::Displacement,m::NoiseTexture},{{3,0,2,1}});
+ Require(m::ValidGraph(driven.data(),unsigned(driven.size())),"Noise Fac -> Displacement Height rejected");
+ auto disp=NodePacket(driven);Require(m::RequiredNodesLevel(disp.data(),unsigned(disp.size()))==2,"Displacement does not require level 2");
+ auto two_roots=Graph({m::Principled,m::Displacement,m::Displacement},{});
+ Require(!m::ValidGraph(two_roots.data(),unsigned(two_roots.size())),"two Displacement roots accepted");
+ auto consumed=Graph({m::Principled,m::Displacement},{{2,0,1,10}});
+ Require(!m::ValidGraph(consumed.data(),unsigned(consumed.size())),"Displacement output linked into a node");
+ auto orphan=Graph({m::Principled,m::Displacement,m::NoiseTexture},{});
+ Require(!m::ValidGraph(orphan.data(),unsigned(orphan.size())),"unreachable node accepted beside Displacement");
+ // Gradient type word: 7 Blender types.
+ const d::U64 generation=9;unsigned char word[20]{};d::W64(word,generation);d::W32(word+8,m::Word);
+ d::W32(word+16,6);Require(m::ValidParameter(m::GradientTexture,2,word,20,generation),"Radial gradient type rejected");
+ d::W32(word+16,7);Require(!m::ValidParameter(m::GradientTexture,2,word,20,generation),"unknown gradient type accepted");
+ unsigned char height[20]{};d::W64(height,generation);d::W32(height+8,m::Scalar);d::WF(height+16,-.25f);
+ Require(m::ValidParameter(m::Displacement,3,height,20,generation),"negative displacement scale rejected");
+}
 static void MaterialNodesContract()
 {
+ MaterialNodesLevel2Contract();
  namespace m=d::material;
  const char yes[]="worker=x MaterialNodes=1 protocol=1",no[]="worker=MaterialNodes=1 MaterialNodes=10";
  Require(m::HasNodesCapability(yes,sizeof(yes)-1),"MaterialNodes token missing");

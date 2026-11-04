@@ -182,7 +182,9 @@ Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604** и локальным Blender 
   схемы/capabilities; старые IDs/MaterialDesc6/envelope1 сохраняются для старого
   маршрута. Нельзя переиспользовать retired bits или включать неизвестный worker
   молча. OSL, true displacement, subdivision и motion blur остаются отдельными
-  конвейерами, даже если готовые Cycles узлы уже найдены.
+  конвейерами, даже если готовые Cycles узлы уже найдены. Bump displacement через
+  Material Output подготовлен (N6, MaterialNodes=2); true/both требуют subdivision
+  и displacement_method в настройках материала — следующий этап.
 
 ### Основания сверки
 

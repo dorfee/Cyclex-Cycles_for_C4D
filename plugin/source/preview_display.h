@@ -96,11 +96,13 @@ struct Reference {
 };
 struct Snapshot {
  maxon::ColorProfileConvert converter;
+ Bool identity=false; // Output transform OFF: linear->linear, converter not initialized.
  maxon::ColorProfile viewProfile,displayProfile;
  maxon::StrongRef<Reference> reference;
  Float gain=1,gamma=1,saturation=1,imageOpacity=1,renderOpacity=1;
  Bool imageEnabled=true,renderEnabled=true,useAlpha=true;
- Int32 channel=2,position=0,fit=0; // RGB/Alpha/RGBA/BW; under/over; cover/contain/stretch
+ Int32 channel=2,position=0,fit=0; // RGB/Alpha/RGBA; under/over; cover/contain/stretch
+ Bool blackWhite=false; // B/W toggle: Rec.709 luminance of the RGB or RGBA display
  UInt64 generation=0;
  String summary,displayLabel,viewLabel;
  Bool ocio=false;
@@ -146,9 +148,10 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
  }
  if(!s->displayProfile)s->displayProfile=target;
  s->viewProfile=target;
- s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
+ s->identity=!o.display; // Same-profile ColorProfileConvert fails in Convert; copy instead.
+ if(!s->identity) {s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
   maxon::PixelFormats::RGB::F32(),target,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,
-  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
+  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;}
  s->displayLabel=display;s->viewLabel=view;UpdateAdjustments(*s,o);
  return s;
 }
@@ -169,7 +172,7 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* d
   if(!render)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the rendering-space profile for scene-linear output."_s);
   s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile(),
    maxon::PixelFormats::RGB::F32(),render,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
-  s->viewProfile=render;s->displayProfile=render;s->ocio=true;
+  s->viewProfile=render;s->displayProfile=render;s->ocio=true;s->identity=false;
   maxon::CString renderName,displayName,viewName,thumbnailName;
   scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
   s->displayLabel=String(renderName);
@@ -267,10 +270,12 @@ inline void ComposeRgba(const Snapshot& s,const Vector32& converted,const Float3
 inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y,UChar* out) {
  if(s.channel==1){const UChar a=UChar(Unit(raw[3])*255+.5f);out[0]=out[1]=out[2]=a;return;}
  Vector32 c=converted;
- if(s.channel==3)c=Vector32(c.x*.2126f+c.y*.7152f+c.z*.0722f);
- if(s.channel==0 || s.channel==3){for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(c[k])*255+.5f);return;}
- const Float32 checker=((x/12+y/12)&1)? .18f:.25f;
- for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(rgba[k]+checker*(1-rgba[3]))*255+.5f);
+ if(s.channel!=0) {
+  const Float32 checker=((x/12+y/12)&1)? .18f:.25f;
+  for(Int32 k=0;k<3;++k)c[k]=rgba[k]+checker*(1-rgba[3]);
+ }
+ if(s.blackWhite)c=Vector32(c.x*.2126f+c.y*.7152f+c.z*.0722f);
+ for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(c[k])*255+.5f);
 }
 
 } // presentation

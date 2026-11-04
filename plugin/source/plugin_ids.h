@@ -35,3 +35,11 @@ inline constexpr cinema::Int32 kCinecyclesParticleMaterialCommandId=1987654361;
 
 // Development VideoPost ID; replace with issued ID before public distribution.
 inline constexpr cinema::Int32 kCyclexSaveHereId=1987654362;
+
+// Development material preset commands (BSDF -> Material Output); local IDs.
+inline constexpr cinema::Int32 kCyclexToonMaterialCommandId=1987654363;
+inline constexpr cinema::Int32 kCyclexGlassMaterialCommandId=1987654364;
+inline constexpr cinema::Int32 kCyclexMetallicMaterialCommandId=1987654365;
+inline constexpr cinema::Int32 kCyclexTranslucentMaterialCommandId=1987654366;
+// Development node-editor helper: selected nodes -> new connected UV Context.
+inline constexpr cinema::Int32 kCyclexAddUvContextCommandId=1987654367;

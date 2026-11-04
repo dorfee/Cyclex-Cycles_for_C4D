@@ -15,7 +15,7 @@ constexpr unsigned kFeatureParticle = 1u << 31;
 namespace particle
 {
 constexpr unsigned kVersion = 1, kMaxCount = 1048576;
-// A bounded share of the 256 MiB scene budget, checked before capture allocation.
+// A bounded share of the 1 GiB scene budget, checked before capture allocation.
 constexpr U64 kMaxCaptureBytes = 64ull * 1024 * 1024;
 enum Field : unsigned
 {

@@ -53,7 +53,8 @@ constexpr Int32 kInteractiveEdge = 2016, kInteractiveSamples = 2017, kQualityInf
 constexpr Int32 kInputResolution = 2020;
 constexpr Int32 kFeedback = 2021;
 constexpr Int32 kSavePreview=2022,kChannel=2023,kZoomMode=2024,kZoom=2025,kDenoise=2026,kToggleSidebar=2027,kFit=2028,kOriginal=2029;
-constexpr Int32 kViewBody=120,kRightPanel=121,kFirstChannelButton=2050,kCorrections=2054,kPause=2055,kHistogram=2061;
+constexpr Int32 kChannelMode=2050,kBlackWhite=2051;
+constexpr Int32 kViewBody=120,kRightPanel=121,kCorrections=2054,kPause=2055,kHistogram=2061;
 constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -418,35 +419,76 @@ SaveTrace()
 // The front buffer is immutable until a short exclusive ownership exchange.
 // Square native UserArea buttons. No theme radio dots, rounded bitmap-button
 // frame, CustomGui pointer or synchronous layout mutation from an input callback.
+// Toolbar toggle/push button: Selected = pressed (mint frame + glyph), disabled = dim,
+// clicks ignored. Glyphs are drawn with lines so no font/icon file is required.
 class SquareViewButton final : public GeUserArea {
+public:
+    enum class Glyph { None, Play, Pause, Stop, Reload };
+private:
     String _label;
     AutoAlloc<BaseBitmap> _off,_on;
-    Bool _selected=false,_hasIcon=false;
+    Bool _selected=false,_hasIcon=false,_enabled=true;
+    Glyph _glyph=Glyph::None;
+    void Triangle(Int32 x0,Int32 y0,Int32 x1,Int32 cy) { // right-pointing, filled by scanlines
+        for(Int32 x=x0;x<=x1;++x){const Int32 half=Int32(Float(x1-x)*(cy-y0)/Max(1,x1-x0)+.5);DrawLine(x,cy-half,x,cy+half);}
+    }
+    void DrawGlyph(const Vector& color) {
+        const Int32 w=GetWidth(),h=GetHeight(),cx=w/2,cy=h/2,r=Min(w,h)/4;
+        DrawSetPen(color);
+        switch(_glyph) {
+            case Glyph::Play: Triangle(cx-r+1,cy-r,cx+r+1,cy); break;
+            case Glyph::Pause: DrawRectangle(cx-r,cy-r,cx-r/3-1,cy+r);DrawRectangle(cx+r/3+1,cy-r,cx+r,cy+r); break;
+            case Glyph::Stop: DrawRectangle(cx-r+1,cy-r+1,cx+r-1,cy+r-1); break;
+            case Glyph::Reload: {
+                // 300-degree arc with an arrow head at its open end.
+                Int32 px=0,py=0;
+                for(Int32 step=0;step<=20;++step) {
+                    const Float a=PI*(.35+step*(1.65/20)); // radians, clockwise gap at the top-right
+                    const Int32 x=cx+Int32(Cos(a)*r+.5),y=cy-Int32(Sin(a)*r+.5);
+                    if(step){DrawLine(px,py,x,y);DrawLine(px,py+1,x,y+1);}
+                    px=x;py=y;
+                }
+                const Int32 ax=cx+Int32(Cos(PI*.35)*r+.5),ay=cy-Int32(Sin(PI*.35)*r+.5);
+                DrawLine(ax,ay,ax-4,ay-1);DrawLine(ax,ay,ax+1,ay+4);
+                break;
+            }
+            default: break;
+        }
+    }
 public:
     void Label(const String& text){_label=text;}
+    void SetGlyph(Glyph glyph){_glyph=glyph;}
     void Selected(Bool value){_selected=value;}
+    Bool IsSelected() const {return _selected;}
+    void Enabled(Bool value){_enabled=value;}
     Bool LoadIcon(const Filename& off,const Filename& on) {
         _hasIcon=_off && _on && _off->Init(off)==IMAGERESULT::OK && _on->Init(on)==IMAGERESULT::OK;
         if(_hasIcon)_label=String();return _hasIcon;
     }
-    Bool GetMinSize(Int32& w,Int32& h) override {w=_hasIcon?28:Max(44,Int32(_label.GetLength()*8+12));h=28;return true;}
+    Bool GetMinSize(Int32& w,Int32& h) override {w=_hasIcon || _glyph!=Glyph::None?28:Max(44,Int32(_label.GetLength()*8+12));h=28;return true;}
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         if(GetWidth()<4 || GetHeight()<4)return;
-        OffScreenOn();SetClippingRegion(0,0,GetWidth()-1,GetHeight()-1);
-        const Vector mint(0,1,.7686),base(.075),edge(.24);
-        DrawSetPen(_selected?mint:edge);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-        DrawSetPen(base);DrawRectangle(1,1,GetWidth()-2,GetHeight()-2);
-        if(_hasIcon) {
+        OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight()); // (x,y,w,h): full area, no stale last row/column
+        const Vector mint(0,1,.7686),base(.075),pressed(.11,.17,.16),edge(.24),text(.8),dim(.38);
+        // Clear the whole area first (dialog background), then frame + face.
+        DrawSetPen(Vector(.16));DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        DrawSetPen(_selected&&_enabled?mint:edge);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        const Vector face=_selected&&_enabled?pressed:base;
+        DrawSetPen(face);DrawRectangle(1,1,GetWidth()-2,GetHeight()-2);
+        const Vector ink=!_enabled?dim:(_selected?mint:text);
+        if(_glyph!=Glyph::None) DrawGlyph(ink);
+        else if(_hasIcon) {
             BaseBitmap* bitmap=_selected?_on:_off;
             const Int32 size=Min(20,Min(GetWidth()-4,GetHeight()-4));
             DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED);
         } else {
-            DrawSetTextCol(_selected?mint:Vector(.8),base);
+            DrawSetTextCol(ink,face);
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
         }
     }
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
+        if(!_enabled)return true;
         BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,GetId());SendParentMessage(action);return true;
     }
 };
@@ -482,7 +524,7 @@ public:
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         const Int32 w=GetWidth(),h=GetHeight();
         if(w<8 || h<8)return;
-        OffScreenOn();SetClippingRegion(0,0,w-1,h-1);
+        OffScreenOn();SetClippingRegion(0,0,w,h);
         DrawSetPen(Vector(.098,.11,.122));DrawRectangle(0,0,w-1,h-1);
         DrawSetPen(Vector(.17,.185,.2));
         for(Int32 q=1;q<4;++q)DrawLine(q*(w-1)/4,0,q*(w-1)/4,h-1);
@@ -629,7 +671,7 @@ public:
 					0,
 					bitmapSceneRevision);
 		OffScreenOn();
-		SetClippingRegion(0, 0, GetWidth() - 1, GetHeight() - 1);
+		SetClippingRegion(0, 0, GetWidth(), GetHeight());
 		DrawSetPen(Vector(0.025));
 		DrawRectangle(0, 0, GetWidth(), GetHeight());
 		if (!bitmap || bitmap->GetBw() <= 0 || bitmap->GetBh() <= 0)
@@ -781,7 +823,8 @@ class DisplayPreparation
 				const maxon::ImageMutableBuffer target(
 					reinterpret_cast<maxon::Pix *>(convertedBase + first),
 					maxon::PixelFormats::RGB::F32());
-                view->converter.Convert(source, target, count) iferr_return;
+                if (view->identity) CopyMem(rgb, convertedBase + first, count * SIZEOF(Vector32));
+                else { view->converter.Convert(source, target, count) iferr_return; }
                 for(Int32 i=0;i<count;++i) {
                     const Int32 y=row+i/info.width,x=i%info.width;
                     const Int pixel=first+i;
@@ -976,8 +1019,9 @@ class PreviewDialog final : public GeDialog
  ULONGLONG _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
- SquareViewButton _settingsButton,_channelButtons[4];
- Int32 _selectedChannel=2;
+ SquareViewButton _settingsButton,_playButton,_pauseButton,_stopButton,_reloadButton,_bwButton,_clayButton,_feedbackButton;
+ Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA
+ Bool _blackWhite=false;
  Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
 	DisplayPreparation _prepare;
 	maxon::StrongRef<PreparedPreviewFrame> _displayFrame;
@@ -1342,7 +1386,7 @@ class PreviewDialog final : public GeDialog
         maxon::StrongRef<presentation::Snapshot> next;
         if(sameProfile) {
             next=NewObj(presentation::Snapshot) iferr_return;
-            next->converter=_view->converter;next->viewProfile=_view->viewProfile;next->displayProfile=_view->displayProfile;
+            next->converter=_view->converter;next->identity=_view->identity;next->viewProfile=_view->viewProfile;next->displayProfile=_view->displayProfile;
             next->displayLabel=_view->displayLabel;next->viewLabel=_view->viewLabel;next->ocio=_view->ocio;
             presentation::UpdateAdjustments(*next,options);
         } else {
@@ -1354,7 +1398,7 @@ class PreviewDialog final : public GeDialog
         _viewOptions=options;
         // Image layers are preview-only and are not passed to the worker or PV.
         if(_view && doc==_viewDocument) {
-            next->channel=_view->channel;next->position=_view->position;next->fit=_view->fit;
+            next->channel=_view->channel;next->blackWhite=_view->blackWhite;next->position=_view->position;next->fit=_view->fit;
             next->imageOpacity=_view->imageOpacity;next->renderOpacity=_view->renderOpacity;
             next->imageEnabled=_view->imageEnabled;next->renderEnabled=_view->renderEnabled;next->useAlpha=_view->useAlpha;
         } else {
@@ -1377,12 +1421,16 @@ class PreviewDialog final : public GeDialog
         }
         return true;
     }
+    // Channel menu order RGBA, RGB, Alpha -> Snapshot channel 2, 0, 1. B/W is a separate toggle.
+    static Int32 ChannelOfMenu(Int32 item){return item==1?0:(item==2?1:2);}
+    static Int32 MenuOfChannel(Int32 channel){return channel==0?1:(channel==1?2:0);}
     void SelectChannel(Int32 channel) {
-        _selectedChannel=ClampValue(channel,Int32(0),Int32(3));
-        for(Int32 i=0;i<4;++i) {
-            _channelButtons[i].Selected(i==_selectedChannel);
-            if(IsOpen())_channelButtons[i].Redraw();
-        }
+        _selectedChannel=ClampValue(channel,Int32(0),Int32(2));
+        if(IsOpen())SetInt32(kChannelMode,MenuOfChannel(_selectedChannel));
+    }
+    void SetBlackWhite(Bool value) {
+        _blackWhite=value;_bwButton.Selected(value);
+        if(IsOpen())_bwButton.Redraw();
     }
     Bool SetRightPanelVisible(Bool visible) {
         if(!GeIsMainThreadAndNoDrawThread())return false;
@@ -1548,12 +1596,23 @@ class PreviewDialog final : public GeDialog
         }
         if(!RefreshPresentation(doc,false))return false;
         // New snapshot is still private to the main thread until SetView.
-        _view->channel=_selectedChannel;GetInt32(kImagePosition,_view->position);GetInt32(kImageFit,_view->fit);
+        _view->channel=_selectedChannel;_view->blackWhite=_blackWhite;GetInt32(kImagePosition,_view->position);GetInt32(kImageFit,_view->fit);
         GetBool(kImageEnabled,_view->imageEnabled);GetBool(kRenderEnabled,_view->renderEnabled);GetBool(kUseAlpha,_view->useAlpha);
         Float opacity=100;GetFloat(kImageOpacity,opacity);_view->imageOpacity=opacity/100;
         GetFloat(kRenderOpacity,opacity);_view->renderOpacity=opacity/100;
         _displayActive=false;if(!_prepare.SetView(_view))return false;SetTimer(20);return true;
     }
+	void ToolState(SquareViewButton& button, Bool enabled, Bool pressed)
+	{
+		button.Enabled(enabled);button.Selected(pressed);
+		if (IsOpen()) button.Redraw();
+	}
+	void UpdateFeedbackButton()
+	{
+		const Int32 warnings=Int32(FeedbackWarnings());
+		_feedbackButton.Label(warnings ? String("Log ")+String::IntToString(warnings) : "Log"_s);
+		_feedbackButton.Selected(warnings>0);if (IsOpen()) _feedbackButton.Redraw();
+	}
 	void Controls(Bool busy)
 	{
 		const Bool stopping = _stopRequested || _reloadRequested;
@@ -1561,11 +1620,17 @@ class PreviewDialog final : public GeDialog
 		Enable(kPause,busy && _live && !stopping && !_closing &&
 			InterlockedCompareExchange(&_pauseAvailable,0,0) && !InterlockedCompareExchange(&_workerFault,0,0) &&
 			_life.state!=preview::State::ReloadRequired);
-		SetString(kPause,busy && !InterlockedCompareExchange(&_pauseAvailable,0,0)?"Pause [X]"_s:
-			((InterlockedCompareExchange64(&_pauseRequest,0,0)&1)?"Resume"_s:"Pause"_s));
 		Enable(kRender, !busy && !_live && !stopping);
 		Enable(kReload, !stopping);
 		Enable(kStop, (busy || _live || _reloadRequested) && !_closing);
+		const Bool paused=(InterlockedCompareExchange64(&_pauseRequest,0,0)&1)!=0;
+		// Pressed states: Play while a session runs and is not paused, Pause while held.
+		ToolState(_playButton,!busy && !_live && !stopping,(busy || _live) && !paused && !stopping);
+		ToolState(_pauseButton,busy && _live && !stopping && !_closing && InterlockedCompareExchange(&_pauseAvailable,0,0) &&
+			!InterlockedCompareExchange(&_workerFault,0,0) && _life.state!=preview::State::ReloadRequired,paused);
+		ToolState(_stopButton,(busy || _live || _reloadRequested) && !_closing,false);
+		ToolState(_reloadButton,!stopping,_reloadButton.IsSelected());
+		ToolState(_clayButton,!stopping && !held && !InterlockedCompareExchange(&_workerFault, 0, 0),_clay);
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
 		Enable(kSamples, !stopping && !_iprUseFinal);
@@ -1588,11 +1653,8 @@ class PreviewDialog final : public GeDialog
 	{
 		const Bool desynced =
 			_life.state == preview::State::ReloadRequired || _life.state == preview::State::Failed;
-		SetString(kReload, desynced ? "[!] ↻ Reload Scene"_s : "↻ Reload Scene"_s);
-		if (desynced)
-			SetDefaultColor(kReload, COLOR_TEXT, Vector(1.0, 0.55, 0.1));
-		else
-			SetDefaultColor(kReload, COLOR_TEXT, COLOR_TEXT);
+		// Reload is highlighted (pressed look) while the scene must be reloaded.
+		_reloadButton.Selected(desynced);if (IsOpen()) _reloadButton.Redraw();
 		String state;
 		switch (_life.state)
 		{
@@ -2229,7 +2291,9 @@ class PreviewDialog final : public GeDialog
 		}
 		if (_mailbox.Failed())
 		{
-			RequireReload("Delta transport state is invalid."_s);
+			RequireReload(_mailbox.FailureReason()==2
+				? "Scene is too large for one IPR transfer (over 1 GB of geometry/attributes). Hide heavy objects or reduce polygons, then Reload Scene."_s
+				: (_mailbox.FailureReason()==3 ? "Worker acknowledgement did not match the sent scene; Reload Scene."_s : "Delta transport state is invalid (allocation failed)."_s));
 			return;
 		}
 		if (_mailbox.HasSceneChanges())
@@ -2562,29 +2626,51 @@ public:
         const auto label=[this](Int32 id,const maxon::String& text){AddStaticText(id,BFH_LEFT|BFV_CENTER,92,0,text,0);};
         const auto rows=[this](Int32 id){GroupBegin(id,BFH_SCALEFIT,2,0,String(),0);GroupBorderSpace(6,6,6,6);GroupSpace(8,5);};
 
-        // Layer 1 - view toolbar: viewer-only settings, never baked into the image.
+        // Dialog menu: shown under the docker's (≡) icon when the manager is docked.
+        // Scene authoring (one Undo step each, nothing created implicitly by rendering),
+        // converter and file/settings actions live here instead of the toolbar.
+        MenuFlushAll();
+        MenuSubBegin("Cyclex"_s);
+        MenuSubBegin("Create"_s);
+        MenuAddString(kAddMaterial,"Cyclex Material"_s);
+        MenuAddCommand(kCyclexToonMaterialCommandId);MenuAddCommand(kCyclexGlassMaterialCommandId);
+        MenuAddCommand(kCyclexMetallicMaterialCommandId);MenuAddCommand(kCyclexTranslucentMaterialCommandId);
+        MenuAddSeparator();
+        MenuAddString(kAddCamera,"Camera"_s);MenuAddString(kAddArea,"Area Light"_s);MenuAddString(kAddDome,"Dome Light"_s);
+        MenuSubEnd();
+        MenuAddCommand(kCyclexAddUvContextCommandId);
+        MenuAddSeparator();
+        MenuAddString(kSceneConverter,"Scene Converter..."_s);
+        MenuAddString(kSavePreview,"Save Image..."_s);
+        MenuAddString(kOpenRenderSettings,"Render Settings..."_s);
+        MenuAddString(kFeedback,"Feedback / Log..."_s);
+        MenuSubEnd();
+        MenuFinished();
+
+        // Layer 1 - toolbar. Transport first (top-left, as in other renderers), then
+        // render mode toggles, then viewer-only settings that are never baked in.
         GroupBegin(132,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,3);GroupSpace(6,0);
-        GroupBegin(136,BFH_LEFT|BFV_CENTER,4,1,String(),0);GroupSpace(0,0);
-        const String channels[4]={"RGB"_s,"Alpha"_s,"RGBA"_s,"B/W"_s};
-        for(Int32 i=0;i<4;++i){_channelButtons[i].Label(channels[i]);AddUserArea(kFirstChannelButton+i,BFH_LEFT,48,24);AttachUserArea(_channelButtons[i],kFirstChannelButton+i);}
+        GroupBegin(136,BFH_LEFT|BFV_CENTER,4,1,String(),0);GroupSpace(2,0);
+        const struct { Int32 id; SquareViewButton* button; SquareViewButton::Glyph glyph; } transport[] = {
+            {kRender,&_playButton,SquareViewButton::Glyph::Play},{kPause,&_pauseButton,SquareViewButton::Glyph::Pause},
+            {kStop,&_stopButton,SquareViewButton::Glyph::Stop},{kReload,&_reloadButton,SquareViewButton::Glyph::Reload}};
+        for(const auto& t:transport){t.button->SetGlyph(t.glyph);AddUserArea(t.id,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(*t.button,t.id);}
         GroupEnd();
+        AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kDevice,BFH_LEFT|BFV_CENTER,80,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,1,"OptiX"_s);
+        AddCheckbox(kIprUseFinal,BFH_LEFT|BFV_CENTER,0,0,"Final quality"_s);
+        _clayButton.Label("Clay"_s);AddUserArea(kClay,BFH_LEFT|BFV_CENTER,52,28);AttachUserArea(_clayButton,kClay);
+        AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kChannelMode,BFH_LEFT|BFV_CENTER,80,0);
+        AddChild(kChannelMode,0,"RGBA"_s);AddChild(kChannelMode,1,"RGB"_s);AddChild(kChannelMode,2,"Alpha"_s);
+        _bwButton.Label("B/W"_s);AddUserArea(kBlackWhite,BFH_LEFT|BFV_CENTER,44,28);AttachUserArea(_bwButton,kBlackWhite);
         AddSeparatorV(20,BFV_CENTER);
         AddComboBox(kCameraMode,BFH_LEFT|BFV_CENTER,150,0);AddChild(kCameraMode,0,"Render View"_s);AddChild(kCameraMode,1,"Final Camera (Stage)"_s);
         AddSeparatorV(20,BFV_CENTER);
-        AddComboBox(kZoomMode,BFH_LEFT|BFV_CENTER,100,0);AddChild(kZoomMode,0,"Fit"_s);AddChild(kZoomMode,1,"Fill"_s);AddChild(kZoomMode,2,"Fixed"_s);
+        AddComboBox(kZoomMode,BFH_LEFT|BFV_CENTER,80,0);AddChild(kZoomMode,0,"Fit"_s);AddChild(kZoomMode,1,"Fill"_s);AddChild(kZoomMode,2,"Fixed"_s);
         AddEditNumberArrows(kZoom,BFH_LEFT|BFV_CENTER,60,0);AddStaticText(135,BFH_LEFT|BFV_CENTER,0,0,"%"_s,0);
-        AddButton(kFit,BFH_LEFT|BFV_CENTER,0,0,"Fit"_s);AddButton(kOriginal,BFH_LEFT|BFV_CENTER,0,0,"1:1"_s);
-        // Scene authoring shortcuts: each creates native/RS objects with the Cyclex tag
-        // and one Undo step; nothing is created implicitly by rendering.
-        AddSeparatorV(20,BFV_CENTER);
-        AddStaticText(176,BFH_LEFT|BFV_CENTER,0,0,"Add"_s,0);
-        AddButton(kAddMaterial,BFH_LEFT|BFV_CENTER,0,0,"Cyclex Material"_s);
-        AddButton(kAddCamera,BFH_LEFT|BFV_CENTER,0,0,"Camera"_s);
-        AddButton(kAddArea,BFH_LEFT|BFV_CENTER,0,0,"Area Light"_s);
-        AddButton(kAddDome,BFH_LEFT|BFV_CENTER,0,0,"Dome Light"_s);
-        AddButton(kSceneConverter,BFH_LEFT|BFV_CENTER,0,0,"Converter..."_s);
+        AddButton(kOriginal,BFH_LEFT|BFV_CENTER,0,0,"1:1"_s);
         AddStaticText(134,BFH_SCALEFIT,0,0,String(),0);
-        AddButton(kSavePreview,BFH_RIGHT|BFV_CENTER,0,0,"Save PNG"_s);
         if(!AddSettingsToggle())return false;
         GroupEnd();
 
@@ -2682,19 +2768,11 @@ public:
         GroupEnd(); // right panel
         GroupEnd(); // body
 
-        // Layer 3 - transport: render state and quality live here.
-        GroupBegin(100,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,1);GroupSpace(6,0);
-        AddButton(kRender,BFH_LEFT|BFV_CENTER,0,0,"Start IPR"_s);AddButton(kPause,BFH_LEFT|BFV_CENTER,0,0,"Pause"_s);
-        AddButton(kStop,BFH_LEFT|BFV_CENTER,0,0,"Stop"_s);AddButton(kReload,BFH_LEFT|BFV_CENTER,0,0,"Reload Scene"_s);
-        AddSeparatorV(20,BFV_CENTER);
-        AddComboBox(kDevice,BFH_LEFT|BFV_CENTER,80,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,1,"OptiX"_s);
-        AddCheckbox(kIprUseFinal,BFH_LEFT|BFV_CENTER,0,0,"Final quality"_s);AddButton(kClay,BFH_LEFT|BFV_CENTER,0,0,"Clay: OFF"_s);
-        AddSeparatorV(20,BFV_CENTER);
-        AddStaticText(kQualityInfo,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
-        AddButton(kFeedback,BFH_RIGHT|BFV_CENTER,0,0,"Feedback"_s);
-        GroupEnd();
-        GroupBegin(137,BFH_SCALEFIT,1,1,String(),0);GroupBorderSpace(8,0,8,3);
-        AddStaticText(kStatus,BFH_SCALEFIT,0,0,String(),0);
+        // Layer 3 - one status line: state/messages left, quality (spp, time, device) right.
+        GroupBegin(137,BFH_SCALEFIT,3,1,String(),0);GroupBorderSpace(8,2,8,3);GroupSpace(12,0);
+        AddStaticText(kStatus,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
+        AddStaticText(kQualityInfo,BFH_RIGHT|BFV_CENTER,420,0,String(),0);
+        _feedbackButton.Label("Log"_s);AddUserArea(kFeedback,BFH_RIGHT|BFV_CENTER,64,24);AttachUserArea(_feedbackButton,kFeedback);
         GroupEnd();
         return true;
     }
@@ -2716,9 +2794,10 @@ public:
 		SetInt32(kCameraMode, 0);
 		_cameraModeValue = 0;
 		_finalCamera = false;
-		SetString(kClay, _clay ? "Clay render: ON"_s : "Clay render: OFF"_s);
+		_clayButton.Selected(_clay); if (IsOpen()) _clayButton.Redraw();
         SyncRenderControls(GetActiveDocument());
         SetRightPanelVisible(_rightPanelVisible);
+        UpdateFeedbackButton();
 
 		wchar_t directory[16000]{};
 		if (runtime::ResolveWorkerFolder(directory, 16000))
@@ -2752,7 +2831,8 @@ public:
         if(id==kImage) {
             SetInt32(kZoomMode,_area.zoomMode);SetFloat(kZoom,_area.zoom*100,10,800,10);return true;
         }
-        if(id>=kFirstChannelButton && id<kFirstChannelButton+4){SelectChannel(id-kFirstChannelButton);return PresentationCommand(kChannel);}
+        if(id==kChannelMode){Int32 item=0;GetInt32(kChannelMode,item);SelectChannel(ChannelOfMenu(item));return PresentationCommand(kChannel);}
+        if(id==kBlackWhite){SetBlackWhite(!_blackWhite);return PresentationCommand(kChannel);}
         if(id==kToggleSidebar)return SetRightPanelVisible(!_wantedPanelVisible);
         if(id==kFit || id==kOriginal) {
             SetInt32(kZoomMode,id==kFit?0:2);SetFloat(kZoom,100,10,800,10);
@@ -2821,7 +2901,7 @@ public:
 				}
 			}
 			_clay = next;
-			SetString(kClay, _clay ? "Clay render: ON"_s : "Clay render: OFF"_s);
+			_clayButton.Selected(_clay); if (IsOpen()) _clayButton.Redraw();
 			PrintMaterialDiagnostics();
 			Controls(_pending);
 			ShowState();
@@ -2884,8 +2964,7 @@ public:
  {
   if(id==kCinecyclesFeedbackEventId && GeIsMainThreadAndNoDrawThread())
   {
-   FeedbackFlush();SetString(kFeedback,String("Cyclex Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
-   SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));return true;
+   FeedbackFlush();UpdateFeedbackButton();return true;
   }
 		if (id == kCinecyclesPreviewEventId)
 		{
@@ -3007,8 +3086,7 @@ public:
 	void Timer(const BaseContainer&) override
 	{
 		FeedbackFlush();
-		SetString(kFeedback, String("Cyclex Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
-		SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));
+		UpdateFeedbackButton();
 		Trace(kTraceTimer);
 		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
 			return;

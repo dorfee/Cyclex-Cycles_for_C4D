@@ -252,7 +252,12 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 	}
 	const auto surfaceAsset=inspect.Asset(surface) iferr_return;
 	ViewportBakePlan plan;maxon::DataDictionary parameters;UInt64 hash=14695981039346656037ull;
-	if(!IsCinecyclesSurface(surfaceAsset))
+	// N5: Glass/Metallic/Toon/Translucent on the end path are approximated with the
+	// Principled exchange (color, roughness, metal/transmission); Cycles stays exact.
+	const UInt32 bsdf=GraphCapture::NodeType(surfaceAsset);
+	const Bool approximate=_solo.IsEmpty() && (bsdf==delta::material::Glass || bsdf==delta::material::Metallic ||
+		bsdf==delta::material::Toon || bsdf==delta::material::Translucent);
+	if(!IsCinecyclesSurface(surfaceAsset) && !approximate)
 	{
 		// Solo is explicitly unlit. Only known portable outputs are evaluated;
 		// a closure mixture is not advertised as an exact viewport BRDF.
@@ -289,26 +294,51 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 	}
 	else
 	{
-		auto value=ReadNode(surface,true) iferr_return;
-		// Preserve the former viewport's SDK effective-constant Specular input.
-		// A varying Specular map remains a documented constant approximation.
-		iferr(const auto effectiveSpecular=Value<Float>(surface,"specular",false)) {}
-		else {value.specular=effectiveSpecular;}
+		MaterialValues value;
+		if(!approximate)
+		{
+			value=ReadNode(surface,true) iferr_return;
+			// Preserve the former viewport's SDK effective-constant Specular input.
+			// A varying Specular map remains a documented constant approximation.
+			iferr(const auto effectiveSpecular=Value<Float>(surface,"specular",false)) {}
+			else {value.specular=effectiveSpecular;}
+		}
+		else
+		{
+			namespace m=delta::material;
+			const auto color=OptionalValue<maxon::Color>(surface,"color",maxon::Color(.8),true,nullptr) iferr_return;
+			value.color=Vector(color.r,color.g,color.b);
+			const Float roughness=OptionalValue<Float>(surface,"roughness",bsdf==m::Glass?0.0:.5,true,nullptr) iferr_return;
+			const Float storedIor=OptionalValue<Float>(surface,"ior",1.5,true,nullptr) iferr_return;
+			value.roughness=bsdf==m::Toon||bsdf==m::Translucent?1.0:roughness;
+			value.ior=bsdf==m::Glass?storedIor:1.5;
+			value.metallic=bsdf==m::Metallic?1:0; value.transmission=bsdf==m::Glass?1:0;
+			value.specular=bsdf==m::Toon||bsdf==m::Translucent?0:.5;
+			FeedbackDeferred(FeedbackLevel::Info,"viewport.closure.approximation"_s,
+				"Viewport shows an approximation of this BSDF (color, roughness, metal/transmission); Cycles IPR/Final render it exactly."_s,_diagnosticContext);
+		}
 		BaseDocument *document=nullptr;
 		if(GeIsMainThreadAndNoDrawThread())
 		{
 			auto *owner=NodeMaterial::GetMaterial(_graph);if(owner) document=owner->GetDocument();
 		}
 		v::Hash(hash,&value.specular,sizeof(value.specular));
-		const auto base=v::SurfaceInput(surface,"base_color",1,value.color,hash,enabled,document) iferr_return;
-		const auto rough=v::SurfaceInput(surface,"roughness",3,Vector(value.roughness),hash,enabled,document) iferr_return;
-		const auto alpha=v::SurfaceInput(surface,"alpha",8,Vector(value.alpha),hash,enabled,document) iferr_return;
-		const auto emission=v::SurfaceInput(surface,"emission_color",2,value.emission,hash,enabled,document) iferr_return;
-		const auto strength=v::SurfaceInput(surface,"emission_strength",9,Vector(value.emissionStrength),hash,enabled,document) iferr_return;
-		const auto metal=v::SurfaceInput(surface,"metallic",4,Vector(value.metallic),hash,enabled,document) iferr_return;
-		const auto ior=v::SurfaceInput(surface,"ior",5,Vector(value.ior),hash,enabled,document) iferr_return;
-		const auto transmission=v::SurfaceInput(surface,"transmission",7,Vector(value.transmission),hash,enabled,document) iferr_return;
-		const auto normal=v::SurfaceInput(surface,"normal",10,Vector(.5,.5,1),hash,enabled,document) iferr_return;
+		// BSDF nodes: only their own ports are sampled; the rest are constants.
+		const auto input=[&](const char *port,UInt32 socket,const Vector& fallback,Bool bsdfPort)->maxon::Result<maxon::DataDictionary>
+		{
+			if(approximate && !bsdfPort) return v::ConstantProgram(fallback,hash);
+			return v::SurfaceInput(surface,port,socket,fallback,hash,enabled,document);
+		};
+		const Bool hasRoughness=bsdf==delta::material::Glass || bsdf==delta::material::Metallic;
+		const auto base=input(approximate?"color":"base_color",1,value.color,true) iferr_return;
+		const auto rough=input("roughness",3,Vector(value.roughness),hasRoughness) iferr_return;
+		const auto alpha=input("alpha",8,Vector(value.alpha),false) iferr_return;
+		const auto emission=input("emission_color",2,value.emission,false) iferr_return;
+		const auto strength=input("emission_strength",9,Vector(value.emissionStrength),false) iferr_return;
+		const auto metal=input("metallic",4,Vector(value.metallic),false) iferr_return;
+		const auto ior=input("ior",5,Vector(value.ior),bsdf==delta::material::Glass) iferr_return;
+		const auto transmission=input("transmission",7,Vector(value.transmission),false) iferr_return;
+		const auto normal=input("normal",10,Vector(.5,.5,1),true) iferr_return;
 		const Float metallic=metal.Get(v::kFallback,maxon::Vector(value.metallic)).x;
 		const auto baseColor=base.Get(v::kFallback,maxon::Vector(value.color));
 		plan.stamp=UInt(hash^(hash>>32));if(!plan.stamp) plan.stamp=1;
@@ -555,6 +585,26 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
         const auto sample=n.values[3].x!=0?q::Blend(n.ramp[a],n.ramp[b],value-a):n.ramp[a];
         return output==1?q::Pixel(Vector(sample.w)):sample;
     }
+	if(n.type==m::GradientTexture)
+	{
+		// Cycles kernel/svm/gradient.h; wire type order Linear..Radial (Blender UI).
+		const auto c=n.from[1]?Input(p,id,1,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
+		const Float x=c.x,y=c.y,z=c.z,r=Max(0.0,0.999999-Sqrt(x*x+y*y+z*z));
+		Float f=0;
+		switch(Int(n.values[2].x))
+		{
+			case 0: f=x; break;
+			case 1: {const Float a=Max(0.0,x);f=a*a;break;}
+			case 2: {const Float a=ClampValue(x,0.0,1.0),t=a*a;f=3*t-2*t*a;break;}
+			case 3: f=(x+y)*.5; break;
+			case 4: f=r; break;
+			case 5: f=r*r; break;
+			case 6: f=ATan2(y,x)/(2*3.141592653589793)+.5; break;
+			default: break;
+		}
+		if(!(f>=0)) f=0; else if(f>1) f=1;
+		return q::Pixel(Vector(f));
+	}
 	if(n.type==m::UvMap) return q::Sample(Float32(u),Float32(v),0,1);
 	if(n.type==m::Mapping)
 	{
