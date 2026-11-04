@@ -20,6 +20,7 @@
 #include "shared/worker_diagnostics.h"
 #include "worker/diagnostic_image_loader.h"
 #include "scene/pointcloud.h"
+#include "scene/hair.h"
 #include "scene/background.h"
 #include "util/path.h"
 #include <cstdio>
@@ -1080,6 +1081,7 @@ struct DeltaScene
 		if (objectChanged)
 			h.object->tag_update(&scene);
 	}
+    #include "curve_scene.inc"
     void Particle(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
     {
         namespace f = d::particle;
@@ -1184,6 +1186,7 @@ struct DeltaScene
 	{
 		MakeCommon(scene);
         World(scene,model);
+        RetireCurves(scene,model);
 		for (auto it = objects.begin(); it != objects.end();)
 			if (!model.Present(d::Object, it->first))
 			{
@@ -1228,6 +1231,7 @@ struct DeltaScene
 					Light(scene, model, previous, key.id);
 				else if (key.kind == d::Particle)
 					Particle(scene, model, previous, key.id);
+                else if(key.kind==d::Curves)Curves(scene,model,previous,key.id);
 			}
 		// Assignments reuse stable Surface/Binding IDs across all parameter edits.
 		// Every path shares the ready ImageManager.
@@ -1269,6 +1273,7 @@ struct DeltaScene
 	// Independent comparison reads actual native nodes, not the accepted byte cache.
 	bool ValidateNative(ccl::Scene& scene, const d::Model& expected, std::string& error) const
 	{
+        if(!ValidateCurves(scene,expected,error))return false;
 		auto fail = [&](const char *field, d::U64 id)
 		{
 			error = std::string(field) + " ID=" + std::to_string(id);

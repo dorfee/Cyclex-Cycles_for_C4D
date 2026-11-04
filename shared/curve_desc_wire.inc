@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Included after delta LE/math helpers. Portable native Cycles Hair geometry.
+namespace curves {
+constexpr unsigned kVersion=1,kHeader=24,kMaxCurves=262144,kMaxKeys=1048576;
+constexpr U64 kBudget=64ull*1024*1024;
+enum Field:unsigned { Present=0,Geometry=1,Material=2,Transform=3,Properties=4 };
+inline bool HasCapability(const char* p,unsigned n)
+{
+ const char token[]="CurveDesc=1";
+ for(unsigned i=0;i+sizeof(token)-1<=n;++i)
+  if((!i||p[i-1]==' ')&&!memcmp(p+i,token,sizeof(token)-1)&&
+     (i+sizeof(token)-1==n||p[i+sizeof(token)-1]==' '))return true;
+ return false;
+}
+// Header version/curves/keys/shape/reserved/reserved, first-key U32[curves],
+// then interleaved Float32 local XYZ + radius (metres). No SDK/Cycles structs.
+inline bool Valid(const unsigned char* p,unsigned n)
+{
+ if(!p||n<kHeader||R32(p)!=kVersion||R32(p+12)>2||R32(p+16)||R32(p+20))return false;
+ const unsigned count=R32(p+4),keys=R32(p+8);
+ if(!count||count>kMaxCurves||keys>kMaxKeys||keys<U64(count)*2||
+    U64(kHeader)+U64(count)*4+U64(keys)*16!=n||n>kBudget)return false;
+ const auto* starts=p+kHeader;const auto* values=starts+count*4;
+ for(unsigned c=0;c<count;++c) {
+  const unsigned first=R32(starts+c*4),end=c+1<count?R32(starts+c*4+4):keys;
+  if((!c&&first)||first>=keys||end>keys||end<first||end-first<2)return false;
+  bool radius=false,nonzero=false;
+  for(unsigned k=first;k<end;++k) {
+   const auto* v=values+k*16;
+   for(unsigned axis=0;axis<4;++axis)if(!Finite(RF(v+axis*4)))return false;
+   if(RF(v+12)<0||RF(v+12)>1e6f)return false;
+   radius=radius||RF(v+12)>0;
+   if(k>first)nonzero=nonzero||RF(v)!=RF(v-16)||RF(v+4)!=RF(v-12)||RF(v+8)!=RF(v-8);
+  }
+  if(!radius||!nonzero)return false;
+ }
+ return true;
+}
+}

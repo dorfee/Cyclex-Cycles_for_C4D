@@ -8,6 +8,7 @@ API/поля/контракты находятся здесь, реализац�
 - [Материалы, назначения и Scene Converter](materials.md)
 - [NodeSpace/drop/category/compatibility](node-authoring.md)
 - [PointCloud / ParticleSetDesc](particles.md)
+- [Native Curves / CurveDesc](geometry.md)
 - [SDK/wire/threads](sdk-notes.md)
 - [Render Settings: поля/API/defaults](render-settings.md)
 - [Render compatibility](render-compatibility.json)

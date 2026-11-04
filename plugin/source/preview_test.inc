@@ -671,15 +671,21 @@ class DisplayPreparation
 	// A newer Look snapshot always preempts (latest wins while dragging); a newer
 	// interactive image preempts a full one. Same-view interactive images finish,
 	// avoiding the former perpetual cancellation.
-	Bool Superseded(const PreparedFrameInfo& info, const maxon::StrongRef<presentation::Snapshot>& view)
+	// Run-thread only. Bounded Look preemption: at most kMaxViewPreemptions frames in
+	// a row are dropped for a newer Look, then one is always published, so a fast
+	// slider drag still updates the image instead of cancelling forever.
+	static constexpr UInt32 kMaxViewPreemptions = 2;
+	UInt32 _viewPreemptions = 0;
+	// 0 keep going, 1 newer interactive image (unbounded, as before), 2 newer Look (bounded).
+	Int32 Superseded(const PreparedFrameInfo& info, const maxon::StrongRef<presentation::Snapshot>& view, Bool allowView)
 	{
 		if (!InterlockedCompareExchange(&_inputReady, 0, 0))
-			return false;
+			return 0;
 		AcquireSRWLockShared(&_inputLock);
-		const Bool newerView = _view && view && _view->generation != view->generation;
+		const Bool newerView = allowView && _view && view && _view->generation != view->generation;
 		const Bool newerImage = !info.interactive && _inputInfo.interactive && _inputInfo.sequence > info.sequence;
 		ReleaseSRWLockShared(&_inputLock);
-		return newerView || newerImage;
+		return newerImage ? 1 : (newerView ? 2 : 0);
 	}
 	Bool Run()
 	{
@@ -718,16 +724,20 @@ class DisplayPreparation
 			const ULONGLONG started = MonotonicUs();
 			const Int pixels = Int(info.width) * info.height;
 			// Frame-sized scratch reused across frames: each parallel band owns its slice.
-			if (colors.GetCount() < pixels)
+			// Shrink after a much larger frame so a one-off full preview does not keep
+			// hundreds of MB for the dialog's lifetime.
+			if (colors.GetCount() < pixels || colors.GetCount() > pixels * 2)
 			{
+				colors.Reset(); converted.Reset();
 				colors.Resize(pixels) iferr_return;
 				converted.Resize(pixels) iferr_return;
 			}
+			const Bool allowViewPreemption = _viewPreemptions < kMaxViewPreemptions;
             maxon::StrongRef<PreparedPreviewFrame> prepared=NewObj(PreparedPreviewFrame) iferr_return;
             prepared->info=info;
             prepared->rgb.Resize(pixels*3) iferr_return;
             prepared->rgba.Resize(pixels*4) iferr_return;
-			// 0 running, 1 stop, 2 superseded, 3 non-finite input.
+			// 0 running, 1 stop, 2 superseded by image, 3 non-finite input, 4 superseded by Look.
 			volatile LONG outcome = 0;
 			constexpr Int32 bandRows = 8;
 			const Int32 bands = (info.height + bandRows - 1) / bandRows;
@@ -746,9 +756,9 @@ class DisplayPreparation
 					InterlockedCompareExchange(&outcome, 1, 0);
 					return maxon::OK;
 				}
-				if (Superseded(info, view))
+				if (const Int32 reason = Superseded(info, view, allowViewPreemption))
 				{
-					InterlockedCompareExchange(&outcome, 2, 0);
+					InterlockedCompareExchange(&outcome, reason == 2 ? 4 : 2, 0);
 					return maxon::OK;
 				}
 				const Int32 row = band * bandRows, rows = Min(bandRows, info.height - row), count = info.width * rows;
@@ -787,8 +797,11 @@ class DisplayPreparation
 				return true;
 			if (result == 3)
 				return false;
-			if (result == 2)
+			if (result == 2 || result == 4)
+			{
+				if (result == 4) ++_viewPreemptions;
 				continue;
+			}
 			Trace(kTraceColorUs,
 						nullptr,
 						0,
@@ -804,6 +817,7 @@ class DisplayPreparation
 			if (InterlockedCompareExchange(&_stop, 0, 0))
 				return true;
 			AcquireSRWLockExclusive(&_outputLock);
+			_viewPreemptions = 0; // a frame was published
 			maxon::Swap(prepared, _output);
 			InterlockedExchange(&_ready, 1);
 			ReleaseSRWLockExclusive(&_outputLock);
@@ -961,6 +975,7 @@ class PreviewDialog final : public GeDialog
  HistogramArea _histogram;
  ULONGLONG _histogramTick=0;
  UInt64 _histogramPresentation=0;
+ Bool _histogramPending=false; // a throttled frame still needs its histogram
  SquareViewButton _settingsButton,_channelButtons[4];
  Int32 _selectedChannel=2;
  Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
@@ -1469,10 +1484,10 @@ class PreviewDialog final : public GeDialog
         // Main/noDraw after publication; at most ~10 Hz while samples stream in.
         const ULONGLONG now=GetTickCount64();
         const auto frame=PublishedFrame();
-        if(!frame || frame->rgb.GetCount()!=Int(frame->info.width)*frame->info.height*3)return;
+        if(!frame || frame->rgb.GetCount()!=Int(frame->info.width)*frame->info.height*3){_histogramPending=false;return;}
         const Bool newLook=frame->info.presentation!=_histogramPresentation;
-        if(!newLook && now-_histogramTick<100)return;
-        _histogramTick=now;_histogramPresentation=frame->info.presentation;
+        if(!newLook && now-_histogramTick<100){_histogramPending=true;SetTimer(20);return;} // Timer catches up the last frame
+        _histogramTick=now;_histogramPresentation=frame->info.presentation;_histogramPending=false;
         _histogram.Update(frame->rgb.GetFirst(),Int(frame->info.width)*frame->info.height);
         _histogram.Redraw();
     }
@@ -1892,7 +1907,7 @@ class PreviewDialog final : public GeDialog
 		SyncRenderControls(active);
 		Int32 samples = 1024, device = 1, divisor = 2;
 		GetInt32(kScale, divisor);
-		GetInt32(kSamples, samples);
+		GetInt32(kSamples, samples); samples = EffectiveIprSamples(active, samples);
 		GetInt32(kDevice, device);
 		if (samples < 1 || samples > 1048576 || device < 0 || device > 1)
 			return false;
@@ -2105,7 +2120,7 @@ class PreviewDialog final : public GeDialog
 		if(GeIsMainThreadAndNoDrawThread())SyncRenderControls(document);
 		Int32 divisor = 1, samples = 32, device = 0, edge = 192, interactiveSamples = 4;
 		GetInt32(kScale, divisor);
-		GetInt32(kSamples, samples);
+		GetInt32(kSamples, samples); samples = EffectiveIprSamples(document, samples);
 		GetInt32(kDevice, device);
 		GetInt32(kInteractiveEdge, edge);
 		GetInt32(kInteractiveSamples, interactiveSamples);
@@ -3010,6 +3025,7 @@ public:
 		PumpWorkerFault();
 		ConsumeAck();
 		PumpPause();
+		if(_histogramPending)UpdateHistogram();
 		if(auto* doc=GetActiveDocument()) {
             auto* settings=FindRenderSettings(doc);
             const auto options=presentation::Read(settings?settings->GetDataInstance():nullptr);
@@ -3018,7 +3034,7 @@ public:
         Observe(2); // Data/graphs in no-draw context; motion fallback for hidden viewports.
 		PumpPresentation();
         DrainCompletion();
-        if(!_pending && !_stopRequested && !_displayActive && !_prepare.HasPendingFrame()) {
+        if(!_pending && !_stopRequested && !_displayActive && !_histogramPending && !_prepare.HasPendingFrame()) {
             _prepare.StopAsync();if(_prepare.JoinIfFinished())SetTimer(0);
         }
     }

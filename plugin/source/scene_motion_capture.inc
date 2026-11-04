@@ -41,6 +41,10 @@ maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false)
 	motionOnly = true;
 	finally { motionOnly = wasMotion; };
 	const Inherited inheritance = Inheritance(object);
+    if(root.curveOn) {
+        CurveObjectFields(root,object,inheritance) iferr_return;
+        return maxon::OK; // No spline/point buffers or SDK interpolation from Draw.
+    }
     if (object->GetType() == Ofpgroup)
     {
         if (root.particleOn) { ParticleObjectFields(root,object,inheritance) iferr_return; }

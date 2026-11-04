@@ -62,6 +62,8 @@ public:
   flags|=DESCFLAGS_DESC::LOADED;return SUPER::GetDDescription(node,desc,flags);
  }
  Bool GetDParameter(const GeListNode* node,const DescID& id,GeData& data,DESCFLAGS_GET& flags) const override {
+  if(node&&id[0].id==Output&&!static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef().GetDataPointer(Output))
+  {data=GeData(Int32(OutputDisplay));flags|=DESCFLAGS_GET::PARAM_GET;return true;} // pre-Output scenes: what OutputMode uses
   if(node&&id[0].id==Summary){const auto* effect=static_cast<const BaseVideoPost*>(node);const auto* renderer=FindRenderSettings(const_cast<BaseDocument*>(effect->GetDocument()));data=GeData(Chain(effect->GetDataInstanceRef(),renderer?renderer->GetDataInstance():nullptr));flags|=DESCFLAGS_GET::PARAM_GET;return true;}
   return SUPER::GetDParameter(node,id,data,flags);
  }
@@ -71,7 +73,8 @@ public:
   const auto& b=static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef();
   if(key==Save)return true;
   if(!b.GetBool(Save,true))return false;
-  if(key==Straight)return b.GetBool(Alpha,true)&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
+  // Straight also shapes the RGB file when only Separate Alpha is written.
+  if(key==Straight)return (b.GetBool(Alpha,true)||b.GetBool(Separate,false))&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
   if(key==Tone||key==Display)return OutputMode(b)==OutputDisplay;
   return true;
  }

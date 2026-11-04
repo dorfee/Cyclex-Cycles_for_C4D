@@ -147,3 +147,16 @@ glue: bounded extraction, RGBA LUT transport и capability gate. Alpha не пр
 цветовое преобразование. SDK/upstream только читались; происхождение/условия —
 [PROVENANCE](../../licenses/PROVENANCE.md), пределы — [materials](materials.md#materialnodes1-подготовленные-исходники).
 Сборка/host/worker/render/tests не запускались.
+
+## H1 native Spline Curves — source only
+
+Public Maxon SDK2026.3 c4d_baseobject.h: GetRealSpline, SplineObject::GetLineObject,
+LineObject points/segments/Free and existing tag Description/Undo. Native interpolation
+is called, not copied/reimplemented. Existing scene capture/MaterialId, inheritance,
+motion noDraw split, delta mailbox/COW retirement and named BuildInfo gates are reused.
+Pinned Cycles scene/hair.{h,cpp}, scene/attribute.h, Object and Blender curves.cpp
+are API references for native Hair position/radius/curve starts/shader/shape sync.
+SDK/upstream untouched; own bounded serialization/state/glue GPL-3.0-or-later.
+No strands simulator, Sweep mesh fallback, private APIs or new renderer. Hair
+GenerateHair/locking/ownership requires a separate source adapter; guides are not
+exported as render hairs. Source review only; no build/host/test/install.

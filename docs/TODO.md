@@ -62,7 +62,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | I6 P2 | HTML inspector спайк — **закрыт** | Мост 3–5 мс, но DPI/вёрстка неприемлемы (наблюдение пользователя); HTML удалён, выбран нативный UI |
 | I7 P2 | RenderView v2 нативно и Post-FX пины | **Этап1 установлен** (раскладка v2, гистограмма, ParallelFor+preemption, Add). Принять: DPI/второй монитор/dock, Look→frame p95 <100 мс на 1920², все прежние controls работают. **Этап2**: Look-цепочка ROADMAP 3б в Render Settings, DescriptionCustomGui/SplineData, колёса, 3D LUT, пин «в файл» на стадию, файл = RenderView для запиненных, view transform один раз |
 | I8 P2 | Принять один профиль Render Settings + IPR only (установлено) | Вкладки без Final/IPR; IPR-only группа; Final quality даёт IPR = Final и блокирует IPR-поля; правка controls не пишет Final в IPR; Final/PV/Team не изменились; старые сцены — документированное изменение IPR без потери значений |
-| M5 P1 | Принять фикс чёрного нового материала (worker tag_used) | Add → Cyclex Material на выделенный куб в живом IPR сразу даёт серый 0.8 без Reload/правки; то же для Particle/pointcloud; `material.values` = Cyclex graph surface; нет лишних рекомпиляций |
+| M5 P1 | Принять фикс чёрного нового материала (worker tag_used) | Add → Cyclex Material на выделенный куб в живом IPR сразу даёт серый 0.8 без Reload/правки; то же для Particle/pointcloud; нет лишних рекомпиляций |
 | A3 P2 | Принять Add-кнопки, вкладки тегов, слайдеры нодов | Add: Material (+назначение, Undo), Camera из вида, Area/Dome RS и native fallback с Cyclex tag, Converter; вкладки Emission/Shape/… в тегах, старые значения сохранены; слайдеры 0.001 и пределы; новый материал без UV Context, UV по умолчанию |
 | L2 P2 | Проверить RS Dome с HDRI | Обычная уличная HDRI (не студийная) видна в фоне и освещает; rotation/flip/mirror ball; asset:// URL и локальный EXR; при отказе — адресная диагностика worker |
 | I5 P2 | Принять подготовленный Pause/resume Test | Native pause + latest request/ACK, тот же worker/Session/samples, current work boundary и безопасный Stop; сценарии ниже |
@@ -89,7 +89,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | M8 P3 | Принять source-only Translucent/Glass/Metallic/Toon | Подготовлены assets/native factories и Material Output links; IPR/Final/CPU/OptiX не проверены. Native viewport default явно диагностируется. Refraction/Glossy/Sheen/Holdout/Ray Portal отдельными узлами остаются будущими |
 | G1 P2 | Общая geometry и native mesh instances | Prototype registry + Instance/Multi-Instance/evaluated Cloner; один upload geometry, stable IDs/material/attributes/rays; matrix-only без vertices resend; удаления/Undo/negative scale, память и nested hierarchy; основа P3 |
 | G2 P3 | Scatter workflow на готовых C4D генераторах | После G1/P3: Cloner/Matrix/Custom Objects с density/masks/seed/orientation/scale, без дубликатов и flattening памяти; сначала публичный evaluated output, собственный scatter-объект не выбран |
-| H1 P2 | Native Spline → Cycles Curves | Общий descriptor точек/сегментов/радиусов/материала/атрибутов; open/closed и taper; Rounded Ribbons/3D Curves, CPU/OptiX, live edits/Undo/Final/NET; не подменять Sweep mesh нативной поддержкой |
+| H1 P2 | Принять source-only Native Spline → Cycles Curves; расширить attributes/cache | Подготовлены CurveDesc1, opt-in Object Tag, SDK spline sampling, native Hair/Object и deltas/retirement; не собрано. Приёмка ниже; UV/image bindings, cache/instances и attrs ещё не подключены |
 | H2 P3 | C4D Hair + Principled Hair Material | После H1: публичный evaluated groom, guides/render-strands различены; Chiang/Huang, melanin/tint/roughness, root-tip/random/intercept, per-strand attrs; без своей симуляции, missing source адресен |
 | V1 P3 | Homogeneous volume materials | Principled Volume/Scatter/Absorption + Volume output/domain внутри mesh, density/units/step/bounds; IPR/Final, material edits; сами Volume Bounce controls не считаются реализацией |
 | V2 P3 | VDB / volume grids | После V1: density/temperature/flame/color, transform/frames/assets и NET, missing grids/cancel/cleanup; готовые Cycles/OIIO/OpenVDB механизмы с проверкой build dependencies, не новый solver |
@@ -98,6 +98,28 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 worker и прежних сцен, отсутствие stale ACK и лишней пересылки geometry. Конкретные
 host/render/performance запуски и численный memory/latency baseline согласуются
 отдельно перед реализацией; PASS по этой сверке не выставлялся.
+
+## Приёмка H1 native Curves (не запускалась)
+
+Контракт — [geometry](reference/geometry.md#curvedesc1-native-spline-source-prepared).
+Подготовлены shared curves contract cases, их запуск/сборка ждут отдельной команды.
+На C4D2026.3/2027 и CPU/OptiX проверить отдельно:
+
+- Старые сцены/теги: Curves OFF, прежний вид, без требования CurveDesc capability;
+  включение у spline, disabled fields на других объектах, units и Undo/Redo/reopen.
+- Open/closed, несколько segments, Bezier/B-Spline/primitive/deformer, углы/швы,
+  root/tip0 и ненулевой radius, negative/nonuniform scale, три native shapes.
+- Назначенный/inherited solid/procedural material и его live edits; unsupported
+  image/UV/Normal binding даёт ошибку до native scene application, без подстановки UV.
+- IPR/Final одного render-doc/time, анимация points/deformer/matrix; матрица и
+  material edits не пересылают неизменённые curve keys. Проверить geometry trace.
+- Удаление/выключение тега/смена документа/Stop, повторное включение/Undo: retirement,
+  payload/VRAM выходят на плато; старый worker отклоняет CurveDesc до вычислений.
+- Empty/degenerate/NaN, malformed counts/starts/radii/transform/properties/material,
+  truncated fields и aggregate budget; нет partial ACK, out-of-bounds и truncation.
+
+H1 runtime не принят. H2 отдельно: evaluated render strands и Principled Hair
+Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guides или Sweep.
 
 ## Приёмка материалов M6–M8 (не запускалась)
 

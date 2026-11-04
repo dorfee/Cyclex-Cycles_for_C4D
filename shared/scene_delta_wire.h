@@ -38,7 +38,8 @@ enum Kind : unsigned
 	Light = 4,
 	Mesh = 5,
 	Settings = 6,
-	Particle = 7
+	Particle = 7,
+	Curves = 8
 };
 struct Key
 {
@@ -103,11 +104,13 @@ Hash(const unsigned char *p, unsigned n, U64 h = 14695981039346656037ull)
 		h = (h ^ U64(p[i])) * 1099511628211ull;
 	return h;
 }
+#include "curve_desc_wire.inc"
 inline unsigned
 ScalarSize(unsigned kind, unsigned field)
 {
 	if (field == 0)
-		return kind >= Object && kind <= Particle ? 4 : 0;
+		return kind >= Object && kind <= Curves ? 4 : 0;
+ if(kind==Curves)return field==curves::Material?8:(field==curves::Transform?48:(field==curves::Properties?16:0));
 	if (kind == Object)
 		return field == 1 ? 48 : (field >= 2 && field <= 7 ? 4 : 0);
 	if (kind == Camera)
@@ -131,6 +134,12 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		return false;
 	if (key.field == 0)
 		return R32(p) <= 1;
+ if(key.kind==Curves) {
+  if(key.field==curves::Material)return R64(p)!=0;
+  if(key.field==curves::Transform)return ValidScalar({key.id,Object,1},p,n);
+  if(key.field==curves::Properties)return R32(p)<=1&&R32(p+4)<=63&&R32(p+8)<=1&&R32(p+12)<=32767;
+  return false;
+ }
 	if ((key.kind == Object && key.field == 2) || key.kind == Settings)
 		return R32(p) <= 1;
 	if (key.kind == Object && key.field >= 3)
@@ -281,6 +290,16 @@ ValidUv(const unsigned char *p, unsigned n)
 		previous = ordinal;
 	}
 	return cursor == n;
+}
+inline bool RequiresCurves(const unsigned char* p,unsigned n)
+{
+ if(!p||n<kHeader||R32(p+24)!=kMagic)return false;
+ unsigned cursor=kHeader;
+ for(unsigned i=0;i<R32(p+56);++i){
+  if(cursor>n||n-cursor<kOperation)return false;
+  const unsigned kind=R32(p+cursor)&65535u,bytes=R32(p+cursor+4);cursor+=kOperation;
+  if(bytes>n-cursor)return false;if(kind==Curves)return true;cursor+=bytes;
+ }return false;
 }
 inline bool RequiresLightDesc(const unsigned char *p,unsigned n)
 {

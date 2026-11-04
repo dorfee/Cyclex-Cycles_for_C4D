@@ -7,17 +7,22 @@
 #include "maxon/graph_helper.h"
 #include "maxon/fid.h"
 
+// Interpolation mode ids of the Maxon gradient knot bundle. GradientSampler needs only
+// T::GetId().GetHashCode() at compile time, so plain LiteralId traits are used instead
+// of MAXON_ATTRIBUTE: an attribute header makes the SDK source processor generate
+// module registration (register.hxx) that this plugin project is not set up for.
+namespace cinecycles::ramp::ids
+{
+struct NONE { static constexpr maxon::LiteralId GetId() { return maxon::LiteralId("none"); } };
+struct LINEAR { static constexpr maxon::LiteralId GetId() { return maxon::LiteralId("linearknot"); } };
+struct SMOOTH { static constexpr maxon::LiteralId GetId() { return maxon::LiteralId("smoothknot"); } };
+struct BLEND { static constexpr maxon::LiteralId GetId() { return maxon::LiteralId("blend"); } };
+struct CUBIC { static constexpr maxon::LiteralId GetId() { return maxon::LiteralId("cubicknot"); } };
+struct BIAS { static constexpr maxon::LiteralId GetId() { return maxon::LiteralId("cubicbias"); } };
+}
+
 namespace cinecycles::ramp
 {
-namespace ids {
-MAXON_RESOURCE_DATABASE_SCOPE("org.cinecycles.datatype.portbundle.gradient");
-MAXON_ATTRIBUTE(void, NONE, "none");
-MAXON_ATTRIBUTE(void, LINEAR, "linearknot");
-MAXON_ATTRIBUTE(void, SMOOTH, "smoothknot");
-MAXON_ATTRIBUTE(void, BLEND, "blend");
-MAXON_ATTRIBUTE(void, CUBIC, "cubicknot");
-MAXON_ATTRIBUTE(void, BIAS, "cubicbias");
-}
 inline maxon::Result<void> Bake(const maxon::GraphNode& bundle,maxon::BaseArray<cinema::UChar>& bytes)
 {
  iferr_scope;
@@ -50,9 +55,7 @@ inline maxon::Result<void> Bake(const maxon::GraphNode& bundle,maxon::BaseArray<
  }) iferr_return;
  if(knots.IsEmpty())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Color Ramp needs at least one knot."_s);
  positions.Sort() iferr_return;
- using N=decltype(ids::NONE);using L=decltype(ids::LINEAR);using S=decltype(ids::SMOOTH);
- using B=decltype(ids::BLEND);using C=decltype(ids::CUBIC);using H=decltype(ids::BIAS);
- static const maxon::GradientSampler<N,L,S,B,C,H> sampler;
+ static const maxon::GradientSampler<ids::NONE,ids::LINEAR,ids::SMOOTH,ids::BLEND,ids::CUBIC,ids::BIAS> sampler;
  bytes.Resize(256*16) iferr_return;
  for(cinema::UInt32 i=0;i<256;++i) {
   const auto value=sampler.Sample<maxon::ColorA32>(maxon::Float32(i)/255,positions,

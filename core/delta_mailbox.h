@@ -202,9 +202,9 @@ class Mailbox
 		return presence && presence->key.id && presence->value && presence->value->size == 4 &&
 				!R32(presence->value->data);
 	}
-    bool InactiveParticle(U64 id) const // Caller holds _lock.
+    bool InactiveParticle(U64 id,unsigned kind=Particle) const // Caller holds _lock.
     {
-        const Slot *presence = Find({id, Particle, 0});
+        const Slot *presence = Find({id, kind, 0});
         return presence && presence->key.id && presence->value && presence->value->size == 4 &&
             !R32(presence->value->data);
     }
@@ -291,7 +291,7 @@ public:
             const auto& slot = _slots[i];
             if (!slot.value || (slot.key.kind == Particle && slot.key.id == id) ||
                 (slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
-                (slot.key.kind == Particle && slot.key.field && InactiveParticle(slot.key.id)) ||
+                ((slot.key.kind == Particle || slot.key.kind == Curves) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)) ||
                 !ActiveMaterialSocket(slot)) continue;
             bytes += kOperation + slot.value->size;
         }
@@ -334,7 +334,7 @@ public:
 		}
 		unsigned tombstones = 0;
 		for (unsigned i = 0; i < count; ++i)
-			if ((fields[i].key.kind == Object || fields[i].key.kind == Particle) && !fields[i].key.field && fields[i].size == 4 &&
+			if ((fields[i].key.kind == Object || fields[i].key.kind == Particle || fields[i].key.kind == Curves) && !fields[i].key.field && fields[i].size == 4 &&
 					fields[i].data && !R32(fields[i].data)) ++tombstones;
 		auto **retiredMeshes = tombstones ? static_cast<Blob **>(HeapAlloc(GetProcessHeap(), 0,
 				SIZE_T(tombstones) * 28 * sizeof(Blob *))) : nullptr;
@@ -387,11 +387,11 @@ public:
                     if (!fields[i].key.field && fields[i].size == 4 && fields[i].data && !R32(fields[i].data))
                     {
                         const bool mesh = fields[i].key.kind == Object && InactiveMesh(fields[i].key.id);
-                        const bool particle = fields[i].key.kind == Particle && InactiveParticle(fields[i].key.id);
+                        const bool particle = (fields[i].key.kind == Particle || fields[i].key.kind == Curves) && InactiveParticle(fields[i].key.id,fields[i].key.kind);
                         if (!mesh && !particle) continue;
                         for (unsigned field = 1; field <= (mesh ? 5u : 14u); ++field)
                         {
-                            auto *slot = Find({fields[i].key.id, mesh ? Mesh : Particle, field});
+                            auto *slot = Find({fields[i].key.id, mesh ? Mesh : fields[i].key.kind, field});
                             if (!slot || !slot->key.id) continue;
                             if (slot->value) { retiredMeshes[retiredCount++] = slot->value; slot->value = nullptr; changed = true; }
                             if (slot->ack) { retiredMeshes[retiredCount++] = slot->ack; slot->ack = nullptr; }
@@ -539,7 +539,7 @@ public:
 			const Slot& slot = _slots[i];
 			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot) ||
 					(slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
-                    (slot.key.kind == Particle && slot.key.field && InactiveParticle(slot.key.id)))
+                    ((slot.key.kind == Particle || slot.key.kind == Curves) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)))
 				continue;
 			_sent[_sentCount++] = { slot.key, slot.value, slot.ack };
 			Blob::Keep(slot.value);
@@ -657,7 +657,7 @@ public:
 			// Do not reattach a large old mesh ACK after the main thread has
 			// retired its entity. Sent releases those refs on the transport thread.
 			if ((_sent[i].key.kind == Mesh && InactiveMesh(_sent[i].key.id)) ||
-                (_sent[i].key.kind == Particle && _sent[i].key.field && InactiveParticle(_sent[i].key.id))) continue;
+                ((_sent[i].key.kind == Particle || _sent[i].key.kind == Curves) && _sent[i].key.field && InactiveParticle(_sent[i].key.id,_sent[i].key.kind))) continue;
 			Blob::Keep(_sent[i].value);
 			Blob *old = slot->ack;
 			slot->ack = _sent[i].value;

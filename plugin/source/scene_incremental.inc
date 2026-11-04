@@ -74,6 +74,10 @@ struct IncrementalScene
 		maxon::HashMap<String, Int> lightLookup;
 		Bool moDataLights = false, generatedPresent = false, generatedOn = false, lightRegistryRegistered = false;
 		String lightDiagnostic;
+        Bool curveKnown=false,curveOn=false;
+        UInt64 curveBytes=0,curveHash=0,curveMaterial=0,curveStamp=0;
+        Matrix curveLocal;
+        const SplineObject* curveIdentity=nullptr; // Compare only after fresh main-thread lookup.
         Bool particleKnown = false, particleOn = false;
         UInt64 particleBytes = 0;
         String particleWarning;
@@ -301,7 +305,6 @@ struct IncrementalScene
 		if (!ownGraph)
 		{
 			const UInt32 slot = controls.MaterialSlot(source) iferr_return;
-			MaterialValuesDiagnostic(source, id, "legacy channels (no Cyclex/foreign graph)", controls.materials[slot], controls.materials[slot]);
 			return LegacyMaterialFields(draft, id, controls.materials[slot]);
 		}
 		namespace m = delta::material;
@@ -321,7 +324,6 @@ struct IncrementalScene
 			auto v = surface.values;
 			v.color = controls.Linear(v.color);
 			v.emission = controls.Linear(v.emission);
-			MaterialValuesDiagnostic(source, id, cinecyclesGraph ? "Cyclex graph surface" : "foreign graph surface", surface.values, v);
 			auto finite = [](const Vector& c) -> Bool
 			{ return c.x >= -1.0e9 && c.x <= 1.0e9 && c.y >= -1.0e9 && c.y <= 1.0e9 && c.z >= -1.0e9 && c.z <= 1.0e9; };
 			if (!finite(v.color) || !finite(v.emission))
@@ -429,25 +431,6 @@ struct IncrementalScene
 			AppendField(draft, { id, delta::Material, m::Field(parameter.node, parameter.socket) }, value.GetFirst(), value.GetCount()) iferr_return;
 		}
 		return maxon::OK;
-	}
-	// Investigation of "new Cyclex material renders black until Base Color is edited":
-	// records what each translation actually sends (route, authored and linear base
-	// color, metallic/roughness/alpha/transmission/emission). Identical repeats are
-	// aggregated by Feedback; no graph/document access beyond the given values.
-	void MaterialValuesDiagnostic(BaseMaterial *source, UInt64 id, const char *route,
-		const MaterialValues& authored, const MaterialValues& linear)
-	{
-		if (referenceOnly || !GeIsMainThreadAndNoDrawThread()) return;
-		const auto f = [](Float v) { return String::FloatToString(v); };
-		const auto c = [&](const Vector& x) { return String("[") + f(x.x) + String(",") + f(x.y) + String(",") + f(x.z) + String("]"); };
-		FeedbackContext context; context.document = document->GetDocumentName().GetString();
-		context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0); context.entity = id;
-		context.path = source ? source->GetName() : String("default");
-		Feedback(FeedbackLevel::Info, "material.values"_s, String(route) + String(" base=") + c(authored.color) +
-			String(" linear=") + c(linear.color) + String(" metallic=") + f(authored.metallic) + String(" roughness=") + f(authored.roughness) +
-			String(" alpha=") + f(authored.alpha) + String(" transmission=") + f(authored.transmission) +
-			String(" emission=") + c(linear.emission) + String("x") + f(authored.emissionStrength) +
-			String(" principled=") + String::IntToString(authored.principled ? 1 : 0), context);
 	}
 	void MaterialDiagnostic(const String& message)
 	{
@@ -568,7 +551,7 @@ struct IncrementalScene
 			}
 		}
 	}
-	Bool MaterialRetryDue(const MaterialSource& item, UInt64 now) const
+	Bool MaterialRetryDue(const MaterialSource& item, UInt64 now, Bool prioritized = false) const
 	{
 		// Retain the conservative recovery sweep, including global IO queue
 		// capacity freed by jobs belonging to another scene and asset retries.
@@ -577,11 +560,11 @@ struct IncrementalScene
 		// Healthy materials are covered by DATA dirty + graph modification stamps;
 		// their full re-translation was the dominant main-thread cost (every visit
 		// once a scene has more than ~25 materials), so their sweep is slow.
-		const UInt64 interval = (item.imagePending || item.placeholder || item.deferred) ? 2000 : 30000;
+		const UInt64 interval = (prioritized || item.imagePending || item.placeholder || item.deferred) ? 2000 : 30000; // selected = being authored
 		return (now >= item.lastCheck && now - item.lastCheck >= interval) ||
 			(item.imagePending && item.imageRevision != materialImageRevision);
 	}
-	maxon::Result<void> CheckMaterial(BaseMaterial *source, MaterialSource& item, UInt64 now, Bool force = false)
+	maxon::Result<void> CheckMaterial(BaseMaterial *source, MaterialSource& item, UInt64 now, Bool force = false, Bool prioritized = false)
 	{
 		iferr_scope;
 		// Selected materials are also present in the background registry. Visit
@@ -597,8 +580,8 @@ struct IncrementalScene
 			stamp != item.graphStamp;
 		// At most one pure recovery-sweep translation per pass (image completions are
 		// not capped); a skipped one stays due and is retried on the next pass.
-		Bool sweep = !changed && MaterialRetryDue(item, now);
-		if (sweep && pollingMaterials && !item.imagePending && sweepTranslations >= 1) sweep = false;
+		Bool sweep = !changed && MaterialRetryDue(item, now, prioritized);
+		if (sweep && pollingMaterials && !item.imagePending && !prioritized && sweepTranslations >= 1) sweep = false;
 		if (changed || sweep)
 		{
 			if (sweep && pollingMaterials) ++sweepTranslations;
@@ -632,7 +615,7 @@ struct IncrementalScene
 			auto *material = static_cast<BaseMaterial *>(selected->GetIndex(i));
 			const UInt64 id = MaterialId(material) iferr_return;
 			(void)id;
-			if (Int *index = materialLookup.FindValue(material)) { CheckMaterial(material, materials[*index], now, full) iferr_return; }
+			if (Int *index = materialLookup.FindValue(material)) { CheckMaterial(material, materials[*index], now, full, true) iferr_return; }
 		}
 		Int visited = 0, backgroundChecked = 0;
 		// A slow selected capture must not starve the rotating registry forever.
@@ -651,6 +634,7 @@ struct IncrementalScene
 			for (const auto& root : roots) if (root.active)
 				for (const auto& surface : root.surfaces)
 					for (UInt64 id : surface.bindings) referenced = referenced || id == item.id;
+            for(const auto& root:roots)if(root.active&&root.curveOn&&root.curveMaterial==item.id)referenced=true;
 			if (!referenced && item.active)
 			{
 				Word(delta::Material, item.id, 0, 0) iferr_return; item.active = false;
@@ -2051,6 +2035,7 @@ struct IncrementalScene
 		root.surfaces.Reset();
 		return maxon::OK;
 	}
+	#include "scene_curves.inc"
 	#include "scene_motion_capture.inc"
 	maxon::Result<void> CheckRoot(Root& root)
 	{
@@ -2091,7 +2076,13 @@ struct IncrementalScene
 		const UInt64 now = GetTickCount64();
 		root.lastCheck = now;
 		++stats.checked;
-        if (object->GetType() == Ofpgroup)
+        if(!(object->GetInfo()&OBJECT_ISSPLINE) && root.curveOn){RetireCurve(root) iferr_return;}
+        if(object->GetInfo()&OBJECT_ISSPLINE) {
+            WaitingCache(root,false);
+            if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
+            CurveFields(root,object,inheritance,forceGeometry) iferr_return;
+        }
+        else if (object->GetType() == Ofpgroup)
         {
             WaitingCache(root,false);
             if (!root.surfaces.IsEmpty()) { RetireSurfaces(root) iferr_return; }
@@ -2253,6 +2244,7 @@ struct IncrementalScene
 			{
                 RetireSurfaces(root) iferr_return;
                 RetireParticles(root) iferr_return;
+                RetireCurve(root) iferr_return;
                 if (root.particleWarning.IsPopulated() && !referenceOnly)
                     FeedbackResolved("particle.capture"_s,root.particleContext);
                 root.particleWarning = String();
@@ -2810,6 +2802,7 @@ CaptureIncrementalReference(IncrementalScene *live,
 				return false;
 			root.link->SetLink(source);
 			root.id = original.id;
+            root.curveKnown=original.curveKnown;
 			root.light = original.light;
 			root.index = index;
 			if (root.light)

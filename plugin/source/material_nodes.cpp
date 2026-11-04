@@ -45,12 +45,14 @@
 #include "maxon/gfx_image_pixelhandler.h"
 #include "maxon/gfx_image_colorprofile.h"
 #include "maxon/datetime.h"
+// Maxon headers (gradientmath/graph_helper) must precede <windows.h>; the SDK
+// detect_win_macros check rejects a Maxon include after Windows macros.
+#include "material_gradient.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include "../../shared/material_graph_wire.h"
-#include "material_gradient.h"
 
 namespace cinecycles
 {
@@ -475,12 +477,14 @@ MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
  return maxon::nodes::DescriptionFinalizers::EntryType([](const maxon::nodes::MutableRoot& root)->maxon::Result<void> {
   iferr_scope;
   const auto bundle=root.GetInputs().FindPort(maxon::Id("gradient")) iferr_return;
+  maxon::InternedId linear;
+  linear.Init(maxon::Id("linearknot")) iferr_return; // == ramp::ids::LINEAR
   for(Int i=0;i<2;++i) {
    const auto knot=bundle.FindPort(maxon::Id(i?"_1":"_0")) iferr_return;
    if(!knot)continue;
    knot.FindPort(maxon::Id("color")).SetPortValue(maxon::ColorA(i?1.0:0.0,i?1.0:0.0,i?1.0:0.0,1.0)) iferr_return;
    knot.FindPort(maxon::Id("position")).SetPortValue(maxon::Float(i)) iferr_return;
-   knot.FindPort(maxon::Id("interpolation")).SetPortValue(ramp::ids::LINEAR.Get()) iferr_return;
+   knot.FindPort(maxon::Id("interpolation")).SetPortValue(linear) iferr_return;
   }
   return maxon::OK;
  });

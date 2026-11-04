@@ -371,12 +371,13 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     if (delta_model) {
       const ccl::thread_scoped_lock scene_lock(session.scene->mutex);
       const auto mesh_before=job.delta_scene.meshUploads;
+      const auto curves_before=job.delta_scene.curveUploads;
       const auto graphs_before=job.delta_scene.materialStructures, sockets_before=job.delta_scene.materialSocketUpdates;
       const auto properties_before=job.delta_scene.objectPropertyUpdates;
       const auto assignments_before=job.delta_scene.assignmentUpdates, metadata_before=job.delta_scene.bindingMetadataUpdates;
       job.delta_scene.Sync(*session.scene,*delta_model,job.delta_previous.get());
       job.delta_previous=delta_model;
-      trace_timing(job.delta_scene.meshUploads==mesh_before ? "delta_geometry_retained" : "delta_mesh_changed",revision);
+      trace_timing(job.delta_scene.meshUploads!=mesh_before ? "delta_mesh_changed" : (job.delta_scene.curveUploads!=curves_before ? "delta_curves_changed" : "delta_geometry_retained"),revision);
       trace_timing("material_graphs_changed",revision,unsigned(job.delta_scene.materialStructures-graphs_before));
       trace_timing("material_sockets_changed",revision,unsigned(job.delta_scene.materialSocketUpdates-sockets_before));
       trace_timing("object_properties_changed",revision,unsigned(job.delta_scene.objectPropertyUpdates-properties_before));
@@ -686,7 +687,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe.value,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=1";
+          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=1 CurveDesc=1";
           Bytes bytes(sizeof(info));std::memcpy(bytes.data(),info,sizeof(info));
           send(pipe.value,p::MessageType::BuildInfo,session_id,h.request_id,bytes);
         }

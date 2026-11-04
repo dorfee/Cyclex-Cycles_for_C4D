@@ -4,6 +4,48 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## Собрано 2026-11-04, не установлено агентом — local-20261104-130535-391
+
+- По команде пользователя Release Plugin+Worker: build/manual/20261104-130535-391-all,
+  complete=true, observed inputs unchanged, 0 compile errors (plugin/worker).
+  Cyclex.xdl64 SHA 2AEE7B72ED487F98E8601137BE616AE81220449AB81271CE2CCBBB43AD70958A;
+  worker local-worker-20261104-130535-391 SHA
+  6CC5746DB055AC63655023D9D7970C2B4B65C9D5139C1C28C540389D29D64475.
+  Включает M6–M8 (коммит 89f7fd8), ревью-исправления f86ec01 и H1 Curves (ниже).
+- Первые четыре попытки упали на коде M6–M8, ранее не компилировавшемся; исправлено:
+  MAXON_ATTRIBUTE в material_gradient.h запускал генерацию module registration
+  (register.hxx), под которую проект не настроен → режимы интерполяции стали
+  LiteralId-traits (GradientSampler нужен только GetId().GetHashCode()); Maxon
+  headers material_gradient.h подключены до `<windows.h>` (detect_win_macros);
+  `final` снят с компонента GradientPreview. Логи: build/logs/manual/20261104-13*.
+  Замену выполняет пользователь; тестов/host запусков агент не делал.
+
+## H1 native Spline Curves — исходники 2026-11-04, без сборки
+
+- Подготовлен opt-in Object Tag → SplineObject::GetLineObject → owned CurveDesc1 →
+  native Cycles Hair/Object. Root/Tip Radius, Rounded Ribbons/3D Curves/Linear,
+  segments/closed, local keys/radii + transform + single inherited material,
+  visibility/rays/holdout/pass ID. Default OFF; Sweep profiles сами не включаются.
+- Geometry hash/stamps и отдельный matrix/props delta; Draw не читает points и не
+  вызывает spline interpolation. Material reference удерживается; tombstone
+  освобождает curve payload в mailbox/model и Hair/Object в worker. Новый
+  CurveDesc=1 проверяется перед отправкой; старые scenes без opt-in не требуют его.
+- Добавлены bounds/finite/domain проверки и исходники shared contract cases, включая
+  tombstone/pruning и запрет неполного восстановления; они не запускались. Native readback проверяет keys/radius/starts/shader/transform/
+  properties; geometry trace учитывает curve uploads. Source review и diff only.
+- Это H1 foundation, не закрытая приёмка: cache/Cloner instances и strand attrs не
+  подключены; image/UV/Normal binding на curves адресно отклоняется. Closed seam
+  и cubic interpolation требуют визуальной проверки. Один material на объект.
+- H2 Hair render-strands и Principled Hair **ещё не реализованы**. Public lib_hair.h
+  различает GetGuides/GetDynamicGuides и GenerateHair; guides не выданы за готовый
+  groom. Следующий адаптер должен установить lock/ownership, render-doc context и
+  снять bounded snapshot готовых strands, без симуляции из Draw. Particle Custom
+  Objects/typed User Data этим не реализованы; прежние PointCloud paths сохранены.
+- Состояние/границы: [geometry](reference/geometry.md), приёмка H1/H2 в TODO.
+  Backup перед правками: build/backups/curves-source-before-20261104-010856.zip.
+  Текущая установленная пара не менялась; **build/test/host/IPR/Final/install не
+  запускались**, новых результатов CPU/OptiX/C4D2027 нет.
+
 ## Материалы M6–M8 — подготовлены только исходники 2026-11-04
 
 - По текущему поручению добавлены 14 входов существующих Principled/Standard
@@ -177,6 +219,18 @@
 Статус каждого пункта: исходники → собрано → установлено пользователем. Агент
 тестов/render-сценариев не запускал; наблюдения ниже отмечены источником.
 
+**Ревью коммита f86ec01 (2026-11-04), исправления только в исходниках, не собраны:**
+«Final quality» теперь меняет и число сэмплов IPR (EffectiveIprSamples в Test и
+legacy); вытеснение подготовки кадра новым Look ограничено двумя подряд (кадр
+публикуется и во время drag), вытеснение full-кадра interactive-кадром — как раньше;
+scratch подготовки ужимается после большого кадра; гистограмма досчитывает
+пропущенный по частоте последний кадр через Timer; Save Here: Straight активен и при
+Separate Alpha, сцены без параметра Output Color сохраняют Display (не Scene Linear);
+выделенный в Material Manager материал — recovery sweep 2 с без лимита, остальные
+30 с; диагностика `material.values` удалена; текст `render.alpha_source` различает
+Cinema Save и Save Here. Оставлено осознанно: Alpha Channel/Save Here Alpha делают
+фон прозрачным и в IPR (WYSIWYG с файлом).
+
 - **RenderView Test, нативный v2 (I7 этап 1).** Раскладка по
   Cinecycles/Cyclex-RenderView-v2.html: toolbar (каналы, камера, zoom/Fit/1:1, Add,
   Save PNG, toggle inspector) / изображение + inspector (гистограмма, вкладки Look,
@@ -208,7 +262,7 @@
   Cyclex материал чёрный до правки Base Color, после Reload нормальный. MCP-чтение:
   граф цел, base 0.8. Причина: pinned Cycles компилирует шейдер с reference_count 0
   пустым SVM; worker теперь вызывает `Shader::tag_used` перед `set_used_shaders`
-  (меш, pointcloud), как Blender. Диагностика Feedback `material.values`.
+  (меш, pointcloud), как Blender. Временная диагностика `material.values` удалена после ревью 2026-11-04.
   Наблюдение пользователя после установки 205846-914: в журнале новые материалы
   приходят как Cyclex graph surface base 0.8; визуальное подтверждение не записано.
 - **Add в RenderView.** Cyclex Material (+назначение на выделенные, UVW, Undo),

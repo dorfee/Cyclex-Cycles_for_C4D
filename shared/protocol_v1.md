@@ -73,3 +73,15 @@ the existing absolute-value delta fields; actual schema is material_graph_wire.h
 material_nodes_ext_wire.inc. Units/defaults and deliberate mode limits are in
 [materials](../docs/reference/materials.md#materialnodes1-подготовленные-исходники).
 Not built/tested/installed by this source preparation.
+
+## CurveDesc v1 (source prepared)
+
+Named token `CurveDesc=1`, Kind8, fields0..4: presence, geometry, material, transform,
+properties. Boundaries/layout are defined in curve_desc_wire.inc; no native Hair/
+Spline objects enter IPC. Every revision is gated before submission, old scenes
+without opted-in curves do not require this token. Decoder/model validate geometry
+and cross-field resources before native application. Tombstones retire buffered
+payloads while in-flight ACK references keep their existing lifetime guarantees.
+MaterialDesc6/ParticleSetDesc1/envelope1 are unchanged. Details/limitations:
+[geometry](../docs/reference/geometry.md#curvedesc1-native-spline-source-prepared).
+Prepared only; no compatibility/render PASS claimed.

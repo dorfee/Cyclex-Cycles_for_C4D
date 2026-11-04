@@ -1294,7 +1294,7 @@ class PreviewDialog final : public GeDialog
 		SyncRenderControls(active);
 		Int32 samples = 1024, device = 1, divisor = 2;
 		GetInt32(kScale, divisor);
-		GetInt32(kSamples, samples);
+		GetInt32(kSamples, samples); samples = EffectiveIprSamples(active, samples);
 		GetInt32(kDevice, device);
 		if (samples < 1 || samples > 1048576 || device < 0 || device > 1)
 			return false;
@@ -1524,7 +1524,7 @@ class PreviewDialog final : public GeDialog
 		if(GeIsMainThreadAndNoDrawThread())SyncRenderControls(document);
 		Int32 divisor = 1, samples = 32, device = 0, edge = 192, interactiveSamples = 4;
 		GetInt32(kScale, divisor);
-		GetInt32(kSamples, samples);
+		GetInt32(kSamples, samples); samples = EffectiveIprSamples(document, samples);
 		GetInt32(kDevice, device);
 		GetInt32(kInteractiveEdge, edge);
 		GetInt32(kInteractiveSamples, interactiveSamples);

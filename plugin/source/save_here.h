@@ -10,6 +10,9 @@ constexpr Int32 Save=1000,File=1001,Format=1002,Depth=1003,Alpha=1004,Straight=1
 // Output color: 0 Auto (EXR -> Scene Linear, PNG -> Display), 1 Display, 2 Scene Linear.
 constexpr Int32 OutputAuto=0,OutputDisplay=1,OutputLinear=2;
 inline Int32 OutputMode(const BaseContainer& b){
+ // Effects saved before Output Color existed keep their former display-referred
+ // output; only new effects (Init writes Auto) follow the EXR -> Scene Linear rule.
+ if(!b.GetDataPointer(Output))return OutputDisplay;
  const Int32 mode=b.GetInt32(Output,OutputAuto);
  if(mode==OutputDisplay||mode==OutputLinear)return mode;
  return b.GetInt32(Format,FILTER_PNG)==FILTER_EXR?OutputLinear:OutputDisplay;

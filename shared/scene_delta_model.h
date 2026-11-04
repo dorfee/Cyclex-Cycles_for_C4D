@@ -67,7 +67,7 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		Key key{ R64(p + cursor + 8), R32(p + cursor) & 65535u, R32(p + cursor) >> 16 };
 		const unsigned n = R32(p + cursor + 4);
 		cursor += kOperation;
-	if (!key.id || key.kind < Object || key.kind > Particle || n > size - cursor || !keys.insert(key).second)
+	if (!key.id || key.kind < Object || key.kind > Curves || n > size - cursor || !keys.insert(key).second)
 		return fail("Invalid or duplicate field");
 	if (!allowObjectProperties && key.kind == Object && key.field >= 3)
 		return fail("Object properties not negotiated");
@@ -87,6 +87,10 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
         {render::Settings settings;if(!render::Decode(p+cursor,n,settings)){error="Invalid renderer settings";return false;}}
         else if (key.kind == Settings && key.field == render::kJobField)
         {render::Job job;if(!render::Decode(p+cursor,n,job)){error="Invalid render window/job";return false;}}
+        else if(key.kind==Curves) {
+            if(key.field==curves::Geometry) {if(!curves::Valid(p+cursor,n))return fail("Invalid CurveDesc geometry");}
+            else if(!ValidScalar(key,p+cursor,n))return fail("Invalid CurveDesc scalar/transform/properties");
+        }
 		else if (key.kind == Particle)
         {
             if (ScalarSize(Particle, key.field))
@@ -254,7 +258,7 @@ struct Model
 			error = "Camera incomplete";
 			return false;
 		}
-        U64 particleBytes = 0;
+        U64 particleBytes = 0,curveBytes=0;
 		if ((Get(Camera,1,4)||Get(Camera,1,5)||Get(Camera,1,6)) && (!Get(Camera,1,4)||!Get(Camera,1,5)||!Get(Camera,1,6)))
   { error="Extended camera incomplete";return false; }
   for (const auto& [key, value] : fields)
@@ -324,6 +328,25 @@ struct Model
 						return false;
 					}
 			}
+            if(key.kind==Curves && key.field==0 && R32(value->data())) {
+                for(unsigned field=1;field<=curves::Properties;++field)if(!Get(Curves,key.id,field))
+                    {error="Incomplete CurveDesc";return false;}
+                const auto* geometry=Get(Curves,key.id,curves::Geometry);
+                const auto* binding=Get(Curves,key.id,curves::Material);
+                const bool sameGeometry=previous&&previous->Get(Curves,key.id,curves::Geometry)==geometry;
+                if((!sameGeometry&&!curves::Valid(geometry->data(),unsigned(geometry->size())))||
+                   !ValidScalar({key.id,Curves,curves::Material},binding->data(),unsigned(binding->size()))||
+                   !Present(Material,R64(Get(Curves,key.id,curves::Material)->data())))
+                    {error="Invalid curve geometry/material";return false;}
+                for(unsigned field=curves::Transform;field<=curves::Properties;++field) {
+                    const auto* v=Get(Curves,key.id,field);
+                    if(!ValidScalar({key.id,Curves,field},v->data(),unsigned(v->size())))
+                        {error="Invalid retained curve properties/transform";return false;}
+                }
+                if(const auto* graph=Get(Material,R64(binding->data()),material::kGraphField))
+                    if(material::NeedsBinding(graph->data())){error="Curves: image/UV/normal material binding is not connected";return false;}
+                curveBytes+=geometry->size();if(curveBytes>curves::kBudget){error="Curve payload exceeds 64 MiB";return false;}
+            }
             if (key.kind == Particle && key.field == 0 && R32(value->data()))
             {
                 // Validate retained arrays too: a count-only delta must not ACK
@@ -437,11 +460,11 @@ struct Model
 					it = candidate.fields.erase(it);
 			}
         for (const auto& op : t.operations)
-            if (op.key.kind == Particle && op.key.field == 0 && !R32(op.value->data()) &&
-                !candidate.Present(Particle, op.key.id))
+            if ((op.key.kind == Particle || op.key.kind == Curves) && op.key.field == 0 && !R32(op.value->data()) &&
+                !candidate.Present(op.key.kind, op.key.id))
             {
-                auto it = candidate.fields.lower_bound({op.key.id, Particle, 1});
-                while (it != candidate.fields.end() && it->first.kind == Particle && it->first.id == op.key.id)
+                auto it = candidate.fields.lower_bound({op.key.id, op.key.kind, 1});
+                while (it != candidate.fields.end() && it->first.kind == op.key.kind && it->first.id == op.key.id)
                     it = candidate.fields.erase(it);
             }
 		candidate.epoch = t.epoch;

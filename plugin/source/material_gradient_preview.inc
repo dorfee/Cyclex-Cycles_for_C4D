@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native SDK gradient-strip intent. Read graph only in Initialize; texture jobs
 // and TakeOutput own their samples and never retain a document/graph pointer.
-class GradientPreview final : public maxon::Component<GradientPreview,maxon::nodes::PreviewImageProviderInterface>
+class GradientPreview : public maxon::Component<GradientPreview,maxon::nodes::PreviewImageProviderInterface>
 {
  MAXON_COMPONENT(NORMAL);
  maxon::nodes::SamplesFloat32Ref _pixels;

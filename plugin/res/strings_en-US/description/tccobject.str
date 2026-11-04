@@ -48,4 +48,13 @@ STRINGTABLE tccobject
  CC_OBJECT_PARTICLE_MODE_QUAD_INSTANCES "[X] Quad Instances (group skipped)";
  CC_OBJECT_PARTICLE_PROTOTYPE_ORDER_SEQUENTIAL "Sequential";
  CC_OBJECT_PARTICLE_PROTOTYPE_ORDER_RANDOM "Random";
+ CC_OBJECT_GROUP_CURVES "Curves";
+ CC_OBJECT_CURVES_ENABLED "Render Spline as Curves";
+ CC_OBJECT_CURVES_ROOT "Root Radius";
+ CC_OBJECT_CURVES_TIP "Tip Radius";
+ CC_OBJECT_CURVES_SHAPE "Shape";
+ CC_OBJECT_CURVES_RIBBON "Rounded Ribbons";
+ CC_OBJECT_CURVES_THICK "3D Curves";
+ CC_OBJECT_CURVES_LINEAR "3D Curves (Linear)";
+ CC_OBJECT_CURVES_NOTE "Explicit spline rendering. Closed curves use Root Radius. Image/UV bindings and Hair strands are not connected yet.";
 }

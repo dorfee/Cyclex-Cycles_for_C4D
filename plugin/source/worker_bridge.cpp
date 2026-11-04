@@ -101,8 +101,13 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   // Save > Alpha Channel of this render requests a transparent camera background.
   RenderData* rd=vps->doc->GetActiveRenderData();
   const HostAlpha source=ApplyHostAlpha(&effective,rd?rd->GetFirstVideoPost():nullptr,settings);
-  FeedbackDeferred(FeedbackLevel::Info,"render.alpha_source"_s,String("Transparent background: ")+String(HostAlphaName(source))+
-   String(effective.GetBool(RDATA_ALPHACHANNEL)?(effective.GetBool(RDATA_STRAIGHTALPHA)?". Save writes straight alpha.":". Save writes premultiplied alpha."):". Save > Alpha Channel is off: files get no alpha."),output.context);
+  String files;
+  if(effective.GetBool(RDATA_ALPHACHANNEL))
+   files=effective.GetBool(RDATA_STRAIGHTALPHA)?String(". Cinema Save writes straight alpha."):String(". Cinema Save writes premultiplied alpha.");
+  else if(source==HostAlpha::SaveHere)
+   files=String(". Cinema Save > Alpha Channel is off (its file has no alpha); Cyclex Save Here writes its own RGBA.");
+  else files=String(". Save > Alpha Channel is off: Cinema Save files get no alpha.");
+  FeedbackDeferred(FeedbackLevel::Info,"render.alpha_source"_s,String("Transparent background: ")+String(HostAlphaName(source))+files,output.context);
  }
  requirements.denoise=settings.b(render::Denoise);requirements.timeLimit=settings.f(render::TimeLimit);requirements.pixels=UInt64(output.request.width)*output.request.height;
  const auto configuredIssue=capability::Validate(requirements);if(configuredIssue!=capability::Issue::None)return Fail(output,"render.unsupported"_s,String(capability::Explain(configuredIssue)));

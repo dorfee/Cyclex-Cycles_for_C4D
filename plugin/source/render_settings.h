@@ -66,6 +66,14 @@ inline const char* HostAlphaName(HostAlpha a){
  return a==HostAlpha::Setting?"Film > Transparent Background":a==HostAlpha::SaveAlphaChannel?"Save > Alpha Channel":
   a==HostAlpha::SaveHere?"Cyclex Save Here > Alpha":"none (opaque background, alpha = 1)";
 }
+// Sample count the IPR actually renders. Controls show/edit the stored IPR value;
+// with "Final quality" (kIprUseFinalId) the Final sample count is used instead.
+inline Int32 EffectiveIprSamples(BaseDocument* doc,Int32 stored){
+ auto* p=FindRenderSettings(doc);
+ if(!p || !p->GetDataInstanceRef().GetBool(kIprUseFinalId,false))return stored;
+ render::Settings s;
+ return ReadRenderSettings(p->GetDataInstanceRef(),true,0,s)?s.i(render::Samples):stored;
+}
 inline Bool ReadDocumentRenderSettings(BaseDocument* doc,Bool ipr,render::Settings& out){
  auto* node=FindRenderSettings(doc);const Int32 frame=doc?doc->GetTime().GetFrame(doc->GetFps()):0;
  Bool ok=false;

@@ -444,6 +444,7 @@ static void LightDescContract()
 }
 
 #include "material_nodes_ext_tests.inc"
+#include "curves_tests.inc"
 int main()
 {
 	const auto fixture=Fixture();d::Quality q;q.width=640;q.height=400;
@@ -510,6 +511,7 @@ int main()
 	LightDescContract();
 	ExtendedPbrCameraContract();
 	MaterialNodesContract();
+	CurvesContract();
 	MaterialContract();
 	ContextNormalContract();
 	ConverterChannelContract();

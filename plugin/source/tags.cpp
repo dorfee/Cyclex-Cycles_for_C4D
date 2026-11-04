@@ -98,6 +98,10 @@ public:
    if(tag->GetType()==kCinecyclesObjectTagId)
    {
     const Int32 p=id[0].id,control=ObjectOverrideControl(p);
+    if(p>=CC_OBJECT_CURVES_ROOT && p<=CC_OBJECT_CURVES_SHAPE && tag->GetDataInstanceRef().FindIndex(p)==NOTOK) {
+     value=p==CC_OBJECT_CURVES_SHAPE?GeData(Int32(2)):GeData(Float(.1));
+     flags|=DESCFLAGS_GET::PARAM_GET;return true; // Read-only defaults for saved tags.
+    }
     if(control && control!=CC_OBJECT_OVERRIDE_PARTICLES &&
        !tag->GetDataInstanceRef().GetBool(control))
     {
@@ -182,6 +186,8 @@ public:
 			return false;
 		if (tag->GetType() == kCinecyclesObjectTagId)
 		{
+            if(id[0].id>=CC_OBJECT_CURVES_ENABLED && id[0].id<=CC_OBJECT_CURVES_NOTE &&
+               !(tag->GetObject()->GetInfo()&OBJECT_ISSPLINE))return false;
             if (id[0].id == CC_OBJECT_OVERRIDE_MOTION || id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_ORDER ||
                 id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_COUNT) return false;
             if ((id[0].id == CC_OBJECT_OVERRIDE_PARTICLES || ObjectOverrideControl(id[0].id) == CC_OBJECT_OVERRIDE_PARTICLES) &&

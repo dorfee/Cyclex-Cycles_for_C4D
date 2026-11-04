@@ -999,3 +999,16 @@ Own IDs replace example IDs; no dependency on the installed example plugin, priv
 API, new rasterizer or editor toolkit. Bounded extraction/LUT IPC/capability logic
 and validation are original glue. SDK2026.3 is the source contract, not proof of
 Cinema2027 runtime compatibility. Reading/diff only; no build/test/host/install.
+
+## H1 Spline → native Cycles Curves — 2026-11-04, source only
+
+Maxon SDK2026.3 public c4d_baseobject.h SplineObject/GetRealSpline/GetLineObject/
+LineObject and existing TagData Description/Undo are called through API. No native
+interpolation, private editor, spline solver or SDK implementation was copied.
+Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 scene/hair.{h,cpp}, attribute.h,
+Object and Blender intern/cycles/blender/curves.cpp supply factual socket/API/layout
+reference for native Hair geometry. Existing Apache-2.0/Blender notices retained;
+SDK and third_party unmodified, no SVM/kernel/BVH fork. Own CurveDesc LE validation,
+snapshot/delta/lifetime/capability glue is GPL-3.0-or-later. Native resources extend
+the existing Object Tag without adopting any third-party UI code or icons.
+Prepared source, not compiled/installed/tested or verified in Cinema2027.
