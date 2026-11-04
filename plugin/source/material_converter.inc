@@ -5,6 +5,7 @@
 namespace convert
 {
 #include "material_converter_texture_set.inc"
+#include "material_converter_color.inc"
 template<typename T> maxon::Result<void> Set(const maxon::GraphNode& node, const char *name, const T& value)
 {
  iferr_scope;
@@ -197,7 +198,7 @@ maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool standard
     }
    }
    if (retained) continue;
-   Field loose;loose.port="Unconnected source image";loose.image=source.url;
+   Field loose;loose.port="Unconnected source image";loose.image=source.url;loose.colorspace=source.colorspace;loose.data=source.colorspaceIsData;
    const auto node=Image(graph,loose,images) iferr_return;
    const String label=String("Unconnected / ")+ImageDisplayName(source.url)+String(" / ")+source.label.SubStr(0,Min(Int(120),source.label.GetLength()));
    node.SetValue(maxon::NODE::BASE::NAME,maxon::String(label)) iferr_return;
@@ -211,13 +212,14 @@ maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool standard
 }
 enum class Action : Int32 { AddSpace=0, CopyOnly=1, CopyAndAssign=2 };
 MAXON_ENUM_LIST(Action);
-String ResultName(Action action)
+String ResultName(Action action,Bool standard=true)
 {
+ const String family=standard?String("«Cyclex» "):String("«Cycles (Blender)» ");
  switch(action)
  {
-  case Action::AddSpace:return "«Cyclex» graph inside source"_s;
-  case Action::CopyOnly:return "«Cyclex» copies only, no reassign"_s;
-  case Action::CopyAndAssign:return "«Cyclex» copies + reassign Material Tags"_s;
+  case Action::AddSpace:return family+String("graph inside source");
+  case Action::CopyOnly:return family+String("copies only, no reassign");
+  case Action::CopyAndAssign:return family+String("copies + reassign Material Tags");
  }
  return "Invalid result"_s;
 }
@@ -226,6 +228,7 @@ struct Options
  Bool standard=true,all=true,strict=false,textureNames=true,applyGuessed=true,rereadSource=false;
  Bool lightTags=true,cameraTags=true,switchRenderer=true;
  Action action=Action::AddSpace;
+ TextureColorPolicy colorPolicy=TextureColorPolicy::Source;
 };
 struct Assignment { TextureTag *tag=nullptr;BaseMaterial *oldMaterial=nullptr,*replacement=nullptr; };
 Bool AppliesShading(const Plan& plan) {return !plan.imagesOnly || (plan.textureSet && plan.applyTextureSet); }
@@ -279,7 +282,7 @@ maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
  }
  return maxon::OK;
 }
-maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool apply, String& report)
+maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool apply, String& report,ConversionReport& result)
 {
  iferr_scope;
  if (!doc || !GeIsMainThreadAndNoDrawThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Conversion requires the main thread outside drawing."_s);
@@ -312,11 +315,15 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
      String(". Check the installed res/nodes database; source materials and assignments were not changed."));
  report="Cyclex Scene Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
  report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender)")+
-  String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action)+
+  String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action,options.standard)+
   String(" strict=")+String::IntToString(options.strict?1:0)+String(" filename_guess=")+String::IntToString(options.textureNames?1:0)+
   String(" apply_guessed=")+String::IntToString(options.applyGuessed?1:0)+String(" reread_source=")+String::IntToString(options.rereadSource?1:0)+
   String(" light_tags=")+String::IntToString(options.lightTags?1:0)+String(" camera_tags=")+String::IntToString(options.cameraTags?1:0)+
-  String(" switch_renderer=")+String::IntToString(options.switchRenderer?1:0)+String("\n");
+  String(" switch_renderer=")+String::IntToString(options.switchRenderer?1:0)+
+  String(" texture_input=")+String(options.colorPolicy==TextureColorPolicy::Source?"source":"auto")+String("\n");
+ result.summary=String(apply?"Conversion requested":"Analysis only; scene unchanged")+
+  String("\nTexture input: ")+String(options.colorPolicy==TextureColorPolicy::Source?"from source node":"Auto")+
+  String("; data maps use Non-Color. No extra gamma or display transform is baked.\n");
  report+=options.switchRenderer?
   (rendererWork?String("Renderer: prepare/select Cyclex on Convert; existing Cyclex settings are retained.\n"):
                 String("Renderer: Cyclex already selected and ready; no change needed.\n")):
@@ -347,7 +354,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
    if(!retained)
    {++skipped;report+=String("[SKIP] ")+material->GetName()+String(": no retained foreign source graph; use the original/source backup material.\n");continue;}
   }
-  if (Cancelled()) {report+="Cancelled before publication; scene unchanged.\n"_s;return maxon::OK;}
+  if (Cancelled()) {result.cancelled=true;result.summary="Cancelled before publication; scene unchanged."_s;report+=result.summary+String("\n");return maxon::OK;}
   auto& plan=plans.Append() iferr_return;plan.source=material;
   StatusSetText(String("Cyclex: ")+material->GetName());
   const auto read=[&]() -> maxon::Result<void>
@@ -362,18 +369,21 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
    if (err.IsInstanceOf<maxon::OutOfMemoryError>()) return err;
    plan.supported=false;Issue(plan,String("Export failed: ")+String(err.ToString()));
   }
+  RememberTextureSpaces(plan);
   const Bool strictFallback=options.strict && plan.supported && plan.issues;
   if ((!plan.supported || strictFallback) && plan.sourceImages.IsPopulated()) ImagesOnly(plan);
   if (strictFallback)
    plan.details+="  [STRICT FALLBACK] Supported inputs discarded by the selected strict policy. Disable strict mode to retain the shared reader's partial PBR result.\n"_s;
   if (options.textureNames) { ConnectTextureSet(plan) iferr_return; }
+  const Bool colorReady=ApplyTextureColorPolicy(plan,options.colorPolicy,result) iferr_return;
+  if(!colorReady)plan.supported=false;
   plan.applyTextureSet=plan.textureSet && options.applyGuessed;
   if(plan.textureSet)plan.details+=plan.applyTextureSet?
    String("  [PUBLICATION] Guessed PBR follows the selected Result mode; source node graphs are retained; in-source Undo restores the pre-conversion material.\n"):
    String("  [PUBLICATION] Guessed PBR copy will remain unassigned (Apply guessed PBR is off).\n");
   for (const auto& image:plan.sourceImages)
    plan.details+=String("  [SOURCE IMAGE] ")+image.label+String(" <- ")+String(image.url.GetUrl())+String("\n");
-  report+=String(plan.textureSet?"[TEXTURE SET APPROXIMATION] ":(plan.imagesOnly?"[IMAGES ONLY] ":(plan.supported && (!options.strict || !plan.issues)?"[READY] ":"[SKIP] ")))+material->GetName()+
+  report+=String(!colorReady?"[BLOCKED COLOR SPACE] ":(plan.textureSet?"[TEXTURE SET APPROXIMATION] ":(plan.imagesOnly?"[IMAGES ONLY] ":(plan.supported && (!options.strict || !plan.issues)?"[READY] ":"[SKIP] "))))+material->GetName()+
    String(" | type=")+String::IntToString(material->GetType())+String(" space=")+String(plan.space.ToString())+String(" | connected image inputs=")+String::IntToString(plan.imageCount)+String(" | collected files=")+String::IntToString(plan.sourceImages.GetCount())+String("\n")+plan.details;
  }
  Int ready=0;
@@ -397,6 +407,9 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
   plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
+ result.summary+=String("Ready materials: ")+String::IntToString(ready)+String("; skipped: ")+String::IntToString(skipped)+
+  String("\nMissing Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
+  String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; new Override groups OFF.\n");
  if (!apply || (!ready && sceneTags.IsEmpty() && !rendererWork))
  {report+=String("Ready materials: ")+String::IntToString(ready)+String("; ready new tags: ")+String::IntToString(sceneTags.GetCount())+
    String("; skipped materials: ")+String::IntToString(skipped)+String("; scene unchanged.\n");return maxon::OK;}
@@ -412,7 +425,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
  }
  maxon::BaseArray<Assignment> tags;
  if (options.action==Action::CopyAndAssign) { GatherTags(doc->GetFirstObject(),plans,tags) iferr_return; }
- if (Cancelled()) {report+="Cancelled before publication; scene unchanged.\n"_s;return maxon::OK;}
+ if (Cancelled()) {result.cancelled=true;result.summary="Cancelled before publication; scene unchanged."_s;report+=result.summary+String("\n");return maxon::OK;}
  if (!doc->StartUndo()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Cannot start conversion Undo group."_s);
  Bool undoOpen=true,changed=false; Int undoCount=0;
  finally {if (undoOpen) doc->EndUndo();if (changed) EventAdd();};
@@ -511,6 +524,9 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
  if(options.switchRenderer)report+="Cyclex Renderer selected; renderer/settings changes share this conversion Undo.\n"_s;
  report+=String("Added Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; all new Override groups OFF.\n");
+ result.changed=changed;
+ result.summary+=String("Published: edited originals=")+String::IntToString(edited)+String("; assigned copies=")+String::IntToString(assigned)+
+  String("; unassigned copies=")+String::IntToString(unassigned)+String("; Material Tags reassigned=")+String::IntToString(tags.GetCount())+String(". One Undo restores this launch.\n");
  report+=String("Outcomes: edited originals=")+String::IntToString(edited)+String("; assigned copies=")+String::IntToString(assigned)+
   String("; unassigned copies=")+String::IntToString(unassigned)+String("; applied guessed PBR=")+String::IntToString(guessedApplied)+
   String("; images-only copies=")+String::IntToString(imagesOnly)+String("; skipped=")+String::IntToString(skipped)+String("\n");
@@ -518,113 +534,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   String(options.action==Action::AddSpace?". Source cards and Material Tags retained; Undo restores pre-conversion source state.\n":". Original materials retained. Undo restores this launch.\n");
  return maxon::OK;
 }
-class Dialog final : public GeDialog
-{
- Bool _busy=false;
- enum { Family=1000,Scope,Mode,Strict,TextureNames,Analyze,Run,Close,Report,ApplyGuessed,RereadSource,DocumentLabel,LightTags,CameraTags,SwitchRenderer };
- void RefreshOptions()
- {
-  Int32 mode=Int32(Action::AddSpace);Bool names=true;
-  GetInt32(Mode,mode);GetBool(TextureNames,names);
-  const Bool copies=mode!=Int32(Action::AddSpace);
-  Enable(RereadSource,!_busy && copies);
-  if(!copies)SetBool(RereadSource,false);
-  Enable(ApplyGuessed,!_busy && names);
- }
- void RefreshDocument()
- {
-  BaseDocument *doc=GetActiveDocument();
-  SetString(DocumentLabel,doc?String("Document: ")+doc->GetDocumentName().GetString():String("No active document"));
-  Enable(Analyze,!_busy && doc!=nullptr);Enable(Run,!_busy && doc!=nullptr);
- }
- void Busy(Bool value)
- {
-  _busy=value;
-  Enable(Family,!value);Enable(Scope,!value);Enable(Mode,!value);
-  Enable(Strict,!value);Enable(TextureNames,!value);Enable(Close,!value);
-  Enable(LightTags,!value);Enable(CameraTags,!value);Enable(SwitchRenderer,!value);
-  RefreshOptions();RefreshDocument();
- }
-public:
- Bool CreateLayout() override
- {
-  SetTitle("Cyclex Scene Converter"_s);
-  AddStaticText(DocumentLabel,BFH_SCALEFIT,0,0,""_s,BORDER_NONE);
-  GroupBegin(0,BFH_SCALEFIT,2,0,""_s,0);
-  AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Target"_s,BORDER_NONE);AddRadioGroup(Family,BFH_SCALEFIT,1);
-  AddChild(Family,0,"Cyclex — Cinema / RS style"_s);AddChild(Family,1,"Cycles (Blender) — Blender style"_s);
-  AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Materials"_s,BORDER_NONE);AddRadioGroup(Scope,BFH_SCALEFIT,1);
-  AddChild(Scope,0,"Selected in Material Manager"_s);AddChild(Scope,1,"All materials in this document"_s);
-  AddStaticText(0,BFH_LEFT|BFV_TOP,0,0,"Result"_s,BORDER_NONE);AddRadioGroup(Mode,BFH_SCALEFIT,1);
-  AddChild(Mode,Int32(Action::AddSpace),ResultName(Action::AddSpace));
-  AddChild(Mode,Int32(Action::CopyOnly),ResultName(Action::CopyOnly));
-  AddChild(Mode,Int32(Action::CopyAndAssign),ResultName(Action::CopyAndAssign));
-  GroupEnd();
-  AddCheckbox(RereadSource,BFH_SCALEFIT,0,0,"Reconvert retained source into new copies; keep existing Cycles graphs"_s);
-  AddCheckbox(Strict,BFH_SCALEFIT,0,0,"Skip unsupported shading; retain all images in copies"_s);
-  AddCheckbox(TextureNames,BFH_SCALEFIT,0,0,"Connect unique texture filenames in fallback materials (approximate)"_s);
-  AddCheckbox(ApplyGuessed,BFH_SCALEFIT,0,0,"Apply guessed PBR using Result mode (approximate)"_s);
-  AddCheckbox(LightTags,BFH_SCALEFIT,0,0,"Lights: add Cyclex Light tags to all lights (Override OFF)"_s);
-  AddCheckbox(CameraTags,BFH_SCALEFIT,0,0,"Cameras: add Cyclex Camera tags to all cameras (Override OFF)"_s);
-  AddCheckbox(SwitchRenderer,BFH_SCALEFIT,0,0,"Switch to Cyclex Renderer"_s);
-  AddStaticText(0,BFH_SCALEFIT,0,0,"Existing Cycles graphs are preserved. In-source mode adds no cards; Undo restores the source. Images-only fallback requires copies."_s,BORDER_NONE);
-  GroupBegin(0,BFH_SCALEFIT,3,0,""_s,0);
-  AddButton(Analyze,BFH_SCALEFIT,0,0,"Analyze"_s);AddButton(Run,BFH_SCALEFIT,0,0,"Convert"_s);AddButton(Close,BFH_SCALEFIT,0,0,"Close"_s);
-  GroupEnd();
-  AddMultiLineEditText(Report,BFH_SCALEFIT|BFV_SCALEFIT,680,280,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
-  return true;
- }
- Bool InitValues() override
- {
-  const Options defaults;
-  SetInt32(Family,defaults.standard?0:1);SetInt32(Scope,defaults.all?1:0);SetInt32(Mode,Int32(defaults.action));
-  SetBool(Strict,defaults.strict);SetBool(RereadSource,defaults.rereadSource);SetBool(TextureNames,defaults.textureNames);SetBool(ApplyGuessed,defaults.applyGuessed);
-  SetBool(LightTags,defaults.lightTags);SetBool(CameraTags,defaults.cameraTags);SetBool(SwitchRenderer,defaults.switchRenderer);
-  SetString(Report,"Choose Target, Materials and Result. Analyze reads only. Each click uses the active document and current Material Manager selection. All collected images are retained; source-only mode skips images-only fallback.\nCamera/light options cover all document objects, regardless of the Materials scope; existing tags are preserved. Renderer switching also happens on Convert and shares the same Undo."_s);
-  Busy(false);return true;
- }
- Bool CoreMessage(Int32 id,const BaseContainer& message) override
- {
-  if(id==EVMSG_CHANGE && !_busy && GeIsMainThreadAndNoDrawThread() && CheckCoreMessage(message))RefreshDocument();
-  return GeDialog::CoreMessage(id,message);
- }
- Bool Command(Int32 id,const BaseContainer&) override
- {
-  if(_busy)return true;
-  if(id==Close){GeDialog::Close();return true;}
-  if(id==TextureNames || id==Mode){RefreshOptions();return true;}
-  if(id!=Analyze && id!=Run)return true;
-  if(!GeIsMainThreadAndNoDrawThread())return true;
-  // Do not retain document/material pointers across modeless panel events.
-  BaseDocument *doc=GetActiveDocument();
-  if(!doc){RefreshDocument();SetString(Report,"Open a document before conversion."_s);return true;}
-  Int32 family=0,scope=1,mode=Int32(Action::AddSpace);Bool strict=false,textureNames=true,applyGuessed=true,rereadSource=false,lightTags=true,cameraTags=true,switchRenderer=true;
-  GetInt32(Family,family);GetInt32(Scope,scope);GetInt32(Mode,mode);GetBool(Strict,strict);GetBool(TextureNames,textureNames);GetBool(ApplyGuessed,applyGuessed);GetBool(RereadSource,rereadSource);GetBool(LightTags,lightTags);GetBool(CameraTags,cameraTags);GetBool(SwitchRenderer,switchRenderer);
-  Options options;
-  switch(mode)
-  {
-   case Int32(Action::AddSpace):options.action=Action::AddSpace;break;
-   case Int32(Action::CopyOnly):options.action=Action::CopyOnly;break;
-   case Int32(Action::CopyAndAssign):options.action=Action::CopyAndAssign;break;
-   default:SetString(Report,"Choose a valid Result."_s);return true;
-  }
-  options.standard=family==0;options.all=scope==1;options.strict=strict;
-  options.rereadSource=rereadSource && options.action!=Action::AddSpace;
-  options.textureNames=textureNames;options.applyGuessed=textureNames && applyGuessed;
-  options.lightTags=lightTags;options.cameraTags=cameraTags;options.switchRenderer=switchRenderer;
-  Busy(true);
-  finally {Busy(false);};
-  const String documentName=doc->GetDocumentName().GetString();
-  String report;
-  iferr (Convert(doc,options,id==Run,report))
-  {report+=String("\n[ERROR] ")+String(err.ToString());Feedback(FeedbackLevel::Error,"converter.error"_s,String(err.ToString()));}
-  GePrint(report);
-  FeedbackContext feedback;feedback.document=documentName;
-  Feedback(FeedbackLevel::Info,"converter.report"_s,report,feedback);
-  SetString(Report,report.GetLength()>60000?report.SubStr(0,60000)+String("\nFull report in Console."):report);
-  return true;
- }
-};
+#include "material_converter_dialog.inc"
 class Command final : public CommandData
 {
  Dialog _dialog; // Same persistent ownership/restore pattern as Preview and Feedback.
@@ -632,7 +542,7 @@ public:
  Bool Execute(BaseDocument *,GeDialog *) override
  {
   if(!GeIsMainThreadAndNoDrawThread())return false;
-  return _dialog.Open(DLG_TYPE::ASYNC,kCinecyclesConvertMaterialCommandId,-1,-1,760,650);
+  return _dialog.Open(DLG_TYPE::ASYNC,kCinecyclesConvertMaterialCommandId,-1,-1,820,820);
  }
  Bool RestoreLayout(void *secret) override
  {

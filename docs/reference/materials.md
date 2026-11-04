@@ -199,3 +199,35 @@ Native viewport умеет Ramp через owned table и прежний image/p
 Новые BSDF через Material Output получают default viewport material с адресной
 диагностикой; SSS/anisotropy/thin film не объявляются точным viewport BRDF.
 IPR/Final используют единый native Cycles shader path; их runtime-приёмка открыта.
+
+## Converter texture input policy
+
+Source-only implementation: material_converter_color.inc; интерфейс —
+material_converter_dialog.inc. [Макет](../../prototypes/converter/Cyclex-Converter.html)
+остаётся автономным demo, не мостом в Cinema. Native GeDialog использует тот же
+Convert/Fill и общую Undo publication. Профиль задаётся на запуск в панели;
+существующие графы не мигрируют и не перезаписываются.
+
+- From source node (default): sRGB / Linear sRGB / Raw из RS/classic/SDK reader;
+  отсутствующее пространство → Auto. Explicit unsupported или конфликт source
+  profiles при fallback пропускает этот материал, адресно предлагая Auto или
+  поддержанный source profile. Исходник/назначения такого материала сохраняются.
+- Auto: color maps → Image Texture Auto; это явная потеря source profile в пользу
+  его детектирования, не gamut-конвертер. Во всех режимах data maps → Non-Color.
+- Field хранит исходную строку профиля/unsupported отдельно от нормализованного
+  decode. Перед images-only fallback метаданные сохраняются в owned SourceImage.
+  При одном URL в color/data контекстах активные Field остаются отдельными;
+  единственный loose inventory node предпочитает color-use. Неоднозначность
+  разных color-use не разрешается произвольным выбором. Filename Base Color
+  теперь Auto, а не принудительный sRGB; известный source восстанавливается.
+- Policy применяется к прямым inputs, image expressions и loose inventory.
+  Линки и multiplier/offset chains остаются прежними. Shared reader runtime
+  IPR по этой опции не меняется; она материализуется в созданных Image Texture.
+- Analyze/Convert публикуют source→target/decision в Log и таблицу (до2000 inputs,
+  остальные в Console); summary содержит counts/skipped/cancel/publication.
+  Таблица владеет строками; pointers документа/графа между событиями не хранит.
+  Параметры и EVMSG_CHANGE делают отчёт устаревшим, без повторного захвата.
+
+Pixel gamma/exposure/view transform не добавляются. Это не доказательство причины
+высветления: нужны отдельные разрешённые source/converted comparisons. Native
+panel/Undo/source policy/иконки ещё не собраны и не проверены в Cinema.

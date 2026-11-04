@@ -160,3 +160,23 @@ SDK/upstream untouched; own bounded serialization/state/glue GPL-3.0-or-later.
 No strands simulator, Sweep mesh fallback, private APIs or new renderer. Hair
 GenerateHair/locking/ownership requires a separate source adapter; guides are not
 exported as render hairs. Source review only; no build/host/test/install.
+
+### Converter HTML prototype
+
+prototypes/converter/Cyclex-Converter.html использует стандартные HTML
+fieldset/radio/checkbox/details/table/tab semantics и 15 готовых Blender SVG.
+Собственный glue — раскладка и локальная имитация отчётов, без SDK/Cinema bridge,
+image decoder, renderer или нового runtime toolkit. Оригиналы и происхождение:
+[THIRD_PARTY](../../prototypes/converter/THIRD_PARTY.md), assets/icon-sources.json.
+Native GeDialog перенесён отдельно (ниже); сам mockup не является
+реализованным color-space переключателем или проверенным host UI.
+
+### Native Converter layout and input color policy
+
+GeDialog ASYNC/RestoreLayout, Group/ScrollGroup/TabGroup, SimpleListView and
+BitmapButtonCustomGui — public Maxon SDK2026.3. Same existing Convert/Fill,
+reader Field/Plan, Image Texture enums/cache and Undo publication are reused.
+Own glue is grouping, owned bounded reports, Source/Auto normalization and source
+metadata through fallback. No new rasterizer/color transform/worker protocol.
+Blender original SVGs and bundled sharp produce packaged PNG assets; resource
+copying reuses manual_build.ps1 Copy-Resources. SDK/upstream untouched; source only.
