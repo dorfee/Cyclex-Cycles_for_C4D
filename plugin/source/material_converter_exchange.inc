@@ -17,6 +17,9 @@ struct Field
  String channel = "RGB"_s, colorspace = "auto"_s, extension = "repeat"_s;
  String interpolation = "linear"_s, normalConvention = "opengl"_s;
  String textureProblem,path;
+ // Owned source metadata; converter policy only, not a wire field or a pixel transform.
+ String sourceColorspace;
+ Bool unsupportedColorspace=false;
  Int32 layer=0,parameter=0;
  Bool color = false, data = false, normal = false, bump = false,bumpInvert=false;
  Float normalStrength = 1;
@@ -25,7 +28,12 @@ struct Field
 struct Expression { Int kind=0,a=-1,b=-1,mask=-1; Field image;Vector value=Vector(0),multiplier=Vector(1);Float factor=1; String label; };
 struct RetainedBranch { Int expression=-1; String path; };
 struct ReaderNotice { Bool warning=false;Int32 layer=0,parameter=0;String path,text; };
-struct SourceImage { maxon::Url url; String label; };
+struct SourceImage
+{
+ maxon::Url url; String label;
+ String colorspace="auto"_s,sourceColorspace;
+ Bool hasColorspace=false,unsupportedColorspace=false,ambiguousColorspace=false,colorspaceIsData=false;
+};
 struct Plan
 {
  BaseMaterial *source = nullptr, *prepared = nullptr;
@@ -117,9 +125,11 @@ maxon::Result<void> Instructions(const mx::MaterialExchangeData& data, Field& f,
   if (item._id==instruction::COLORSPACE.GetId() && item._isForTexture)
   {
    const auto v=item._value.Get<maxon::Id>() iferr_return;
-   if (v==instruction::COLORSPACE.ENUM_SRGB) f.colorspace="srgb"_s;
-   else if (v==instruction::COLORSPACE.ENUM_RAW) f.colorspace="non_color"_s;
-   else if (v!=instruction::COLORSPACE.ENUM_AUTO) Issue(p,String("Unsupported texture color space: ")+String(v.ToString()));
+   f.sourceColorspace=String(v.ToString());
+   if (v==instruction::COLORSPACE.ENUM_SRGB) {f.colorspace="srgb"_s;f.sourceColorspace="sRGB"_s;}
+   else if (v==instruction::COLORSPACE.ENUM_RAW) {f.colorspace="non_color"_s;f.sourceColorspace="Raw"_s;}
+   else if (v==instruction::COLORSPACE.ENUM_AUTO) f.sourceColorspace="Auto"_s;
+   else {f.unsupportedColorspace=true;Issue(p,String("Unsupported texture color space: ")+String(v.ToString()));}
   }
   else { if (item._id==instruction::CHANNELSELECT.GetId() && item._isForTexture)
   {

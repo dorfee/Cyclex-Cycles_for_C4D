@@ -96,11 +96,13 @@ struct Reference {
 };
 struct Snapshot {
  maxon::ColorProfileConvert converter;
+ Bool identity=false; // Output transform OFF: linear->linear, converter not initialized.
  maxon::ColorProfile viewProfile,displayProfile;
  maxon::StrongRef<Reference> reference;
- Float gain=1,gamma=1,saturation=1,imageOpacity=1,renderOpacity=1;
+ Float gain=1,gamma=1,saturation=1,imageOpacity=.5,renderOpacity=1,split=.5; // split: wipe x, 0..1
  Bool imageEnabled=true,renderEnabled=true,useAlpha=true;
- Int32 channel=2,position=0,fit=0; // RGB/Alpha/RGBA/BW; under/over; cover/contain/stretch
+ Int32 channel=2,position=1,fit=0; // RGB/Alpha/RGBA; under/over/wipe; cover/contain/stretch
+ Bool blackWhite=false; // B/W toggle: Rec.709 luminance of the RGB or RGBA display
  UInt64 generation=0;
  String summary,displayLabel,viewLabel;
  Bool ocio=false;
@@ -146,9 +148,10 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
  }
  if(!s->displayProfile)s->displayProfile=target;
  s->viewProfile=target;
- s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
+ s->identity=!o.display; // Same-profile ColorProfileConvert fails in Convert; copy instead.
+ if(!s->identity) {s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
   maxon::PixelFormats::RGB::F32(),target,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,
-  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
+  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;}
  s->displayLabel=display;s->viewLabel=view;UpdateAdjustments(*s,o);
  return s;
 }
@@ -169,7 +172,7 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* d
   if(!render)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the rendering-space profile for scene-linear output."_s);
   s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile(),
    maxon::PixelFormats::RGB::F32(),render,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
-  s->viewProfile=render;s->displayProfile=render;s->ocio=true;
+  s->viewProfile=render;s->displayProfile=render;s->ocio=true;s->identity=false;
   maxon::CString renderName,displayName,viewName,thumbnailName;
   scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
   s->displayLabel=String(renderName);
@@ -223,7 +226,7 @@ inline maxon::Result<maxon::StrongRef<Reference>> LoadReference(const Filename& 
  return result;
 }
 inline Float32 Unit(Float v) {return Float32(ClampValue(v,Float(0),Float(1)));}
-inline void ReferencePixel(const Snapshot& s,Int32 x,Int32 y,Int32 w,Int32 h,Float32* p) {
+inline void ReferencePixel(const Snapshot& s,Int32 x,Int32 y,Int32 w,Int32 h,Float32* p,Float opacity) {
  p[0]=p[1]=p[2]=p[3]=0;if(!s.imageEnabled || !s.reference)return;
  const auto& r=*s.reference;Float u=(Float(x)+.5)/w,v=(Float(y)+.5)/h;
  if(s.fit!=2) {
@@ -233,7 +236,7 @@ inline void ReferencePixel(const Snapshot& s,Int32 x,Int32 y,Int32 w,Int32 h,Flo
  }
  if(u<0 || v<0 || u>=1 || v>=1)return;
  const auto* sample=r.rgba.GetFirst()+(Int(Min(r.height-1,Int32(v*r.height)))*r.width+Min(r.width-1,Int32(u*r.width)))*4;
- p[3]=Unit(sample[3]*s.imageOpacity);for(Int32 c=0;c<3;++c)p[c]=sample[c]*p[3];
+ p[3]=Unit(sample[3]*opacity);for(Int32 c=0;c<3;++c)p[c]=sample[c]*p[3];
 }
 inline Vector32 AdjustLinear(const Snapshot& s,const Vector32& color) {
  Vector32 c=color*Float32(s.gain);
@@ -255,8 +258,18 @@ inline Vector32 PrepareAssociated(const Snapshot& s,const Float32* rgba) {
 }
 // Associated Float32 RGBA is the image; checker and channel inspection are display only.
 inline void ComposeRgba(const Snapshot& s,const Vector32& converted,const Float32* raw,Int32 x,Int32 y,Int32 w,Int32 h,Float32* out) {
- Float32 image[4];ReferencePixel(s,x,y,w,h,image);
+ // Wipe (position 2): reference at full strength left of the split, render right of it.
+ const Bool wipe=s.position==2;
+ Float32 image[4];ReferencePixel(s,x,y,w,h,image,wipe?1:s.imageOpacity);
  const Float32 ra=s.renderEnabled?Unit(s.renderOpacity*(s.useAlpha?Unit(raw[3]):1)):0;
+ if(wipe) {
+  const Int32 edge=Int32(s.split*w+.5);
+  if(s.imageEnabled && s.reference && x==edge){out[0]=out[1]=out[2]=out[3]=1;return;} // 1 px divider
+  const Bool left=x<edge;
+  out[3]=left?image[3]+ra*(1-image[3]):ra;
+  for(Int32 k=0;k<3;++k){const Float32 render=Unit(converted[k])*ra;out[k]=left?image[k]+render*(1-image[3]):render;}
+  return;
+ }
  out[3]=s.position==0?ra+image[3]*(1-ra):image[3]+ra*(1-image[3]);
  for(Int32 k=0;k<3;++k) {
   // Keep the existing SDR presentation clamp before alpha-over.
@@ -267,10 +280,14 @@ inline void ComposeRgba(const Snapshot& s,const Vector32& converted,const Float3
 inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y,UChar* out) {
  if(s.channel==1){const UChar a=UChar(Unit(raw[3])*255+.5f);out[0]=out[1]=out[2]=a;return;}
  Vector32 c=converted;
- if(s.channel==3)c=Vector32(c.x*.2126f+c.y*.7152f+c.z*.0722f);
- if(s.channel==0 || s.channel==3){for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(c[k])*255+.5f);return;}
- const Float32 checker=((x/12+y/12)&1)? .18f:.25f;
- for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(rgba[k]+checker*(1-rgba[3]))*255+.5f);
+ // RGB shows the composite too while a reference is visible, so references work in every mode.
+ if(s.channel==0 && s.imageEnabled && s.reference)for(Int32 k=0;k<3;++k)c[k]=rgba[k];
+ if(s.channel!=0) {
+  const Float32 checker=((x/12+y/12)&1)? .18f:.25f;
+  for(Int32 k=0;k<3;++k)c[k]=rgba[k]+checker*(1-rgba[3]);
+ }
+ if(s.blackWhite)c=Vector32(c.x*.2126f+c.y*.7152f+c.z*.0722f);
+ for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(c[k])*255+.5f);
 }
 
 } // presentation

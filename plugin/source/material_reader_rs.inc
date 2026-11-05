@@ -62,16 +62,20 @@ maxon::Result<Bool> RsFileField(Plan& p,const maxon::GraphNode& node,const maxon
   if(space.GetType()==maxon::GetDataType<maxon::String>())
   { const auto value=space.Get<maxon::String>() iferr_return;source=String(value); }
   else source=String(space.ToString());
+  field.sourceColorspace=source;
   const String name=source.ToUpper();
   const auto contains=[&](const char *token)->Bool {Int32 found=0;return name.FindFirst(String(token),&found);};
   // Preserve an explicitly linear Rec.709/sRGB source; generic "Linear" may
   // mean the RS rendering space (e.g. ACEScg) and cannot be assumed Rec.709.
-  if(contains("RAW"))field.colorspace="non_color"_s;
-  else if(!contains("ACES") && contains("LINEAR") && (contains("SRGB") || contains("REC.709") || contains("REC709")))
-   field.colorspace="linear_srgb"_s;
-  else if(!contains("LINEAR") && !contains("ACES") && contains("SRGB"))field.colorspace="srgb"_s;
+  // Names from the RS/Cinema ACES studio config, Blender and OCIO builtin aliases.
+  const Bool linear=contains("LINEAR") || contains("LIN_") || contains("LIN ");
+  const Bool rec709=contains("SRGB") || contains("REC.709") || contains("REC709");
+  if(contains("RAW") || contains("NON-COLOR") || contains("NON_COLOR") || contains("NONCOLOR") || name==String("DATA"))field.colorspace="non_color"_s;
+  else if(contains("ACESCG") || contains("AP1"))field.colorspace="acescg"_s;
+  else if(!contains("ACES") && linear && rec709)field.colorspace="linear_srgb"_s;
+  else if(!linear && !contains("ACES") && contains("SRGB"))field.colorspace="srgb"_s;
   else if(source.IsPopulated() && !contains("AUTO"))
-   Issue(p,path+String(" unsupported explicit image color space '")+source+String("'; image link retained with adapter fallback. No source-gamut conversion was applied."));
+  {field.unsupportedColorspace=true;Issue(p,path+String(" unsupported explicit image color space '")+source+String("'; image link retained with adapter fallback. No source-gamut conversion was applied."));}
  }
  field.path=path;
  RememberImage(p,field.image,path) iferr_return;

@@ -15,6 +15,7 @@ API/поля/контракты находятся здесь, реализац�
 - [Camera/Light/Object tags](tag-settings.md)
 - [Light mapping/units/resources/LightDesc](light-settings.md)
 - [Light parameters](light-parameters.md) · [captured inventory](light-parameters.json)
+- [macOS: platform boundary и dependency receipt](macos.md)
 - [Dependencies/pinned revisions](dependencies.md)
 - [Повторное использование](reuse.md) · [происхождение](../../licenses/PROVENANCE.md)
 - [Каталог Cycles controls](cycles-features.json) · [исследования](research.md)

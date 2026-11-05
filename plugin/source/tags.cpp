@@ -494,6 +494,9 @@ BuildMenus()
         BaseContainer menu=*entry->GetContainer();
         if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s) continue;
         EnsureConverterCommand(menu,kCinecyclesParticleMaterialCommandId,"Materials"_s);
+        for(Int32 preset:{kCyclexToonMaterialCommandId,kCyclexGlassMaterialCommandId,kCyclexMetallicMaterialCommandId,kCyclexTranslucentMaterialCommandId})
+            EnsureConverterCommand(menu,preset,"Materials"_s);
+        EnsureConverterCommand(menu,kCyclexAddUvContextCommandId,"Materials"_s);
         main->SetIndexData(i,GeData(menu));
         break;
     }
@@ -526,6 +529,8 @@ BuildMenus()
 				create.InsData(MENURESOURCE_SUBMENU, menu);
 			}
 			EnsureConverterCommand(create,kCinecyclesParticleMaterialCommandId);
+			for (Int32 preset : {kCyclexToonMaterialCommandId, kCyclexGlassMaterialCommandId, kCyclexMetallicMaterialCommandId, kCyclexTranslucentMaterialCommandId})
+				EnsureConverterCommand(create, preset);
 			EnsureConverterCommand(create);
 			RemoveViewportTools(create);
 			materials->SetIndexData(i, GeData(create));

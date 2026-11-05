@@ -44,7 +44,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | M3 | Принять UV provenance и исправить Corn Plant MissingUv | Доказан source→Cloner/cache→binding/UV, нет magenta/потери назначений |
 | A0 | Принять исправление пустых tag descriptions | Три layouts/choices/численные границы и Undo, numeric IDs сохранены |
 | A1 | Принять native drop/category/names | Сценарии authoring ниже, EN/RU и совместимость .47 |
-| A2 | Принять Scene Converter | Defaults, Lights/Cameras/Renderer ON, Analyze/Convert/Undo и scope по сценариям ниже |
+| A2 | Принять Scene Converter: native макет + Source/Auto (source only) | Панель GeDialog/иконки/сворачивание/три вкладки/2000 audit rows/узкий dock; Source sRGB/Linear/Raw, Auto, data Non-Color, fallback и конфликт профилей без случайного sRGB; skipped/partial/cancel/stale состояния. Defaults, Lights/Cameras/Renderer ON, Analyze/Convert/Undo и scope по сценариям ниже. Сборки/host приёмки этой правки нет |
 | T1 | Принять Camera/Light/Object Override и иконки | Source/OFF→seed/ON→OFF/ON, наследование/анимация/Undo, IPR/Final и три иконки |
 | L1 | Принять native/RS Spot/Sun/Dome/IES | Units/projection/resources/generated lights, CPU/OptiX/NET и no geometry resend |
 | R1 | Принять Picture Viewer/Render Settings | Output/Region/camera/color/alpha, settings migration, два Final/отмена/закрытие |
@@ -58,9 +58,10 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | I3 P2 | Принять подготовленные native tabs, этап2 (source only) | Вкладки и Cyclex без Prototype, только подключённые controls, прежние значения старых сцен |
 | I4 P2 | Принять общий Look/corrections toggle, этап3 (source only) | Одни настройки/processor документа, Linear/sRGB/OCIO, одно преобразование и неизменная alpha |
 | R5 P2 | Принять Save Here, этап4 (установлено) | PNG8/16, EXR16/32, Separate Alpha; Output Color Auto/Display/Scene Linear (OCIO rendering space), EXR всегда premultiplied, профиль без отказа; открыто: alpha association gate, post layers/dithering/format options/NET/Region, gamut Cycles→ACEScg (M2) |
-| R6 P2 | Подключить AOV после базового Saver | Catalog pinned Cycles/dependencies подготовлен, export=false для всех; нужны pass requests/capabilities/transport/EXR layers, linear color/technical values/opt-in denoise |
+| R6 P2 | Подключить AOV после базового Saver | Catalog pinned Cycles/dependencies подготовлен, export=false для всех; нужны pass requests/capabilities/transport/EXR layers, linear color/technical values/opt-in denoise; RenderView: включённые слои в меню каналов (Beauty RGBA/RGB/Alpha + Light/Data/Denoising) |
 | I6 P2 | HTML inspector спайк — **закрыт** | Мост 3–5 мс, но DPI/вёрстка неприемлемы (наблюдение пользователя); HTML удалён, выбран нативный UI |
 | I7 P2 | RenderView v2 нативно и Post-FX пины | **Этап1 установлен** (раскладка v2, гистограмма, ParallelFor+preemption, Add). Принять: DPI/второй монитор/dock, Look→frame p95 <100 мс на 1920², все прежние controls работают. **Этап2**: Look-цепочка ROADMAP 3б в Render Settings, DescriptionCustomGui/SplineData, колёса, 3D LUT, пин «в файл» на стадию, файл = RenderView для запиненных, view transform один раз |
+| I9 P1 | Принять RenderView v4 | Меню-бар Cyclex/Add/Material; Spot/Sun/теги; ⧉ вставляется в Photoshop/Paint; Final/Denoise toggle; Blender config: AgX/Filmic/False Color видимо меняют кадр; References: Over/Under/Wipe, Snapshot A/B, работают в RGB; Add Save Here + Undo; выключенный Dome при Override не светит |
 | I8 P2 | Принять один профиль Render Settings + IPR only (установлено) | Вкладки без Final/IPR; IPR-only группа; Final quality даёт IPR = Final и блокирует IPR-поля; правка controls не пишет Final в IPR; Final/PV/Team не изменились; старые сцены — документированное изменение IPR без потери значений |
 | M5 P1 | Принять фикс чёрного нового материала (worker tag_used) | Add → Cyclex Material на выделенный куб в живом IPR сразу даёт серый 0.8 без Reload/правки; то же для Particle/pointcloud; нет лишних рекомпиляций |
 | A3 P2 | Принять Add-кнопки, вкладки тегов, слайдеры нодов | Add: Material (+назначение, Undo), Camera из вида, Area/Dome RS и native fallback с Cyclex tag, Converter; вкладки Emission/Shape/… в тегах, старые значения сохранены; слайдеры 0.001 и пределы; новый материал без UV Context, UV по умолчанию |
@@ -75,7 +76,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | R4 P2 | Stereo/штатный Multi-Pass, scripts/CLI/Queue | Отдельный safe capture/capability/acceptance; без тихой подмены Combined |
 | B1 P3 | Принять source receipts; продолжить воспроизводимую Windows сборку | Helper source-only: archive/hash/worker ID/input guards; остаются clean checkout, matching PDB/full runtime, installer/rollback, presets и приёмка; CI отдельно |
 | B3 P3 | Подготовить публичную поставку | Maxon-issued IDs/совместимая миграция, licensing, подпись и полный runtime package |
-| B2 P3 | Apple Silicon CPU→Metal→IPR/PV | Platform IPC, Mac SDK/package/lifecycle/color; до Mac-приёмки нет заявления о поддержке |
+| B2 P3 | Порт Apple Silicon/Cinema2027 в codex/macos | Актуальный source snapshot claud3 перенесён 2026-11-05; B2.1/B2.2 OS foundation частично подготовлен. OS adapter → CPU → Metal → OIDN → arm64 package; этапы/приёмка ниже; build/runtime не приняты |
 
 ## P2–P3 — расширение Blender/Cycles (исходники / будущий объём)
 
@@ -87,6 +88,9 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | M6 P2 | Принять source-only Ramp/Noise/Voronoi; продолжить utilities | Подготовлены native Maxon gradient→RGBRamp, Noise 3D fBM, Voronoi 3D F1 и capability. Сборки/приёмки нет; сценарии ниже. Math/VectorMath/Fresnel, остальные modes/textures и RS/classic converter mappings остаются будущими |
 | M7 P2 | Принять source-only расширенный Principled | Подготовлены 14 дополнительных inputs и optional type22/31 sockets; проверить neutral→старый type1/17, units/цвет/data, SSS modes и old worker отказ до вычислений. Thin Wall и расширенный OpenPBR mapping ещё не подключены |
 | M8 P3 | Принять source-only Translucent/Glass/Metallic/Toon | Подготовлены assets/native factories и Material Output links; IPR/Final/CPU/OptiX не проверены. Native viewport default явно диагностируется. Refraction/Glossy/Sheen/Holdout/Ray Portal отдельными узлами остаются будущими |
+| N7 P1 | Принять source-only превью текстурных нодов | Исходники готовы, не собрано. `ConfigurePreview` (INTENT_NODE2D): Image, Gradient, Color Ramp, Mix Color, Color Adjust, Mask Multiply, RGB→BW, RGB Split, Normal Map, Bump строятся как Solo вьюпорта (`ConfigureNodeTexturePreview`, `material_viewport.inc`) и рисуются CPU-evaluator `ViewportTextureProvider` в режиме одного изображения (`_single`, `SetResult`). Остальные ноды: прежний квадрат, теперь он берёт и порт `color` (Glass/Metallic/Toon/Translucent). Проверить: Image показывает картинку с учётом Color Space (sRGB/Linear/ACEScg/Non-Color); Gradient→Ramp показывает градиент; правка порта обновляет превью; относительный путь картинки виден; превью не тормозит редактор; Noise/Voronoi остаются квадратом до N8 |
+| N8 P1 | Принять source-only CPU Noise/Voronoi | Исходники готовы, не собрано. Порт ядер pinned Cycles (`material_viewport_noise.inc`: Perlin 3D, fBM, distortion, normalize; Voronoi 3D F1 Euclidean fractal) в evaluator: превью нода (выход Fac/Distance) и вьюпорт вместо прежней константы `viewport.procedural.approximation`. Расчёт по строкам на всех ядрах CPU (`maxon::ParallelFor`), включая Image/Ramp и вьюпорт. GPU из API превью Cinema недоступен. Проверить: на плейне рисунок Noise/Voronoi во вьюпорте совпадает с IPR при тех же scale/detail/roughness/lacunarity/distortion/randomness и tiling тега; Color-выходы; при detail 15 редактор не подвисает, отмена работает |
+| N9 P3 | Превью шейдеров и материала (этап 3) | Быстрый вариант, ~2 дня: CPU-шар (Lambert + GGX по base color/roughness/metallic/transmission из `MaterialExchange`), честно помечен как приближение. Полный вариант, ~1–2 недели: асинхронный рендер превью воркером Cycles (шар/плейн + HDRI из `MATERIALPREVIEWIDS`/`SCENETYPE`, 64–128 px, несколько итераций через `_isFinal=false`, solo-подграф до выбранного нода, кэш по хешу, очередь и отмена, один фоновый worker, лимит GPU-времени во время IPR). Риски: жизненный цикл отдельного процесса, конкуренция с IPR за GPU, число одновременных запросов. Зависимость: N7 |
 | G1 P2 | Общая geometry и native mesh instances | Prototype registry + Instance/Multi-Instance/evaluated Cloner; один upload geometry, stable IDs/material/attributes/rays; matrix-only без vertices resend; удаления/Undo/negative scale, память и nested hierarchy; основа P3 |
 | G2 P3 | Scatter workflow на готовых C4D генераторах | После G1/P3: Cloner/Matrix/Custom Objects с density/masks/seed/orientation/scale, без дубликатов и flattening памяти; сначала публичный evaluated output, собственный scatter-объект не выбран |
 | H1 P2 | Принять source-only Native Spline → Cycles Curves; расширить attributes/cache | Подготовлены CurveDesc1, opt-in Object Tag, SDK spline sampling, native Hair/Object и deltas/retirement; не собрано. Приёмка ниже; UV/image bindings, cache/instances и attrs ещё не подключены |
@@ -98,6 +102,43 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 worker и прежних сцен, отсутствие stale ACK и лишней пересылки geometry. Конкретные
 host/render/performance запуски и численный memory/latency baseline согласуются
 отдельно перед реализацией; PASS по этой сверке не выставлялся.
+
+## B2 — этапы порта macOS (B2.1/B2.2 частично в исходниках)
+
+Объём и решения — ROADMAP/«B2 — Cyclex для Apple Silicon / Cinema 4D 2027».
+Первая цель — arm64/2027; рабочая папка E:/VIBECODE/Cyclex-macos. Это очередь
+реализации, а не разрешение запусков. Общая Windows рабочая папка другого агента
+не меняется; сборки/SDK-generated outputs/установка разделяются между агентами.
+
+| Этап | Действие | Критерий завершения |
+|---|---|---|
+| B2.0 | Зафиксировать актуальные sources и Mac preflight | Commit+dirty/untracked receipt, chip/RAM/macOS/Xcode/Metal tools/SDK/CMake/Python/Cinema, pinned Mac libs и deployment target; нет незаметного обновления Cycles/main |
+| B2.1 | Выделить Windows OS adapter | Windows IPC/ACK/mailbox/lifecycle сохраняются; переносимые shared targets не включают windows.h; concrete Windows build/shared/transport checks по отдельным командам |
+| B2.2 | Darwin transport/OS glue, native CPU build | Запуск/HELLO/scene load/RGBA/ACK/large mappings, partial I/O/timeout/cancel/EOF и child reap корректны; UTF-8 пути с пробелами/кириллицей; нет stale/cross-session resources |
+| B2.3 | Принять локальные CPU IPR/Picture Viewer | Изменения камеры/света/материалов/геометрии, Pause/Resume/Stop/Reload; два Final, Final после IPR, scene/doc/panel/host close; checker не попадает в PNG/EXR; alpha/straight edges проверены отдельно |
+| B2.4 | Подключить и принять Metal | Worker glue device/MetalRT/kernel compilation status/memory metrics/errors, BackendMetal=1/device2, корректный отказ старого worker/отсутствующего GPU, нет fallback на CPU; тот же набор IPR/PV и cold/warm kernels, device error/no auto-restart; CPU/Metal color/alpha сопоставлены |
+| B2.5 | Подключить и принять OIDN | DenoiseOIDN=1, реальная доступность/метод в UI; CPU/Metal clean и noisy fixtures, alpha неизменна, auxiliary passes внутренние; unavailable/error без тихого отключения |
+| B2.6 | Подготовить полный runtime и повторяемый Mac build | arm64 .xlib+worker+dylibs/Metal resources/res/licenses/manifest/dSYM; package работает вне build/deps/Homebrew, paths/signatures проверены, pair install/rollback не меняют чужие плагины |
+
+B2.0: актуальные исходники claud3 (HEAD + dirty/new files) перенесены 2026-11-05
+с сохранением macOS OS foundation; source snapshot/backup receipt указан в STATE.
+Локальные revisions сверены, macos_arm64 зависимости ещё не скачаны;
+нативный Mac preflight отсутствует. B2.1: подготовлены platform primitives,
+общий mailbox, отдельный Windows backend и переносимый scene_delta target.
+B2.2: подготовлен OS foundation posix_spawn/socket/shm и отдельный native fixture.
+Run/worker loop ещё не соединены с ним. До подключения закрыть bounded teardown,
+host SIGCHLD/reap/parent exit и cached fault context; fixture не запускался.
+Полного удаления Win32 из plugin/worker ещё нет. Подробности границы —
+[macOS contract](reference/macos.md); source/build/install/runtime — STATE.
+Сборка и подготовленные проверки не запускались, этап не принят.
+
+Отдельная regression приёмка после refactor: существующие Windows CPU/OptiX и
+shared suites; сохранённые сцены/IDs/новые Materials/CurveDesc1 не теряются.
+Mac NET не объявлять поддержанным до отдельных client/capability/animation/tile
+запусков. Local IPR/PV — первый gate; HTML-прототип не подменяет native acceptance.
+Public Developer ID/notarization и CI/удалённый Mac запуск — отдельные команды;
+автоматические build/test на push не включать. Статусы source/build/install/runtime
+записываются раздельно, результаты Windows не считаются результатами macOS.
 
 ## Приёмка H1 native Curves (не запускалась)
 
@@ -120,6 +161,21 @@ host/render/performance запуски и численный memory/latency base
 
 H1 runtime не принят. H2 отдельно: evaluated render strands и Principled Hair
 Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guides или Sweep.
+
+## Приёмка нодов N1–N6 (не собиралось)
+
+- Сборка Plugin+Worker и shared scene_delta тест (MaterialNodesLevel2Contract) —
+  по команде пользователя.
+- N1: Asset Browser — Cyclex в Nodes, 6 подкатегорий EN/RU, имена всех нодов.
+- N2: новый Cyclex Material = Standard Surface → Material Output; пресеты Toon/
+  Glass/Metallic/Translucent из меню Cyclex и Material Manager Create.
+- N3: группы портов сворачиваются, состояние по умолчанию; старые материалы
+  открываются без потери значений.
+- N4: плейн — Gradient → Ramp Fac даёт градиент; Noise/Gradient следуют tiling/
+  проекции тега и UV Context; подключённый Vector имеет приоритет.
+- N5: Glass/Metallic во вьюпорте приближённо, Gradient→Ramp виден во вьюпорте.
+- N6: Noise/Image → Material Output Displacement даёт Bump в IPR/Final; старый
+  worker (MaterialNodes=1) отклоняет граф адресной ошибкой.
 
 ## Приёмка материалов M6–M8 (не запускалась)
 
@@ -400,3 +456,13 @@ Superseded/no-ACK не удалять из статистики, cold/settle/rec
 Burst/ranges/structural edits/Undo/generated caches/Stop/Reload/IPC loss не теряют
 данные до ACK; incremental scene совпадает с independent full capture.
 Process.Responding и повтор старого frame не доказывают отзывчивость.
+
+### A2 compact converter acceptance (source only, 2026-11-05)
+
+Отдельной командой: native compact/dock/DPI, no title/document rows, Image texture
+profile Source/Auto; Advanced/Report independent folds; no stretched rows/buttons.
+RS Object: Visibility/ObjectID groups ON/OFF and inheritance, source retained,
+existing Cyclex preserved, multiple/animated tags skipped, unsupported sections
+reported. Renderer Current/Copy+activate, Output/Save/frame/VP data, inherited
+profiles/Takes, active profile Undo/Redo and cancellation/rollback; Analyze makes
+no changes. CPU/worker/render запусков этой правкой не разрешено.

@@ -1,8 +1,172 @@
-# Текущее состояние — 2026-11-04
+# Текущее состояние — 2026-11-05
 
 Только факты реализации/поставки и наблюдения с указанием источника. Задачи и
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
+
+## Синхронизация актуальных исходников в macOS — 2026-11-05
+
+- В E:/VIBECODE/Cyclex-macos перенесён текущий source snapshot из
+  E:/VIBECODE/Cinecycles, ветка claud3, HEAD 462e569e04ce,
+  включая незакоммиченные изменения и новые исходники. Это обновление рабочего
+  дерева codex/macos поверх 5753967b37b9; commit/index не менялись.
+- Сохранены macOS CMake, primitives, Darwin foundation и выделенные Windows
+  backend/types. Новые chunked scene load/FailureReason используют прежний
+  platform adapter; сортировка тех же POD Sent выполняется C qsort вместо
+  std::sort, без добавления STL/SDK зависимости. MaterialNodes level 2 negotiation
+  перенесён в core/platform/windows/worker_client.h, public dispatch сохранён.
+- Предыдущее состояние затронутых файлов и незакоммиченной macOS-работы,
+  исходные Git status и SHA-256 находятся в
+  `local/source-sync-backups/20261105-165807-utc/manifest.json` (локально, исключено из Git).
+- Только перенос, трёхстороннее объединение и сверка исходников/ресурсов.
+  Configure/build/tests/host/render/install не запускались. Исторические Windows
+  receipts ниже относятся к исходному проекту, не подтверждают эту пару/macOS.
+  Darwin Run/worker loop, Metal/OIDN и arm64 package остаются незавершёнными (B2).
+
+## Ветка macOS — B2.1 и B2.2 OS foundation, только исходники
+
+- Worktree E:/VIBECODE/Cyclex-macos, ветка codex/macos от 5753967 (Materials-step2).
+  Цель пользователя — Apple Silicon / Cinema4D2027. Другой checkout
+  E:/VIBECODE/Cinecycles/claud3, SDK, third_party и установка не изменялись.
+- Из mailbox выделены process-local allocation/refcount/RW-lock/event/monotonic
+  clock: Windows использует прежние Heap/Interlocked/SRW/Event, POSIX — malloc,
+  compiler atomics и pthread. Darwin timed wait относительный; auto-reset/coalescing
+  сохранены. Общий алгоритм epoch/revision/ACK/latest-wins не разделялся.
+- Windows worker client/location вынесены в core/platform/windows, callback API
+  отделён от реализации. Подготовлены Darwin process/channel/mappings: posix_spawn,
+  UTF-8 argv/cwd, AF_UNIX peer checks, immutable mmap и registry cleanup после
+  аварии child. Это OS foundation; public Run/worker main к нему ещё не подключены,
+  вне Windows dispatch сохраняет compile-time отказ. Финальный reap/host SIGCHLD
+  требуют lifecycle gate; bounded host shutdown не объявлен готовым.
+- Scene delta target подготовлен для POSIX; есть исходники primitives checks и
+  отдельного Darwin OS fixture. Configure/build/tests/host/render/install не
+  запускались; fixture не включён автоматически в fast CTest.
+- Исходники Blender 3894a0d и официальный Cycles a456b76 доступны локально;
+  E:/VIBECODE/cycles имеет другую ревизию c231d55 и не заменяет pinned core.
+  macos_arm64 libs 5a140a8 пока не скачаны. Mac/Xcode preflight ещё не получен.
+- Это частичные B2.1/B2.2, не готовая Mac-сборка: прямые Win32 sites в plugin/worker
+  ещё остаются, platform/project enablement/Metal/OIDN не включены. Нет новых
+  build/install/runtime результатов или .xlib. Контракт — reference/macos.md,
+  критерии — TODO/B2; Windows regression тоже ждёт отдельных команд.
+
+## Converter compact — 2026-11-05, source only
+
+В рабочей claud3 подготовлена компактная GeDialog: без внутренних title/document
+строк, стандартные C4D radios/checkbox/buttons, естественная высота строк,
+Advanced и Report скрыты отдельно; report widgets110px без BFV_SCALEFIT.
+Название поля — Image texture profile; Source/Auto policy прежняя.
+RS Object tags — opt-in/OFF, сохранение RS/существующих Cyclex тегов; Visibility
+(приближённое соответствие ray masks) и Object ID. Остальные разделы перечисляются
+как неперенесённые, animated/multiple RS tags пропускаются. Lights/Cameras OFF
+override semantics прежние. Один Undo для всех публикаций.
+Renderer: Current settings или Copy + activate (default); public RenderData clone,
+Output/Save/frame settings и video posts копируются SDK, исходный профиль сохранён.
+Активность старого профиля записывается BITS Undo, копия — NEWOBJ Undo.
+Сверка исходников/SDK/diff; сборка, тесты и host не запускались. Undo/Redo,
+копирование RenderData branches и RS mappings требуют отдельной host-приёмки.
+Чужие конфликты в E:/VIBECODE/Cinecycles не затрагивались; работа в чистом
+E:/VIBECODE/Cyclex-converter. Публикация только локально по ответу пользователя.
+
+## Лимит сцены IPR 256 МБ → 1 ГБ — 2026-11-04
+
+- Наблюдение (сборка local-20261104-175141-061, Feedback/IPR trace): документ с
+  1,87 млн полигонов (Patio Furniture 2) давал «Delta transport state is invalid»
+  до запуска worker — первый пакет превышал `kMaxSnapshotBytes` 256 МБ
+  (~48 Б shading + 24 Б UV на треугольник). Не связано с N1–N6.
+- `scene_limits::kMaxSnapshotBytes` = 1 ГиБ (shared mapping, 32-битные размеры
+  без переполнения). Mailbox различает причину: 2 — переполнение пакета (понятное
+  сообщение «Scene is too large…»), 3 — чужой ack, 1 — аллокация.
+- Поэтапная загрузка (исходники, без сборки): `Mailbox::LimitToChunk` режет
+  ревизию до 256 МБ — сначала камера/материалы/свет/настройки, затем целые
+  единицы геометрии (Object+Mesh одного id, Particle/Curves). Невместившиеся слоты
+  остаются без ACK, `_deferred` шлёт следующую ревизию сразу после ACK и не
+  подтверждает generation до последней части; каждая ревизия проходит
+  SceneModel::Validate. Дальше (ROADMAP): компактный shading record.
+
+## Ноды: категории, группы, UV Context — исходники 2026-11-04, без сборки
+
+- Имена категорий: builtin-ассет получает метаданные `strings_en-US`/`strings_ru-RU`
+  (DataDescriptionDefinition с `net.maxon.object.base.name`) — формат, который читает
+  GetMetaString (проверено MCP: у категории Nodes так же; plain NAME и meta-файлы для
+  builtin игнорируются). Узлы Ramp: `exportedstring` имя «Knot/Узел» у бандла.
+- Группы портов в теле нода: `ui.base.showgroupinportlist=true` у групп Principled/
+  Standard Surface (без него группы только в Attribute Manager).
+- UV Context: замок `uniform` + `uniform_scale`/`uniform_tiling` (векторы скрыты при
+  замке, show-условия); команда «Cyclex: Add UV Context» (ID 1987654367) — выделенным
+  нодам со свободным входом context создаёт и подключает UV Context, один Undo.
+- Output Transform OFF: snapshot `identity`, без same-profile ColorProfileConvert.
+- UV Context: замок XYZ включён по умолчанию (новый плагин, старых сцен нет).
+
+## RenderView v4 — исходники 2026-11-05, без сборки (ветка claud3)
+
+- Меню-бар диалога рядом с ≡ docker'а: **Cyclex** (Scene Converter, Save Image, Feedback/Log),
+  **Add** (Camera, Area, Spot, Sun, Dome; Add Object/Light/Camera tag — существующие команды
+  тегов на выделение), **Material** (Cyclex Material, Toon, Glass, Metallic, Translucent).
+  Spot = RS Physical Spot, Sun = RS Infinite (Cycles Sun); без RS — native Spot/Distant.
+- Тулбар: ▶ ❚❚ ■ ⟳ ⧉ (копия показанного кадра в буфер, CopyToClipboard), устройство,
+  toggle **Final** и **Denoise** (Denoise перенесён из Render), RGBA/RGB/Alpha, камера,
+  зум-комбо (Fit/Fill/25–400%/текущий %) + 1:1, ⚙. Поле зума и «%» убраны.
+- Look: секция Preview (Greyscale, Clay render — бывшие B/W и Clay), OCIO config =
+  Document / **Blender / Cycles** (вложенный plugin/res/ocio/blender, OCIO 2.5; View даёт
+  Standard, AgX, Filmic, Filmic Log, False Color, Khronos PBR Neutral, ACES 1.3/2.0, Raw) /
+  Custom file. Looks Blender (AgX Punchy и т.п.) Cinema API не выставляет — не подключены.
+- References (бывш. Layers): Load image / **Snapshot** (текущий кадр без референса) /
+  Clear; режим Over (по умолчанию, 50 %), Under, **Wipe** (референс слева, рендер справа,
+  линия 1 px, Wipe %). Причина «не работает»: по умолчанию было Under под непрозрачным
+  рендером, а канал RGB показывал только рендер — теперь RGB тоже показывает композит.
+- Render: кнопка Render Settings… вверху; IPR only без дублей тулбара; блок Output (Final):
+  состояние Cyclex Save Here и кнопка Add Save Here (вставка в активные Render Settings,
+  Undo). Автодобавление при выборе Cyclex и в конвертере — не сделано.
+- Слои AOV в меню каналов не добавлены: IPR передаёт только Combined (R6).
+- Источник света с выключенным объектом не светит при Override (scene_incremental,
+  scene_export).
+
+## RenderView: раскладка v3 — исходники 2026-11-04, без сборки
+
+- Меню диалога (под ≡ docker'а): Cyclex ▸ Create (Material, Toon/Glass/Metallic/
+  Translucent, Camera, Area, Dome), Add UV Context, Scene Converter, Save Image,
+  Render Settings, Feedback/Log. Кнопки создания убраны из тулбара.
+- Тулбар слева: ▶ ❚❚ ■ ⟳ (рисованные глифы, Play/Pause с нажатым состоянием, Reload
+  подсвечен при Reload Required), устройство, Final quality, Clay (toggle); каналы —
+  меню RGBA/RGB/Alpha + toggle B/W (luminance поверх выбранного канала); камера; зум.
+- Низ: одна строка — статус, качество, кнопка Log (счётчик предупреждений).
+- Исправлен сдвиг подложки на 1 px: SetClippingRegion(x,y,w,h) получал w-1/h-1.
+
+## N1–N6 ноды — исходники 2026-11-04, без сборки
+
+- N1 Asset Browser: имена 7 новых нодов перенесены после include (было «Node Base»),
+  лишние `defaultname` удалены; категория Cyclex под Nodes + Shader/Texture/Color/
+  Vector/Input/Output из `res/assets/<id>/*.meta` (прежде сырой ID в Uncategorized).
+- N2: новый материал = BSDF → Material Output; пресеты Cyclex Toon/Glass/Metallic/
+  Translucent (command IDs 1987654363–366) в меню Cyclex и Material Manager.
+- N3: сворачиваемые группы портов Principled/Standard Surface (Base/Reflection
+  открыты), Coat/Sheen Color получили UI-записи.
+- N4: Noise/Voronoi/новый Gradient Texture берут UV тега + UV Context при
+  неподключённом Vector; вход `context`; GradientTexture=30.
+- N5: вьюпорт приближает Glass/Metallic/Toon/Translucent и вычисляет Gradient.
+- N6: Material Output `displacement`/midlevel/scale → Displacement=31 (Bump).
+- Протокол MaterialNodes=2 (worker/client уровень), shared tests дополнены (не
+  запускались). db изменены скриптами с проверкой JSON::PP. Подробно —
+  [materials](reference/materials.md), [node-authoring](reference/node-authoring.md).
+
+## Converter — native layout и Texture Color Space, 2026-11-04; source only
+
+В ветке codex/converter макет перенесён в GeDialog: Target/Materials/Result,
+Scene toggles, Texture Color Space, скрываемый fallback-блок, Summary / Texture
+audit / Log. PNG Blender подготовлены через готовый sharp из сохранённых SVG;
+нативные bitmap buttons имеют прямоугольную рамку. Данные audit реальные,
+снимок строк без graph/document pointers, 2000 входов в таблице; остальное в Log.
+После изменения сцены/настроек отчёт помечается устаревшим. Undo/режимы публикации
+сохранены. Scope Lights/Cameras — весь документ, Override OFF, renderer switch ON.
+
+From source node по умолчанию сохраняет поддержанный профиль; отсутствует → Auto.
+Auto явно делегирует color decode Image Texture; data → Non-Color. Filename
+Base Color больше не принуждает sRGB. Исходные метаданные проходят и через
+fallback; неподдержанный/неоднозначный color profile в Source пропускает материал
+с адресным сообщением. Worker/wire/asset IDs и runtime IPR policy не менялись.
+Двойная gamma не доказана. Сверка исходников/SDK и diff; сборка, установка,
+тесты и Cinema не запускались. Контракт — [materials](reference/materials.md#converter-texture-input-policy).
+Standalone [макет](../prototypes/converter/Cyclex-Converter.html) остаётся демонстрацией.
 
 ## Собрано 2026-11-04, не установлено агентом — local-20261104-130535-391
 
@@ -370,3 +534,12 @@ MCP/host/render не запускались. Текущая пользовате
 - Каждая сборка, установка и host/render запуск — по отдельной команде пользователя.
   MCP Cinema — только с разрешения на конкретное действие; чтение сцены разрешалось.
   Прежние source snapshots и baseline — build/backups/20261103-*.
+
+## Свет / конвертер / профили текстур — исходники 2026-11-05 (не собрано)
+- Регресс: выключенный свет давал `Light is not supported by Cycles` (exporter пропускал объект, incremental ждал ровно 1 light). Теперь `scene_export.cpp` пишет запись с нулевой strength; Override по-прежнему не может включить выключенный объект.
+- Конвертер: неизвестный/конфликтный профиль текстуры больше не блокирует весь материал (`[BLOCKED COLOR SPACE]`), текстура → Auto + строка `[COLOR SPACE APPROXIMATION]` в отчёте.
+- RS-имена профилей: `lin_srgb`/`lin_rec709`/`Utility - Linear - sRGB` → Linear sRGB (раньше `lin_srgb` ошибочно шёл как sRGB); ACEScg/AP1 → новый профиль ACEScg; Non-Color/Data → Non-Color.
+- ACEScg: значение 4 Image Texture `colorspace` (node db EN/RU, wire `v<=4`, worker OCIO space `ACEScg` = матрица AP1→Rec.709 D65 Bradford, вьюпорт — та же матрица). ACES2065-1 и прочие → Auto с предупреждением.
+- Не найдено ограничения «один тег на объект» ни в конвертере (`GatherTags` перебирает все Texture Tag), ни в IPR (`FaceAssignments`). Ждём отчёт конвертера по Social_v7.
+- N7 превью текстурных нодов (исходники): Image/Gradient/Ramp/Mix/Adjust/Mask/RGB→BW/RGB Split/Normal Map/Bump в Node Editor и Attribute Manager рисуются CPU-evaluator вьюпорта по UV 0..1; материал и BSDF остаются плоским квадратом (Glass/Metallic/Toon берут `color`). Planы N8 (Noise/Voronoi CPU) и N9 (шар материала) — в TODO.
+- N8 CPU Noise/Voronoi (исходники): порт ядер Cycles для превью нодов и вьюпорта; evaluator считает строки параллельно на всех ядрах. GPU в API превью Cinema недоступен.

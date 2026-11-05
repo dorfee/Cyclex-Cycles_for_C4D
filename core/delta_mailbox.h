@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+#include "platform/primitives.h"
+#include <string.h>
+#include <stdlib.h> // qsort keeps the shared mailbox free of STL/SDK dependencies.
 #include "../shared/scene_delta_wire.h"
 #include "../shared/material_graph_wire.h"
 #include "../shared/scene_limits.h"
@@ -14,12 +13,12 @@ namespace cinecycles::delta
 {
 struct Blob
 {
-	volatile LONG refs;
+	volatile platform::Atomic32 refs;
 	unsigned size;
 	unsigned char data[1];
 	static Blob *Make(const void *source, unsigned n)
 	{
-		auto *b = static_cast<Blob *>(HeapAlloc(GetProcessHeap(), 0, sizeof(Blob) + n));
+		auto *b = static_cast<Blob *>(platform::Allocate(sizeof(Blob) + n));
 		if (b)
 		{
 			b->refs = 1;
@@ -32,12 +31,12 @@ struct Blob
 	static void Keep(Blob *b)
 	{
 		if (b)
-			InterlockedIncrement(&b->refs);
+			platform::Increment(&b->refs);
 	}
 	static void Drop(Blob *b)
 	{
-		if (b && InterlockedDecrement(&b->refs) == 0)
-			HeapFree(GetProcessHeap(), 0, b);
+		if (b && platform::Decrement(&b->refs) == 0)
+			platform::Deallocate(b);
 	}
 	static bool Equal(const Blob *a, const Blob *b)
 	{
@@ -59,22 +58,26 @@ struct Buffer
 {
 	unsigned char *data = nullptr;
 	unsigned size = 0, capacity = 0;
+	bool overflow = false; // Add refused: scene_limits::kMaxSnapshotBytes reached.
 	~Buffer()
 	{
 		if (data)
-			HeapFree(GetProcessHeap(), 0, data);
+			platform::Deallocate(data);
 	}
 	bool Add(const void *p, unsigned n)
 	{
 		if (n > scene_limits::kMaxSnapshotBytes - size)
+		{
+			overflow = true;
 			return false;
+		}
 		if (size + n > capacity)
 		{
 			unsigned next = capacity ? capacity : 256;
 			while (next < size + n)
 				next = next > scene_limits::kMaxSnapshotBytes / 2 ? scene_limits::kMaxSnapshotBytes : next * 2;
 			void *replacement =
-				data ? HeapReAlloc(GetProcessHeap(), 0, data, next) : HeapAlloc(GetProcessHeap(), 0, next);
+				data ? platform::Reallocate(data, next) : platform::Allocate(next);
 			if (!replacement)
 				return false;
 			data = static_cast<unsigned char *>(replacement);
@@ -136,7 +139,7 @@ class Mailbox
 	using Clock = U64 (*)();
 	static U64 SystemNow()
 	{
-		return GetTickCount64();
+		return platform::NowMilliseconds();
 	}
 	Clock _now = SystemNow;
 	struct Slot
@@ -152,28 +155,31 @@ class Mailbox
 		Blob *ack;
 		Blob *retired = nullptr; // Release old ACK refs outside _lock, even after a tombstone.
 	};
-	SRWLOCK _lock = SRWLOCK_INIT;
+	platform::RwLock _lock;
 	Slot *_slots = nullptr;
 	unsigned _capacity = 0;
-	volatile LONG _count = 0;
+	volatile platform::Atomic32 _count = 0;
 	Sent *_sent = nullptr;
 	unsigned _sentCount = 0;
 	Blob *_packet = nullptr;
 	Blob *_reference = nullptr;
 	U64 _referenceGeneration = 0;
-	volatile LONG _validation = 0;
+	volatile platform::Atomic32 _validation = 0;
 	bool _validating = false;
-	HANDLE _event = nullptr;
+	platform::Event _event;
 	Quality _quality;
-	volatile LONG64 _generation = 0, _qualityGeneration = 0, _lastInput = 0;
-	volatile LONG64 _publishedAck = 0;
-	volatile LONG64 _ackGeneration = 0;
+	volatile platform::Atomic64 _generation = 0, _qualityGeneration = 0, _lastInput = 0;
+	volatile platform::Atomic64 _publishedAck = 0;
+	volatile platform::Atomic64 _ackGeneration = 0;
 	U64 _seenGeneration = 0, _seenQuality = 0, _sentGeneration = 0, _sentQuality = 0;
 	U64 _epoch = 0, _scene = 0, _render = 0, _sentScene = 0, _lastSend = 0;
 	bool _load = true, _awaitAck = false, _interactive = true, _currentCold = true;
+	// Chunked load: this revision carried only part of the dirty slots (packet budget).
+	// The rest stays un-ACKed and is sent next without waiting for a new generation.
+	bool _deferred = false;
 	unsigned _samples = 0;
 	unsigned _lastDevice = 0, _lastWidth = 0, _lastHeight = 0, _lastSamples = 0;
-	volatile LONG _failed = 0;
+	volatile platform::Atomic32 _failed = 0;
 	Slot *Find(Key key) const
 	{
 		if (!_slots)
@@ -196,6 +202,64 @@ class Mailbox
 		return material::ValidParameter(type, material::FieldSocket(slot.key.field), slot.value->data,
 				slot.value->size, R64(graph->value->data + 16));
 	}
+	// Large scenes load in several revisions. Scene-wide entities (camera, settings,
+	// materials, lights, world) always go first; geometry follows as whole units
+	// (Object+Mesh fields of one id, or one Particle/Curves entity), so every revision
+	// is a valid scene for SceneModel::Validate: an object is only checked once its
+	// presence field arrives together with its mesh. Units that do not fit stay
+	// un-ACKed in their slots and are sent by the next revision (_deferred).
+	static constexpr U64 kChunkBytes = 256ull * 1024 * 1024;
+	static unsigned UnitClass(unsigned kind)
+	{
+		return kind == Object || kind == Mesh ? 1u : (kind == Particle ? 2u : (kind == Curves ? 3u : 0u));
+	}
+	void LimitToChunk() // Transport thread, outside _lock; _sent entries own their refs.
+	{
+		_deferred = false;
+		U64 total = 0;
+		for (unsigned i = 0; i < _sentCount; ++i) total += U64(_sent[i].value->size) + kOperation;
+		if (total <= kChunkBytes) return;
+		qsort(_sent, _sentCount, sizeof(Sent), [](const void *left, const void *right) -> int
+		{
+			const Sent& a = *static_cast<const Sent *>(left);
+			const Sent& b = *static_cast<const Sent *>(right);
+			const unsigned ca = UnitClass(a.key.kind), cb = UnitClass(b.key.kind);
+			if (ca != cb) return ca < cb ? -1 : 1;
+			if (a.key.id != b.key.id) return a.key.id < b.key.id ? -1 : 1;
+			if (a.key.kind != b.key.kind) return a.key.kind < b.key.kind ? -1 : 1;
+			return a.key.field == b.key.field ? 0 : (a.key.field < b.key.field ? -1 : 1);
+		});
+		U64 used = 0;
+		unsigned keep = 0, i = 0;
+		bool geometry = false;
+		while (i < _sentCount)
+		{
+			const unsigned unit = UnitClass(_sent[i].key.kind);
+			unsigned end = i + 1;
+			U64 bytes = U64(_sent[i].value->size) + kOperation;
+			while (unit && end < _sentCount && UnitClass(_sent[end].key.kind) == unit && _sent[end].key.id == _sent[i].key.id)
+			{
+				bytes += U64(_sent[end].value->size) + kOperation;
+				++end;
+			}
+			// Scene-wide fields are never deferred; at least one geometry unit per
+			// revision so a single huge object still progresses (packet limit applies).
+			if (unit && geometry && used + bytes > kChunkBytes) break;
+			geometry = geometry || unit != 0;
+			used += bytes;
+			for (unsigned j = i; j < end; ++j) _sent[keep++] = _sent[j];
+			i = end;
+		}
+		if (i == _sentCount) return;
+		for (unsigned j = i; j < _sentCount; ++j)
+		{
+			Blob::Drop(_sent[j].value);
+			Blob::Drop(_sent[j].ack);
+			_sent[j] = Sent{};
+		}
+		_sentCount = keep;
+		_deferred = true;
+	}
 	bool InactiveMesh(U64 id) const // Caller holds _lock.
 	{
 		const Slot *presence = Find({ id, Object, 0 });
@@ -217,7 +281,7 @@ class Mailbox
 			Blob::Drop(_sent[i].retired);
 		}
 		if (_sent)
-			HeapFree(GetProcessHeap(), 0, _sent);
+			platform::Deallocate(_sent);
 		_sent = nullptr;
 		_sentCount = 0;
 	}
@@ -227,13 +291,10 @@ public:
 	{
 		if (clock)
 			_now = clock;
-		_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	}
 	~Mailbox()
 	{
 		Clear();
-		if (_event)
-			CloseHandle(_event);
 	}
 	Mailbox(const Mailbox&) = delete;
 	Mailbox& operator=(const Mailbox&) = delete;
@@ -253,7 +314,7 @@ public:
 				Blob::Drop(_slots[i].value);
 				Blob::Drop(_slots[i].ack);
 			}
-			HeapFree(GetProcessHeap(), 0, _slots);
+			platform::Deallocate(_slots);
 			_slots = nullptr;
 		}
 		_capacity = 0;
@@ -267,6 +328,7 @@ public:
 		_load = true;
 		_awaitAck = false;
 		_failed = 0;
+		_deferred = false;
 		_samples = 0;
 		_interactive = true;
 		_currentCold = true;
@@ -278,13 +340,13 @@ public:
 		_quality = quality;
 		_lastDevice = quality.device;
 		_capacity = 262144;
-		_slots = static_cast<Slot *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Slot) * _capacity));
-		return _slots && _event;
+		_slots = static_cast<Slot *>(platform::Allocate(sizeof(Slot) * _capacity, true));
+		return _slots && _event.Valid() && _lock.Valid();
 	}
     bool SceneBytesExcludingParticle(U64 id, U64& bytes)
     {
         // The main-thread observer must not wait for transport ownership.
-        if (!TryAcquireSRWLockShared(&_lock)) return false;
+        if (!_lock.TryLockShared()) return false;
         bytes = kHeader;
         for (unsigned i = 0; i < _capacity; ++i)
         {
@@ -295,7 +357,7 @@ public:
                 !ActiveMaterialSocket(slot)) continue;
             bytes += kOperation + slot.value->size;
         }
-        ReleaseSRWLockShared(&_lock);
+        _lock.UnlockShared();
         return true;
     }
 	// Inputs are privately captured before entering this short lock. A busy lock
@@ -304,22 +366,22 @@ public:
 	{
 		if (!count)
 			return true;
-		if (unsigned(InterlockedCompareExchange(&_count, 0, 0)) + count > _capacity * 3 / 4)
+		if (unsigned(platform::CompareExchange(&_count, 0, 0)) + count > _capacity * 3 / 4)
 		{
 			unsigned capacity = _capacity;
-			while (unsigned(InterlockedCompareExchange(&_count, 0, 0)) + count > capacity * 3 / 4)
+			while (unsigned(platform::CompareExchange(&_count, 0, 0)) + count > capacity * 3 / 4)
 			{
 				if (capacity >= 4194304)
 					return false;
 				capacity *= 2;
 			}
 			auto *replacement =
-				static_cast<Slot *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Slot) * capacity));
+				static_cast<Slot *>(platform::Allocate(sizeof(Slot) * capacity, true));
 			if (!replacement)
 				return false;
-			if (!TryAcquireSRWLockExclusive(&_lock))
+			if (!_lock.TryLock())
 			{
-				HeapFree(GetProcessHeap(), 0, replacement);
+				platform::Deallocate(replacement);
 				return false;
 			}
 			Slot *retired = _slots;
@@ -329,22 +391,22 @@ public:
 			for (unsigned i = 0; i < oldCapacity; ++i)
 				if (retired[i].key.id)
 					*Find(retired[i].key) = retired[i];
-			ReleaseSRWLockExclusive(&_lock);
-			HeapFree(GetProcessHeap(), 0, retired);
+			_lock.Unlock();
+			platform::Deallocate(retired);
 		}
 		unsigned tombstones = 0;
 		for (unsigned i = 0; i < count; ++i)
 			if ((fields[i].key.kind == Object || fields[i].key.kind == Particle || fields[i].key.kind == Curves) && !fields[i].key.field && fields[i].size == 4 &&
 					fields[i].data && !R32(fields[i].data)) ++tombstones;
-		auto **retiredMeshes = tombstones ? static_cast<Blob **>(HeapAlloc(GetProcessHeap(), 0,
-				SIZE_T(tombstones) * 28 * sizeof(Blob *))) : nullptr;
+		auto **retiredMeshes = tombstones ? static_cast<Blob **>(platform::Allocate(
+				size_t(tombstones) * 28 * sizeof(Blob *))) : nullptr;
 		if (tombstones && !retiredMeshes) return false;
 		unsigned retiredCount = 0;
 		auto **prepared =
-			static_cast<Blob **>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Blob *) * count));
+			static_cast<Blob **>(platform::Allocate(sizeof(Blob *) * count, true));
 		if (!prepared)
 		{
-			if (retiredMeshes) HeapFree(GetProcessHeap(), 0, retiredMeshes);
+			if (retiredMeshes) platform::Deallocate(retiredMeshes);
 			return false;
 		}
 		bool ok = true;
@@ -354,7 +416,7 @@ public:
 				ok = false;
 				break;
 			}
-		if (ok && !TryAcquireSRWLockExclusive(&_lock))
+		if (ok && !_lock.TryLock())
 			ok = false;
 		else if (ok)
 		{
@@ -373,7 +435,7 @@ public:
 					if (!slot->key.id)
 					{
 						slot->key = fields[i].key;
-						InterlockedIncrement(&_count);
+						platform::Increment(&_count);
 					}
 					Blob *retired = slot->value;
 					slot->value = prepared[i];
@@ -399,18 +461,18 @@ public:
                     }
 			if (changed)
 			{
-				InterlockedIncrement64(&_generation);
-				InterlockedExchange64(&_lastInput, LONG64(observedMs));
+				platform::Increment64(&_generation);
+				platform::Exchange64(&_lastInput, platform::Atomic64(observedMs));
 			}
-			ReleaseSRWLockExclusive(&_lock);
+			_lock.Unlock();
 			if (changed)
-				SetEvent(_event);
+				_event.Notify();
 		}
 		for (unsigned i = 0; i < count; ++i)
 			Blob::Drop(prepared[i]);
-		HeapFree(GetProcessHeap(), 0, prepared);
+		platform::Deallocate(prepared);
 		for (unsigned i = 0; i < retiredCount; ++i) Blob::Drop(retiredMeshes[i]);
-		if (retiredMeshes) HeapFree(GetProcessHeap(), 0, retiredMeshes);
+		if (retiredMeshes) platform::Deallocate(retiredMeshes);
 		return ok;
 	}
 	bool SetQuality(const Quality& quality)
@@ -419,40 +481,45 @@ public:
 				quality.edge > 2048 || !quality.interactiveSamples || quality.interactiveSamples > 64 ||
 				quality.fullResolutionDuringInput > 1)
 			return false;
-		if (!TryAcquireSRWLockExclusive(&_lock))
+		if (!_lock.TryLock())
 			return false;
 		if (memcmp(&_quality, &quality, sizeof(Quality)))
 		{
 			_quality = quality;
-			InterlockedIncrement64(&_qualityGeneration);
-			SetEvent(_event);
+			platform::Increment64(&_qualityGeneration);
+			_event.Notify();
 		}
-		ReleaseSRWLockExclusive(&_lock);
+		_lock.Unlock();
 		return true;
 	}
 	void Wait(unsigned ms)
 	{
-		WaitForSingleObject(_event, ms);
+		_event.Wait(ms);
 	}
 	bool Failed() const
 	{
-		return InterlockedCompareExchange(const_cast<volatile LONG *>(&_failed), 0, 0) != 0;
+		return platform::CompareExchange(const_cast<volatile platform::Atomic32 *>(&_failed), 0, 0) != 0;
+	}
+	// 1 allocation, 2 scene packet over kMaxSnapshotBytes, 3 unexpected worker acknowledgement.
+	unsigned FailureReason() const
+	{
+		return unsigned(platform::CompareExchange(const_cast<volatile platform::Atomic32 *>(&_failed), 0, 0));
 	}
 	bool HasSceneChanges() const
 	{
-		return InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_generation), 0, 0) !=
-					 InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_ackGeneration), 0, 0);
+		return platform::CompareExchange64(const_cast<volatile platform::Atomic64 *>(&_generation), 0, 0) !=
+					 platform::CompareExchange64(const_cast<volatile platform::Atomic64 *>(&_ackGeneration), 0, 0);
 	}
 	U64 Generation() const
 	{
-		return U64(InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_generation), 0, 0));
+		return U64(platform::CompareExchange64(const_cast<volatile platform::Atomic64 *>(&_generation), 0, 0));
 	}
 	bool RequestValidation(const unsigned char *p, unsigned size, U64 generation)
 	{
 		Blob *next = Blob::Make(p, size);
 		if (!next)
 			return false;
-		if (!TryAcquireSRWLockExclusive(&_lock))
+		if (!_lock.TryLock())
 		{
 			Blob::Drop(next);
 			return false;
@@ -460,19 +527,19 @@ public:
 		Blob *old = _reference;
 		_reference = next;
 		_referenceGeneration = generation;
-		InterlockedExchange(&_validation, 0);
-		ReleaseSRWLockExclusive(&_lock);
+		platform::Exchange(&_validation, 0);
+		_lock.Unlock();
 		Blob::Drop(old);
-		SetEvent(_event);
+		_event.Notify();
 		return true;
 	}
 	int ValidationResult()
 	{
-		return int(InterlockedExchange(&_validation, 0));
+		return int(platform::Exchange(&_validation, 0));
 	}
 	void ValidationFinished(bool match)
 	{
-		InterlockedExchange(&_validation, match ? 1 : -1);
+		platform::Exchange(&_validation, match ? 1 : -1);
 	}
 	void Progress(U64 render, unsigned samples)
 	{
@@ -487,15 +554,17 @@ public:
 			return true;
 		if (_awaitAck)
 			return false;
+		if (_deferred)
+			return true; // Continue a chunked load immediately after its ACK.
 		const U64 now = _now();
-		const bool dirty = U64(InterlockedCompareExchange64(&_generation, 0, 0)) != _seenGeneration ||
-											 U64(InterlockedCompareExchange64(&_qualityGeneration, 0, 0)) != _seenQuality;
-		const U64 input = U64(InterlockedCompareExchange64(&_lastInput, 0, 0));
+		const bool dirty = U64(platform::CompareExchange64(&_generation, 0, 0)) != _seenGeneration ||
+											 U64(platform::CompareExchange64(&_qualityGeneration, 0, 0)) != _seenQuality;
+		const U64 input = U64(platform::CompareExchange64(&_lastInput, 0, 0));
 		const bool settle = _interactive && now - input >= 300;
 		bool validation = false;
-		AcquireSRWLockShared(&_lock);
+		_lock.LockShared();
 		validation = _reference != nullptr;
-		ReleaseSRWLockShared(&_lock);
+		_lock.UnlockShared();
 		return (dirty || settle || validation) && now - _lastSend >= 150 &&
 					 (_samples || now - _lastSend >= (_currentCold ? 3000u : 750u));
 	}
@@ -504,18 +573,18 @@ public:
 		if (!Ready())
 			return false;
 		ReleaseSent();
-		const unsigned allocation = unsigned(InterlockedCompareExchange(&_count, 0, 0)) + 32;
-		_sent = static_cast<Sent *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Sent) * allocation));
+		const unsigned allocation = unsigned(platform::CompareExchange(&_count, 0, 0)) + 32;
+		_sent = static_cast<Sent *>(platform::Allocate(sizeof(Sent) * allocation, true));
 		if (!_sent)
 		{
-			InterlockedExchange(&_failed, 1);
+			platform::Exchange(&_failed, 1);
 			return false;
 		}
-		if (!TryAcquireSRWLockExclusive(&_lock))
+		if (!_lock.TryLock())
 			return false;
 		if (unsigned(_count) > allocation)
 		{
-			ReleaseSRWLockExclusive(&_lock);
+			_lock.Unlock();
 			return false;
 		}
 		Quality quality = _quality;
@@ -531,7 +600,7 @@ public:
 			{
 				Blob::Drop(reference);
 				reference = nullptr;
-				InterlockedExchange(&_validation, 2);
+				platform::Exchange(&_validation, 2);
 			}
 		}
 		for (unsigned i = 0; i < _capacity; ++i)
@@ -545,7 +614,7 @@ public:
 			Blob::Keep(slot.value);
 			Blob::Keep(slot.ack);
 		}
-		ReleaseSRWLockExclusive(&_lock);
+		_lock.Unlock();
 		const U64 now = _now();
 		if (reference)
 		{
@@ -569,11 +638,12 @@ public:
 			return true;
 		}
 		_validating = false;
+		LimitToChunk();
 		const bool interactive = _load || now - input < 300;
 		if (!_load && !_sentCount && _sentQuality == _seenQuality && interactive == _interactive)
 		{
 			_seenGeneration = _sentGeneration;
-			InterlockedExchange64(&_ackGeneration, LONG64(_sentGeneration));
+			platform::Exchange64(&_ackGeneration, platform::Atomic64(_sentGeneration));
 			return false;
 		}
 		unsigned width = quality.width, height = quality.height, samples = quality.samples;
@@ -624,7 +694,7 @@ public:
 		Blob *next = ok ? Blob::Make(packet.data, packet.size) : nullptr;
 		if (!next)
 		{
-			InterlockedExchange(&_failed, 1);
+			platform::Exchange(&_failed, packet.overflow ? 2 : 1);
 			return false;
 		}
 		Blob::Drop(_packet);
@@ -645,12 +715,12 @@ public:
 	{
 		if (!_awaitAck || epoch != _epoch || scene != _sentScene || render != _render)
 		{
-			InterlockedExchange(&_failed, 1);
+			platform::Exchange(&_failed, 3);
 			return false;
 		}
 		// No SDK work and no large destruction under the lock. Retired ACK blobs
 		// go into Sent and are released by the next transport-owned packet build.
-		AcquireSRWLockExclusive(&_lock);
+		_lock.Lock();
 		for (unsigned i = 0; i < _sentCount; ++i)
 		{
 			Slot *slot = Find(_sent[i].key);
@@ -664,14 +734,17 @@ public:
 			_sent[i].retired = _sent[i].ack;
 			_sent[i].ack = old;
 		}
-		ReleaseSRWLockExclusive(&_lock);
+		_lock.Unlock();
 		_scene = scene;
-		InterlockedExchange64(&_publishedAck, LONG64(scene));
-		InterlockedExchange64(&_ackGeneration, LONG64(_sentGeneration));
-		_seenGeneration = _sentGeneration;
-		_seenQuality = _sentQuality;
+		platform::Exchange64(&_publishedAck, platform::Atomic64(scene));
+		if (!_deferred) // A partial revision does not acknowledge the whole generation.
+		{
+			platform::Exchange64(&_ackGeneration, platform::Atomic64(_sentGeneration));
+			_seenGeneration = _sentGeneration;
+			_seenQuality = _sentQuality;
+		}
 		_awaitAck = false;
-		SetEvent(_event);
+		_event.Notify();
 		return true;
 	}
 	const Blob *Packet() const
@@ -684,7 +757,7 @@ public:
 	}
 	U64 SceneRevision() const
 	{
-		return U64(InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_publishedAck), 0, 0));
+		return U64(platform::CompareExchange64(const_cast<volatile platform::Atomic64 *>(&_publishedAck), 0, 0));
 	}
 };
 }

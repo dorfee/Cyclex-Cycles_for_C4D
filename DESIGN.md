@@ -53,3 +53,71 @@ CSS/theme tokens to generate. Existing native tag groups are the sibling pattern
 Source/resources/diff only in this task. No skill audit, UI, host, build or test
 commands were run: workspace AGENTS requires separate authorization per run.
 Keyboard/DPI/Undo/native unit and enable states remain TODO host acceptance.
+
+## Scene Converter standalone prototype
+
+Artifact: prototypes/converter/Cyclex-Converter.html. This named prototype variant
+does not replace the native description contract above. HTML :root is the canonical
+token owner for this artifact; native GeDialog keeps Cinema metrics/theme when
+implemented natively below. No Qt/browser runtime or Cinema bridge is introduced.
+
+Prototype tokens: page #191a1c, chrome #242528, panel #2b2d30, field #33363a,
+raised #3b3e43, line #474b51, ink #eef0f2, muted #b6bcc4, dim #8e969f,
+accent #00ffc4, select #193e36, warning #edc786, focus #80ffe2;
+scroll #666d76 / track #25272a. Segoe UI/Arial 12px; Consolas data 11px.
+Spacing is compact (7–18px); controls >=30px, square buttons and panels;
+884px maximum width, single-column below650px, natural outer scrolling.
+
+Target/Materials/Result remain visible radio groups. Scene toggles default ON;
+tags use Override OFF. Source texture color space is a separate input policy:
+From source node by default, Auto as an alternative, data maps Non-Color.
+Preserve explicit unsupported profiles as an addressed mapping issue. Input
+policy is separate from output/display transformation; no corrective gamma knob.
+Summary/Texture audit/Log expose consequences with clearly labeled sample data.
+Analyze and Convert simulate reports only. Close has a reversible reopen state.
+
+Native labels/fieldsets, keyboard report tabs, visible focus, disabled dependencies,
+reduced motion, global scrollbars and mobile stacking are in the HTML source.
+Blender SVG icon geometry is reused, with monochrome currentColor inline symbols;
+originals and licensing are retained beside the artifact. No external dependencies.
+No browser/UI/host testing was run; source inspection does not certify rendering,
+contrast, keyboard behavior or Cinema2027 implementation. The standalone prototype does not modify Cinema.
+
+## Native Scene Converter implementation
+
+Accepted prototype layout maps to material_converter_dialog.inc, using the same
+GeDialog ASYNC/RestoreLayout command. Cinema owns palette/type/DPI/control metrics;
+prototype CSS is not injected into the host. Section order and Source/Auto defaults
+are shared intent; host layout uses compact border spacing, native radios/tabs,
+scrolling form, borderless read-only help and a bounded SimpleListView audit.
+Blender icons are prepared as64px transparent PNG (muted, brand mint #00FFC4),
+loaded by native BitmapButtonCustomGui, with thin rectangular action borders.
+No Qt/WebEngine/HTML runtime or custom renderer is introduced.
+
+Analyze/Convert remain explicit. Duplicate commands and option edits are disabled
+while busy; no active document disables actions. Existing source graphs are never
+overwritten. Report cells own strings only, not document/graph pointers. Summary,
+partial/error/cancel/skipped status and Log remain visible; changes mark captured
+reports stale without re-running. Advanced toggle retains hidden option values;
+reconversion needs Copies, guessed PBR needs filename matching. Family labels follow
+the selected target. Report rows are limited to2000; full input decisions remain in
+Log/Console. Texture policy is input decoding, separate from display/tonemapping.
+
+SDK signatures and source/diff reviewed only. Build, skill audits, automated checks,
+native UI/keyboard/DPI/docking/Undo and conversion comparisons were not run because
+AGENTS requires separate explicit commands. No runtime or visual PASS is claimed.
+
+## Compact native converter — accepted 2026-11-05
+
+No internal heading or document row. Image texture profile is the field label.
+Native GeDialog owns fonts/colors/radio/tab/button shape. No HTML runtime or
+custom BitmapButtons in this panel. Root form scrolls when required; its row
+groups are BFV_TOP with no vertical expansion. Summary/audit/Log are110px controls
+inside a separately hidden Report group; Advanced is independent and hidden.
+Window default520x420, no fixed minimum or height-growing explanatory blocks.
+Render mode disables with Switch to Cyclex OFF and retains the choice. Default
+Copy + activate preserves source Render Settings. RS Object tags default OFF;
+existing Cyclex tags and RS source tags are retained. Unsupported fields/skips
+are addressed in Log. Analyze opens the bounded Report, reads and preflights
+detached allocations only; document writes remain within one explicit Undo.
+Source/diff only; native layout, keyboard, DPI, Undo and cloning are unverified.

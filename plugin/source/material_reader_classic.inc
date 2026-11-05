@@ -100,7 +100,11 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
   const auto profile=NativeInteger(shader,BITMAPSHADER_COLORPROFILE) iferr_return;
   if(profile==BITMAPSHADER_COLORPROFILE_LINEAR) e.image.colorspace=String("non_color");
   if(profile==BITMAPSHADER_COLORPROFILE_SRGB && !target.data) e.image.colorspace=String("srgb");
-  if(profile==BITMAPSHADER_COLORPROFILE_CUSTOM) Issue(p,here+String(" custom color profile approximated."));
+  e.image.sourceColorspace=profile==BITMAPSHADER_COLORPROFILE_SRGB?String("sRGB"):
+   (profile==BITMAPSHADER_COLORPROFILE_LINEAR?String("Linear (Bitmap)"):
+   (profile==BITMAPSHADER_COLORPROFILE_CUSTOM?String("Custom Bitmap profile"):String("Auto")));
+  if(profile==BITMAPSHADER_COLORPROFILE_CUSTOM)
+  {e.image.unsupportedColorspace=true;Issue(p,here+String(" custom color profile approximated."));}
   const auto interpolation=NativeInteger(shader,BITMAPSHADER_INTERPOLATION) iferr_return;
   e.image.interpolation=interpolation==BITMAPSHADER_INTERPOLATION_NONE?String("closest"):String("linear");
   for(Int32 id:{BITMAPSHADER_EXPOSURE,BITMAPSHADER_GAMMA,BITMAPSHADER_BLACKPOINT,BITMAPSHADER_WHITEPOINT})

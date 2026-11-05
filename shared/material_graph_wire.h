@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
 inline unsigned Field(unsigned node, unsigned socket)
@@ -132,6 +132,8 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
 {
  if(type==ColorRamp)return output==0?Color3:(output==1?Scalar:Invalid);
  if(type==NoiseTexture || type==VoronoiTexture)return output==0?Scalar:(output==1?Color3:Invalid);
+ if(type==GradientTexture)return output==0?Color3:(output==1?Scalar:Invalid);
+ if(type==Displacement)return output==0?Vector3:Invalid;
  if(IsNewNode(type))return output==0?Closure:Invalid;
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
 	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
@@ -152,6 +154,8 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==ColorRamp)return output==1?"Alpha":"Color";
  if(type==NoiseTexture)return output==1?"Color":"Fac";
  if(type==VoronoiTexture)return output==1?"Color":"Distance";
+ if(type==GradientTexture)return output==1?"Fac":"Color";
+ if(type==Displacement)return "Displacement";
  if(IsNewNode(type))return "BSDF";
 	if (type == ImageTexture) return output == 1 ? "Alpha" : "Color";
 	if (type == MixColor) return "Color";
@@ -178,6 +182,15 @@ inline unsigned TypeOf(const unsigned char *p, unsigned id)
 inline U64 StructureHash(const unsigned char *p, unsigned n)
 {
 	return Hash(p + kHeader, n - kHeader, Hash(p, 16));
+}
+// The one optional Displacement node is the second graph root (shader output
+// Displacement). 0: none; ~0u: more than one (invalid).
+inline unsigned DisplacementRoot(const unsigned char *p)
+{
+	unsigned found = 0;
+	for (unsigned i = 0; i < R32(p + 4); ++i)
+		if (R32(p + kHeader + i * kNode + 4) == Displacement) { if (found) return ~0u; found = R32(p + kHeader + i * kNode); }
+	return found;
 }
 inline bool HasImages(const unsigned char *p)
 {
@@ -209,6 +222,8 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 		previous = id;
 	}
 	if (OutputType(TypeOf(p, surface)) != Closure) return false;
+	const unsigned displacement = DisplacementRoot(p);
+	if (displacement == ~0u) return false;
 	const unsigned firstLink = kHeader + nodes * kNode;
 	unsigned previousTarget = 0;
 	for (unsigned i = 0; i < links; ++i)
@@ -218,6 +233,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 		if (!from || !to || from > kMaxId || to > kMaxId || from == to ||
 				!socket || socket >= kSocketStride) return false;
 		if(R32(p)==5 && TypeOf(p,to)==Principled && socket>10)return false;
+		if(TypeOf(p,from)==Displacement)return false; // Only the shader output consumes it.
 		const unsigned input = InputType(TypeOf(p, to), socket), target = Field(to, socket);
 		const unsigned output = OutputType(TypeOf(p, from), R32(link + 4));
 		const bool numeric = (input == Scalar || input == Color3) && (output == Scalar || output == Color3);
@@ -253,6 +269,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 	}
 	if (completed != nodes) return false;
 	reachable[surface] = true;
+	if (displacement) reachable[displacement] = true;
 	for (unsigned pass = 0; pass < nodes; ++pass)
 		for (unsigned j = 0; j < links; ++j)
 		{
@@ -295,7 +312,7 @@ inline bool ValidParameter(unsigned type, unsigned socket, const unsigned char *
 	{
 		if (socket == 1) return true;
 		const unsigned v = R32(p + kValueHeader);
-		return socket == 2 ? v <= 3 : v <= (socket == 5 ? 4u : 3u);
+		return socket == 2 ? v <= 4 : v <= (socket == 5 ? 4u : 3u); // colorspace 4 = ACEScg
 	}
 	if (ParameterType(type, socket) == Utf8) return true;
 	if (ParameterType(type, socket) == Word)
@@ -377,6 +394,22 @@ inline unsigned LegacyParameter(const unsigned char *legacy, unsigned node, unsi
 	return kValueHeader + bytes;
 }
 // Named extension gating is checked before every scene revision, as for LightDesc.
+inline unsigned RequiredNodesLevel(const unsigned char *p,unsigned n)
+{
+ if(!p || n<delta::kHeader || R32(p+24)!=delta::kMagic)return 0;
+ unsigned level=0,cursor=delta::kHeader;
+ for(unsigned i=0;i<R32(p+56);++i) {
+  if(cursor>n || n-cursor<delta::kOperation)return level;
+  const unsigned kind=R32(p+cursor)&65535u,field=R32(p+cursor)>>16,bytes=R32(p+cursor+4);
+  cursor+=delta::kOperation;if(bytes>n-cursor)return level;
+  if(kind==delta::Material && field==kGraphField && bytes>=kHeader) {
+   const unsigned nodes=R32(p+cursor+4);if(nodes>(bytes-kHeader)/kNode)return level;
+   for(unsigned j=0;j<nodes;++j){const unsigned v=NodesLevel(R32(p+cursor+kHeader+j*kNode+4));if(v>level)level=v;}
+  }
+  cursor+=bytes;
+ }
+ return level;
+}
 inline bool RequiresNodesExtension(const unsigned char *p,unsigned n)
 {
  if(!p || n<delta::kHeader || R32(p+24)!=delta::kMagic)return false;

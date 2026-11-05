@@ -480,6 +480,9 @@ public:
             if(lights.GetCount()>=4096)return Fail("Scene exceeds 4096 lights."_s);
             PointLight light;
             if(!ReadLight(object,mg,light))return false;
+            // Disabled object never emits, Override or not. The record stays so the
+            // incremental capture keeps exactly one light per entity and can re-enable it.
+            if(!object->GetDeformMode())light.strength=Vector(0);
             lights.Append(std::move(light)) iferr_return;lightSources.Append(object) iferr_return;
             return true;
         }
@@ -502,7 +505,7 @@ public:
 		// Bound actual serialized geometry, not a two-triangles-per-polygon guess.
 		if (156 + (points.GetCount() + Int64(count)) * 12 + triangles.GetCount() * 12 >
 				scene_limits::kMaxSnapshotBytes)
-			return Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() +
+			return Fail(String("Scene exceeds 1 GiB snapshot budget at object '") + object->GetName() +
 									String("'."));
 		// One shared assignment path for full export and incremental cache meshes.
 		maxon::BaseArray<UInt32> faceMaterials;
@@ -624,7 +627,7 @@ public:
 			}
 			if (156 + points.GetCount() * 12 + (triangles.GetCount() + 1) * 12 > scene_limits::kMaxSnapshotBytes)
 			{
-				Fail(String("Scene exceeds 256 MiB snapshot budget at object '") + object->GetName() + String("'."));
+				Fail(String("Scene exceeds 1 GiB snapshot budget at object '") + object->GetName() + String("'."));
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 			}
 			triangles.Append(Triangle{
@@ -1244,7 +1247,7 @@ ExportSnapshot(BaseDocument *document,
 	if (bytes > scene_limits::kMaxSnapshotBytes)
 	{
 		error = String("Scene snapshot needs ") + String::IntToString((bytes + 1048575) / 1048576) +
-						String(" MiB; current budget is 256 MiB (") + String::IntToString(count) + String(" points, ") +
+						String(" MiB; current budget is 1024 MiB (") + String::IntToString(count) + String(" points, ") +
 						String::IntToString(faces) +
 						String(" triangles). Reduce subdivision or exclude objects with the Cyclex Object tag.");
 		return false;

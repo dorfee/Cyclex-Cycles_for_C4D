@@ -3,6 +3,7 @@
 | Компонент | Закреплённая ревизия / назначение |
 |---|---|
 | Official Cycles | a456b761034dda42c32eef9f4aae0fa5a5c9f604; third_party/cycles и build/deps/cycles-source |
+| macOS arm64 libraries | 5a140a8ccc8c070221b1b06e2c6f89f136c5758d; gitlink lib/macos_arm64 из pinned Cycles, пока не скачаны |
 | Windows libraries | 60d6e96b917568278d400a4024c98da0fb777338; build/deps/windows_x64 |
 | OptiX SDK | fff65c2a7c592f1ea5f1661ad7d2381cf965f9bd; build/deps/optix-9.0.0 |
 | CUDA toolkit | Текущий build helper использует build/deps/cuda-12.8, sm_89; профиль иных GPU требует отдельной проверки |

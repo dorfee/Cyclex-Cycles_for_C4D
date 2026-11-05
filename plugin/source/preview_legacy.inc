@@ -435,7 +435,7 @@ public:
 					0,
 					bitmapSceneRevision);
 		OffScreenOn();
-		SetClippingRegion(0, 0, GetWidth() - 1, GetHeight() - 1);
+		SetClippingRegion(0, 0, GetWidth(), GetHeight());
 		DrawSetPen(Vector(0.025));
 		DrawRectangle(0, 0, GetWidth(), GetHeight());
 		if (!bitmap || bitmap->GetBw() <= 0 || bitmap->GetBh() <= 0)
@@ -1632,7 +1632,9 @@ class PreviewDialog final : public GeDialog
 		}
 		if (_mailbox.Failed())
 		{
-			RequireReload("Delta transport state is invalid."_s);
+			RequireReload(_mailbox.FailureReason()==2
+				? "Scene is too large for one IPR transfer (over 1 GB of geometry/attributes). Hide heavy objects or reduce polygons, then Reload Scene."_s
+				: (_mailbox.FailureReason()==3 ? "Worker acknowledgement did not match the sent scene; Reload Scene."_s : "Delta transport state is invalid (allocation failed)."_s));
 			return;
 		}
 		if (_mailbox.HasSceneChanges())

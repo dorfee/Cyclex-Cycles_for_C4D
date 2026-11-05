@@ -188,14 +188,91 @@ stops/кривые ограничены разрешением256, точное 
 отсчётами не обещано. Preview bar учитывает SDK URANGE/TEXTURESIZE (width≤4096),
 в texture job нет document/graph pointers.
 
-Noise/Voronoi Vector без связи использует штатный LINK_TEXTURE_GENERATED Cycles.
-В текущем Mesh это fallback из локальных positions; нормализованный Blender ORCO/
-texspace не экспортируется. Для контролируемого масштаба подключать UV/Mapping
-явно; совпадение Generated с Blender/C4D не заявляется. Dimensions/type/metric
-кроме указанных presets не выведены. Ядро и SVM не менялись.
+Noise/Voronoi/Gradient Vector без связи (N4, MaterialNodes=2) получает те же
+координаты, что Image Texture: UvMap("") тега/проекции + Mapping UV Context (вход
+`context` нода, иначе Material Output/global), без image-only OIIO V-flip.
+Подключённый Vector используется как есть; Generated Cycles по умолчанию больше не
+применяется. UV Context не перезаписывает UV тега: passthrough берёт UV, которые
+даёт тег (UVW или проекция), и применяет scale/offset/rotation/tiling поверх;
+режим uv_map выбирает UVW-тег по имени. Dimensions/type/metric кроме указанных
+presets не выведены. Ядро и SVM не менялись.
 
-Native viewport умеет Ramp через owned table и прежний image/provider путь.
-Вычисление Noise/Voronoi там пока не подключено: constant fallback с Feedback.
-Новые BSDF через Material Output получают default viewport material с адресной
-диагностикой; SSS/anisotropy/thin film не объявляются точным viewport BRDF.
+Gradient Texture (N4) — native Cycles GradientTextureNode: Linear, Quadratic,
+Easing, Diagonal, Spherical, Quadratic Sphere, Radial (wire Word 0..6 в порядке UI
+Blender, worker отображает в enum Cycles), выходы Color/Fac (saturate). Тип
+GradientTexture=30 требует MaterialNodes=2.
+
+Bump displacement (N6): Material Output имеет `displacement` (height),
+`displacement_midlevel` (0.5) и `displacement_scale` (0.1). Только при подключённом
+height capture добавляет native DisplacementNode (Displacement=31, object space) —
+второй корень графа: ValidGraph допускает один такой нод, его выход ничему не
+подключается, worker связывает его с output Displacement; метод Shader по
+умолчанию Bump. True displacement/subdivision — ROADMAP.
+
+Capability: worker сообщает `MaterialNodes=2`; клиент сравнивает уровень графа
+(RequiredNodesLevel: 1 — прежние новые ноды, 2 — Gradient/Displacement) с уровнем
+worker и отклоняет граф до вычислений адресной ошибкой.
+
+Native viewport умеет Ramp через owned table и прежний image/provider путь, а
+также Gradient (формулы kernel/svm/gradient.h по u,v или подключённому вектору).
+Noise/Voronoi там не вычисляются: constant fallback с Feedback.
+Glass/Metallic/Toon/Translucent на end-пути (N5) приближаются Principled exchange:
+color, roughness (Glass/Metallic), Metallic→metal, Glass→transmission/IOR, с Info
+`viewport.closure.approximation`. Solo BSDF и extras Principled (SSS/anisotropy/
+thin film) точным viewport BRDF не объявляются.
 IPR/Final используют единый native Cycles shader path; их runtime-приёмка открыта.
+
+## Converter texture input policy
+
+Source-only implementation: material_converter_color.inc; интерфейс —
+material_converter_dialog.inc. [Макет](../../prototypes/converter/Cyclex-Converter.html)
+остаётся автономным demo, не мостом в Cinema. Native GeDialog использует тот же
+Convert/Fill и общую Undo publication. Профиль задаётся на запуск в панели;
+существующие графы не мигрируют и не перезаписываются.
+
+- From source node (default): sRGB / Linear sRGB / Raw из RS/classic/SDK reader;
+  отсутствующее пространство → Auto. Explicit unsupported или конфликт source
+  profiles при fallback пропускает этот материал, адресно предлагая Auto или
+  поддержанный source profile. Исходник/назначения такого материала сохраняются.
+- Auto: color maps → Image Texture Auto; это явная потеря source profile в пользу
+  его детектирования, не gamut-конвертер. Во всех режимах data maps → Non-Color.
+- Field хранит исходную строку профиля/unsupported отдельно от нормализованного
+  decode. Перед images-only fallback метаданные сохраняются в owned SourceImage.
+  При одном URL в color/data контекстах активные Field остаются отдельными;
+  единственный loose inventory node предпочитает color-use. Неоднозначность
+  разных color-use не разрешается произвольным выбором. Filename Base Color
+  теперь Auto, а не принудительный sRGB; известный source восстанавливается.
+- Policy применяется к прямым inputs, image expressions и loose inventory.
+  Линки и multiplier/offset chains остаются прежними. Shared reader runtime
+  IPR по этой опции не меняется; она материализуется в созданных Image Texture.
+- Analyze/Convert публикуют source→target/decision в Log и таблицу (до2000 inputs,
+  остальные в Console); summary содержит counts/skipped/cancel/publication.
+  Таблица владеет строками; pointers документа/графа между событиями не хранит.
+  Параметры и EVMSG_CHANGE делают отчёт устаревшим, без повторного захвата.
+
+Pixel gamma/exposure/view transform не добавляются. Это не доказательство причины
+высветления: нужны отдельные разрешённые source/converted comparisons. Native
+panel/Undo/source policy/иконки ещё не собраны и не проверены в Cinema.
+
+### Compact converter / scene options
+
+Image texture profile is the visible Source/Auto label. Native layout has no
+heading/document row or vertically stretched field groups. Advanced and Report
+are independent folds. New scene option Object tags imports only objects with
+one non-animated Trsobject and without a Cyclex Object tag. Type is public SDK
+Trsobject; parameter IDs verified against installed2026/2027 Redshift
+res/description/trsobject.h:1999/1000 ObjectID,2999/2000/2001/2002/2006/2007/2010
+visibility. Public GetParameter with integer datatype/range checks is used.
+Primary→Camera, Secondary gates Diffuse/Glossy/Transmission/Volume, Reflection/
+Refraction/GI visible bits refine masks, Shadow Caster→Shadow. This is explicitly
+approximate. Matte/shadowcatcher is not guessed as Holdout. Geometry, motion,
+trace sets, curves/particles and per-lobe caster/receiver are not translated.
+Original RS tags and existing Cyclex tags remain; imported groups are seeded.
+
+Render Settings default Copy + activate uses public GetClone(NO_HIERARCHY),
+InsertRenderDataLast and SetActiveRenderData. Existing Output/Save/frame values
+and VideoPost branches are SDK cloned, source active bit has BITS Undo before
+NEWOBJ publication. Detached copies/VP/tags are cleaned on failure; publication
+rollback restores previous active profile. Current mode retains old in-place
+behavior. Analyze never inserts a copy. Inherited RenderData and Take behavior,
+Undo/Redo/activation/clone branches require explicit host acceptance.

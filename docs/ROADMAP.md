@@ -182,7 +182,9 @@ Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604** и локальным Blender 
   схемы/capabilities; старые IDs/MaterialDesc6/envelope1 сохраняются для старого
   маршрута. Нельзя переиспользовать retired bits или включать неизвестный worker
   молча. OSL, true displacement, subdivision и motion blur остаются отдельными
-  конвейерами, даже если готовые Cycles узлы уже найдены.
+  конвейерами, даже если готовые Cycles узлы уже найдены. Bump displacement через
+  Material Output подготовлен (N6, MaterialNodes=2); true/both требуют subdivision
+  и displacement_method в настройках материала — следующий этап.
 
 ### Основания сверки
 
@@ -243,10 +245,105 @@ GPU/log/minimal scene, небольшие разрешённые fixtures без
 push/PR требует отдельного изменения политики. Недоверенный PR не выполняется
 на личном runner с SDK/ключами. Update-check UI/copy diagnostics — будущие функции.
 
-Apple Silicon: вынести Windows IPC/shared memory/process/events/locks/timers в
-platform adapter, затем готовый Cycles CPU → Metal → IPR/PV. На Mac проверить
-SDK/Xcode/dylibs/package/signing/lifecycle/цвет. Наличие Metal не портирует IPC.
-Intel Mac/Linux — по отдельному решению; своё GPU-ядро/SVM не писать.
+### B2 — Cyclex для Apple Silicon / Cinema 4D 2027
+
+Цель первой поставки: нативная пара arm64 plugin/worker, CPU и готовый Metal
+backend закреплённого Cycles, локальные IPR/Picture Viewer, существующие scene/
+material/light/camera/particle/CurveDesc данные и ресурсы. Работа ведётся отдельно
+в codex/macos, worktree E:/VIBECODE/Cyclex-macos от 5753967. Исправления Windows
+интегрируются контрольными коммитами, без редактирования чужого checkout.
+HTML RenderView остаётся отдельным UI-этапом; первый порт использует текущий
+native UI. Intel/universal и сетевые маршруты требуют отдельной приёмки.
+
+#### Среда и граница Windows/macOS
+
+Под Windows готовим исходники/adapters/scripts/manifest и по отдельным командам
+проверяем Windows regression. WSL/Linux не доказывает сборку для Darwin.
+Поддерживаемая сборка .xlib/arm64 worker, Metal, codesign и host-приёмка выполняются
+на macOS с Xcode. С Windows можно инициировать их на удалённом Mac; это всё равно
+Mac-сборка. Не вводить osxcross/перенос Apple SDK на Windows как release toolchain.
+
+SDK 2026.3 и его официальный Xcode preset сохраняются; архитектура явно arm64.
+Внешние frameworks не менять. SDK2027 документирует общий ABI2026000 с2026;
+runtime приёмка2027 обязательна. Read-only preflight Mac фиксирует chip/RAM/
+macOS/Xcode/macOS SDK/Metal tools/CMake/Python/Cinema/свободное место и architecture.
+Поддерживаемые SDK сочетания: macOS15 + Xcode16 или macOS26 + Xcode26; точные
+tool versions и общий deployment target фиксируются после preflight и проверки
+минимумов Cinema/закреплённых библиотек. До этого не объявлять минимум macOS.
+Нужны CMake3.30.x, Python3 под командой python, Git/Git LFS; исходники/build вне
+iCloud. SDK загружается отдельно, персональные пути остаются ignored.
+
+Cycles сохраняется на a456b761034dda42c32eef9f4aae0fa5a5c9f604. Его gitlink
+lib/macos_arm64 — 5a140a8ccc8c070221b1b06e2c6f89f136c5758d: брать этот LFS checkout,
+а не текущий main. Windows DLL/CUDA/OptiX runtime на Mac не копируются.
+
+Ядро, Metal backend и OIDN берём из Cycles
+a456b761034dda42c32eef9f4aae0fa5a5c9f604; arm64 библиотеки — из его gitlink
+5a140a8ccc8c070221b1b06e2c6f89f136c5758d. Выбор устройства и MetalRT, статусы
+первой компиляции ядер, доступные бюджеты/показатели памяти и ошибки устройства —
+наш worker glue через public Cycles API. Kernels/SVM не переписываются.
+Blender BLI_subprocess/BLI_mmap — только reference поведения/ограничений, их код
+не копируется. BLI_mmap — файловый mmap; владение/очистку shm проектируем отдельно.
+Сверка конкретных API, лицензий и границ — reference/reuse.md, раздел B2.
+
+#### Последовательность реализации
+
+1. Изолировать OS primitives без изменения Windows поведения: process, channel,
+   mapped buffers, mutex/event, refcount/allocation, monotonic time, paths/files и
+   diagnostics. Общие IPC/mailbox/capture/render algorithms остаются одними.
+   SDK-free core не получает Maxon/std objects на wire; plugin остаётся без нового
+   STL, worker использует существующие Cycles/std и системные API.
+2. Реализовать Darwin adapter: posix_spawn без shell, AF_UNIX control connection,
+   shm_open/mmap для scene/frame bytes, pthread synchronization и monotonic clock.
+   Socket помещается в короткий private temp directory0700, shm names короткие,
+   уникальные, exclusive-create0600; ресурсы принадлежат конкретной сессии.
+   Read/write учитывают partial I/O/EINTR/EOF/SIGPIPE, ожидания ограничены deadline
+   и cancellation. ACK/revision/generation/latest-wins и владение mapped buffers
+   сохраняются; закрытие/ошибка/выход host освобождают child и только свои ресурсы.
+3. Перенести все прямые Win32 usages в обеих IPR-панелях, Final/NET glue,
+   Feedback/watchdog, материал/provider callbacks, Save Here и path resolver.
+   Границы файловых путей — UTF-8 с явной Windows UTF-16 conversion; без assumptions
+   о sizeof(wchar_t), drive letters, backslash, .exe и регистре путей.
+   Существующие public SDK/Maxon thread/time/path/file APIs переиспользовать там,
+   где есть эквивалент, не читать SDK из Draw/transport callbacks.
+4. Добавить платформенные CMake profiles и разделённые prepare/configure/build/
+   package/install commands. Сначала получить Mac CPU worker и native .xlib,
+   затем принять HELLO/scene/frame/Stop и IPR/PV. До этого GPU не является gate CPU.
+5. Подключить ccl::DEVICE_METAL через готовый Cycles Session/Device; не менять
+   kernels/SVM. Отдельно связать actual device/MetalRT с поддержкой выбранного GPU,
+   передать статусы первой загрузки/компиляции ядер и device errors, установить
+   доступные memory metrics/budget без неподтверждённых жёстких лимитов.
+   Заменить bool optix общим backend выбором: CPU=0, OptiX=1,
+   Metal=2. Металл согласуется named BuildInfo capability BackendMetal=1:
+   32-bit feature mask занят, биты и retired16 не переиспользовать. Старому worker
+   Metal request не отправлять. Envelope1, MaterialDesc6, текущие asset/port/plugin
+   IDs и прежние CPU/OptiX значения сохраняются; validators обновляются с обеих сторон.
+6. После CPU/Metal подключить готовый OIDN из pinned arm64 libs. Существующий
+   Denoise toggle хранит прежнее boolean значение; фактический метод показывается
+   явно: OptiX на соответствующем Windows backend, OIDN на Mac CPU/Metal.
+   OIDN согласуется DenoiseOIDN=1; до его реализации/при недоступности requested
+   denoise отклоняется адресно, без тихого отключения или подмены backend.
+7. Упаковать arm64 .xlib, worker, res, зависимые dylibs/Metal resources и licenses.
+   Использовать upstream install layout и относительные loader paths/rpath;
+   build checkout/Homebrew не нужны конечному пользователю. Manifest связывает
+   source snapshot/dirty+untracked files/SDK/toolchain/dependency SHA/build IDs/
+   protocol/capabilities/hashes; сохраняются matching dSYM и rollback.
+
+Новые Mac документы после этапаCPU получают CPU; после доступного Metal — Metal.
+Сохранённые Windows CPU/OptiX значения не переписываются: unavailable backend
+показывается явно и требует выбора пользователя. Device error сохраняет первый
+отказ/контекст и останавливает отправку; auto-restart нет. Mac memory observations
+описывают unified memory/доступные metrics, не выдают отсутствие NVML за нулевую VRAM.
+Watchdog использует готовый синхронизированный контекст, без GPU queries.
+
+Local development signing и публичная Developer ID/notarization — отдельные шаги
+на Mac; подписи host/prefs не меняются. Сертификаты не требуются для подготовки
+исходников и не копируются в репозиторий. Конкретные сборки, tests, host/render,
+установка и remote/CI запуск разрешаются пользователем отдельно. Критерии — TODO/B2.
+
+Основания: Maxon SDK2026.3 page_requirements/manual_quickstart_osx и SDK2027
+page_requirements; pinned Cycles CMake/device sources/.gitmodules; Apple
+Notarizing macOS software before distribution. Их наличие не является Mac PASS.
 
 ## Остальные границы
 

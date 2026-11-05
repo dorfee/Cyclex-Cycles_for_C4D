@@ -22,6 +22,7 @@
 #include "scene_incremental.h"
 #include "render_settings.h"
 #include "preview_display.h"
+#include "save_here.h"
 #include "build_version.h"
 #include "feedback.h"
 #include "../../shared/build_identity.h"
@@ -53,9 +54,11 @@ constexpr Int32 kInteractiveEdge = 2016, kInteractiveSamples = 2017, kQualityInf
 constexpr Int32 kInputResolution = 2020;
 constexpr Int32 kFeedback = 2021;
 constexpr Int32 kSavePreview=2022,kChannel=2023,kZoomMode=2024,kZoom=2025,kDenoise=2026,kToggleSidebar=2027,kFit=2028,kOriginal=2029;
-constexpr Int32 kViewBody=120,kRightPanel=121,kFirstChannelButton=2050,kCorrections=2054,kPause=2055,kHistogram=2061;
+constexpr Int32 kChannelMode=2050,kBlackWhite=2051;
+constexpr Int32 kViewBody=120,kRightPanel=121,kCorrections=2054,kPause=2055,kHistogram=2061;
 constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
+constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
 constexpr Int32 kExposure=2034,kGamma=2035,kSaturation=2036,kColorSummary=2037,kConfig=2038,kDocumentConfig=2039;
 constexpr Int32 kLoadImage=2040,kClearImage=2041,kImagePosition=2042,kImageOpacity=2043,
@@ -418,35 +421,82 @@ SaveTrace()
 // The front buffer is immutable until a short exclusive ownership exchange.
 // Square native UserArea buttons. No theme radio dots, rounded bitmap-button
 // frame, CustomGui pointer or synchronous layout mutation from an input callback.
+// Toolbar toggle/push button: Selected = pressed (mint frame + glyph), disabled = dim,
+// clicks ignored. Glyphs are drawn with lines so no font/icon file is required.
 class SquareViewButton final : public GeUserArea {
+public:
+    enum class Glyph { None, Play, Pause, Stop, Reload, Copy };
+private:
     String _label;
     AutoAlloc<BaseBitmap> _off,_on;
-    Bool _selected=false,_hasIcon=false;
+    Bool _selected=false,_hasIcon=false,_enabled=true;
+    Glyph _glyph=Glyph::None;
+    void Triangle(Int32 x0,Int32 y0,Int32 x1,Int32 cy) { // right-pointing, filled by scanlines
+        for(Int32 x=x0;x<=x1;++x){const Int32 half=Int32(Float(x1-x)*(cy-y0)/Max(1,x1-x0)+.5);DrawLine(x,cy-half,x,cy+half);}
+    }
+    void DrawGlyph(const Vector& color) {
+        const Int32 w=GetWidth(),h=GetHeight(),cx=w/2,cy=h/2,r=Min(w,h)/4;
+        DrawSetPen(color);
+        switch(_glyph) {
+            case Glyph::Play: Triangle(cx-r+1,cy-r,cx+r+1,cy); break;
+            case Glyph::Pause: DrawRectangle(cx-r,cy-r,cx-r/3-1,cy+r);DrawRectangle(cx+r/3+1,cy-r,cx+r,cy+r); break;
+            case Glyph::Stop: DrawRectangle(cx-r+1,cy-r+1,cx+r-1,cy+r-1); break;
+            case Glyph::Reload: {
+                // 300-degree arc with an arrow head at its open end.
+                Int32 px=0,py=0;
+                for(Int32 step=0;step<=20;++step) {
+                    const Float a=PI*(.35+step*(1.65/20)); // radians, clockwise gap at the top-right
+                    const Int32 x=cx+Int32(Cos(a)*r+.5),y=cy-Int32(Sin(a)*r+.5);
+                    if(step){DrawLine(px,py,x,y);DrawLine(px,py+1,x,y+1);}
+                    px=x;py=y;
+                }
+                const Int32 ax=cx+Int32(Cos(PI*.35)*r+.5),ay=cy-Int32(Sin(PI*.35)*r+.5);
+                DrawLine(ax,ay,ax-4,ay-1);DrawLine(ax,ay,ax+1,ay+4);
+                break;
+            }
+            case Glyph::Copy: { // two overlapping sheets
+                DrawLine(cx-r,cy-r+2,cx-r,cy+r-2);DrawLine(cx-r,cy-r+2,cx+r-3,cy-r+2);
+                DrawLine(cx-r+3,cy-r+5,cx+r,cy-r+5);DrawLine(cx+r,cy-r+5,cx+r,cy+r+1);
+                DrawLine(cx+r,cy+r+1,cx-r+3,cy+r+1);DrawLine(cx-r+3,cy+r+1,cx-r+3,cy-r+5);
+                break;
+            }
+            default: break;
+        }
+    }
 public:
     void Label(const String& text){_label=text;}
+    void SetGlyph(Glyph glyph){_glyph=glyph;}
     void Selected(Bool value){_selected=value;}
+    Bool IsSelected() const {return _selected;}
+    void Enabled(Bool value){_enabled=value;}
     Bool LoadIcon(const Filename& off,const Filename& on) {
         _hasIcon=_off && _on && _off->Init(off)==IMAGERESULT::OK && _on->Init(on)==IMAGERESULT::OK;
         if(_hasIcon)_label=String();return _hasIcon;
     }
-    Bool GetMinSize(Int32& w,Int32& h) override {w=_hasIcon?28:Max(44,Int32(_label.GetLength()*8+12));h=28;return true;}
+    Bool GetMinSize(Int32& w,Int32& h) override {w=_hasIcon || _glyph!=Glyph::None?28:Max(44,Int32(_label.GetLength()*8+12));h=28;return true;}
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         if(GetWidth()<4 || GetHeight()<4)return;
-        OffScreenOn();SetClippingRegion(0,0,GetWidth()-1,GetHeight()-1);
-        const Vector mint(0,1,.7686),base(.075),edge(.24);
-        DrawSetPen(_selected?mint:edge);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-        DrawSetPen(base);DrawRectangle(1,1,GetWidth()-2,GetHeight()-2);
-        if(_hasIcon) {
+        OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight()); // (x,y,w,h): full area, no stale last row/column
+        const Vector mint(0,1,.7686),base(.075),pressed(.11,.17,.16),edge(.24),text(.8),dim(.38);
+        // Clear the whole area first (dialog background), then frame + face.
+        DrawSetPen(Vector(.16));DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        DrawSetPen(_selected&&_enabled?mint:edge);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        const Vector face=_selected&&_enabled?pressed:base;
+        DrawSetPen(face);DrawRectangle(1,1,GetWidth()-2,GetHeight()-2);
+        const Vector ink=!_enabled?dim:(_selected?mint:text);
+        if(_glyph!=Glyph::None) DrawGlyph(ink);
+        else if(_hasIcon) {
             BaseBitmap* bitmap=_selected?_on:_off;
             const Int32 size=Min(20,Min(GetWidth()-4,GetHeight()-4));
             DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED);
         } else {
-            DrawSetTextCol(_selected?mint:Vector(.8),base);
+            DrawSetTextCol(ink,face);
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
         }
     }
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
+        if(!_enabled)return true;
         BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,GetId());SendParentMessage(action);return true;
     }
 };
@@ -482,7 +532,7 @@ public:
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         const Int32 w=GetWidth(),h=GetHeight();
         if(w<8 || h<8)return;
-        OffScreenOn();SetClippingRegion(0,0,w-1,h-1);
+        OffScreenOn();SetClippingRegion(0,0,w,h);
         DrawSetPen(Vector(.098,.11,.122));DrawRectangle(0,0,w-1,h-1);
         DrawSetPen(Vector(.17,.185,.2));
         for(Int32 q=1;q<4;++q)DrawLine(q*(w-1)/4,0,q*(w-1)/4,h-1);
@@ -529,6 +579,7 @@ struct PreparedPreviewFrame {
  PreparedFrameInfo info;
  maxon::BaseArray<UChar> rgb;
  maxon::BaseArray<Float32> rgba;
+ maxon::BaseArray<Float32> render; // Render-only display RGBA, kept only while a reference is composited (Snapshot source).
 };
 
 // PNG remains the existing 8-bit preview export. Quantize only at the SDK encoder
@@ -629,7 +680,7 @@ public:
 					0,
 					bitmapSceneRevision);
 		OffScreenOn();
-		SetClippingRegion(0, 0, GetWidth() - 1, GetHeight() - 1);
+		SetClippingRegion(0, 0, GetWidth(), GetHeight());
 		DrawSetPen(Vector(0.025));
 		DrawRectangle(0, 0, GetWidth(), GetHeight());
 		if (!bitmap || bitmap->GetBw() <= 0 || bitmap->GetBh() <= 0)
@@ -737,6 +788,8 @@ class DisplayPreparation
             prepared->info=info;
             prepared->rgb.Resize(pixels*3) iferr_return;
             prepared->rgba.Resize(pixels*4) iferr_return;
+            const Bool keepRender=view->imageEnabled && view->reference;
+            if(keepRender){prepared->render.Resize(pixels*4) iferr_return;}
 			// 0 running, 1 stop, 2 superseded by image, 3 non-finite input, 4 superseded by Look.
 			volatile LONG outcome = 0;
 			constexpr Int32 bandRows = 8;
@@ -781,13 +834,19 @@ class DisplayPreparation
 				const maxon::ImageMutableBuffer target(
 					reinterpret_cast<maxon::Pix *>(convertedBase + first),
 					maxon::PixelFormats::RGB::F32());
-                view->converter.Convert(source, target, count) iferr_return;
+                if (view->identity) CopyMem(rgb, convertedBase + first, count * SIZEOF(Vector32));
+                else { view->converter.Convert(source, target, count) iferr_return; }
                 for(Int32 i=0;i<count;++i) {
                     const Int32 y=row+i/info.width,x=i%info.width;
                     const Int pixel=first+i;
                     const Float32* inputPixel=rawPixels+pixel*4;
                     Float32* rgba=prepared->rgba.GetFirst()+pixel*4;
                     presentation::ComposeRgba(*view,convertedBase[pixel],inputPixel,x,y,info.width,info.height,rgba);
+                    if(keepRender) { // same SDR clamp and render alpha as ComposeRgba, without the reference
+                        Float32* own=prepared->render.GetFirst()+pixel*4;
+                        const Float32 ra=view->renderEnabled?presentation::Unit(view->renderOpacity*(view->useAlpha?presentation::Unit(inputPixel[3]):1)):0;
+                        for(Int32 k=0;k<3;++k)own[k]=presentation::Unit(convertedBase[pixel][k])*ra;own[3]=ra;
+                    }
                     presentation::DisplayPixel(*view,convertedBase[pixel],inputPixel,rgba,x,y,prepared->rgb.GetFirst()+pixel*3);
                 }
 				return maxon::OK;
@@ -976,8 +1035,11 @@ class PreviewDialog final : public GeDialog
  ULONGLONG _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
- SquareViewButton _settingsButton,_channelButtons[4];
- Int32 _selectedChannel=2;
+ SquareViewButton _settingsButton,_playButton,_pauseButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
+ Bool _denoise=false; // Mirrors render::Denoise of the active Cyclex settings (toolbar toggle).
+ Float _imageSplit=.5; // Reference wipe position, 0..1 of the image width.
+ Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA
+ Bool _blackWhite=false;
  Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
 	DisplayPreparation _prepare;
 	maxon::StrongRef<PreparedPreviewFrame> _displayFrame;
@@ -1305,6 +1367,7 @@ class PreviewDialog final : public GeDialog
         for(Int i=0;i<_views.GetCount();++i)if(String(_views[i])==_viewOptions.viewName)view=Int32(i+1);
         SetInt32(kDisplayName,display);SetInt32(kViewName,view);
         SetString(kColorSummary,_view?_view->summary:String("Display not ready"));
+        SyncConfigSource();
     }
     void ColorLists(BaseDocument* doc) {
         PreviewUiPhase(PreviewRoute::RenderViewTest, "color.lists.enter");
@@ -1342,7 +1405,7 @@ class PreviewDialog final : public GeDialog
         maxon::StrongRef<presentation::Snapshot> next;
         if(sameProfile) {
             next=NewObj(presentation::Snapshot) iferr_return;
-            next->converter=_view->converter;next->viewProfile=_view->viewProfile;next->displayProfile=_view->displayProfile;
+            next->converter=_view->converter;next->identity=_view->identity;next->viewProfile=_view->viewProfile;next->displayProfile=_view->displayProfile;
             next->displayLabel=_view->displayLabel;next->viewLabel=_view->viewLabel;next->ocio=_view->ocio;
             presentation::UpdateAdjustments(*next,options);
         } else {
@@ -1354,7 +1417,7 @@ class PreviewDialog final : public GeDialog
         _viewOptions=options;
         // Image layers are preview-only and are not passed to the worker or PV.
         if(_view && doc==_viewDocument) {
-            next->channel=_view->channel;next->position=_view->position;next->fit=_view->fit;
+            next->channel=_view->channel;next->blackWhite=_view->blackWhite;next->position=_view->position;next->fit=_view->fit;next->split=_view->split;
             next->imageOpacity=_view->imageOpacity;next->renderOpacity=_view->renderOpacity;
             next->imageEnabled=_view->imageEnabled;next->renderEnabled=_view->renderEnabled;next->useAlpha=_view->useAlpha;
         } else {
@@ -1363,9 +1426,9 @@ class PreviewDialog final : public GeDialog
             _displayFrame=nullptr;
             AcquireSRWLockExclusive(&_area.bitmapLock);_area.frame=nullptr;if(_area.bitmap)_area.bitmap->FlushAll();ReleaseSRWLockExclusive(&_area.bitmapLock);
             _area.Redraw();
-            SelectChannel(2);SetInt32(kImagePosition,0);SetInt32(kImageFit,0);
+            SelectChannel(2);SetInt32(kImagePosition,1);SetInt32(kImageFit,0);
             SetBool(kImageEnabled,true);SetBool(kRenderEnabled,true);SetBool(kUseAlpha,true);
-            SetFloat(kImageOpacity,100,0,100,1);SetFloat(kRenderOpacity,100,0,100,1);
+            SetFloat(kImageOpacity,50,0,100,1);SetFloat(kRenderOpacity,100,0,100,1);
         }
         next->reference=_reference;next->generation=++_viewGeneration;_view=next;_viewDocument=doc;_viewDocumentStamp=presentation::DocumentStamp(doc);
         SyncColorControls();
@@ -1377,12 +1440,95 @@ class PreviewDialog final : public GeDialog
         }
         return true;
     }
+    // Channel menu order RGBA, RGB, Alpha -> Snapshot channel 2, 0, 1. Greyscale lives in Look > Preview.
+    static Int32 ChannelOfMenu(Int32 item){return item==1?0:(item==2?1:2);}
+    static Int32 MenuOfChannel(Int32 channel){return channel==0?1:(channel==1?2:0);}
     void SelectChannel(Int32 channel) {
-        _selectedChannel=ClampValue(channel,Int32(0),Int32(3));
-        for(Int32 i=0;i<4;++i) {
-            _channelButtons[i].Selected(i==_selectedChannel);
-            if(IsOpen())_channelButtons[i].Redraw();
+        _selectedChannel=ClampValue(channel,Int32(0),Int32(2));
+        if(IsOpen())SetInt32(kChannelMode,MenuOfChannel(_selectedChannel));
+    }
+    void SetBlackWhite(Bool value) {
+        _blackWhite=value;if(IsOpen())SetBool(kBlackWhite,value);
+    }
+    // Zoom combo: Fit, Fill, fixed presets and, after a wheel zoom, the current percent.
+    static constexpr Int32 kCustomZoom=99;
+    void ZoomChoices() {
+        static constexpr Int32 presets[]={25,50,100,200,400};
+        FreeChildren(kZoomMode);AddChild(kZoomMode,0,"Fit"_s);AddChild(kZoomMode,1,"Fill"_s);
+        const Int32 percent=Int32(_area.zoom*100+.5);Int32 selected=_area.zoomMode==2?kCustomZoom:_area.zoomMode;
+        for(Int32 p:presets){AddChild(kZoomMode,100+p,String::IntToString(p)+String("%"));if(_area.zoomMode==2 && p==percent)selected=100+p;}
+        if(selected==kCustomZoom)AddChild(kZoomMode,kCustomZoom,String::IntToString(percent)+String("%"));
+        SetInt32(kZoomMode,selected);
+    }
+    // Bundled Blender OCIO config (Standard, AgX, Filmic, False Color, ACES, ...).
+    static Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
+    void SyncConfigSource() {
+        const Filename& config=_viewOptions.config;
+        SetInt32(kConfigSource,!config.IsPopulated()?0:(config==BlenderConfig()?1:2));
+        Enable(kConfigSource,_viewOptions.display);
+    }
+    // Final output: the Cyclex Save Here effect of the active Render Settings.
+    BaseVideoPost* FindSaveHere(BaseDocument* doc) {
+        RenderData* rd=doc?doc->GetActiveRenderData():nullptr;
+        for(BaseVideoPost* vp=rd?rd->GetFirstVideoPost():nullptr;vp;vp=vp->GetNext())if(vp->GetType()==kCyclexSaveHereId)return vp;
+        return nullptr;
+    }
+    void UpdateSaveHere() {
+        auto* doc=GetActiveDocument();BaseVideoPost* vp=FindSaveHere(doc);
+        String text;
+        if(!vp)text="Save Here is not in the active Render Settings."_s;
+        else if(vp->GetBit(BIT_VPDISABLED) || !vp->GetDataInstanceRef().GetBool(save_here::Save,true))text="Save Here is added but disabled."_s;
+        else {const Filename file=vp->GetDataInstanceRef().GetFilename(save_here::File);
+            text=String("Save Here: ")+(file.IsPopulated()?file.GetString():String("no path (set it in Render Settings)"));}
+        SetString(kSaveHereInfo,text);Enable(kAddSaveHere,doc && !vp);
+    }
+    Bool AddSaveHere() {
+        auto* doc=GetActiveDocument();RenderData* rd=doc?doc->GetActiveRenderData():nullptr;
+        if(!rd || FindSaveHere(doc)){UpdateSaveHere();return true;}
+        BaseVideoPost* vp=BaseVideoPost::Alloc(kCyclexSaveHereId);
+        if(!vp){SetString(kStatus,"Cyclex Save Here is unavailable."_s);return false;}
+        if(!doc->StartUndo()){BaseVideoPost::Free(vp);SetString(kStatus,"Cannot start Undo; Save Here was not added."_s);return false;}
+        rd->InsertVideoPostLast(vp);doc->AddUndo(UNDOTYPE::NEWOBJ,vp);doc->EndUndo();EventAdd();
+        UpdateSaveHere();SetString(kStatus,"Added Cyclex Save Here to the active Render Settings; set the path there."_s);
+        return true;
+    }
+    // Add Object / Light / Camera tag: the existing tag commands (selected objects, one Undo).
+    Bool AddTag(Int32 id) {
+        CallCommand(id==kAddObjectTag?kCinecyclesObjectCommandId:id==kAddLightTag?kCinecyclesLightCommandId:kCinecyclesCameraCommandId);
+        return true;
+    }
+    // Copy the displayed frame (display-referred RGB, what the viewer shows) to the clipboard.
+    Bool CopyImage() {
+        const auto frame=PublishedFrame();
+        if(!_hasFrame || !frame){SetString(kStatus,"No preview frame to copy."_s);return false;}
+        const Int32 w=Int32(frame->info.width),h=Int32(frame->info.height);
+        if(frame->rgb.GetCount()!=Int(w)*h*3){SetString(kStatus,"No preview frame to copy."_s);return false;}
+        AutoAlloc<BaseBitmap> bitmap;
+        if(!bitmap || bitmap->Init(w,h,24)!=IMAGERESULT::OK){SetString(kStatus,"Cannot allocate the clipboard image."_s);return false;}
+        for(Int32 y=0;y<h;++y)bitmap->SetPixelCnt(0,y,w,const_cast<UChar*>(frame->rgb.GetFirst()+Int(y)*w*3),3,COLORMODE::RGB,PIXELCNT::NONE);
+        CopyToClipboard(bitmap,kCinecyclesRenderViewTestCommandId);
+        SetString(kStatus,String("Copied ")+String::IntToString(w)+String("x")+String::IntToString(h)+String(" preview to the clipboard."));
+        return true;
+    }
+    // Reference snapshot: the current composited display frame becomes the reference.
+    Bool SnapshotReference() {
+        const auto frame=PublishedFrame();
+        if(!_hasFrame || !frame){SetString(kStatus,"Render a frame before taking a snapshot."_s);return false;}
+        const Int32 w=Int32(frame->info.width),h=Int32(frame->info.height);
+        const Bool own=frame->render.GetCount()==Int(w)*h*4;
+        if(!own && frame->rgba.GetCount()!=Int(w)*h*4)return false;
+        iferr_scope_handler{SetString(kStatus,String(err.ToString()));return false;};
+        maxon::StrongRef<presentation::Reference> reference=NewObj(presentation::Reference) iferr_return;
+        reference->width=w;reference->height=h;reference->rgba.Resize(Int(w)*h*4) iferr_return;
+        const Float32* source=own?frame->render.GetFirst():frame->rgba.GetFirst();Float32* target=reference->rgba.GetFirst();
+        for(Int i=0;i<Int(w)*h;++i) { // associated display RGBA -> straight, as LoadReference stores
+            const Float32 a=source[i*4+3];
+            for(Int32 c=0;c<3;++c)target[i*4+c]=a>0?source[i*4+c]/a:0;
+            target[i*4+3]=a;
         }
+        _reference=reference;_referenceFile=Filename();
+        SetString(kImageName,String("Snapshot ")+String::IntToString(w)+String("x")+String::IntToString(h));
+        return true;
     }
     Bool SetRightPanelVisible(Bool visible) {
         if(!GeIsMainThreadAndNoDrawThread())return false;
@@ -1448,27 +1594,32 @@ class PreviewDialog final : public GeDialog
         BaseObject* object=nullptr;Int32 tagId=kCinecyclesLightTagId;String name,family;
         if(id==kAddCamera){object=BaseObject::Alloc(Ocamera);tagId=kCinecyclesCameraTagId;name="Cyclex Camera"_s;family="Camera"_s;}
         else {
-            // Redshift light first (one Orslight with a type); native Area/Sky when
+            // Redshift light first (one Orslight with a type); native light/Sky when
             // Redshift is not installed. Both are read by the existing light adapter.
+            // Sun = RS Infinite (Cycles Sun, no atmosphere approximation warning).
+            const Int32 rsType=id==kAddArea?REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA:id==kAddSpot?REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT:
+                id==kAddSun?REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE:REDSHIFT_LIGHT_TYPE_DOME;
             object=BaseObject::Alloc(Orslight);
             if(object) {
-                object->SetParameter(ConstDescIDLevel(REDSHIFT_LIGHT_TYPE),
-                    GeData(Int32(id==kAddArea?REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA:REDSHIFT_LIGHT_TYPE_DOME)),DESCFLAGS_SET::NONE);
+                object->SetParameter(ConstDescIDLevel(REDSHIFT_LIGHT_TYPE),GeData(rsType),DESCFLAGS_SET::NONE);
                 family="Redshift"_s;
-            } else if(id==kAddArea) {
+            } else if(id!=kAddDome) {
                 object=BaseObject::Alloc(Olight);
-                if(object)object->SetParameter(ConstDescIDLevel(LIGHT_TYPE),GeData(Int32(LIGHT_TYPE_AREA)),DESCFLAGS_SET::NONE);
-                family="native Area"_s;
+                const Int32 nativeType=id==kAddArea?LIGHT_TYPE_AREA:id==kAddSpot?LIGHT_TYPE_SPOT:LIGHT_TYPE_DISTANT;
+                if(object)object->SetParameter(ConstDescIDLevel(LIGHT_TYPE),GeData(nativeType),DESCFLAGS_SET::NONE);
+                family="native light"_s;
             } else {object=BaseObject::Alloc(Osky);family="native Sky"_s;}
-            name=id==kAddArea?"Cyclex Area Light"_s:"Cyclex Dome Light"_s;
+            name=id==kAddArea?"Cyclex Area Light"_s:id==kAddSpot?"Cyclex Spot Light"_s:id==kAddSun?"Cyclex Sun"_s:"Cyclex Dome Light"_s;
         }
         if(!object){SetString(kStatus,"Cannot allocate the object."_s);return false;}
         object->SetName(name);
         if(id==kAddCamera) {
             // Start from the current view, so the new camera frames what is visible now.
             if(BaseDraw* view=doc->GetActiveBaseDraw())if(BaseObject* editor=view->GetEditorCamera())object->SetMg(editor->GetMg());
-        } else if(id==kAddArea) {
+        } else if(id==kAddArea || id==kAddSpot) {
             object->SetRelPos(Vector(0,300,0));object->SetRelRot(Vector(0,-maxon::PI05,0)); // above origin, facing down
+        } else if(id==kAddSun) {
+            object->SetRelPos(Vector(0,500,0));object->SetRelRot(Vector(maxon::PI*.25,-maxon::PI*.3,0)); // afternoon key angle
         }
         if(!object->MakeTag(tagId)){BaseObject::Free(object);SetString(kStatus,"Cyclex tag plugin is unavailable; nothing was created."_s);return false;}
         if(!doc->StartUndo()){BaseObject::Free(object);SetString(kStatus,"Cannot start Undo; nothing was created."_s);return false;}
@@ -1508,9 +1659,11 @@ class PreviewDialog final : public GeDialog
         if(_stopRequested || _reloadRequested){SetString(kStatus,"Wait for the current worker to stop before changing the preview."_s);return true;}
         if(id==kSavePreview)return SavePreview();
         if(id==kZoomMode || id==kZoom) {
-            if(id==kZoom)SetInt32(kZoomMode,2);
-            GetInt32(kZoomMode,_area.zoomMode);Float value=100;GetFloat(kZoom,value);_area.zoom=value/100;
-            if(id==kZoomMode){_area.panX=0;_area.panY=0;}
+            // Combo ids: 0 Fit, 1 Fill, 100+percent presets, kCustomZoom = current wheel zoom.
+            Int32 item=0;GetInt32(kZoomMode,item);
+            if(item==0 || item==1)_area.zoomMode=item;
+            else if(item>100){_area.zoomMode=2;_area.zoom=Float(item-100)/100;}
+            _area.panX=0;_area.panY=0;ZoomChoices();
             _area.Redraw();return true;
         }
         auto* doc=GetActiveDocument();
@@ -1519,10 +1672,12 @@ class PreviewDialog final : public GeDialog
             Filename file;if(!file.FileSelect(FILESELECTTYPE::IMAGES,FILESELECT::LOAD,"Load preview image layer"_s))return true;
             if(GetActiveDocument()!=doc){SetString(kStatus,"Document changed; image layer was not applied."_s);return false;}
             iferr(_reference=presentation::LoadReference(file)) {SetString(kStatus,String(err.ToString()));return false;}
-            _referenceFile=file;SetString(kImageName,file.GetFileString());
+            _referenceFile=file;SetString(kImageName,file.GetFileString());SetBool(kImageEnabled,true);
         }
         if(id==kClearImage){_reference=nullptr;_referenceFile=Filename();SetString(kImageName,"No image"_s);}
-        if((id>=kDisplayEnabled && id<=kDocumentConfig) || id==kCorrections) {
+        if(id==kSnapshot){if(!SnapshotReference())return false;SetBool(kImageEnabled,true);}
+        if(id==kImageSplit){Float split=50;GetFloat(kImageSplit,split);_imageSplit=ClampValue(split/100,Float(0),Float(1));}
+        if((id>=kDisplayEnabled && id<=kDocumentConfig) || id==kCorrections || id==kConfigSource) {
             auto options=_viewOptions;
             GetBool(kDisplayEnabled,options.display);GetBool(kToneEnabled,options.tone);GetBool(kCorrections,options.corrections);
             GetFloat(kExposure,options.exposure);GetFloat(kGamma,options.gamma);GetFloat(kSaturation,options.saturation);
@@ -1533,6 +1688,19 @@ class PreviewDialog final : public GeDialog
                 if(GetActiveDocument()!=doc){SyncColorControls();SetString(kColorSummary,"Document changed; OCIO config was not applied."_s);return false;}
                 options.config=file;options.displayName=options.viewName=String();}
             if(id==kDocumentConfig){options.config=Filename();options.displayName=options.viewName=String();}
+            if(id==kConfigSource) { // 0 document, 1 bundled Blender / Cycles, 2 custom file
+                Int32 source=0;GetInt32(kConfigSource,source);
+                if(source==1) {
+                    const Filename blender=BlenderConfig();
+                    if(!GeFExist(blender)){SyncColorControls();SetString(kColorSummary,String("Bundled Blender OCIO config is missing: ")+blender.GetString());return false;}
+                    options.config=blender;
+                } else if(source==2) {
+                    Filename file;if(!file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::LOAD,"Select OCIO config"_s)){SyncColorControls();return true;}
+                    if(GetActiveDocument()!=doc){SyncColorControls();SetString(kColorSummary,"Document changed; OCIO config was not applied."_s);return false;}
+                    options.config=file;
+                } else options.config=Filename();
+                options.displayName=options.viewName=String();
+            }
             // Validate before publishing settings or replacing the last good preview.
             if(!presentation::Valid(options)){SyncColorControls();SetString(kColorSummary,"Invalid exposure/gamma/saturation."_s);return false;}
             if(!presentation::SameProfile(options,_viewOptions)) {
@@ -1548,12 +1716,23 @@ class PreviewDialog final : public GeDialog
         }
         if(!RefreshPresentation(doc,false))return false;
         // New snapshot is still private to the main thread until SetView.
-        _view->channel=_selectedChannel;GetInt32(kImagePosition,_view->position);GetInt32(kImageFit,_view->fit);
+        _view->channel=_selectedChannel;_view->blackWhite=_blackWhite;_view->split=_imageSplit;GetInt32(kImagePosition,_view->position);GetInt32(kImageFit,_view->fit);
         GetBool(kImageEnabled,_view->imageEnabled);GetBool(kRenderEnabled,_view->renderEnabled);GetBool(kUseAlpha,_view->useAlpha);
         Float opacity=100;GetFloat(kImageOpacity,opacity);_view->imageOpacity=opacity/100;
         GetFloat(kRenderOpacity,opacity);_view->renderOpacity=opacity/100;
         _displayActive=false;if(!_prepare.SetView(_view))return false;SetTimer(20);return true;
     }
+	void ToolState(SquareViewButton& button, Bool enabled, Bool pressed)
+	{
+		button.Enabled(enabled);button.Selected(pressed);
+		if (IsOpen()) button.Redraw();
+	}
+	void UpdateFeedbackButton()
+	{
+		const Int32 warnings=Int32(FeedbackWarnings());
+		_feedbackButton.Label(warnings ? String("Log ")+String::IntToString(warnings) : "Log"_s);
+		_feedbackButton.Selected(warnings>0);if (IsOpen()) _feedbackButton.Redraw();
+	}
 	void Controls(Bool busy)
 	{
 		const Bool stopping = _stopRequested || _reloadRequested;
@@ -1561,16 +1740,23 @@ class PreviewDialog final : public GeDialog
 		Enable(kPause,busy && _live && !stopping && !_closing &&
 			InterlockedCompareExchange(&_pauseAvailable,0,0) && !InterlockedCompareExchange(&_workerFault,0,0) &&
 			_life.state!=preview::State::ReloadRequired);
-		SetString(kPause,busy && !InterlockedCompareExchange(&_pauseAvailable,0,0)?"Pause [X]"_s:
-			((InterlockedCompareExchange64(&_pauseRequest,0,0)&1)?"Resume"_s:"Pause"_s));
 		Enable(kRender, !busy && !_live && !stopping);
 		Enable(kReload, !stopping);
 		Enable(kStop, (busy || _live || _reloadRequested) && !_closing);
+		const Bool paused=(InterlockedCompareExchange64(&_pauseRequest,0,0)&1)!=0;
+		// Pressed states: Play while a session runs and is not paused, Pause while held.
+		ToolState(_playButton,!busy && !_live && !stopping,(busy || _live) && !paused && !stopping);
+		ToolState(_pauseButton,busy && _live && !stopping && !_closing && InterlockedCompareExchange(&_pauseAvailable,0,0) &&
+			!InterlockedCompareExchange(&_workerFault,0,0) && _life.state!=preview::State::ReloadRequired,paused);
+		ToolState(_stopButton,(busy || _live || _reloadRequested) && !_closing,false);
+		ToolState(_reloadButton,!stopping,_reloadButton.IsSelected());
+		ToolState(_copyButton,true,false); // CopyImage reports "No preview frame" itself
+		Enable(kClay,!stopping && !held && !InterlockedCompareExchange(&_workerFault, 0, 0));SetBool(kClay,_clay);
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
 		Enable(kSamples, !stopping && !_iprUseFinal);
 		Enable(kNoise, !stopping && !_iprUseFinal);
-		Enable(kDenoise, !_iprUseFinal);
+		ToolState(_denoiseButton,!_iprUseFinal,_denoise);ToolState(_finalButton,true,_iprUseFinal);
 		Enable(kInteractiveEdge, !stopping);
 		Enable(kInteractiveSamples, !stopping);
 		Enable(kInputResolution, !stopping);
@@ -1588,11 +1774,8 @@ class PreviewDialog final : public GeDialog
 	{
 		const Bool desynced =
 			_life.state == preview::State::ReloadRequired || _life.state == preview::State::Failed;
-		SetString(kReload, desynced ? "[!] ↻ Reload Scene"_s : "↻ Reload Scene"_s);
-		if (desynced)
-			SetDefaultColor(kReload, COLOR_TEXT, Vector(1.0, 0.55, 0.1));
-		else
-			SetDefaultColor(kReload, COLOR_TEXT, COLOR_TEXT);
+		// Reload is highlighted (pressed look) while the scene must be reloaded.
+		_reloadButton.Selected(desynced);if (IsOpen()) _reloadButton.Redraw();
 		String state;
 		switch (_life.state)
 		{
@@ -2229,7 +2412,9 @@ class PreviewDialog final : public GeDialog
 		}
 		if (_mailbox.Failed())
 		{
-			RequireReload("Delta transport state is invalid."_s);
+			RequireReload(_mailbox.FailureReason()==2
+				? "Scene is too large for one IPR transfer (over 1 GB of geometry/attributes). Hide heavy objects or reduce polygons, then Reload Scene."_s
+				: (_mailbox.FailureReason()==3 ? "Worker acknowledgement did not match the sent scene; Reload Scene."_s : "Delta transport state is invalid (allocation failed)."_s));
 			return;
 		}
 		if (_mailbox.HasSceneChanges())
@@ -2398,13 +2583,14 @@ public:
   auto* p=FindRenderSettings(doc);render::Settings s;
   if(p){if(!ReadRenderSettings(p->GetDataInstanceRef(),true,0,s,false))return;}
   else{BaseContainer defaults;InitRenderSettings(defaults);if(!ReadRenderSettings(defaults,true,0,s,false))return;}
-  SetInt32(kSamples,s.i(render::Samples),1,1048576);SetBool(kDenoise,s.b(render::Denoise));
+  SetInt32(kSamples,s.i(render::Samples),1,1048576);_denoise=s.b(render::Denoise);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);
-  _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);SetBool(kIprUseFinal,_iprUseFinal);
+  _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,1):1);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;SetInt32(kScale,scale<=13?8:scale<=25?4:scale<=50?2:1);
   if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
   Controls(_pending);
+  UpdateSaveHere();
  }
 	// Public CommandData subcommands for reproducible tests and scripting. They
 	// use the same UI actions; no renderer work occurs in a Python callback.
@@ -2556,35 +2742,61 @@ public:
         PreviewUiPhase(PreviewRoute::RenderViewTest, "layout.enter");
         SetTitle("Cyclex RenderView (Test)"_s);
         _panelLayoutInitialized=false;
-        // Native C4D layout after Cyclex-RenderView-v2: view toolbar / image + inspector /
-        // transport. Inspector = histogram + Look | Layers | Render tabs of label/control
+        // Native C4D layout (Cyclex RenderView v4): menu bar / toolbar / image + inspector /
+        // status. Inspector = histogram + Look | References | Render tabs of label/control
         // rows. No web view or foreign window toolkit; Cinema owns DPI, theme and docking.
         const auto label=[this](Int32 id,const maxon::String& text){AddStaticText(id,BFH_LEFT|BFV_CENTER,92,0,text,0);};
         const auto rows=[this](Int32 id){GroupBegin(id,BFH_SCALEFIT,2,0,String(),0);GroupBorderSpace(6,6,6,6);GroupSpace(8,5);};
 
-        // Layer 1 - view toolbar: viewer-only settings, never baked into the image.
+        // Dialog menu bar next to the docker handle (≡ itself belongs to Cinema).
+        // Scene authoring (one Undo step each, nothing created implicitly by rendering),
+        // converter and file actions live here instead of the toolbar.
+        MenuFlushAll();
+        MenuSubBegin("Cyclex"_s);
+        MenuAddString(kSceneConverter,"Scene Converter..."_s);
+        MenuAddString(kSavePreview,"Save Image..."_s);
+        MenuAddString(kFeedback,"Feedback / Log..."_s);
+        MenuSubEnd();
+        MenuSubBegin("Add"_s);
+        MenuAddString(kAddCamera,"Camera"_s);
+        MenuAddString(kAddArea,"Area Light"_s);MenuAddString(kAddSpot,"Spot Light"_s);
+        MenuAddString(kAddSun,"Sun"_s);MenuAddString(kAddDome,"Dome Light"_s);
+        MenuAddSeparator();
+        MenuAddString(kAddObjectTag,"Add Object tag"_s);MenuAddString(kAddLightTag,"Add Light tag"_s);
+        MenuAddString(kAddCameraTag,"Add Camera tag"_s);
+        MenuSubEnd();
+        MenuSubBegin("Material"_s);
+        MenuAddString(kAddMaterial,"Cyclex Material"_s);
+        MenuAddCommand(kCyclexToonMaterialCommandId);MenuAddCommand(kCyclexGlassMaterialCommandId);
+        MenuAddCommand(kCyclexMetallicMaterialCommandId);MenuAddCommand(kCyclexTranslucentMaterialCommandId);
+        MenuSubEnd();
+        MenuFinished();
+
+        // Layer 1 - toolbar. Transport + copy first (top-left, as in other renderers),
+        // then render toggles, then viewer-only settings that are never baked in.
         GroupBegin(132,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,3);GroupSpace(6,0);
-        GroupBegin(136,BFH_LEFT|BFV_CENTER,4,1,String(),0);GroupSpace(0,0);
-        const String channels[4]={"RGB"_s,"Alpha"_s,"RGBA"_s,"B/W"_s};
-        for(Int32 i=0;i<4;++i){_channelButtons[i].Label(channels[i]);AddUserArea(kFirstChannelButton+i,BFH_LEFT,48,24);AttachUserArea(_channelButtons[i],kFirstChannelButton+i);}
+        GroupBegin(136,BFH_LEFT|BFV_CENTER,5,1,String(),0);GroupSpace(2,0);
+        const struct { Int32 id; SquareViewButton* button; SquareViewButton::Glyph glyph; } transport[] = {
+            {kRender,&_playButton,SquareViewButton::Glyph::Play},{kPause,&_pauseButton,SquareViewButton::Glyph::Pause},
+            {kStop,&_stopButton,SquareViewButton::Glyph::Stop},{kReload,&_reloadButton,SquareViewButton::Glyph::Reload},
+            {kCopyImage,&_copyButton,SquareViewButton::Glyph::Copy}};
+        for(const auto& t:transport){t.button->SetGlyph(t.glyph);AddUserArea(t.id,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(*t.button,t.id);}
         GroupEnd();
         AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kDevice,BFH_LEFT|BFV_CENTER,80,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,1,"OptiX"_s);
+        GroupBegin(138,BFH_LEFT|BFV_CENTER,2,1,String(),0);GroupSpace(2,0);
+        _finalButton.Label("Final"_s);AddUserArea(kIprUseFinal,BFH_LEFT|BFV_CENTER,52,28);AttachUserArea(_finalButton,kIprUseFinal);
+        _denoiseButton.Label("Denoise"_s);AddUserArea(kDenoise,BFH_LEFT|BFV_CENTER,68,28);AttachUserArea(_denoiseButton,kDenoise);
+        GroupEnd();
+        AddSeparatorV(20,BFV_CENTER);
+        AddComboBox(kChannelMode,BFH_LEFT|BFV_CENTER,80,0);
+        AddChild(kChannelMode,0,"RGBA"_s);AddChild(kChannelMode,1,"RGB"_s);AddChild(kChannelMode,2,"Alpha"_s);
+        AddSeparatorV(20,BFV_CENTER);
         AddComboBox(kCameraMode,BFH_LEFT|BFV_CENTER,150,0);AddChild(kCameraMode,0,"Render View"_s);AddChild(kCameraMode,1,"Final Camera (Stage)"_s);
-        AddSeparatorV(20,BFV_CENTER);
-        AddComboBox(kZoomMode,BFH_LEFT|BFV_CENTER,100,0);AddChild(kZoomMode,0,"Fit"_s);AddChild(kZoomMode,1,"Fill"_s);AddChild(kZoomMode,2,"Fixed"_s);
-        AddEditNumberArrows(kZoom,BFH_LEFT|BFV_CENTER,60,0);AddStaticText(135,BFH_LEFT|BFV_CENTER,0,0,"%"_s,0);
-        AddButton(kFit,BFH_LEFT|BFV_CENTER,0,0,"Fit"_s);AddButton(kOriginal,BFH_LEFT|BFV_CENTER,0,0,"1:1"_s);
-        // Scene authoring shortcuts: each creates native/RS objects with the Cyclex tag
-        // and one Undo step; nothing is created implicitly by rendering.
-        AddSeparatorV(20,BFV_CENTER);
-        AddStaticText(176,BFH_LEFT|BFV_CENTER,0,0,"Add"_s,0);
-        AddButton(kAddMaterial,BFH_LEFT|BFV_CENTER,0,0,"Cyclex Material"_s);
-        AddButton(kAddCamera,BFH_LEFT|BFV_CENTER,0,0,"Camera"_s);
-        AddButton(kAddArea,BFH_LEFT|BFV_CENTER,0,0,"Area Light"_s);
-        AddButton(kAddDome,BFH_LEFT|BFV_CENTER,0,0,"Dome Light"_s);
-        AddButton(kSceneConverter,BFH_LEFT|BFV_CENTER,0,0,"Converter..."_s);
         AddStaticText(134,BFH_SCALEFIT,0,0,String(),0);
-        AddButton(kSavePreview,BFH_RIGHT|BFV_CENTER,0,0,"Save PNG"_s);
+        AddComboBox(kZoomMode,BFH_RIGHT|BFV_CENTER,80,0);ZoomChoices();
+        AddButton(kOriginal,BFH_RIGHT|BFV_CENTER,0,0,"1:1"_s);
+        AddSeparatorV(20,BFV_CENTER);
         if(!AddSettingsToggle())return false;
         GroupEnd();
 
@@ -2598,15 +2810,20 @@ public:
         GroupBegin(140,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Look"_s,0);
         ScrollGroupBegin(143,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
         GroupBegin(131,BFH_SCALEFIT,1,0,String(),0);
+        // Preview: viewer-only inspection (Greyscale) and the IPR material override (Clay).
+        rows(177);
+        label(178,"Greyscale"_s);AddCheckbox(kBlackWhite,BFH_SCALEFIT,0,0,"Show luminance"_s);
+        label(179,"Clay render"_s);AddCheckbox(kClay,BFH_SCALEFIT,0,0,"Override materials (IPR)"_s);
+        GroupEnd();
+        AddSeparatorH(0,BFH_SCALEFIT);
         rows(146);
-        label(150,"Output"_s);AddCheckbox(kDisplayEnabled,BFH_SCALEFIT,0,0,"Display transform (OFF = linear)"_s);
+        label(150,"Transform"_s);AddCheckbox(kDisplayEnabled,BFH_SCALEFIT,0,0,"Display transform (OFF = linear)"_s);
+        label(154,"OCIO config"_s);
+        AddComboBox(kConfigSource,BFH_SCALEFIT,160,0);
+        AddChild(kConfigSource,0,"Document"_s);AddChild(kConfigSource,1,"Blender / Cycles"_s);AddChild(kConfigSource,2,"Custom file..."_s);
         label(151,"Display"_s);AddComboBox(kDisplayName,BFH_SCALEFIT,160,0);
         label(152,"Tone mapping"_s);AddCheckbox(kToneEnabled,BFH_SCALEFIT,0,0,"OCIO view"_s);
         label(153,"View"_s);AddComboBox(kViewName,BFH_SCALEFIT,160,0);
-        label(154,"OCIO config"_s);
-        GroupBegin(155,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
-        AddButton(kConfig,BFH_SCALEFIT,0,0,"Load..."_s);AddButton(kDocumentConfig,BFH_SCALEFIT,0,0,"Use document"_s);
-        GroupEnd();
         GroupEnd();
         AddSeparatorH(0,BFH_SCALEFIT);
         rows(147);
@@ -2622,50 +2839,60 @@ public:
         GroupEnd();
         GroupEnd();GroupEnd();GroupEnd(); // 131, scroll, Look
 
-        GroupBegin(141,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Layers"_s,0);
+        // References: a still image (file or a snapshot of the current render) shown over,
+        // under or beside the render (wipe). Viewer-only: never sent to the worker or PV.
+        GroupBegin(141,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"References"_s,0);
         ScrollGroupBegin(144,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
         rows(148);
-        label(158,"Reference"_s);AddCheckbox(kImageEnabled,BFH_SCALEFIT,0,0,"Show image layer"_s);
-        label(159,"File"_s);AddStaticText(kImageName,BFH_SCALEFIT,0,0,"No image"_s,0);
+        label(158,"Reference"_s);AddCheckbox(kImageEnabled,BFH_SCALEFIT,0,0,"Show reference"_s);
+        label(159,"Source"_s);AddStaticText(kImageName,BFH_SCALEFIT,0,0,"No image"_s,0);
         label(160,String());
-        GroupBegin(127,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
-        AddButton(kLoadImage,BFH_SCALEFIT,0,0,"Load image..."_s);AddButton(kClearImage,BFH_SCALEFIT,0,0,"Clear"_s);
+        GroupBegin(127,BFH_SCALEFIT,3,1,String(),0);GroupSpace(4,0);
+        AddButton(kLoadImage,BFH_SCALEFIT,0,0,"Load image..."_s);AddButton(kSnapshot,BFH_SCALEFIT,0,0,"Snapshot"_s);
+        AddButton(kClearImage,BFH_SCALEFIT,0,0,"Clear"_s);
         GroupEnd();
-        label(161,"Position"_s);AddComboBox(kImagePosition,BFH_SCALEFIT,160,0);AddChild(kImagePosition,0,"Under render"_s);AddChild(kImagePosition,1,"Over render"_s);
+        label(161,"Mode"_s);AddComboBox(kImagePosition,BFH_SCALEFIT,160,0);
+        AddChild(kImagePosition,1,"Over render"_s);AddChild(kImagePosition,0,"Under render"_s);AddChild(kImagePosition,2,"Wipe (reference | render)"_s);
+        label(180,"Wipe %"_s);AddEditSlider(kImageSplit,BFH_SCALEFIT,160,0);
         label(162,"Fit"_s);AddComboBox(kImageFit,BFH_SCALEFIT,160,0);AddChild(kImageFit,0,"Fill / Cover"_s);AddChild(kImageFit,1,"Fit / Contain"_s);AddChild(kImageFit,2,"Stretch"_s);
         label(128,"Opacity %"_s);AddEditSlider(kImageOpacity,BFH_SCALEFIT,160,0);
         label(163,"Render"_s);AddCheckbox(kRenderEnabled,BFH_SCALEFIT,0,0,"Show render layer"_s);
         label(129,"Opacity %"_s);AddEditSlider(kRenderOpacity,BFH_SCALEFIT,160,0);
         label(164,"Alpha"_s);AddCheckbox(kUseAlpha,BFH_SCALEFIT,0,0,"Use render alpha"_s);
         GroupEnd();
-        GroupEnd();GroupEnd(); // scroll, Layers
+        AddStaticText(181,BFH_SCALEFIT,0,0,"Snapshot keeps the current frame for A/B comparison."_s,0);
+        GroupEnd();GroupEnd(); // scroll, References
 
         GroupBegin(142,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Render"_s,0);
         ScrollGroupBegin(145,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
-        GroupBegin(130,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);
+        GroupBegin(130,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);GroupBorderSpace(0,6,0,0);
+        // Shared profile (light paths, film, denoise inputs, performance, output).
+        GroupBegin(173,BFH_SCALEFIT,2,1,String(),0);GroupBorderSpace(6,0,6,0);GroupSpace(6,0);
+        AddButton(kOpenRenderSettings,BFH_LEFT,0,0,"Render Settings..."_s);
+        AddStaticText(174,BFH_SCALEFIT,0,0,"Shared with Final"_s,0);
+        GroupEnd();
         // IPR-only values: explicitly separated, never read by Final/PV/Team/Save.
+        // Device, Final quality and Denoise are on the toolbar and not repeated here.
         GroupBegin(169,BFH_SCALEFIT,1,0,"IPR only - not used by Final"_s,0);
         GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));GroupBorderSpace(4,4,4,4);
         rows(165);
         label(102,"Samples"_s);AddEditNumberArrows(kSamples,BFH_SCALEFIT,80,0);
         label(170,"Noise threshold"_s);AddEditNumberArrows(kNoise,BFH_SCALEFIT,80,0);
-        label(171,"Denoise"_s);AddCheckbox(kDenoise,BFH_SCALEFIT,0,0,"OptiX / OIDN"_s);
         label(106,"Preview scale"_s);AddComboBox(kScale,BFH_SCALEFIT,80,0);
         AddChild(kScale,1,"Full"_s);AddChild(kScale,2,"1/2"_s);AddChild(kScale,4,"1/4"_s);AddChild(kScale,8,"1/8"_s);
         label(167,"Resolution"_s);AddComboBox(kInputResolution,BFH_SCALEFIT,160,0);AddChild(kInputResolution,0,"Progressive"_s);AddChild(kInputResolution,1,"Full preview"_s);
         label(114,"Interactive edge"_s);AddEditNumberArrows(kInteractiveEdge,BFH_SCALEFIT,80,0);
         label(115,"Interactive spp"_s);AddEditNumberArrows(kInteractiveSamples,BFH_SCALEFIT,80,0);
+        label(166,"Live IPR"_s);AddCheckbox(kLive,BFH_SCALEFIT,0,0,"Follow scene edits"_s);
         GroupEnd();
-        AddStaticText(172,BFH_SCALEFIT,0,0,"\"Final quality\" (transport bar) previews with Final values."_s,0);
         GroupEnd();
-        // Everything else is the one shared profile edited in Render Settings.
-        GroupBegin(173,BFH_SCALEFIT,1,0,"Shared with Final"_s,0);
+        // Final output file: Cyclex Save Here effect in the active Render Settings.
+        GroupBegin(182,BFH_SCALEFIT,1,0,"Output (Final)"_s,0);
         GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));GroupBorderSpace(6,4,6,6);GroupSpace(0,4);
-        AddStaticText(174,BFH_SCALEFIT,0,0,"Light paths, film, denoise inputs, performance"_s,0);
-        AddButton(kOpenRenderSettings,BFH_LEFT,0,0,"Render Settings..."_s);
+        AddStaticText(kSaveHereInfo,BFH_SCALEFIT,0,0,String(),0);
+        AddButton(kAddSaveHere,BFH_LEFT,0,0,"Add Save Here"_s);
         GroupEnd();
         rows(175);
-        label(166,"Live IPR"_s);AddCheckbox(kLive,BFH_SCALEFIT,0,0,"Follow scene edits"_s);
         label(104,"Worker folder"_s);
         GroupBegin(168,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
         AddEditText(kWorker,BFH_SCALEFIT,120,0);AddButton(kBrowse,BFH_RIGHT,0,0,"..."_s);
@@ -2682,28 +2909,20 @@ public:
         GroupEnd(); // right panel
         GroupEnd(); // body
 
-        // Layer 3 - transport: render state and quality live here.
-        GroupBegin(100,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,1);GroupSpace(6,0);
-        AddButton(kRender,BFH_LEFT|BFV_CENTER,0,0,"Start IPR"_s);AddButton(kPause,BFH_LEFT|BFV_CENTER,0,0,"Pause"_s);
-        AddButton(kStop,BFH_LEFT|BFV_CENTER,0,0,"Stop"_s);AddButton(kReload,BFH_LEFT|BFV_CENTER,0,0,"Reload Scene"_s);
-        AddSeparatorV(20,BFV_CENTER);
-        AddComboBox(kDevice,BFH_LEFT|BFV_CENTER,80,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,1,"OptiX"_s);
-        AddCheckbox(kIprUseFinal,BFH_LEFT|BFV_CENTER,0,0,"Final quality"_s);AddButton(kClay,BFH_LEFT|BFV_CENTER,0,0,"Clay: OFF"_s);
-        AddSeparatorV(20,BFV_CENTER);
-        AddStaticText(kQualityInfo,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
-        AddButton(kFeedback,BFH_RIGHT|BFV_CENTER,0,0,"Feedback"_s);
-        GroupEnd();
-        GroupBegin(137,BFH_SCALEFIT,1,1,String(),0);GroupBorderSpace(8,0,8,3);
-        AddStaticText(kStatus,BFH_SCALEFIT,0,0,String(),0);
+        // Layer 3 - one status line: state/messages left, quality (spp, time, device) right.
+        GroupBegin(137,BFH_SCALEFIT,3,1,String(),0);GroupBorderSpace(8,2,8,3);GroupSpace(12,0);
+        AddStaticText(kStatus,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
+        AddStaticText(kQualityInfo,BFH_RIGHT|BFV_CENTER,420,0,String(),0);
+        _feedbackButton.Label("Log"_s);AddUserArea(kFeedback,BFH_RIGHT|BFV_CENTER,64,24);AttachUserArea(_feedbackButton,kFeedback);
         GroupEnd();
         return true;
     }
 	Bool InitValues() override
 	{
         PreviewUiPhase(PreviewRoute::RenderViewTest, "init.enter");
-		SelectChannel(2);SetInt32(kZoomMode,0);SetFloat(kZoom,100,10,800,10);
+		SelectChannel(2);ZoomChoices();SetBool(kBlackWhite,_blackWhite);SetFloat(kImageSplit,_imageSplit*100,0,100,1);
         SetBool(kImageEnabled,true);SetBool(kRenderEnabled,true);SetBool(kUseAlpha,true);
-        SetInt32(kImagePosition,0);SetInt32(kImageFit,0);SetFloat(kImageOpacity,100,0,100,1);SetFloat(kRenderOpacity,100,0,100,1);
+        SetInt32(kImagePosition,1);SetInt32(kImageFit,0);SetFloat(kImageOpacity,50,0,100,1);SetFloat(kRenderOpacity,100,0,100,1);
         LogPresentationInputs(GetActiveDocument());
         RefreshPresentation(GetActiveDocument(),false);
         SetBool(kLive, true);
@@ -2716,9 +2935,10 @@ public:
 		SetInt32(kCameraMode, 0);
 		_cameraModeValue = 0;
 		_finalCamera = false;
-		SetString(kClay, _clay ? "Clay render: ON"_s : "Clay render: OFF"_s);
+		SetBool(kClay,_clay);
         SyncRenderControls(GetActiveDocument());
         SetRightPanelVisible(_rightPanelVisible);
+        UpdateFeedbackButton();
 
 		wchar_t directory[16000]{};
 		if (runtime::ResolveWorkerFolder(directory, 16000))
@@ -2748,32 +2968,35 @@ public:
             PumpPause();SetTimer(20);return true;
         }
         if(PauseHeld() && (id==kClay || id==kValidate))
-        {SetString(kStatus,"Resume IPR before changing Clay or validating the scene."_s);return true;}
+        {if(id==kClay)SetBool(kClay,_clay);SetString(kStatus,"Resume IPR before changing Clay or validating the scene."_s);return true;}
         if(id==kImage) {
-            SetInt32(kZoomMode,_area.zoomMode);SetFloat(kZoom,_area.zoom*100,10,800,10);return true;
+            ZoomChoices();return true;
         }
-        if(id>=kFirstChannelButton && id<kFirstChannelButton+4){SelectChannel(id-kFirstChannelButton);return PresentationCommand(kChannel);}
+        if(id==kChannelMode){Int32 item=0;GetInt32(kChannelMode,item);SelectChannel(ChannelOfMenu(item));return PresentationCommand(kChannel);}
+        if(id==kBlackWhite){Bool value=false;GetBool(kBlackWhite,value);SetBlackWhite(value);return PresentationCommand(kChannel);}
         if(id==kToggleSidebar)return SetRightPanelVisible(!_wantedPanelVisible);
         if(id==kFit || id==kOriginal) {
-            SetInt32(kZoomMode,id==kFit?0:2);SetFloat(kZoom,100,10,800,10);
-            _area.zoomMode=id==kFit?0:2;_area.zoom=1;_area.panX=_area.panY=0;_area.Redraw();return true;
+                        _area.zoomMode=id==kFit?0:2;_area.zoom=1;_area.panX=_area.panY=0;ZoomChoices();_area.Redraw();return true;
         }
         if (id==kFeedback) return OpenFeedback();
         if(GeIsMainThreadAndNoDrawThread()) {
             if(id==kAddMaterial)return AddCyclexMaterial();
-            if(id==kAddCamera || id==kAddArea || id==kAddDome)return AddSceneObject(id);
+            if(id==kAddCamera || id==kAddArea || id==kAddSpot || id==kAddSun || id==kAddDome)return AddSceneObject(id);
+            if(id==kAddObjectTag || id==kAddLightTag || id==kAddCameraTag)return AddTag(id);
+            if(id==kAddSaveHere)return AddSaveHere();
+            if(id==kCopyImage)return CopyImage();
             if(id==kSceneConverter){CallCommand(kCinecyclesConvertMaterialCommandId);return true;}
         }
         if(id==kDenoise && GeIsMainThreadAndNoDrawThread()) {
             auto* doc=GetActiveDocument();auto* settings=FindRenderSettings(doc);
             if(!settings){SetString(kStatus,"Select Cyclex in Render Settings to change denoising."_s);return true;}
-            Bool enabled=false;GetBool(kDenoise,enabled);
+            const Bool enabled=!_denoise;
             doc->StartUndo();doc->AddUndo(UNDOTYPE::CHANGE,settings);
             settings->GetDataInstanceRef().SetBool(SettingId(render::Denoise,true),enabled);settings->GetDataInstanceRef().SetInt32(kSettingsSchemaId,1);
-            settings->SetDirty(DIRTYFLAGS::DATA);doc->EndUndo();EventAdd();_lastScenePoll=0;return true;
+            settings->SetDirty(DIRTYFLAGS::DATA);doc->EndUndo();EventAdd();_lastScenePoll=0;_denoise=enabled;ToolState(_denoiseButton,!_iprUseFinal,_denoise);return true;
         }
         if(id==kCorrections || id==kSavePreview || id==kChannel || id==kZoomMode || id==kZoom ||
-           (id>=kDisplayEnabled && id<=kDocumentConfig) || (id>=kLoadImage && id<=kImageName))return PresentationCommand(id);
+           (id>=kDisplayEnabled && id<=kDocumentConfig) || (id>=kLoadImage && id<=kImageName) || id==kImageSplit || id==kSnapshot || id==kConfigSource)return PresentationCommand(id);
 		if (id == kBrowse && !_pending)
 		{
 			Filename folder;
@@ -2821,7 +3044,7 @@ public:
 				}
 			}
 			_clay = next;
-			SetString(kClay, _clay ? "Clay render: ON"_s : "Clay render: OFF"_s);
+			SetBool(kClay,_clay);
 			PrintMaterialDiagnostics();
 			Controls(_pending);
 			ShowState();
@@ -2836,7 +3059,7 @@ public:
           if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
             if(id==kSamples){GetInt32(kSamples,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SAMPLES,value);}
             if(id==kNoise){Float noise=.01;GetFloat(kNoise,noise);p->GetDataInstanceRef().SetFloat(SettingId(render::Noise,true),ClampValue(noise,Float(0),Float(1)));}
-            if(id==kIprUseFinal){GetBool(kIprUseFinal,_iprUseFinal);p->GetDataInstanceRef().SetBool(kIprUseFinalId,_iprUseFinal);Controls(_pending);}
+            if(id==kIprUseFinal){_iprUseFinal=!_iprUseFinal;p->GetDataInstanceRef().SetBool(kIprUseFinalId,_iprUseFinal);Controls(_pending);}
             if(id==kDevice){GetInt32(kDevice,value);p->GetDataInstanceRef().SetInt32(CC_DEVICE,value);}
             if(id==kScale){GetInt32(kScale,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SCALE,100/Max(1,value));}
             if(id==kInteractiveEdge){GetInt32(kInteractiveEdge,value);p->GetDataInstanceRef().SetInt32(kInteractiveEdgeId,value);}
@@ -2884,9 +3107,9 @@ public:
  {
   if(id==kCinecyclesFeedbackEventId && GeIsMainThreadAndNoDrawThread())
   {
-   FeedbackFlush();SetString(kFeedback,String("Cyclex Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
-   SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));return true;
+   FeedbackFlush();UpdateFeedbackButton();return true;
   }
+  if(id==EVMSG_CHANGE && !_pending && GeIsMainThreadAndNoDrawThread())UpdateSaveHere(); // cheap: one video post list walk
 		if (id == kCinecyclesPreviewEventId)
 		{
 			if (!_inTick && !_capturing && GeIsMainThreadAndNoDrawThread())
@@ -3007,8 +3230,7 @@ public:
 	void Timer(const BaseContainer&) override
 	{
 		FeedbackFlush();
-		SetString(kFeedback, String("Cyclex Feedback (")+String::IntToString(FeedbackWarnings())+String(")"));
-		SetDefaultColor(kFeedback,COLOR_TEXT,FeedbackWarnings()?Vector(1,.55,.1):Vector(.8));
+		UpdateFeedbackButton();
 		Trace(kTraceTimer);
 		if (_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())
 			return;

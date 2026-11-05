@@ -1,5 +1,17 @@
 # Происхождение заимствованного кода
 
+## 2026-11-05 — RenderView v4: Blender OCIO config, references, Save Here (source only)
+
+plugin/res/ocio/blender is an unmodified copy of Blender release/datafiles/colormanagement
+(blender 9c33739940c8b3d4805940a1241a270f57aaa6cd, local checkout E:/VIBECODE/blender):
+config.ocio (ocio_profile_version 2.5), filmic/, luts/, icc/. Blender is GPL; the config
+header credits Troy James Sobotka (Filmic, AgX), Zijun Eary Zhou, Mark Faderbauer,
+Sakari Kapanen (AgX) and OpenColorIO-Config-ACES (ACES spaces). Loaded only through the
+public Cinema DOCUMENT_OCIO_CONFIG path (Cinema 2027 ships OpenColorIO 2.5.2), same as
+the existing "Load..." config. Reference wipe/snapshot, clipboard copy (CopyToClipboard),
+Save Here insertion (RenderData::InsertVideoPostLast) and Spot/Sun presets are original
+GPL-3.0-or-later glue on public SDK calls. No build/install/host/render run.
+
 ## 2026-11-03 — RenderView Test Pause/Resume (source only)
 
 Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 public Session::set_pause,
@@ -1012,3 +1024,85 @@ SDK and third_party unmodified, no SVM/kernel/BVH fork. Own CurveDesc LE validat
 snapshot/delta/lifetime/capability glue is GPL-3.0-or-later. Native resources extend
 the existing Object Tag without adopting any third-party UI code or icons.
 Prepared source, not compiled/installed/tested or verified in Cinema2027.
+
+## B2.1 process-local platform foundation — 2026-11-04, source only
+
+Original GPL-3.0-or-later glue wraps Windows Heap/Interlocked/SRW/Event APIs and
+POSIX malloc/pthread/clock_gettime plus compiler __atomic builtins. The Darwin
+relative condition wait preserves a monotonic deadline; no BLI, SDK, Cycles or
+other third-party implementation was copied. Existing mailbox algorithms and
+Windows transport/path implementation are reused within the project. No new
+runtime dependency, wire field or SDK object crosses IPC. Prepared tests are
+original source and were not executed. SDK/upstream are unmodified. This is not
+a verified macOS renderer, build or runtime package; Metal/OIDN remain upstream
+API references pending the corresponding implementation/acceptance stages.
+
+## B2.2 Darwin OS transport foundation — 2026-11-04, source only
+
+Original GPL-3.0-or-later headers wrap public Darwin posix_spawn, AF_UNIX peer
+credentials, shm_open/mmap, poll and waitpid APIs. Namespace/marker ownership,
+read-only publication and session cleanup are original project glue. Apple XNU
+spawn.h/un.h/posix_shm.h were consulted for public flags and limits; no Apple,
+BLI, Blender, SDK or Cycles implementation source was copied into these headers.
+BLI_subprocess/BLI_mmap remain behavior/limitations references only. Cycles
+a456b761034dda42c32eef9f4aae0fa5a5c9f604 Metal/OIDN code and pinned arm64 gitlink
+5a140a8ccc8c070221b1b06e2c6f89f136c5758d are unchanged. Device selection/MetalRT,
+kernel status, memory observations and errors still require our worker integration.
+Native fixture source is original and unexecuted; no build/runtime support claim.
+
+## Scene Converter prototype / Blender SVG icons — 2026-11-04
+
+prototypes/converter retains 15 original icons from local Blender
+release/datafiles/icons_svg: node_material, file_image, material, duplicate,
+render_still, outliner_ob_light, outliner_ob_camera, color, image_data, forward,
+preferences, info, linked, viewzoom and node. Blender Foundation/contributors
+notices and supplied COPYING/GPL-license.txt accompany the originals. Exact
+paths and SHA-256 are in assets/icon-sources.json; no CC0 claim or relicensing.
+Inline SVG sprite strips editor metadata, prefixes IDs and uses currentColor;
+geometry is preserved. HTML/CSS/demo state glue is original Cyclex project code.
+This is a standalone source mockup, not copied Blender UI/editor implementation.
+
+## Native Scene Converter — 2026-11-04, source only
+
+Public Maxon SDK2026.3 GeDialog/Group/ScrollGroup/TabGroup, SimpleListView
+(example.main/source/gui/listview.cpp ownership pattern) and BitmapButtonCustomGui
+API are reused; no private Cinema UI code. Existing Cyclex reader/graph/Undo glue
+is extended, without worker/wire/SDK/upstream changes or pixel gamma algorithms.
+Nine Blender SVGs from the prototype originals plus a brand tint are rasterized
+by bundled sharp into ten64px PNG files under plugin/res/icons/converter_*.png.
+converter-sources.json records original hashes/tints; supplied Blender COPYING
+and GPL license text accompany the resources. Geometry unchanged, no CC0 claim.
+Originals and upstream attribution remain in prototypes/converter/assets/icons.
+Source preparation only; no build/test/host/install or visual compatibility claim.
+
+## Compact converter — 2026-11-05
+
+Public Maxon SDK2026.3 GeDialog, RenderData GetClone/Insert/SetActive,
+Trsobject and GetParameter are API references. RS Object parameter numeric facts
+are from installed Cinema2026/2027 Redshift res/description/trsobject.h; no
+Redshift source implementation or proprietary header dependency is copied.
+Mapping/owned preflight/Undo publication glue is original GPL-3.0-or-later.
+Existing Blender icon notices remain in standalone prototype; native panel now
+uses standard Cinema controls. No upstream/SDK/worker changes. Source only.
+
+## CPU Noise/Voronoi port (N8) — 2026-11-05
+
+`plugin/source/material_viewport_noise.inc` is a direct C++ transcription of the
+pinned Cycles kernels (build/deps/cycles-source, commit
+a456b761034dda42c32eef9f4aae0fa5a5c9f604): `kernel/svm/noise.h` and
+`fractal_noise.h` (BSD-3-Clause, adapted by Blender from Open Shading Language;
+Sony Pictures Imageworks Inc. et al., Blender Foundation), `kernel/svm/noisetex.h`,
+`voronoi.h` and `util/hash.h` (Apache-2.0, Blender Foundation; Jenkins lookup3 hash
+public domain, PCG 3D hash after Jarzynski & Olano). Only Perlin 3D, fBM, distortion
+and Voronoi 3D F1 Euclidean paths are ported; notices kept in the file header. Both
+licenses are GPL-3.0 compatible. Row-parallel evaluation glue uses the public Maxon
+ParallelFor API. ACEScg→linear Rec.709 matrix (worker OCIO space and viewport) is the
+published ACES AP1→sRGB/Rec.709 Bradford matrix. Source only, not built.
+
+## macOS source sync — 2026-11-05
+
+Existing claud3 chunked-mailbox logic is reused through the existing platform
+primitives. The C runtime qsort sorts the same POD Sent records by unit/id/kind/
+field, replacing std::sort to preserve the shared no-STL/no-SDK boundary; no new
+sort implementation or runtime dependency. MaterialNodes level negotiation is
+reused in the relocated Windows client. Upstream/SDK unchanged; source only.
