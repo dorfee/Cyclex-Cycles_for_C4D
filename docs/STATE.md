@@ -52,6 +52,30 @@ E:/VIBECODE/Cyclex-converter. Публикация только локально
 - Output Transform OFF: snapshot `identity`, без same-profile ColorProfileConvert.
 - UV Context: замок XYZ включён по умолчанию (новый плагин, старых сцен нет).
 
+## RenderView v4 — исходники 2026-11-05, без сборки (ветка claud3)
+
+- Меню-бар диалога рядом с ≡ docker'а: **Cyclex** (Scene Converter, Save Image, Feedback/Log),
+  **Add** (Camera, Area, Spot, Sun, Dome; Add Object/Light/Camera tag — существующие команды
+  тегов на выделение), **Material** (Cyclex Material, Toon, Glass, Metallic, Translucent).
+  Spot = RS Physical Spot, Sun = RS Infinite (Cycles Sun); без RS — native Spot/Distant.
+- Тулбар: ▶ ❚❚ ■ ⟳ ⧉ (копия показанного кадра в буфер, CopyToClipboard), устройство,
+  toggle **Final** и **Denoise** (Denoise перенесён из Render), RGBA/RGB/Alpha, камера,
+  зум-комбо (Fit/Fill/25–400%/текущий %) + 1:1, ⚙. Поле зума и «%» убраны.
+- Look: секция Preview (Greyscale, Clay render — бывшие B/W и Clay), OCIO config =
+  Document / **Blender / Cycles** (вложенный plugin/res/ocio/blender, OCIO 2.5; View даёт
+  Standard, AgX, Filmic, Filmic Log, False Color, Khronos PBR Neutral, ACES 1.3/2.0, Raw) /
+  Custom file. Looks Blender (AgX Punchy и т.п.) Cinema API не выставляет — не подключены.
+- References (бывш. Layers): Load image / **Snapshot** (текущий кадр без референса) /
+  Clear; режим Over (по умолчанию, 50 %), Under, **Wipe** (референс слева, рендер справа,
+  линия 1 px, Wipe %). Причина «не работает»: по умолчанию было Under под непрозрачным
+  рендером, а канал RGB показывал только рендер — теперь RGB тоже показывает композит.
+- Render: кнопка Render Settings… вверху; IPR only без дублей тулбара; блок Output (Final):
+  состояние Cyclex Save Here и кнопка Add Save Here (вставка в активные Render Settings,
+  Undo). Автодобавление при выборе Cyclex и в конвертере — не сделано.
+- Слои AOV в меню каналов не добавлены: IPR передаёт только Combined (R6).
+- Источник света с выключенным объектом не светит при Override (scene_incremental,
+  scene_export).
+
 ## RenderView: раскладка v3 — исходники 2026-11-04, без сборки
 
 - Меню диалога (под ≡ docker'а): Cyclex ▸ Create (Material, Toon/Glass/Metallic/

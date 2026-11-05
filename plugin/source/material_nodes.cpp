@@ -750,7 +750,10 @@ public:
 				const auto context = graph.AddChild(maxon::Id(), templ) iferr_return;
 				const auto output = context.GetOutputs().FindChild(maxon::Id("context")) iferr_return;
 				if (!output.IsValid())
-					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "UV Context output port is missing."_s);
+				{
+					GePrint("Cyclex Add UV Context: UV Context output port is missing."_s);
+					return false;
+				}
 				output.Connect(input) iferr_return;
 				++added;
 			}

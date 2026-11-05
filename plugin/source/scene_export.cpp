@@ -477,6 +477,7 @@ public:
 
         if(IsSceneLight(object))
         {
+            if(!object->GetDeformMode())return true; // Disabled object: never exported, Override or not.
             if(lights.GetCount()>=4096)return Fail("Scene exceeds 4096 lights."_s);
             PointLight light;
             if(!ReadLight(object,mg,light))return false;

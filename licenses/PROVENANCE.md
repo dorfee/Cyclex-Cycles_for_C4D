@@ -1,5 +1,17 @@
 # Происхождение заимствованного кода
 
+## 2026-11-05 — RenderView v4: Blender OCIO config, references, Save Here (source only)
+
+plugin/res/ocio/blender is an unmodified copy of Blender release/datafiles/colormanagement
+(blender 9c33739940c8b3d4805940a1241a270f57aaa6cd, local checkout E:/VIBECODE/blender):
+config.ocio (ocio_profile_version 2.5), filmic/, luts/, icc/. Blender is GPL; the config
+header credits Troy James Sobotka (Filmic, AgX), Zijun Eary Zhou, Mark Faderbauer,
+Sakari Kapanen (AgX) and OpenColorIO-Config-ACES (ACES spaces). Loaded only through the
+public Cinema DOCUMENT_OCIO_CONFIG path (Cinema 2027 ships OpenColorIO 2.5.2), same as
+the existing "Load..." config. Reference wipe/snapshot, clipboard copy (CopyToClipboard),
+Save Here insertion (RenderData::InsertVideoPostLast) and Spot/Sun presets are original
+GPL-3.0-or-later glue on public SDK calls. No build/install/host/render run.
+
 ## 2026-11-03 — RenderView Test Pause/Resume (source only)
 
 Pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 public Session::set_pause,

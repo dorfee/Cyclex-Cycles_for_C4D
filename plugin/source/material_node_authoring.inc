@@ -62,7 +62,7 @@ MAXON_DECLARATION_REGISTER(maxon::BuiltinAssetLoadersNew, "org.cinecycles.assets
                 metadata.Set(maxon::OBJECT::BASE::NAME, maxon::String(entry.name)) iferr_return; // fallback
                 metadata.Set(maxon::ASSETMETADATA::Category, maxon::Id(entry.parent)) iferr_return;
                 cinecycles_categories::SetName(metadata, "en-US", maxon::String(entry.name)) iferr_return;
-                maxon::String ru; ru.SetCString(entry.ru, -1, maxon::STRINGENCODING::UTF8) iferr_return;
+                maxon::String ru; ru.SetCString(entry.ru, -1) iferr_return;
                 cinecycles_categories::SetName(metadata, "ru-RU", ru) iferr_return;
                 const Filename folder = GeGetPluginPath() + "res"_s + "assets"_s + String(entry.id);
                 const maxon::Url metaUrl = GeFExist(folder, true) ? cinema::MaxonConvert(folder, MAXONCONVERTMODE::NONE) : maxon::Url();

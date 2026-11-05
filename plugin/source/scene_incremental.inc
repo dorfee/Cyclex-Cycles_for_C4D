@@ -1964,9 +1964,10 @@ struct IncrementalScene
             lightState.captured=value;lightState.haveLight=true;
         }
 		BaseTag *settings=FindRenderTag(light,kCinecyclesLightTagId);
-        const Bool emitting=TagOverrides(settings,CC_LIGHT_OVERRIDE_VISIBILITY)?
+        // The object enable switch always wins: Override may only switch an enabled light off.
+        const Bool emitting=light->GetDeformMode() && (TagOverrides(settings,CC_LIGHT_OVERRIDE_VISIBILITY)?
             settings->GetDataInstanceRef().GetBool(CC_LIGHT_EMISSION_ENABLED,true):
-            (light->GetDeformMode() && (light->IsInstanceOf(Orslight)||light->IsInstanceOf(Osky)||!lux::Integer(*light,LIGHT_NOLIGHTRADIATION)));
+            (light->IsInstanceOf(Orslight)||light->IsInstanceOf(Osky)||!lux::Integer(*light,LIGHT_NOLIGHTRADIATION)));
         const Bool enabled = inheritance.visible && !inheritance.excluded && emitting;
 		if (on) *on = enabled;
 		if (!enabled) value.strength = Vector(0);
