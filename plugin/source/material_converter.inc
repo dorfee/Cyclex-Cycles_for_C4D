@@ -226,7 +226,7 @@ String ResultName(Action action,Bool standard=true)
 struct Options
 {
  Bool standard=true,all=true,strict=false,textureNames=true,applyGuessed=true,rereadSource=false;
- Bool lightTags=true,cameraTags=true,switchRenderer=true;
+ Bool lightTags=true,cameraTags=true,switchRenderer=true,objectTags=false,copyRenderSettings=true;
  Action action=Action::AddSpace;
  TextureColorPolicy colorPolicy=TextureColorPolicy::Source;
 };
@@ -251,19 +251,20 @@ maxon::Result<void> GatherTags(BaseObject *object, const maxon::BaseArray<Plan>&
 }
 // The converter owns only detached new tags until the common publication Undo.
 // Walk authored document objects, never generated caches or the editor camera.
+#include "material_converter_object.inc"
 struct SceneTagPlan
 {
  BaseObject *host=nullptr;
- BaseTag *prepared=nullptr;
+ BaseTag *rsSource=nullptr,*prepared=nullptr;
  Int32 type=0;
  Bool inserted=false;
 };
-struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0; };
+struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0; };
 maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
- maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,UInt32 depth=0)
+ maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,String& report,UInt32 depth=0)
 {
  iferr_scope;
- if(!options.lightTags && !options.cameraTags)return maxon::OK;
+ if(!options.lightTags && !options.cameraTags && !options.objectTags)return maxon::OK;
  if(depth>1024)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Object hierarchy too deep for camera/light tag preparation."_s);
  for(;object;object=object->GetNext())
  {
@@ -278,7 +279,21 @@ maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
    else
    {auto& plan=tags.Append() iferr_return;plan.host=object;plan.type=type;}
   }
-  GatherSceneTags(object->GetDown(),options,tags,counts,depth+1) iferr_return;
+  if(options.objectTags)
+  {
+   BaseTag *rs=nullptr;Int count=0;
+   for(auto *tag=object->GetFirstTag();tag;tag=tag->GetNext())if(tag->IsInstanceOf(Trsobject)){rs=tag;++count;}
+   if(rs)
+   {
+    ++counts.objects;
+    if(camera || IsSceneLight(object))report+=object->GetName()+String(" [RS OBJECT SKIP] Camera/light owner is not supported by Cyclex Object Tag.\n");
+    else if(object->GetTag(kCinecyclesObjectTagId)){++counts.objectExisting;report+=object->GetName()+String(" [RS OBJECT SKIP] Existing Cyclex Object tag retained.\n");}
+    else if(count!=1 || rs->GetFirstCTrack())
+     report+=object->GetName()+String(" [RS OBJECT SKIP] Multiple or animated RS tags require manual conversion; no static flattening.\n");
+    else {auto& plan=tags.Append() iferr_return;plan.host=object;plan.type=kCinecyclesObjectTagId;plan.rsSource=rs;++counts.objectReady;}
+   }
+  }
+  GatherSceneTags(object->GetDown(),options,tags,counts,report,depth+1) iferr_return;
  }
  return maxon::OK;
 }
@@ -290,13 +305,11 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
  maxon::BaseArray<Plan> plans;Int skipped=0;
  maxon::BaseArray<SceneTagPlan> sceneTags;
  SceneTagCounts sceneTagCounts;
- RenderData *renderData=options.switchRenderer?doc->GetActiveRenderData():nullptr;
+ RenderData *originalRenderData=options.switchRenderer?doc->GetActiveRenderData():nullptr;
+ RenderData *renderData=originalRenderData,*preparedRenderData=nullptr;
+ Bool renderDataInserted=false;
+ const Bool copyRenderData=options.switchRenderer && options.copyRenderSettings;
  if(options.switchRenderer && !renderData)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"No active Render Settings; the scene was not changed."_s);
- BaseVideoPost *renderSettings=options.switchRenderer?FindRenderSettings(doc):nullptr;
- const Bool selectRenderer=renderData && renderData->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId;
- const Bool createSettings=options.switchRenderer && !renderSettings;
- const Bool enableSettings=renderSettings && renderSettings->GetBit(BIT_VPDISABLED);
- const Bool rendererWork=selectRenderer||createSettings||enableSettings;
  BaseVideoPost *preparedSettings=nullptr;
  Bool settingsInserted=false;
  finally
@@ -304,8 +317,22 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   for(auto& plan:plans)if(plan.prepared && !plan.prepared->GetDocument())BaseMaterial::Free(plan.prepared);
   for(auto& plan:sceneTags)if(plan.prepared && !plan.inserted)BaseTag::Free(plan.prepared);
   if(preparedSettings && !settingsInserted)BaseVideoPost::Free(preparedSettings);
+  if(preparedRenderData && !renderDataInserted)RenderData::Free(preparedRenderData);
   StatusClear();
  };
+ if(copyRenderData)
+ {
+  preparedRenderData=static_cast<RenderData*>(originalRenderData->GetClone(COPYFLAGS::NO_HIERARCHY,nullptr));
+  if(!preparedRenderData)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+  preparedRenderData->DelBit(BIT_ACTIVERENDERDATA);
+  preparedRenderData->SetName(originalRenderData->GetName()+String(" [Cyclex]"));renderData=preparedRenderData;
+ }
+ BaseVideoPost *renderSettings=nullptr;
+ if(renderData)for(auto *vp=renderData->GetFirstVideoPost();vp;vp=vp->GetNext())if(vp->GetType()==kCinecyclesRendererId){renderSettings=vp;break;}
+ const Bool selectRenderer=renderData && renderData->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE)!=kCinecyclesRendererId;
+ const Bool createSettings=options.switchRenderer && !renderSettings;
+ const Bool enableSettings=renderSettings && renderSettings->GetBit(BIT_VPDISABLED);
+ const Bool rendererWork=copyRenderData||selectRenderer||createSettings||enableSettings;
  AutoAlloc<AtomArray> selected;
  if (!selected) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
  doc->GetActiveMaterials(*selected);
@@ -328,11 +355,18 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   (rendererWork?String("Renderer: prepare/select Cyclex on Convert; existing Cyclex settings are retained.\n"):
                 String("Renderer: Cyclex already selected and ready; no change needed.\n")):
   String("Renderer: switch option is off.\n");
- GatherSceneTags(doc->GetFirstObject(),options,sceneTags,sceneTagCounts) iferr_return;
+ GatherSceneTags(doc->GetFirstObject(),options,sceneTags,sceneTagCounts,report) iferr_return;
+ for(auto& tag:sceneTags)if(tag.rsSource)
+ {
+  tag.prepared=BaseTag::Alloc(tag.type);if(!tag.prepared)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+  PrepareRsObjectTag(tag.rsSource,tag.prepared,report) iferr_return;
+ }
+ report+=String("Render Settings destination: ")+String(!options.switchRenderer?"unchanged":(copyRenderData?"copy current, switch copy to Cyclex, activate copy":"current settings"))+String("\n");
+ report+=String("RS Object tags found: ")+String::IntToString(sceneTagCounts.objects)+String("; existing Cyclex preserved: ")+String::IntToString(sceneTagCounts.objectExisting)+String("\n");
  report+=String("Scene tags (all document lights/cameras): Light new=")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String(" existing=")+String::IntToString(sceneTagCounts.lightExisting)+String("; Camera new=")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+
-  String(" existing=")+String::IntToString(sceneTagCounts.cameraExisting)+String(". New tags: all Override groups OFF; existing tags unchanged.\n");
- if(!materialsChosen)report+="No materials in the chosen scope; enabled camera/light tag preparation can still run.\n"_s;
+  String(" existing=")+String::IntToString(sceneTagCounts.cameraExisting)+String(". Light/Camera Override groups OFF; existing tags unchanged.\n");
+ if(!materialsChosen)report+="No materials in the chosen scope; enabled scene-tag preparation can still run.\n"_s;
  maxon::BaseArray<AssetEntry> sourceAssets;
  Filename lastAssetPath;
  const auto assetResult=materialsChosen?GetAllAssets(doc,false,sourceAssets,lastAssetPath,
@@ -409,19 +443,25 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
  }
  result.summary+=String("Ready materials: ")+String::IntToString(ready)+String("; skipped: ")+String::IntToString(skipped)+
   String("\nMissing Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
-  String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; new Override groups OFF.\n");
+  String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; Light/Camera Override groups OFF.\nRS Object tags ready: ")+String::IntToString(sceneTagCounts.objectReady)+String("\n");
  if (!apply || (!ready && sceneTags.IsEmpty() && !rendererWork))
  {report+=String("Ready materials: ")+String::IntToString(ready)+String("; ready new tags: ")+String::IntToString(sceneTags.GetCount())+
    String("; skipped materials: ")+String::IntToString(skipped)+String("; scene unchanged.\n");return maxon::OK;}
  for(auto& plan:sceneTags)
  {
-  plan.prepared=BaseTag::Alloc(plan.type); // Existing TagData::Init: enabled, current version, all Override OFF.
+  if(!plan.prepared)plan.prepared=BaseTag::Alloc(plan.type); // RS imports were prepared during Analyze-compatible preflight.
   if(!plan.prepared)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
  }
  if(createSettings)
  {
   preparedSettings=BaseVideoPost::Alloc(kCinecyclesRendererId); // Existing renderer Init owns new-profile defaults.
   if(!preparedSettings)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+ }
+ if(copyRenderData)
+ {
+  if(preparedSettings){renderData->InsertVideoPostLast(preparedSettings);preparedSettings=nullptr;}
+  if(renderSettings)renderSettings->DelBit(BIT_VPDISABLED);
+  renderData->GetDataInstanceRef().SetInt32(RDATA_RENDERENGINE,kCinecyclesRendererId);
  }
  maxon::BaseArray<Assignment> tags;
  if (options.action==Action::CopyAndAssign) { GatherTags(doc->GetFirstObject(),plans,tags) iferr_return; }
@@ -479,18 +519,27 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
    {preparedSettings->Remove();return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);}
    ++undoCount;settingsInserted=true;changed=true;preparedSettings->Message(MSG_UPDATE);
   }
-  if(enableSettings)
+  if(enableSettings && !copyRenderData)
   {
    if(!doc->AddUndo(UNDOTYPE::BITS,renderSettings))return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
    ++undoCount;changed=true;renderSettings->DelBit(BIT_VPDISABLED);renderSettings->Message(MSG_UPDATE);
   }
-  if(selectRenderer)
+  if(selectRenderer && !copyRenderData)
   {
    // Container-only Undo preserves VideoPost ownership and the previous renderer.
    if(!doc->AddUndo(UNDOTYPE::CHANGE_SMALL,renderData))return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
    ++undoCount;changed=true;
    renderData->GetDataInstanceRef().SetInt32(RDATA_RENDERENGINE,kCinecyclesRendererId);
    renderData->Message(MSG_UPDATE);
+  }
+  if(copyRenderData)
+  {
+   if(!doc->AddUndo(UNDOTYPE::BITS,originalRenderData))return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+   ++undoCount;
+   doc->InsertRenderDataLast(preparedRenderData);
+   if(!doc->AddUndo(UNDOTYPE::NEWOBJ,preparedRenderData)){preparedRenderData->Remove();return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);}
+   ++undoCount;renderDataInserted=true;changed=true;
+   doc->SetActiveRenderData(preparedRenderData);preparedRenderData->Message(MSG_UPDATE);
   }
   return maxon::OK;
  };
@@ -503,6 +552,7 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
   for (auto& plan:plans) if (plan.inserted) {plan.prepared=nullptr;plan.inserted=false;}
   for(auto& plan:sceneTags)if(plan.inserted)plan.prepared=nullptr;
   if(settingsInserted)preparedSettings=nullptr;
+  if(renderDataInserted){preparedRenderData=nullptr;if(restored)doc->SetActiveRenderData(originalRenderData);}
   report+=restored?String("Publication failed; this conversion was rolled back.\n"):
    String("Publication failed and automatic rollback failed. Check the document before saving.\n");
   return err;
@@ -521,6 +571,9 @@ maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool appl
  for (auto& plan:plans) if(plan.inserted) plan.prepared=nullptr; // Document owns inserted copies; finally frees detached preflight cards.
  for(auto& plan:sceneTags)if(plan.inserted)plan.prepared=nullptr; // Document owns inserted tags.
  if(settingsInserted)preparedSettings=nullptr; // RenderData owns the new settings node.
+ if(renderDataInserted)preparedRenderData=nullptr;
+ result.summary+=String("Render Settings: ")+String(!options.switchRenderer?"unchanged":(copyRenderData?"Cyclex copy activated; original retained":"updated current"))+String("\n");
+ report+=String("Cyclex Object tags added: ")+String::IntToString(sceneTagCounts.objectReady)+String(" (see per-object skips / mapping).\n");
  if(options.switchRenderer)report+="Cyclex Renderer selected; renderer/settings changes share this conversion Undo.\n"_s;
  report+=String("Added Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; all new Override groups OFF.\n");
@@ -542,7 +595,7 @@ public:
  Bool Execute(BaseDocument *,GeDialog *) override
  {
   if(!GeIsMainThreadAndNoDrawThread())return false;
-  return _dialog.Open(DLG_TYPE::ASYNC,kCinecyclesConvertMaterialCommandId,-1,-1,820,820);
+  return _dialog.Open(DLG_TYPE::ASYNC,kCinecyclesConvertMaterialCommandId,-1,-1,520,420);
  }
  Bool RestoreLayout(void *secret) override
  {

@@ -253,3 +253,26 @@ Convert/Fill и общую Undo publication. Профиль задаётся н�
 Pixel gamma/exposure/view transform не добавляются. Это не доказательство причины
 высветления: нужны отдельные разрешённые source/converted comparisons. Native
 panel/Undo/source policy/иконки ещё не собраны и не проверены в Cinema.
+
+### Compact converter / scene options
+
+Image texture profile is the visible Source/Auto label. Native layout has no
+heading/document row or vertically stretched field groups. Advanced and Report
+are independent folds. New scene option Object tags imports only objects with
+one non-animated Trsobject and without a Cyclex Object tag. Type is public SDK
+Trsobject; parameter IDs verified against installed2026/2027 Redshift
+res/description/trsobject.h:1999/1000 ObjectID,2999/2000/2001/2002/2006/2007/2010
+visibility. Public GetParameter with integer datatype/range checks is used.
+Primary→Camera, Secondary gates Diffuse/Glossy/Transmission/Volume, Reflection/
+Refraction/GI visible bits refine masks, Shadow Caster→Shadow. This is explicitly
+approximate. Matte/shadowcatcher is not guessed as Holdout. Geometry, motion,
+trace sets, curves/particles and per-lobe caster/receiver are not translated.
+Original RS tags and existing Cyclex tags remain; imported groups are seeded.
+
+Render Settings default Copy + activate uses public GetClone(NO_HIERARCHY),
+InsertRenderDataLast and SetActiveRenderData. Existing Output/Save/frame values
+and VideoPost branches are SDK cloned, source active bit has BITS Undo before
+NEWOBJ publication. Detached copies/VP/tags are cleaned on failure; publication
+rollback restores previous active profile. Current mode retains old in-place
+behavior. Analyze never inserts a copy. Inherited RenderData and Take behavior,
+Undo/Redo/activation/clone branches require explicit host acceptance.

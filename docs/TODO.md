@@ -415,3 +415,13 @@ Superseded/no-ACK не удалять из статистики, cold/settle/rec
 Burst/ranges/structural edits/Undo/generated caches/Stop/Reload/IPC loss не теряют
 данные до ACK; incremental scene совпадает с independent full capture.
 Process.Responding и повтор старого frame не доказывают отзывчивость.
+
+### A2 compact converter acceptance (source only, 2026-11-05)
+
+Отдельной командой: native compact/dock/DPI, no title/document rows, Image texture
+profile Source/Auto; Advanced/Report independent folds; no stretched rows/buttons.
+RS Object: Visibility/ObjectID groups ON/OFF and inheritance, source retained,
+existing Cyclex preserved, multiple/animated tags skipped, unsupported sections
+reported. Renderer Current/Copy+activate, Output/Save/frame/VP data, inherited
+profiles/Takes, active profile Undo/Redo and cancellation/rollback; Analyze makes
+no changes. CPU/worker/render запусков этой правкой не разрешено.

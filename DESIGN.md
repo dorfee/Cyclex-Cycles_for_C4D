@@ -106,3 +106,18 @@ Log/Console. Texture policy is input decoding, separate from display/tonemapping
 SDK signatures and source/diff reviewed only. Build, skill audits, automated checks,
 native UI/keyboard/DPI/docking/Undo and conversion comparisons were not run because
 AGENTS requires separate explicit commands. No runtime or visual PASS is claimed.
+
+## Compact native converter — accepted 2026-11-05
+
+No internal heading or document row. Image texture profile is the field label.
+Native GeDialog owns fonts/colors/radio/tab/button shape. No HTML runtime or
+custom BitmapButtons in this panel. Root form scrolls when required; its row
+groups are BFV_TOP with no vertical expansion. Summary/audit/Log are110px controls
+inside a separately hidden Report group; Advanced is independent and hidden.
+Window default520x420, no fixed minimum or height-growing explanatory blocks.
+Render mode disables with Switch to Cyclex OFF and retains the choice. Default
+Copy + activate preserves source Render Settings. RS Object tags default OFF;
+existing Cyclex tags and RS source tags are retained. Unsupported fields/skips
+are addressed in Log. Analyze opens the bounded Report, reads and preflights
+detached allocations only; document writes remain within one explicit Undo.
+Source/diff only; native layout, keyboard, DPI, Undo and cloning are unverified.

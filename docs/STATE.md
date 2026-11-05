@@ -4,6 +4,24 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## Converter compact — 2026-11-05, source only
+
+В рабочей claud3 подготовлена компактная GeDialog: без внутренних title/document
+строк, стандартные C4D radios/checkbox/buttons, естественная высота строк,
+Advanced и Report скрыты отдельно; report widgets110px без BFV_SCALEFIT.
+Название поля — Image texture profile; Source/Auto policy прежняя.
+RS Object tags — opt-in/OFF, сохранение RS/существующих Cyclex тегов; Visibility
+(приближённое соответствие ray masks) и Object ID. Остальные разделы перечисляются
+как неперенесённые, animated/multiple RS tags пропускаются. Lights/Cameras OFF
+override semantics прежние. Один Undo для всех публикаций.
+Renderer: Current settings или Copy + activate (default); public RenderData clone,
+Output/Save/frame settings и video posts копируются SDK, исходный профиль сохранён.
+Активность старого профиля записывается BITS Undo, копия — NEWOBJ Undo.
+Сверка исходников/SDK/diff; сборка, тесты и host не запускались. Undo/Redo,
+копирование RenderData branches и RS mappings требуют отдельной host-приёмки.
+Чужие конфликты в E:/VIBECODE/Cinecycles не затрагивались; работа в чистом
+E:/VIBECODE/Cyclex-converter. Публикация только локально по ответу пользователя.
+
 ## Лимит сцены IPR 256 МБ → 1 ГБ — 2026-11-04
 
 - Наблюдение (сборка local-20261104-175141-061, Feedback/IPR trace): документ с

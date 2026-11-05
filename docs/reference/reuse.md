@@ -180,3 +180,12 @@ Own glue is grouping, owned bounded reports, Source/Auto normalization and sourc
 metadata through fallback. No new rasterizer/color transform/worker protocol.
 Blender original SVGs and bundled sharp produce packaged PNG assets; resource
 copying reuses manual_build.ps1 Copy-Resources. SDK/upstream untouched; source only.
+
+### Compact converter / RS Object / Render Settings clone
+
+Standard native GeDialog controls replace bitmap action buttons and stretched
+help fields. Existing Convert/Undo/lifetime wrapper and InitObjectTag reused;
+public GetParameter/Trsobject plus installed Redshift description IDs provide
+metadata only. RenderData GetClone/Insert/SetActive and BITS/NEWOBJ Undo reused.
+Own glue: conservative partial mapping, report diagnostics and detached ownership;
+no RS implementation, private API, worker/wire change or renderer kernel copied.

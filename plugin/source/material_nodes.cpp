@@ -18,6 +18,7 @@
 #include "feedback.h"
 #include "light_source.h"
 #include "tag_settings.h"
+#include "object_settings.h"
 #include "render_settings.h"
 #include "xbitmap.h"
 #include "c4d_thread.h"

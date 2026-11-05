@@ -1037,3 +1037,13 @@ converter-sources.json records original hashes/tints; supplied Blender COPYING
 and GPL license text accompany the resources. Geometry unchanged, no CC0 claim.
 Originals and upstream attribution remain in prototypes/converter/assets/icons.
 Source preparation only; no build/test/host/install or visual compatibility claim.
+
+## Compact converter — 2026-11-05
+
+Public Maxon SDK2026.3 GeDialog, RenderData GetClone/Insert/SetActive,
+Trsobject and GetParameter are API references. RS Object parameter numeric facts
+are from installed Cinema2026/2027 Redshift res/description/trsobject.h; no
+Redshift source implementation or proprietary header dependency is copied.
+Mapping/owned preflight/Undo publication glue is original GPL-3.0-or-later.
+Existing Blender icon notices remain in standalone prototype; native panel now
+uses standard Cinema controls. No upstream/SDK/worker changes. Source only.
