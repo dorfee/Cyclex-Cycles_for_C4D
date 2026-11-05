@@ -1047,7 +1047,7 @@ Nine Blender SVGs from the prototype originals plus a brand tint are rasterized
 by bundled sharp into ten64px PNG files under plugin/res/icons/converter_*.png.
 converter-sources.json records original hashes/tints; supplied Blender COPYING
 and GPL license text accompany the resources. Geometry unchanged, no CC0 claim.
-Originals and upstream attribution remain in prototypes/converter/assets/icons.
+Originals and upstream attribution are tracked in licenses/blender-icons.
 Source preparation only; no build/test/host/install or visual compatibility claim.
 
 ## Compact converter — 2026-11-05

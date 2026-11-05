@@ -27,3 +27,15 @@ Cinecycles_ Logo_WIP.ai
 
 # Personal scenes, assets, dumps and historical EXE copies
 /local/
+
+# Not plugin/worker sources: agent/tool state, backups, prototypes, mockups,
+# evidence dumps and Python caches stay local.
+/.agents/
+/.backup/
+/.kilo/
+/prototypes/
+/Cyclex-RenderView-v2.html
+/LOCAL_AGENT_TEST.txt
+/docs/evidence/
+__pycache__/
+*.pyc
