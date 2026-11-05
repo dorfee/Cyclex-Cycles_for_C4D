@@ -312,7 +312,7 @@ inline bool ValidParameter(unsigned type, unsigned socket, const unsigned char *
 	{
 		if (socket == 1) return true;
 		const unsigned v = R32(p + kValueHeader);
-		return socket == 2 ? v <= 3 : v <= (socket == 5 ? 4u : 3u);
+		return socket == 2 ? v <= 4 : v <= (socket == 5 ? 4u : 3u); // colorspace 4 = ACEScg
 	}
 	if (ParameterType(type, socket) == Utf8) return true;
 	if (ParameterType(type, socket) == Word)

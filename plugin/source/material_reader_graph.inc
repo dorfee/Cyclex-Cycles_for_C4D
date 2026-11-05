@@ -32,7 +32,7 @@ struct Portable
   const UInt32 id=graph.AddNode(delta::material::ImageTexture) iferr_return;
   auto& identity=imageSources.Append() iferr_return;identity.node=id;identity.source=SourceImageReference(plan,f.image);
   auto& image=graph.result.images.Append() iferr_return;image.id=id;image.filename=file;
-  image.colorspace=f.colorspace=="non_color"_s?2:(f.colorspace=="srgb"_s?1:(f.colorspace=="linear_srgb"_s?3:(f.data?2:0)));
+  image.colorspace=f.colorspace=="non_color"_s?2:(f.colorspace=="srgb"_s?1:(f.colorspace=="linear_srgb"_s?3:(f.colorspace=="acescg"_s?4:(f.data?2:0))));
   image.interpolation=f.interpolation==String("closest")?0:(f.interpolation==String("cubic")?2:(f.interpolation==String("smart")?3:1));
   image.extension=f.extension==String("clip")?2:(f.extension==String("extend")?1:(f.extension==String("mirror")?3:0));
   image.alpha=f.data?3:0;

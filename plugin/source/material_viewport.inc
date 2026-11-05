@@ -16,6 +16,7 @@ const maxon::Id kFallback("fallback"), kDynamic("dynamic"), kCount("count");
 const maxon::Id kUrl("url"), kSpace("colorspace"), kFilter("filter"), kExtension("extension"), kAlpha("alpha");
 const maxon::Id kOperation("operation"), kFactor("factor");
 const maxon::Id kPresentedFallback("presentedfallback"), kScalar("scalar");
+const maxon::Id kNodePreview("org.cinecycles.nodepreview"), kNodePreviewChannel("org.cinecycles.nodepreview.color");
 
 Sample Pixel(const Vector& v, Float a=1)
 {
@@ -410,7 +411,11 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::Data
 	_diagnosticContext.path=String(request.Get(viewportdiag43::kTraceMaterial,maxon::String()));
 	_programs.Reset();_images.Reset();_resolutions.Reset();_pending.Reset();_last=-1;_prepared=false;_terminal=false;
 	const auto channels=request.Get(v::kPlan,maxon::DataDictionary());
-	const auto ids=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTUREIDS,maxon::Array<maxon::Id>());
+	// N7 node-editor preview: one subject image instead of the viewport texture array.
+	_single=request.Get(viewport39::kNodePreview,false);
+	maxon::BaseArray<maxon::Id> ids;
+	if(_single) {ids.Append(viewport39::kNodePreviewChannel) iferr_return;}
+	else for(const auto& id:request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTUREIDS,maxon::Array<maxon::Id>())) {ids.Append(id) iferr_return;}
 	_requested=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURESIZE,maxon::IntVector2d(256,256));
 	_requested.x=Max(Int(1),Min(Int(2048),_requested.x));_requested.y=Max(Int(1),Min(Int(2048),_requested.y));
 	_resize=Int(request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURE_RESIZE,maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::ALWAYS));
@@ -506,7 +511,14 @@ maxon::Result<void> ViewportTextureProvider::Decode(ViewportDecodedImage& image,
 		for(Int x=0;x<image.size.x;++x)
 		{
 			const Int sx=Min(width-1,Int((Float(x)+.5)*width/image.size.x))*4;
-			(*pixels)[y*image.size.x+x]=viewport39::Sample(row[sx],row[sx+1],row[sx+2],row[sx+3]);
+			Float32 r=row[sx],g=row[sx+1],b=row[sx+2];
+			if(image.colorspace==4)
+			{
+				// ACEScg (AP1) -> linear Rec.709, the same matrix as the worker OCIO space.
+				const Float32 ar=r,ag=g,ab=b;
+				r=1.70505f*ar-0.62179f*ag-0.08326f*ab;g=-0.13026f*ar+1.14080f*ag-0.01055f*ab;b=-0.02400f*ar-0.12897f*ag+1.15297f*ab;
+			}
+			(*pixels)[y*image.size.x+x]=viewport39::Sample(r,g,b,row[sx+3]);
 		}
 	}
 	image.pixels=pixels;image.loaded=true;
@@ -517,15 +529,8 @@ maxon::Result<void> ViewportTextureProvider::Prepare(const maxon::JobRef& parent
 {
 	iferr_scope;
 	for(auto& image:_images) {Decode(image,parent) iferr_return;if(parent.IsCancelled()) return maxon::OK;}
-    // One report per provider, not per node/channel/refresh.
-    Bool procedural=false;
-    for(auto& program:_programs) for(const auto& node:program.nodes)
-        if(node.type==delta::material::NoiseTexture || node.type==delta::material::VoronoiTexture) {program.ready=false;procedural=true;}
-    if(procedural && !_proceduralReported) {
-        _proceduralReported=true;
-        FeedbackDeferred(FeedbackLevel::Info,"viewport.procedural.approximation"_s,
-            "Noise/Voronoi are rendered by Cycles. Native viewport procedural baking is not connected; constant viewport fallback is used."_s,_diagnosticContext);
-    }
+    // N8: Noise/Voronoi are evaluated by the CPU port of the pinned Cycles kernels
+    // (material_viewport_noise.inc); no constant fallback is needed any more.
 	for(auto& program:_programs) for(const auto& node:program.nodes)
 		if(node.type==delta::material::ImageTexture && (node.image<0 || node.image>=_images.GetCount() || !_images[node.image].loaded))
 		{if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,String("Image unavailable for channel ")+String(program.id.ToString()),_diagnosticContext);program.ready=false;}
@@ -604,6 +609,21 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 		}
 		if(!(f>=0)) f=0; else if(f>1) f=1;
 		return q::Pixel(Vector(f));
+	}
+	if(n.type==m::NoiseTexture || n.type==m::VoronoiTexture)
+	{
+		// Wire sockets: 1 vector, 2 scale, 3 detail, 4 roughness, 5 lacunarity,
+		// 6 distortion (Noise) / randomness (Voronoi), 7 normalize (Noise word).
+		const auto c=n.from[1]?Input(p,id,1,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
+		auto scalar=[&](UInt32 socket)->float {return float(q::Grey(Input(p,id,socket,u,v,depth,cache)));};
+		const cyclesnoise::F3 co{c.x,c.y,c.z};
+		if(n.type==m::NoiseTexture)
+		{
+			const auto r=cyclesnoise::NoiseTexture(co,scalar(2),scalar(3),scalar(4),scalar(5),scalar(6),n.values[7].x!=0,output==1);
+			return output==1?q::Sample(r.x,r.y,r.z,1):q::Pixel(Vector(r.x));
+		}
+		const auto r=cyclesnoise::VoronoiTexture(co,scalar(2),scalar(3),scalar(4),scalar(5),scalar(6));
+		return output==1?q::Sample(r.color.x,r.color.y,r.color.z,1):q::Pixel(Vector(r.distance));
 	}
 	if(n.type==m::UvMap) return q::Sample(Float32(u),Float32(v),0,1);
 	if(n.type==m::Mapping)
@@ -692,14 +712,30 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::ComputeIteration(const
 	if(!_prepared) {Prepare(parent) iferr_return;}
 	if(parent.IsCancelled() || !_prepared || _last+1>=_resolutions.GetCount()) return maxon::OK;
 	const auto size=_resolutions[_last+1];
-	ViewportEvaluation cache;
 	if(size.x<1 || size.y<1 || size.x>2048 || size.y>2048) return maxon::OK;
 	for(const auto& program:_programs)
 	{
 		auto pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;pixels->Resize(size.x*size.y) iferr_return;
-		for(Int y=0;y<size.y;++y)
+		// N8: rows run on all CPU cores. Each row owns its DAG cache; programs and
+		// decoded images are read-only here. Procedural Noise/Voronoi dominate the cost.
+		std::atomic<Bool> cancelled{false};
+		maxon::ParallelFor::Dynamic(Int(0),size.y,[&](Int y)
 		{
-			if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"ComputeIteration row"_s,_diagnosticContext);_pending.Reset();return maxon::OK;}
+			if(cancelled.load(std::memory_order_relaxed)) return;
+			if(parent.IsCancelled()) {cancelled.store(true,std::memory_order_relaxed);return;}
+			ViewportEvaluation cache; // ~15 KB per row on the job stack, as before.
+			ComputeRow(program,cache,*pixels,size,y);
+		});
+		if(cancelled.load()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"ComputeIteration row"_s,_diagnosticContext);_pending.Reset();return maxon::OK;}
+		auto& result=_pending.Append() iferr_return;result.id=program.id;result.size=size;result.pixels=pixels;
+	}
+	++_last;
+	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Compute,_diagnosticId,String("iteration=")+String::IntToString(_last)+String(" images=")+String::IntToString(_pending.GetCount()),_diagnosticContext);
+	return maxon::OK;
+}
+void ViewportTextureProvider::ComputeRow(const ViewportChannelProgram& program,ViewportEvaluation& cache,
+	maxon::nodes::SamplesFloat32& pixels,const maxon::IntVector2d& size,Int y) const
+{
 			for(Int x=0;x<size.x;++x)
 			{
 				const Float u=(Float(x)+.5)/size.x,v=(Float(y)+.5)/size.y;
@@ -715,14 +751,8 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::ComputeIteration(const
 				}
 				if(!(sample.x>=-1e30f && sample.x<=1e30f && sample.y>=-1e30f && sample.y<=1e30f && sample.z>=-1e30f && sample.z<=1e30f)) sample=viewport39::Pixel(program.presentedFallback);
 				sample.w=1; // Opacity is the separate VIEWPORTMATERIAL::ALPHA channel.
-				(*pixels)[y*size.x+x]=sample;
+				pixels[y*size.x+x]=sample;
 			}
-		}
-		auto& result=_pending.Append() iferr_return;result.id=program.id;result.size=size;result.pixels=pixels;
-	}
-	++_last;
-	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Compute,_diagnosticId,String("iteration=")+String::IntToString(_last)+String(" images=")+String::IntToString(_pending.GetCount()),_diagnosticContext);
-	return maxon::OK;
 }
 MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> ViewportTextureProvider::TakeOutput()
 {
@@ -737,9 +767,52 @@ MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> ViewportTex
 		if(!result.pixels || result.size.x<1 || result.size.y<1 || result.pixels->GetCount()!=result.size.x*result.size.y) continue;
 		maxon::nodes::PreviewImageProviderOutputImage image;
 		image._imageSize=result.size;image._samplesFloat32Linear=result.pixels;image._isFinal=final;
+		if(_single) {output.SetResult(image) iferr_return;++emitted;break;}
 		output.SetArrayResult(result.id,image) iferr_return;++emitted;
 	}
 	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Output,_diagnosticId,String("pending_images=")+String::IntToString(_pending.GetCount())+String(" emitted_images=")+String::IntToString(emitted)+String(" final=")+String::IntToString(final),_diagnosticContext);
 	_pending.Reset();output._currentIterationIndex=Max(Int(0),_last);
 	output._iterationCount=Max(Int(1),_resolutions.GetCount());output._isFinal=final;return output;
+}
+
+// N7: node-editor/Attribute Manager 2D preview for texture and color nodes. The
+// subject is captured like a viewport Solo (unlit, UV square 0..1) and drawn by
+// the same CPU evaluator, so profiles, ramps and UV transforms match the viewport.
+// Noise/Voronoi use the CPU Cycles port (N8). Closures and unsupported nodes keep the swatch.
+maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef request,const maxon::GraphNode& subject)
+{
+	iferr_scope;
+	namespace v=viewport39;
+	namespace m=delta::material;
+	if(!subject.IsValid() || !v::Enabled()) return false;
+	MaterialGraphData data;GraphCapture capture(data);capture.viewport=true;
+	// Relative image paths need the document folder; read it only on the main thread.
+	if(GeIsMainThreadAndNoDrawThread()) capture.document=GetActiveDocument();
+	const auto asset=capture.Asset(subject) iferr_return;
+	const UInt32 type=GraphCapture::NodeType(asset);
+	const Bool supported=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
+		type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
+		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture;
+	if(!supported) return false;
+	maxon::Id output;
+	if(type==m::ImageTexture) output=maxon::Id("color");
+	else if(type==m::MaskMultiply) output=maxon::Id("value");
+	else if(type==m::NormalMap || type==m::Bump) output=maxon::Id("normal");
+	else
+	{
+		// Other nodes: the first declared output is the one Blender shows too.
+		subject.GetOutputs().GetChildren([&](const maxon::GraphNode& port)->maxon::Result<Bool>
+			{output=static_cast<const maxon::Id&>(port.GetId());return false;}) iferr_return;
+	}
+	if(output.IsEmpty()) return false;
+	const auto from=capture.VisitNode(subject,output,capture.global,1) iferr_return;
+	if(!from.id || capture.result.pendingImages) return false;
+	UInt64 hash=14695981039346656037ull;
+	const auto program=v::Snapshot(capture,from.id,0,from.type,Vector(.5),hash) iferr_return;
+	maxon::DataDictionary channels;
+	channels.Set(v::kNodePreviewChannel,program) iferr_return;
+	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,ViewportTextureProvider::GetClass()) iferr_return;
+	request.Set(v::kPlan,channels) iferr_return;
+	request.Set(v::kNodePreview,true) iferr_return;
+	return true;
 }

@@ -13,6 +13,7 @@ String TextureSpaceName(const String& space)
 {
  if(space=="srgb"_s)return "sRGB"_s;
  if(space=="linear_srgb"_s)return "Linear sRGB"_s;
+ if(space=="acescg"_s)return "ACEScg"_s;
  if(space=="non_color"_s)return "Non-Color / Raw"_s;
  return "Auto"_s;
 }
@@ -76,11 +77,13 @@ maxon::Result<Bool> ApplyTextureColorPolicy(Plan& plan,TextureColorPolicy policy
   else if(policy==TextureColorPolicy::Auto){field.colorspace="auto"_s;decision="Image Texture Auto (explicit choice)"_s;}
   else if(blocked)
   {
-   valid=false;decision="Blocked: choose Auto or map the source profile"_s;
-   plan.details+=String("  [BLOCKED COLOR SPACE] ")+context+String(" | ")+source+String("; material will not be converted. Choose Auto explicitly or use a supported source profile.\n");
+   // One unknown profile must not drop the whole material: this texture falls
+   // back to Image Texture Auto and the report names it for manual review.
+   field.colorspace="auto"_s;decision="Unknown source profile -> Auto (verify)"_s;
+   plan.details+=String("  [COLOR SPACE APPROXIMATION] ")+context+String(" | ")+source+String("; decoded as Auto. Set the Image node Color Space manually if the result differs.\n");
   }
   else decision=field.colorspace=="auto"_s?String("No explicit source profile -> Auto"):String("Preserved from source node");
-  const String target=blocked?String("Not converted"):TextureSpaceName(field.colorspace);
+  const String target=TextureSpaceName(field.colorspace);
   const String texture=ImageDisplayName(field.image)+String(" / ")+context;
   if(result.textures.GetCount()<2000)
    {result.textures.Append(TextureAuditRow{plan.source->GetName(),texture,source,target,decision}) iferr_return;}

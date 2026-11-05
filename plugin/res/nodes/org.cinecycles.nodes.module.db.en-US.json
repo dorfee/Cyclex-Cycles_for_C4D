@@ -1488,6 +1488,30 @@
                 "net.maxon.description.base.identifier",
                 {
                   "dataType": "net.maxon.datatype.internedid",
+                  "content": "colorspace#enum#acescg"
+                },
+                "net.maxon.description.string.base.translatedstring",
+                {
+                  "dataType": "net.maxon.interface.string-C",
+                  "content": "ACEScg"
+                }
+              ]
+            }
+          },
+          {
+            "referenceDataType": "net.maxon.interface.datadictionary-C",
+            "_impl": {
+              "_mode": 1,
+              "_keyType": "net.maxon.datatype.internedid",
+              "_fastData": [
+                "net.maxon.description.base.command",
+                {
+                  "dataType": "net.maxon.datatype.id",
+                  "content": "attribute"
+                },
+                "net.maxon.description.base.identifier",
+                {
+                  "dataType": "net.maxon.datatype.internedid",
                   "content": "interpolation#enum#closest"
                 },
                 "net.maxon.description.string.base.translatedstring",

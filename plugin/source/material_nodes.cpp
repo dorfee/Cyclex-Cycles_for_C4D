@@ -24,6 +24,11 @@
 #include "c4d_thread.h"
 #include "c4d_messagedata.h"
 #include "build_version.h"
+#include <cstring>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <algorithm>
 #include "maxon/datadescription_nodes.h"
 #include "maxon/application.h"
 #include "maxon/thread.h"
@@ -513,6 +518,8 @@ MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
  });
 }
 #include "material_gradient_preview.inc"
+// N7: texture/color node previews use the viewport CPU evaluator (material_viewport.inc).
+maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef request,const maxon::GraphNode& subject);
 
 maxon::Result<void>
 MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
@@ -522,6 +529,11 @@ MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
     if(intent==maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_GRADIENTAVERAGE || intent==maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_GRADIENTBAR) {
         request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,GradientPreview::GetClass()) iferr_return;
         return maxon::OK;
+    }
+    if(intent==maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_NODE2D) {
+        // Any failure keeps the flat swatch; a preview never blocks graph editing.
+        iferr(const Bool texture=ConfigureNodeTexturePreview(request,request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode()))) {}
+        else if(texture) return maxon::OK;
     }
 	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER, MaterialSwatch::GetClass()) iferr_return;
 	return maxon::OK;
@@ -545,7 +557,8 @@ MaterialSwatch::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int)
 		request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT, maxon::GraphNode());
 	if (subject.IsValid())
 	{
-		const auto port = subject.GetInputs().FindChild(maxon::Id("base_color")) iferr_return;
+		auto port = subject.GetInputs().FindChild(maxon::Id("base_color")) iferr_return;
+		if (!port.IsValid()) { port = subject.GetInputs().FindChild(maxon::Id("color")) iferr_return; } // Glass/Metallic/Toon/Translucent
 		if (port.IsValid())
 		{
 			const auto color = port.GetEffectivePortValue<maxon::Color>() iferr_return;
@@ -589,6 +602,7 @@ MaterialSwatch::TakeOutput()
 
 #include "material_viewport_diagnostics.inc"
 #include "material_viewport_probe.inc"
+#include "material_viewport_noise.inc"
 #include "material_viewport.inc"
 
 // Official example's lazy-description processor and registration lifecycle.

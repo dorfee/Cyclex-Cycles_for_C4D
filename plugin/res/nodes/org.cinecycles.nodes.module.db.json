@@ -1783,6 +1783,13 @@
                         "dataType": "net.maxon.datatype.internedid",
                         "content": "linear_srgb"
                       }
+                    },
+                    {
+                      "_0": "acescg",
+                      "_1": {
+                        "dataType": "net.maxon.datatype.internedid",
+                        "content": "acescg"
+                      }
                     }
                   ]
                 }

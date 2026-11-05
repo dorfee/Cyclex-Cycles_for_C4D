@@ -1059,3 +1059,17 @@ Redshift source implementation or proprietary header dependency is copied.
 Mapping/owned preflight/Undo publication glue is original GPL-3.0-or-later.
 Existing Blender icon notices remain in standalone prototype; native panel now
 uses standard Cinema controls. No upstream/SDK/worker changes. Source only.
+
+## CPU Noise/Voronoi port (N8) — 2026-11-05
+
+`plugin/source/material_viewport_noise.inc` is a direct C++ transcription of the
+pinned Cycles kernels (build/deps/cycles-source, commit
+a456b761034dda42c32eef9f4aae0fa5a5c9f604): `kernel/svm/noise.h` and
+`fractal_noise.h` (BSD-3-Clause, adapted by Blender from Open Shading Language;
+Sony Pictures Imageworks Inc. et al., Blender Foundation), `kernel/svm/noisetex.h`,
+`voronoi.h` and `util/hash.h` (Apache-2.0, Blender Foundation; Jenkins lookup3 hash
+public domain, PCG 3D hash after Jarzynski & Olano). Only Perlin 3D, fBM, distortion
+and Voronoi 3D F1 Euclidean paths are ported; notices kept in the file header. Both
+licenses are GPL-3.0 compatible. Row-parallel evaluation glue uses the public Maxon
+ParallelFor API. ACEScg→linear Rec.709 matrix (worker OCIO space and viewport) is the
+published ACES AP1→sRGB/Rec.709 Bradford matrix. Source only, not built.

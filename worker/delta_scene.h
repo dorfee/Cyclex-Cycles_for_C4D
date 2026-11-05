@@ -355,7 +355,7 @@ struct DeltaScene
 			else
 			{
 				const unsigned v = d::R32(p);
-				if (socket == 2) image->set_colorspace(v == 0 ? ccl::u_colorspace_auto : (v == 1 ? ccl::u_colorspace_srgb : (v == 2 ? ccl::u_colorspace_data : ccl::u_colorspace_scene_linear)));
+				if (socket == 2) image->set_colorspace(v == 0 ? ccl::u_colorspace_auto : (v == 1 ? ccl::u_colorspace_srgb : (v == 2 ? ccl::u_colorspace_data : (v == 4 ? ccl::ustring("ACEScg") : ccl::u_colorspace_scene_linear))));
 				else if (socket == 3)
 				{
 					const ccl::InterpolationType types[] = { ccl::INTERPOLATION_CLOSEST, ccl::INTERPOLATION_LINEAR, ccl::INTERPOLATION_CUBIC, ccl::INTERPOLATION_SMART };
@@ -417,6 +417,7 @@ struct DeltaScene
 				else if (cs == ccl::u_colorspace_srgb) value = 1;
 				else if (cs == ccl::u_colorspace_data) value = 2;
 				else if (cs == ccl::u_colorspace_scene_linear) value = 3;
+				else if (cs == ccl::ustring("ACEScg")) value = 4;
 				else throw std::runtime_error("Unexpected native image color space");
 			}
 			else if (socket == 3)

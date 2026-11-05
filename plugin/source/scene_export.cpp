@@ -477,10 +477,12 @@ public:
 
         if(IsSceneLight(object))
         {
-            if(!object->GetDeformMode())return true; // Disabled object: never exported, Override or not.
             if(lights.GetCount()>=4096)return Fail("Scene exceeds 4096 lights."_s);
             PointLight light;
             if(!ReadLight(object,mg,light))return false;
+            // Disabled object never emits, Override or not. The record stays so the
+            // incremental capture keeps exactly one light per entity and can re-enable it.
+            if(!object->GetDeformMode())light.strength=Vector(0);
             lights.Append(std::move(light)) iferr_return;lightSources.Append(object) iferr_return;
             return true;
         }

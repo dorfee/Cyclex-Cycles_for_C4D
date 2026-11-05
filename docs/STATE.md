@@ -489,3 +489,12 @@ MCP/host/render не запускались. Текущая пользовате
 - Каждая сборка, установка и host/render запуск — по отдельной команде пользователя.
   MCP Cinema — только с разрешения на конкретное действие; чтение сцены разрешалось.
   Прежние source snapshots и baseline — build/backups/20261103-*.
+
+## Свет / конвертер / профили текстур — исходники 2026-11-05 (не собрано)
+- Регресс: выключенный свет давал `Light is not supported by Cycles` (exporter пропускал объект, incremental ждал ровно 1 light). Теперь `scene_export.cpp` пишет запись с нулевой strength; Override по-прежнему не может включить выключенный объект.
+- Конвертер: неизвестный/конфликтный профиль текстуры больше не блокирует весь материал (`[BLOCKED COLOR SPACE]`), текстура → Auto + строка `[COLOR SPACE APPROXIMATION]` в отчёте.
+- RS-имена профилей: `lin_srgb`/`lin_rec709`/`Utility - Linear - sRGB` → Linear sRGB (раньше `lin_srgb` ошибочно шёл как sRGB); ACEScg/AP1 → новый профиль ACEScg; Non-Color/Data → Non-Color.
+- ACEScg: значение 4 Image Texture `colorspace` (node db EN/RU, wire `v<=4`, worker OCIO space `ACEScg` = матрица AP1→Rec.709 D65 Bradford, вьюпорт — та же матрица). ACES2065-1 и прочие → Auto с предупреждением.
+- Не найдено ограничения «один тег на объект» ни в конвертере (`GatherTags` перебирает все Texture Tag), ни в IPR (`FaceAssignments`). Ждём отчёт конвертера по Social_v7.
+- N7 превью текстурных нодов (исходники): Image/Gradient/Ramp/Mix/Adjust/Mask/RGB→BW/RGB Split/Normal Map/Bump в Node Editor и Attribute Manager рисуются CPU-evaluator вьюпорта по UV 0..1; материал и BSDF остаются плоским квадратом (Glass/Metallic/Toon берут `color`). Planы N8 (Noise/Voronoi CPU) и N9 (шар материала) — в TODO.
+- N8 CPU Noise/Voronoi (исходники): порт ядер Cycles для превью нодов и вьюпорта; evaluator считает строки параллельно на всех ядрах. GPU в API превью Cinema недоступен.

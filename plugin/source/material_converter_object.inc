@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Public Trsobject type and parameter IDs from the installed Redshift
 // res/description/trsobject.h (2026/2027). No RS implementation/API dependency.
+#ifdef GetObject
+#undef GetObject // windows.h maps it to GetObjectW; BaseTag::GetObject is meant here.
+#endif
 maxon::Result<Int32> RsObjectInteger(BaseTag *tag,Int32 id)
 {
  iferr_scope;

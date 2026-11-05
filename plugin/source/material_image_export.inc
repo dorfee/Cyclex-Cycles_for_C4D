@@ -449,9 +449,9 @@ struct GraphCapture
     if (filename.IsEmpty()) { nodes.Erase(nodes.GetCount()-1) iferr_return; entries.Erase(entries.GetCount()-1) iferr_return; return Spec{}; } // Empty image leaves the input constant.
     entries[index].image = result.images.GetCount();
     auto& image = result.images.Append() iferr_return; image.id = id; image.filename = filename;
-    const char *colors[]={"auto","srgb","non_color","linear_srgb"}, *filters[]={"closest","linear","cubic","smart"};
+    const char *colors[]={"auto","srgb","non_color","linear_srgb","acescg"}, *filters[]={"closest","linear","cubic","smart"};
     const char *extend[]={"repeat","extend","clip","mirror"}, *alpha[]={"auto","straight","premultiplied","channel_packed","ignore"};
-    image.colorspace=ImageOption(node,"colorspace",colors,4,&result.inputRejected) iferr_return;
+    image.colorspace=ImageOption(node,"colorspace",colors,5,&result.inputRejected) iferr_return;
     image.interpolation=ImageOption(node,"interpolation",filters,4,&result.inputRejected) iferr_return;
     image.extension=ImageOption(node,"extension",extend,4,&result.inputRejected) iferr_return;
     image.alpha=ImageOption(node,"alpha_mode",alpha,5,&result.inputRejected) iferr_return;

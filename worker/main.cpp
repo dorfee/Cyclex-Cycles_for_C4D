@@ -67,12 +67,24 @@ static void configure_image_working_space() {
   decode->setGamma(gamma); decode->setOffset(offset);
   srgb->setTransform(decode, OCIO::COLORSPACE_DIR_TO_REFERENCE);
   config->addColorSpace(srgb);
+  // ACEScg (AP1, D60) -> linear Rec.709 (D65), Bradford; standard ACES matrix.
+  auto acescg = OCIO::ColorSpace::Create();
+  acescg->setName("ACEScg");
+  acescg->addAlias("acescg");
+  acescg->addAlias("lin_ap1");
+  acescg->addAlias("lin_ap1_scene");
+  acescg->addAlias("ACES - ACEScg");
+  auto ap1 = OCIO::MatrixTransform::Create();
+  const double m[16] = { 1.70505, -0.62179, -0.08326, 0, -0.13026, 1.14080, -0.01055, 0, -0.02400, -0.12897, 1.15297, 0, 0, 0, 0, 1 };
+  ap1->setMatrix(m);
+  acescg->setTransform(ap1, OCIO::COLORSPACE_DIR_TO_REFERENCE);
+  config->addColorSpace(acescg);
   // No default_byte/default_float roles: Cycles' ready Auto path then uses
   // file metadata/bit depth for builtin sRGB vs linear. No arbitrary profiles
   // are advertised without an explicit conversion into the working space.
   OCIO::SetCurrentConfig(config);
   const char *inherited = std::getenv("OCIO");
-  if (inherited && *inherited) std::cerr << "Cyclex: worker images use Linear Rec.709; inherited OCIO profile is overridden in this worker process. Supported image spaces: sRGB, Linear sRGB, Non-Color.\n";
+  if (inherited && *inherited) std::cerr << "Cyclex: worker images use Linear Rec.709; inherited OCIO profile is overridden in this worker process. Supported image spaces: sRGB, Linear sRGB, ACEScg, Non-Color.\n";
 #endif
 }
 

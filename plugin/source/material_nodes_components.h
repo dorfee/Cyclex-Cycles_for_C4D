@@ -4,6 +4,8 @@
 #include "maxon/node_spaces.h"
 #include "maxon/nodes_corenodes_base.h"
 #include "maxon/previewimageprovider.h"
+#include "maxon/parallelfor.h"
+#include <atomic>
 #include "material_viewport_plan.h"
 #include "feedback.h"
 
@@ -66,6 +68,7 @@ private:
 	};
 	maxon::Result<void> Decode(ViewportDecodedImage&, const maxon::JobRef&);
 	maxon::Result<void> Prepare(const maxon::JobRef&);
+	void ComputeRow(const ViewportChannelProgram&, ViewportEvaluation&, maxon::nodes::SamplesFloat32&, const maxon::IntVector2d&, maxon::Int) const;
 	maxon::nodes::SampleFloat32 Evaluate(const ViewportChannelProgram&, cinema::UInt32 node,
 		cinema::UInt32 output, cinema::Float u, cinema::Float v, cinema::UInt32 depth, ViewportEvaluation&) const;
 	maxon::nodes::SampleFloat32 EvaluateNode(const ViewportChannelProgram&, cinema::UInt32 node,
@@ -80,7 +83,7 @@ private:
 	maxon::BaseArray<ResultImage> _pending;
 	maxon::IntVector2d _requested;
 	maxon::Int _resize = 0, _last = -1;
-	maxon::Bool _progressive = true, _prepared = false, _terminal = false, _proceduralReported = false;
+	maxon::Bool _progressive = true, _prepared = false, _terminal = false, _proceduralReported = false, _single = false;
 };
 class MaterialNodeSpace : public maxon::Component<MaterialNodeSpace, maxon::nodes::NodeSpaceInterface>
 {

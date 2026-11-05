@@ -69,7 +69,7 @@ maxon::Result<maxon::GraphNode> Image(const maxon::nodes::NodesGraphModelRef& gr
  if (retained!=field.image)
   return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Image URL was not retained by the target graph."_s);
  Option(image,"interpolation",field.interpolation=="closest"_s?"closest":(field.interpolation=="cubic"_s?"cubic":(field.interpolation=="smart"_s?"smart":"linear"))) iferr_return;
- const char *space=color=="non_color"_s?"non_color":(color=="srgb"_s?"srgb":(color=="linear_srgb"_s?"linear_srgb":"auto"));
+ const char *space=color=="non_color"_s?"non_color":(color=="srgb"_s?"srgb":(color=="linear_srgb"_s?"linear_srgb":(color=="acescg"_s?"acescg":"auto")));
  Option(image,"colorspace",space) iferr_return;
  Option(image,"extension",field.extension=="clip"_s?"clip":(field.extension=="extend"_s?"extend":(field.extension=="mirror"_s?"mirror":"repeat"))) iferr_return;
  // Channel-packed maps never un-premultiply unrelated RGB data from alpha.
