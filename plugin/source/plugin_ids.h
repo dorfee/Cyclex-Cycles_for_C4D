@@ -43,3 +43,5 @@ inline constexpr cinema::Int32 kCyclexMetallicMaterialCommandId=1987654365;
 inline constexpr cinema::Int32 kCyclexTranslucentMaterialCommandId=1987654366;
 // Development node-editor helper: selected nodes -> new connected UV Context.
 inline constexpr cinema::Int32 kCyclexAddUvContextCommandId=1987654367;
+// Opens the project's donation page in the default browser.
+inline constexpr cinema::Int32 kCyclexSupportCommandId=1987654368;

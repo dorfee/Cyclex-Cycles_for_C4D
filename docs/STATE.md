@@ -498,3 +498,4 @@ MCP/host/render не запускались. Текущая пользовате
 - Не найдено ограничения «один тег на объект» ни в конвертере (`GatherTags` перебирает все Texture Tag), ни в IPR (`FaceAssignments`). Ждём отчёт конвертера по Social_v7.
 - N7 превью текстурных нодов (исходники): Image/Gradient/Ramp/Mix/Adjust/Mask/RGB→BW/RGB Split/Normal Map/Bump в Node Editor и Attribute Manager рисуются CPU-evaluator вьюпорта по UV 0..1; материал и BSDF остаются плоским квадратом (Glass/Metallic/Toon берут `color`). Planы N8 (Noise/Voronoi CPU) и N9 (шар материала) — в TODO.
 - N8 CPU Noise/Voronoi (исходники): порт ядер Cycles для превью нодов и вьюпорта; evaluator считает строки параллельно на всех ядрах. GPU в API превью Cinema недоступен.
+- Support Cyclex... (исходники): команда `kCyclexSupportCommandId` открывает https://boosty.to/dorfee/donate через `GeOpenHTML`; последний пункт меню Cyclex (после разделителя) и меню Cyclex в RenderView.

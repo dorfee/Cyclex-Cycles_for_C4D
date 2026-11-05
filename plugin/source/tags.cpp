@@ -411,6 +411,16 @@ Bool LoadTagIcon(BaseBitmap* target, const String& name)
     return true;
 }
 
+// "Support Cyclex" opens the donation page; nothing else is sent or stored.
+class SupportCommand : public CommandData
+{
+public:
+    Bool Execute(BaseDocument*, GeDialog*) override
+    {
+        return GeOpenHTML("https://boosty.to/dorfee/donate"_s);
+    }
+};
+
 Bool
 RegisterTags()
 {
@@ -458,7 +468,9 @@ RegisterTags()
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 object,
 															 "Add Cycles properties to selected geometry or groups"_s,
-															 NewObjClear(CreateTagCommand, kCinecyclesObjectTagId));
+															 NewObjClear(CreateTagCommand, kCinecyclesObjectTagId)) &&
+				 RegisterCommandPlugin(kCyclexSupportCommandId, "Support Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+					"Support Cyclex development: opens boosty.to/dorfee/donate in your browser"_s, NewObjClear(SupportCommand));
 }
 Bool
 BuildMenus()
@@ -506,6 +518,28 @@ BuildMenus()
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
 	EnsureConverterCommand(*main);
 	RemoveViewportTools(*main);
+	// Last item of the Cyclex menu, below a separator: Support Cyclex...
+	for (Int32 i=0;main->GetIndexId(i)!=NOTOK;++i)
+	{
+		const GeData *entry=main->GetIndexData(i);
+		if (!entry || entry->GetType()!=DA_CONTAINER) continue;
+		BaseContainer menu=*entry->GetContainer();
+		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s) continue;
+		const String support=String("PLUGIN_CMD_")+String::IntToString(kCyclexSupportCommandId);
+		Bool found=false;
+		for (Int32 j=0;menu.GetIndexId(j)!=NOTOK;++j)
+		{
+			const GeData *item=menu.GetIndexData(j);
+			if (item && item->GetType()==DA_STRING && item->GetString()==support) found=true;
+		}
+		if (!found)
+		{
+			menu.InsData(MENURESOURCE_SEPARATOR,true);
+			menu.InsData(MENURESOURCE_COMMAND,support);
+			main->SetIndexData(i,GeData(menu));
+		}
+		break;
+	}
 	// Reuse creation/conversion commands in Material Manager > Create.
 	// Resource/subtitle read from the running C4D 2027, independent of UI language.
 	if (BaseContainer *materials = GetMenuResource("M_MATERIAL_MANAGER"_s))

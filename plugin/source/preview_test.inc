@@ -2756,6 +2756,8 @@ public:
         MenuAddString(kSceneConverter,"Scene Converter..."_s);
         MenuAddString(kSavePreview,"Save Image..."_s);
         MenuAddString(kFeedback,"Feedback / Log..."_s);
+        MenuAddSeparator();
+        MenuAddCommand(kCyclexSupportCommandId);
         MenuSubEnd();
         MenuSubBegin("Add"_s);
         MenuAddString(kAddCamera,"Camera"_s);
