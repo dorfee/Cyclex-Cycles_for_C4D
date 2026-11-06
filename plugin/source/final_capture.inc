@@ -78,7 +78,7 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
  if(size>scene_limits::kMaxSnapshotBytes){error="Final scene exceeds the negotiated scene transport limit."_s;return false;}
  bytes.Resize(size) iferr_return;auto* p=bytes.GetFirst();ClearMem(p,size);
  delta::W64(p,1);delta::W32(p+8,job.width);delta::W32(p+12,job.height);delta::W32(p+16,unsigned(settings.i(render::Samples)));
- auto* node=FindRenderSettings(document);delta::W32(p+20,node?unsigned(node->GetDataInstanceRef().GetInt32(CC_DEVICE,1)):1);
+ auto* node=FindRenderSettings(document);delta::W32(p+20,node?unsigned(node->GetDataInstanceRef().GetInt32(CC_DEVICE,Int32(cinecycles::backend::kDefault))):cinecycles::backend::kDefault);
  delta::W32(p+24,delta::kMagic);delta::W32(p+28,delta::kFull);delta::W64(p+32,1);delta::W64(p+48,1);delta::W32(p+56,UInt32(latest.GetCount()));
  Int cursor=delta::kHeader;
  for(const auto& e:latest){const auto& f=fresh.updates[e.GetValue()];delta::W32(p+cursor,f.key.kind|(f.key.field<<16));delta::W32(p+cursor+4,unsigned(f.data.GetCount()));delta::W64(p+cursor+8,f.key.id);cursor+=delta::kOperation;CopyMem(f.data.GetFirst(),p+cursor,f.data.GetCount());cursor+=f.data.GetCount();}

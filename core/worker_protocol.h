@@ -25,6 +25,7 @@
 #include "../shared/material_graph_wire.h"
 #include "../shared/material_binding_wire.h"
 #include "../shared/render_settings.h"
+#include "../shared/gpu_backend.h"
 #include "platform/primitives.h"
 #include "worker_client_types.h"
 
@@ -104,11 +105,13 @@ Result RunProtocol(const Options& initial, Transport& t)
 		return Cancel(o) ? Result::Cancelled
 										 : (pl::NowMilliseconds() >= deadline ? Result::Timeout : Result::ProtocolFailed);
 	const unsigned agreed = Get32(response + 4);
-	if (o.payload_size >= 24 && !(agreed & (Get32(o.payload + 20) == 1 ? 2u : 1u)))
+	const unsigned requested_device = o.payload_size >= 24 ? Get32(o.payload + 20) : backend::kCpu;
+	// Metal has no mask bit; it is validated against BuildInfo below.
+	if (o.payload_size >= 24 && requested_device != backend::kMetal && !(agreed & (requested_device == 1 ? 2u : 1u)))
 	{const char text[] = "Requested render device is unavailable in this worker; select an available backend explicitly.";if (o.error) o.error(o.context, 6, text, unsigned(sizeof(text) - 1));return Result::UnsupportedFeature;}
 	if ((agreed & o.required_features) != o.required_features || (o.final_scene && !(agreed & render::kFinalFeature)))
 	{const char text[] = "Worker lacks required Render Settings / final scene / region capability. Update plugin and worker together.";if (o.error) o.error(o.context, 5, text, unsigned(sizeof(text) - 1));return Result::UnsupportedFeature;}
-	bool lightDesc = false, pause_capability = false, curveDesc = false;
+	bool lightDesc = false, pause_capability = false, curveDesc = false, metal_backend = false;
 	unsigned materialNodes = 0;
 	if (agreed & identity::kFeature)
 	{
@@ -117,9 +120,12 @@ Result RunProtocol(const Options& initial, Transport& t)
 		curveDesc = delta::curves::HasCapability(reinterpret_cast<const char *>(response), size - 1);
 		materialNodes = delta::material::NodesCapability(reinterpret_cast<const char *>(response), size - 1);
 		pause_capability = preview_control::HasCapability(reinterpret_cast<const char *>(response), size - 1);
+		metal_backend = backend::HasToken(reinterpret_cast<const char *>(response), size - 1, backend::kMetalToken);
 		if (o.identity) o.identity(o.context, o.executable, reinterpret_cast<const char *>(response), size - 1, agreed);
 	}
 	else if (o.identity) o.identity(o.context, o.executable, "unknown", 7, agreed);
+	if (requested_device == backend::kMetal && !metal_backend)
+	{const char text[] = "Requested render device is unavailable in this worker; select an available backend explicitly.";if (o.error) o.error(o.context, 6, text, unsigned(sizeof(text) - 1));return Result::UnsupportedFeature;}
 	if (o.diagnostic && !(agreed & diagnostic::kFeature))
 	{const char message[] = "Worker lacks diagnostic capability. Update plugin and worker together.";if (o.error) o.error(o.context, 5, message, unsigned(sizeof(message) - 1));return Result::UnsupportedFeature;}
 	if (multi_light && (agreed & 16) == 0) return Result::UnsupportedFeature;

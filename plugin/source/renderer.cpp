@@ -118,7 +118,7 @@ public:
             if(f==cinecycles::render::LightThreshold)return !settings.b(cinecycles::render::LightTree);
             if(f==cinecycles::render::TimeLimit||f==cinecycles::render::AutoTile)return profile==0;
             if(f==cinecycles::render::TileSize)return profile==0&&settings.b(cinecycles::render::AutoTile);
-            if(f==cinecycles::render::Denoise)return bc.GetInt32(CC_DEVICE,1)==1||settings.b(cinecycles::render::Denoise);
+            if(f==cinecycles::render::Denoise)return bc.GetInt32(CC_DEVICE,Int32(cinecycles::backend::kDefault))==Int32(cinecycles::backend::kGpu)||settings.b(cinecycles::render::Denoise);
             if(f==cinecycles::render::DenoiseStart||f==cinecycles::render::DenoiseInputs)return settings.b(cinecycles::render::Denoise);
             return true;
           }

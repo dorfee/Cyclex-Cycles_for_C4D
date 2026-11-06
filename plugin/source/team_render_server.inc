@@ -35,7 +35,7 @@ Bool BeginTeamFrame(TeamFrame*& state,BaseVideoPost* node,BaseDocument* doc,Rend
  {RenderData* active=doc->GetActiveRenderData();ApplyHostAlpha(&data,active?active->GetFirstVideoPost():nullptr,state->settings);} // same host alpha rule as local Final
  capability::Request request;request.route=render::TeamSingleFrame;request.stereo=data.GetBool(RDATA_STEREO);request.multipass=data.GetBool(RDATA_MULTIPASS_ENABLE);request.denoise=state->settings.b(render::Denoise);request.timeLimit=state->settings.f(render::TimeLimit);request.pixels=UInt64(region.width)*region.height;
  const auto issue=capability::Validate(request);if(issue!=capability::Issue::None){FeedbackDeferred(FeedbackLevel::Error,"net.unsupported"_s,String(capability::Explain(issue)));return false;}
- UChar encoded[render::kBytes];if(!render::Encode(state->settings,encoded,sizeof(encoded)))return false;state->device=unsigned(node->GetDataInstanceRef().GetInt32(CC_DEVICE,1));
+ UChar encoded[render::kBytes];if(!render::Encode(state->settings,encoded,sizeof(encoded)))return false;state->device=unsigned(node->GetDataInstanceRef().GetInt32(CC_DEVICE,Int32(cinecycles::backend::kDefault)));
  UChar deviceBytes[4];delta::W32(deviceBytes,state->device);state->hash=delta::Hash(deviceBytes,sizeof(deviceBytes),delta::Hash(encoded,sizeof(encoded)));
  const UInt64 count=UInt64(region.width)*region.height;
  state->rgba.Resize(Int(count*4)) iferr_return;ClearMem(state->rgba.GetFirst(),Int(count*4*sizeof(Float32)));

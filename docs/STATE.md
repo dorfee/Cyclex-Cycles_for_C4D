@@ -4,6 +4,26 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## B2.4/B2.5 Metal + OIDN — исходники 2026-11-06, без сборки
+
+- Наблюдение пользователя (Cinema 2026, сборка 20261106-151610): в RenderView только
+  CPU/OptiX; новый документ по умолчанию OptiX (CC_DEVICE=1) → worker.error
+  "Requested render device is unavailable", IPR не стартует. Предупреждения
+  camera/light.approximation (RS камера/свет) — информационные, не причина.
+- По ROADMAP B2 п.5–6: значения устройства CPU=0, OptiX=1, Metal=2
+  (shared/gpu_backend.h, CC_DEVICE_METAL в vpcinecycles.h/.str). Бит маски не
+  занимается: worker на macOS объявляет в BuildInfo "BackendMetal=1" и
+  "DenoiseOIDN=1" только если Cycles их реально видит. RunProtocol (только macOS)
+  проверяет Metal по BuildInfo, без fallback на CPU.
+- Worker: render(device) выбирает ccl::DEVICE_METAL/OPTIX/CPU; на macOS денойзер
+  OpenImageDenoise (Cycles сам берёт Metal или CPU OIDN), на Windows прежний OptiX.
+  Устройство 2 на Windows-worker → прежний явный отказ "Requested device unavailable".
+- Плагин: на macOS список CPU/Metal, по умолчанию для новых документов Metal; на
+  Windows значения/подписи/умолчание (1, "OptiX") прежние, Windows Run() не менялся.
+  Сохранённое значение 1 на Mac не переписывается — показывается отказ, нужен выбор.
+- tools/build_worker_macos.sh: WITH_CYCLES_DEVICE_METAL=ON, WITH_CYCLES_OPENIMAGEDENOISE=ON
+  (OIDN из lib/macos_arm64, dylibs ставит upstream install). Не собрано, не запускалось.
+
 ## B2.0 Mac preflight — 2026-11-06
 
 - Рабочая копия macOS: /Users/laptop/Dev/Cyclex-Cycles_for_C4D, ветка codex/macos,

@@ -21,6 +21,7 @@
 #include "shared/preview_control.h"
 #include "shared/protocol_v1.h"
 #include "shared/build_identity.h"
+#include "shared/gpu_backend.h"
 #include "device/device.h"
 #ifdef WITH_CUDA
 #include "device/cuda/device_impl.h"
@@ -262,30 +263,31 @@ public:
   bool update_render_tile(const Tile& tile) override { return copy(tile,false); }
 };
 
-void render(Job& job, int width, int height, int samples, bool optix, const std::string& scene,
+void render(Job& job, int width, int height, int samples, unsigned device, const std::string& scene,
             std::shared_ptr<const cinecycles::scene::Snapshot> snapshot, std::uint64_t revision,
             std::shared_ptr<const d::Model> delta_model, bool navigating) {
   struct Completion {
     Job& job;std::uint64_t revision;
     ~Completion() {trace_timing("render_done",revision,job.error.empty()?0:job.error_code,job.error.c_str());job.done.store(true,std::memory_order_release);}
   } completion{job,revision};
+  const bool gpu = device != cinecycles::backend::kCpu;
   try {
     cinecycles::worker::FaultLog().Context(delta_model?delta_model->epoch:0,delta_model?delta_model->revision:0,revision);
     trace_timing("render_thread_enter",revision);
-    const auto type = optix ? ccl::DEVICE_OPTIX : ccl::DEVICE_CPU;
+    const auto type = device == cinecycles::backend::kMetal ? ccl::DEVICE_METAL : device == cinecycles::backend::kOptix ? ccl::DEVICE_OPTIX : ccl::DEVICE_CPU;
     const auto devices = ccl::Device::available_devices(static_cast<ccl::DeviceTypeMask>(1 << type));
     if (devices.empty()) { job.error_code = 6; throw std::runtime_error("Requested device unavailable; no fallback"); }
     auto settings=cinecycles::worker::RenderSettings(delta_model.get(),samples);
     const auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
     job.collect_aux=request.route==cinecycles::render::TeamSingleFrame&&settings.b(cinecycles::render::Denoise);
     if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
-    if(settings.b(cinecycles::render::Denoise) && !(devices.front().denoisers&ccl::DENOISER_OPTIX))
-      throw std::runtime_error("Selected device cannot run the requested OptiX denoiser; no fallback");
+    if(settings.b(cinecycles::render::Denoise) && !(devices.front().denoisers&cinecycles::worker::Denoiser()))
+      throw std::runtime_error(cinecycles::worker::kDenoiserMissing);
     job.window_x=request.x;job.window_y=request.fullHeight-request.y-request.height;
     ccl::SessionParams params;
     params.device = devices.front();
     // Preserve UI/viewport CPU headroom for interactive previews. Cycles owns scheduling.
-    if (job.progressive && !optix) {
+    if (job.progressive && !gpu) {
       const unsigned available = std::thread::hardware_concurrency();
       params.threads = static_cast<int>(available > 2 ? available - 2 : 1);
     }
@@ -334,7 +336,7 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
         if(cuDeviceGetPCIBusId(bus,int(sizeof(bus)),static_cast<ccl::CUDADevice*>(session.device.get())->cuDevice)==CUDA_SUCCESS)pci=bus;
     }
 #endif
-    try {cinecycles::worker::FaultLog().Select(optix?"OptiX":"CPU",params.device.description,params.device.id,pci,params.device.display_device);}
+    try {cinecycles::worker::FaultLog().Select(device==cinecycles::backend::kMetal?"Metal":gpu?"OptiX":"CPU",params.device.description,params.device.id,pci,params.device.display_device);}
     catch(...) {trace_timing("telemetry_unavailable",revision);}
     } else {
       try {cinecycles::worker::FaultLog().Before();}catch(...) {trace_timing("telemetry_unavailable",revision);}
@@ -459,12 +461,12 @@ void render(Job& job, int width, int height, int samples, bool optix, const std:
     else if (job.progressive ? job.generation.load()==0 : job.pixels.empty()) job.fail("Render produced no frame");
   } catch (const std::exception& e) { job.fail(e.what(),job.error_code); }
   // Preserve the first cause even if a later pass-copy or cancellation error arrives.
-  if(job.session && job.session->device && job.session->device->have_error() && optix) {
+  if(job.session && job.session->device && job.session->device->have_error() && gpu) {
     job.device_failed=true;
     try {cinecycles::worker::FaultLog().DeviceError(job.session->device->error_message());}catch(...){}
     if(job.error.empty() || job.error_code==9) {job.error=job.session->device->error_message();job.error_code=7;}
   }
-  if(optix && (job.error.find("CUDA")!=std::string::npos || job.error.find("OptiX")!=std::string::npos || job.error.find("OPTIX")!=std::string::npos))job.device_failed=true;
+  if(gpu && (job.error.find("CUDA")!=std::string::npos || job.error.find("OptiX")!=std::string::npos || job.error.find("OPTIX")!=std::string::npos || (device==cinecycles::backend::kMetal && job.error.find("Metal")!=std::string::npos)))job.device_failed=true;
   if(!job.persistent){job.delta_scene={};job.scene_state={};job.session.reset();trace_timing("session_destroyed",revision);}
   try {cinecycles::worker::FaultLog().After();}catch(...){}
   // Completion publishes done after all diagnostic writes, including exception exits.
@@ -654,8 +656,13 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          const char info[]="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=2 CurveDesc=1";
-          Bytes bytes(sizeof(info));std::memcpy(bytes.data(),info,sizeof(info));
+          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=2 CurveDesc=1";
+#if defined(__APPLE__)
+          // ROADMAP B2.4/B2.5: named capabilities, announced only when Cycles reports them.
+          if(!ccl::Device::available_devices(ccl::DEVICE_MASK_METAL).empty()) {info+=" ";info+=cinecycles::backend::kMetalToken;}
+          {const auto cpu=ccl::Device::available_devices(ccl::DEVICE_MASK_CPU);if(!cpu.empty()&&(cpu.front().denoisers&ccl::DENOISER_OPENIMAGEDENOISE)) {info+=" ";info+=cinecycles::backend::kOidnToken;}}
+#endif
+          Bytes bytes(info.size()+1);std::memcpy(bytes.data(),info.c_str(),info.size()+1);
           send(pipe,p::MessageType::BuildInfo,session_id,h.request_id,bytes);
         }
         agreed_features=p::ReadU32LE(ack,4);
@@ -718,7 +725,7 @@ int main(int argc, char** argv) {
       const auto requested_width=p::ReadU32LE(payload,8),requested_height=p::ReadU32LE(payload,12);
       const auto samples = p::ReadU32LE(payload,16), device = p::ReadU32LE(payload,20);
       if (!requested_revision || !requested_width || !requested_height || static_cast<std::uint64_t>(requested_width)*requested_height > 16777216 ||
-          !samples || samples > 1048576 || device > 1 || (!persistent && job.cancel)) {
+          !samples || samples > 1048576 || device > cinecycles::backend::kMetal || (!persistent && job.cancel)) {
         send_error(pipe,session_id,h.request_id,4,"Invalid dimensions/samples/device/revision/state"); continue;
       }
       std::shared_ptr<const Bytes> denoise_input;
@@ -846,7 +853,7 @@ int main(int argc, char** argv) {
       started = true; start_request = h.request_id;
       if(denoise_input){job.collect_aux=false;job.thread=std::thread(denoise_net_frame,std::ref(job),int(width),int(height),denoise_input,revision);continue;}
       job.thread = std::thread(render, std::ref(job), static_cast<int>(width), static_cast<int>(height),
-        static_cast<int>(samples), device == 1, argc == 7 ? std::string(argv[6]) : std::string(), snapshot, revision, delta_model, navigating);
+        static_cast<int>(samples), device, argc == 7 ? std::string(argv[6]) : std::string(), snapshot, revision, delta_model, navigating);
     }
     job.cancel = true;
     if(!job.done.load()&&started)cinecycles::worker::FaultLog().Dump("Transport closing before render completion; cached pre-join snapshot",9,false);

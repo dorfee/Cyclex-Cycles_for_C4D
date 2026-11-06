@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS arm64 counterpart of tools/build_cycles.ps1 + tools/build_worker.ps1 (B2.2, CPU first).
+# macOS arm64 counterpart of tools/build_cycles.ps1 + tools/build_worker.ps1 (B2.2 CPU, B2.4 Metal, B2.5 OIDN).
 # Configures the pinned official Cycles with Blender's precompiled lib/macos_arm64 and the
 # unmodified upstream CMake, adds cinecycles_worker through worker/cmake-hook.cmake and
 # installs both into build/cycles-install-macos. Never touches Cinema, prefs or plugins.
@@ -28,8 +28,11 @@ expect_rev "$SOURCE/lib/macos_arm64" 5a140a8ccc8c070221b1b06e2c6f89f136c5758d
 
 source "$ROOT/tools/macos_progress.sh"
 
-FEATURES_OFF=(ALEMBIC EMBREE OPENIMAGEDENOISE OPENSUBDIV OPENVDB NANOVDB OSL USD HYDRA_RENDER_DELEGATE
-  DEVICE_CUDA DEVICE_OPTIX DEVICE_HIP DEVICE_ONEAPI DEVICE_METAL STANDALONE_GUI)
+# Metal + OpenImageDenoise are the macOS backends Blender ships (B2.4/B2.5); OIDN comes
+# from the same precompiled lib/macos_arm64 and is bundled by upstream install.
+FEATURES_ON=(DEVICE_METAL OPENIMAGEDENOISE)
+FEATURES_OFF=(ALEMBIC EMBREE OPENSUBDIV OPENVDB NANOVDB OSL USD HYDRA_RENDER_DELEGATE
+  DEVICE_CUDA DEVICE_OPTIX DEVICE_HIP DEVICE_ONEAPI STANDALONE_GUI)
 CONFIGURE=(-S "$SOURCE" -B "$BUILD" -G "Unix Makefiles"
   -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_OSX_ARCHITECTURES=arm64
@@ -39,6 +42,7 @@ CONFIGURE=(-S "$SOURCE" -B "$BUILD" -G "Unix Makefiles"
   -DWITH_CYCLES_NATIVE_ONLY=ON
   -DWITH_STRICT_BUILD_OPTIONS=ON
   -DBUILD_TESTING=OFF)
+for feature in "${FEATURES_ON[@]}"; do CONFIGURE+=("-DWITH_CYCLES_$feature=ON"); done
 for feature in "${FEATURES_OFF[@]}"; do CONFIGURE+=("-DWITH_CYCLES_$feature=OFF"); done
 
 {
@@ -69,4 +73,4 @@ WORKER="$INSTALL/cinecycles_worker"
 { echo "# result"; file "$WORKER"; shasum -a 256 "$WORKER"; otool -L "$WORKER"; } >>"$LOG" 2>&1
 file "$WORKER"
 shasum -a 256 "$WORKER"
-echo "BUILT macOS worker (CPU): $WORKER — not installed into Cinema, not run."
+echo "BUILT macOS worker (CPU + Metal, OIDN): $WORKER — not installed into Cinema, not run."
