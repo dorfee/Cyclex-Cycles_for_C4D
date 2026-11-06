@@ -31,6 +31,16 @@
   документе хранится в панели (раньше откатывался на значение по умолчанию).
   Кнопки в стиле прототипа RenderView v2: ▶ и ❚❚ объединены в одну (зелёный Play →
   при рендере Pause на сером фоне → в паузе снова зелёный Play = Resume); ■/⟳ без рамок.
+- Сборка пользователем 2026-11-06 (~22:20), Cinema 2027, Metal: первый IPR кадр получен
+  (куб, 1024 samples за ~1 с); первая компиляция ядер Metal ~90 с, далее кэш. Логи
+  ~/Library/Logs/Cyclex: после смены камеры и при каждом новом запуске плагин
+  закрывал транспорт на первом кадре навигации (1 sample) без записи в Feedback.
+  Причина: Darwin округляет размер shm до страницы (16 KiB), а Mapping::OpenRead
+  требовал точного совпадения st_size — кадры с размером не кратным странице
+  отклонялись (FrameFailed). Исправлено (исходники): допускается ровно округление до
+  страницы; тест truncated mapping обновлён. Результат транспорта теперь пишется в
+  Feedback (transport.result). Graceful Stop шлёт начальную revision — как на Windows,
+  worker отвечает "Revision mismatch" и всё равно завершается (не причина).
 - tools/build_worker_macos.sh: WITH_CYCLES_DEVICE_METAL=ON, WITH_CYCLES_OPENIMAGEDENOISE=ON
   (OIDN из lib/macos_arm64, dylibs ставит upstream install). Не собрано, не запускалось.
 

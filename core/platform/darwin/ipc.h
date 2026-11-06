@@ -333,13 +333,20 @@ public:
   if(address==MAP_FAILED){Close();return Status::IoError;}
   view_=address;writable_=true;return Status::Ok;
  }
+ // Darwin rounds a shm object's size up to whole VM pages (16 KiB on Apple Silicon), so
+ // fstat reports the page-rounded size. Accept exactly that rounding, nothing larger.
+ static bool SizeMatches(uint64_t actual,uint64_t bytes) {
+  const long page=sysconf(_SC_PAGESIZE);
+  const uint64_t step=page>0?uint64_t(page):16384u;
+  return actual>=bytes && actual<=(bytes+step-1)/step*step;
+ }
  Status OpenRead(const Namespace& space,const char* name,size_t bytes) {
   if(fd_.Valid())return Status::Busy;
   if(!space.AcceptsName(name) || !bytes || bytes>0x7fffffffu)return Status::Invalid;
   fd_.Reset(shm_open(name,O_RDONLY,0));
   struct stat info{};
   if(!fd_.Valid() || fcntl(fd_.Get(),F_SETFD,FD_CLOEXEC)<0 || fstat(fd_.Get(),&info)!=0 ||
-     info.st_size<0 || uint64_t(info.st_size)!=bytes || info.st_uid!=geteuid() || (info.st_mode&077)!=0){Close();return Status::Invalid;}
+     info.st_size<0 || !SizeMatches(uint64_t(info.st_size),bytes) || info.st_uid!=geteuid() || (info.st_mode&077)!=0){Close();return Status::Invalid;}
   void* address=mmap(nullptr,bytes,PROT_READ,MAP_SHARED,fd_.Get(),0);
   if(address==MAP_FAILED){Close();return Status::IoError;}
   memcpy(name_,name,31);view_=address;size_=bytes;return Status::Ok;

@@ -83,7 +83,7 @@ int main(int argc,char** argv) {
    std::memcpy(source.WritableData(),rgba,sizeof(rgba));Check(source.Freeze(),"host bytes immutable");
    ipc::Mapping wrong;
    Check(wrong.OpenRead(unrelated,source.Name(),sizeof(rgba))==ipc::Status::Invalid,"reject cross-session name");
-   Check(wrong.OpenRead(session.Space(),source.Name(),sizeof(rgba)+4)==ipc::Status::Invalid,"reject truncated mapping before mmap");
+   Check(wrong.OpenRead(session.Space(),source.Name(),sizeof(rgba)+size_t(sysconf(_SC_PAGESIZE)))==ipc::Status::Invalid,"reject truncated mapping before mmap (beyond the page-rounded size)");
    unsigned char command='F';
    Check(session.Channel().Transfer(&command,1,true,Deadline())==ipc::Status::Ok,"send render fixture command");
    char sourceName[31]{};std::memcpy(sourceName,source.Name(),31);

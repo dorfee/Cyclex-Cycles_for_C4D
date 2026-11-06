@@ -3248,6 +3248,19 @@ public:
 			{
 				_live = false;
 				_life.Fail();
+				{
+					// Same text as the status line, plus the transport result name, in Feedback.
+					static const char* const kResultNames[] = {"Ok","Cancelled","LaunchFailed","TransportFailed","ProtocolFailed",
+						"WorkerFailed","FrameFailed","Timeout","UnsupportedFeature"};
+					const Int32 code = Int32(_result);
+					FeedbackContext failure;
+					if (BaseDocument *active = GetActiveDocument()) failure.document = active->GetDocumentName().GetString();
+					failure.epoch = _life.epoch;
+					Feedback(FeedbackLevel::Error, "transport.result"_s,
+						String("result=") + String(code >= 0 && code < 9 ? kResultNames[code] : "unknown") + String(" (") + String::IntToString(code) +
+						String(") frame received=") + String(_hasFrame ? "yes" : "no") + String(" display failed=") + String(_displayFailed ? "yes" : "no") +
+						(_workerError[0] ? String(" worker: ") + String(_workerError) : String()), failure);
+				}
 				SetString(kStatus, _workerError[0]
 					? String("Cycles: ") + String(_workerError) + String(". Reload Scene to retry.")
 					: String("Cycles preview failed (transport/result ") + String::IntToString(Int32(_result)) +
