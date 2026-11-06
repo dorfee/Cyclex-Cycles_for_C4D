@@ -116,7 +116,19 @@
 - tools/build_plugin_macos.sh: SDK 2026.3 (~/Dev/c4d-sdk-2026.3, ABI 2026000), Xcode
   generator, arm64, custom_paths.txt в build/ только с plugin/; пакет
   build/manual-macos/<stamp>/Cyclex/{Cyclex.xlib,res}; без установки. Общий прогресс
-  tools/macos_progress.sh. Сборка ещё не запускалась.
+  tools/macos_progress.sh.
+- Итерации сборки пользователем 2026-11-06: sourceprocessor (скобки в #if), затем
+  Maxon clang -Werror (missing-prototypes, shadow, implicit-int-float-conversion).
+  Исправлено без изменения поведения: static/прототипы, переименования, явные Float().
+  Остальной объём найден агентом g++ -fsyntax-only по заголовкам SDK в Linux VM.
+- **Собрано пользователем 2026-11-06, коммит 9aa131d** (лог build/logs/macos-plugin-
+  20261106-140929.log): BUILD SUCCEEDED, 0 ошибок; предупреждения — прежние
+  (GetUrl deprecated с 2026.2, misleading indentation object_settings.h). Пакет
+  build/manual-macos/20261106-140929/Cyclex: Cyclex.xlib universal (x86_64+arm64 —
+  SDK собирает обе архитектуры несмотря на CMAKE_OSX_ARCHITECTURES=arm64), SHA-256
+  20ef8c601449059c1f15334e2bc42529712f51a3c09350f9827d0f36399e777d, зависимости только
+  libc++/libSystem; res/ скопирован. Worker остаётся arm64 only. Не установлено,
+  Cinema не запускалась; загрузка плагина и IPR не проверены.
 
 ## Синхронизация актуальных исходников в macOS — 2026-11-05
 
