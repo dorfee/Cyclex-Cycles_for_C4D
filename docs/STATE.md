@@ -71,6 +71,53 @@
   plugin/worker под Xcode не компилировались; worker/main.cpp ещё без Darwin сервера.
 - Ни Windows, ни Mac сборка этих правок не выполнялась; нужна Windows regression.
 
+## B2.2 worker: OS boundary + macOS build script — исходники 2026-11-06
+
+- Новый worker/worker_platform.h: Channel (Windows: прежние CreateNamedPipeA
+  PIPE_NOWAIT/ConnectNamedPipe/PeekNamedPipe/ReadFile/WriteFile; macOS: Namespace::
+  OpenWorker + Socket::Connect к getppid()), FrameMapping (Windows: Local\\cinecycles-
+  frame-pid-seq; macOS: darwin::Mapping worker + Freeze), SceneMapping (Windows: прежняя
+  проверка Local\\cinecycles-scene- + OpenFileMappingA; macOS: AcceptsName + OpenRead),
+  TempDirectory/NowMs/ProcessId/SleepMs. worker/main.cpp использует его; протокол,
+  сообщения, проверки, тексты ошибок и порядок ACK не менялись.
+- worker/fault_diagnostics.h: NVML только под _WIN32; на macOS FaultMemory сообщает
+  "unavailable", а не нулевую VRAM. Dump: temp/время/CUDA_LAUNCH_BLOCKING через
+  переносимый код (Windows — прежний GetSystemTime).
+- tools/build_worker_macos.sh: pinned Cycles a456b76 + lib/macos_arm64 5a140a8, upstream
+  CMake (Unix Makefiles, arm64, deployment target Cycles по умолчанию 11.2), тот же
+  список отключённых WITH_CYCLES_* что в build_cycles.ps1 плюс DEVICE_METAL=OFF (CPU
+  gate первым), hook worker/cmake-hook.cmake, install в build/cycles-install-macos.
+- Пользователь 2026-11-06 разрешил «подготовку и сборку»; сборку запускает в Терминале
+  macOS (агентский shell — Linux VM без Xcode).
+- **Собрано пользователем 2026-11-06** (лог build/logs/macos-worker-20261106-133312.log,
+  исходники = 9c80393 + незакоммиченные worker/ правки): первая попытка — Cycles собран,
+  worker упал на ULONGLONG/alias os (исправлено); вторая — успешно. cinecycles_worker
+  Mach-O arm64, SHA-256 b8c52bd05c2a3dd89d24a4ae1a339784c722745c604f1f46c97463ab58172a84,
+  CPU only. Зависимости: системные frameworks + @rpath OIIO/OCIO/OpenEXR/Imath/TBB,
+  LC_RPATH @loader_path/lib; install-каталог build/cycles-install-macos самодостаточен
+  (lib/*.dylib, source/kernel, cycles). Предупреждение одно — прежнее
+  scene_delta_model.h:150. Worker не запускался, плагин .xlib ещё не собирался.
+
+## B2.2 плагин macOS: подготовка к первой сборке — исходники 2026-11-06
+
+- core/platform/win32_compat.h (только POSIX; на Windows пуст): GetTickCount64,
+  Interlocked*, SRWLOCK (pthread_rwlock), события CreateEventW/SetEvent/WaitFor
+  SingleObject/CloseHandle (platform::Event), Sleep, GetCurrentProcessId/ThreadId,
+  GetEnvironmentVariableA, strncpy_s(_TRUNCATE), client::Handle. Файлы/пути/pipe
+  не эмулируются. Благодаря ему scene_incremental, scene_motion_capture,
+  final_capture, material_viewport(_diagnostics), team_render_client на macOS
+  компилируются без правок Windows-кода. Проверен g++ в Linux VM.
+- Явные #if: feedback.cpp (JSONL журнал через diagnostics::File в $TMPDIR, Export —
+  GeFCopyFile), save_here.inc (UTF-8 путь, лексическая нормализация как
+  GetFullPathNameW, публикация renamex_np с RENAME_EXCL без Overwrite),
+  worker_bridge.cpp (PathChar, cinecycles_worker без .exe), material_nodes.cpp
+  (windows.h только _WIN32), preview.cpp (legacy Cyclex IPR не собирается на macOS).
+- projectdefinition.txt: Platform=windows;macos.
+- tools/build_plugin_macos.sh: SDK 2026.3 (~/Dev/c4d-sdk-2026.3, ABI 2026000), Xcode
+  generator, arm64, custom_paths.txt в build/ только с plugin/; пакет
+  build/manual-macos/<stamp>/Cyclex/{Cyclex.xlib,res}; без установки. Общий прогресс
+  tools/macos_progress.sh. Сборка ещё не запускалась.
+
 ## Синхронизация актуальных исходников в macOS — 2026-11-05
 
 - В E:/VIBECODE/Cyclex-macos перенесён текущий source snapshot из

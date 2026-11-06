@@ -27,7 +27,7 @@ Bool NetExchange(NetOutput& context,unsigned operation,NetRenderBuffer& response
 bool NetCancelled(void* p){auto& c=*static_cast<NetOutput*>(p);return c.failed||Cancelled(c.output);}
 bool NetFinished(void* p){return static_cast<NetOutput*>(p)->done;}
 bool NetChanged(void*){return false;}
-void NetIdentity(void* p,const wchar_t* executable,const char* text,unsigned size,unsigned caps){auto& c=*static_cast<NetOutput*>(p);c.caps=caps;Identity(c.output,executable,text,size,caps);
+void NetIdentity(void* p,const client::PathChar* executable,const char* text,unsigned size,unsigned caps){auto& c=*static_cast<NetOutput*>(p);c.caps=caps;Identity(c.output,executable,text,size,caps);
  NetRenderBuffer response;const char sha[]=CINECYCLES_CYCLES_SHA;
  // Require the worker's actual pinned core, not just the package/plugin label.
  Bool pinned=false;for(unsigned i=0;i+40<=size;++i)if(!memcmp(text+i,sha,40)){pinned=true;break;}
@@ -70,7 +70,7 @@ bool NetNext(void* p,client::Options& options){
  c.started=true;c.haveTask=true;c.havePixels=false;options.payload=c.payload.GetFirst();options.payload_size=unsigned(c.payload.GetCount());options.width=c.tile.width;options.height=c.tile.height;options.revision=c.revision;options.message_type=c.revision==1?delta::kLoad:delta::kUpdate;return true;
 }
 bool NetApplied(void* p,unsigned long long epoch,unsigned long long scene,unsigned long long revision){auto& c=*static_cast<NetOutput*>(p);return epoch==1&&scene==c.scene&&revision==c.revision;}
-RENDERRESULT RunDistributed(Output& output,Bytes& full,const wchar_t* executable,const wchar_t* directory,TeamFrame* server){
+RENDERRESULT RunDistributed(Output& output,Bytes& full,const client::PathChar* executable,const client::PathChar* directory,TeamFrame* server){
  iferr_scope_handler{return RENDERRESULT::OUTOFMEMORY;};
  NetOutput context;context.output=&output;context.server=server;context.region=output.request;context.region.route=render::TeamSingleFrame;
  if(!ReadDocumentRenderSettings(output.vps->doc,false,context.settings))return RENDERRESULT::FAILED;

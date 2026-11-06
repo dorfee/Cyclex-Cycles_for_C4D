@@ -65,6 +65,20 @@ public:
 #endif
   return true;
  }
+ Bool Flush() {
+#if defined(_WIN32)
+  return _file!=INVALID_HANDLE_VALUE && FlushFileBuffers(_file)!=FALSE;
+#else
+  return _file>=0 && fsync(_file)==0;
+#endif
+ }
+ Bool IsOpen() const {
+#if defined(_WIN32)
+  return _file!=INVALID_HANDLE_VALUE;
+#else
+  return _file>=0;
+#endif
+ }
  void Close() {
 #if defined(_WIN32)
   if(_file!=INVALID_HANDLE_VALUE)CloseHandle(_file);

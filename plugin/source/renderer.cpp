@@ -36,6 +36,10 @@
 #include "team_render_server.inc"
 #include "../res/description/vpcinecycles.h"
 #include "../res/description/cc_future_ids.h"
+#include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
+#if defined(__APPLE__)
+#include <stdio.h> // renamex_np
+#endif
 
 namespace
 {
@@ -226,6 +230,7 @@ public:
 
 #include "save_here.inc"
 
+cinema::Bool RegisterCinecyclesRenderer(); // Called from main.cpp.
 cinema::Bool
 RegisterCinecyclesRenderer()
 {

@@ -3,7 +3,7 @@
 // Does not run a provider/job/render, add a bridge, or change active node space.
 namespace viewportprobe44
 {
-maxon::Result<void> Run(BaseDocument *document,FeedbackContext& context,const char *&stage)
+static maxon::Result<void> Run(BaseDocument *document,FeedbackContext& context,const char *&stage)
 {
   iferr_scope;
   context.document=document->GetDocumentName().GetString();

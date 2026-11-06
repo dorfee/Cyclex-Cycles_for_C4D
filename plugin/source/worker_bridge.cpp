@@ -15,6 +15,7 @@
 #include "team_render.h"
 #include "maxon/thread.h"
 #include "maxon/job.h"
+#include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
 namespace cinecycles {
 using namespace cinema;
 namespace {
@@ -37,8 +38,15 @@ void Progress(void* p,unsigned samples,unsigned total){auto& o=*static_cast<Outp
 }
 void WorkerError(void* p,unsigned code,const char* text,unsigned size){auto& o=*static_cast<Output*>(p);if(code==9||o.failed)return;o.failed=true;
  o.error=Utf8Text(text,size);FeedbackDeferred(FeedbackLevel::Error,"worker.error"_s,o.error,o.context);}
-void Identity(void* p,const wchar_t* executable,const char* text,unsigned size,unsigned caps){auto& o=*static_cast<Output*>(p);
- FeedbackDeferred(FeedbackLevel::Info,"worker.identity"_s,Utf8Text(text,size)+String(" executable=")+String(reinterpret_cast<const maxon::Utf16Char*>(executable))+String(" capabilities=")+String::UIntToString(caps),o.context);}
+String PathText(const client::PathChar* path){
+#if defined(_WIN32)
+ return String(reinterpret_cast<const maxon::Utf16Char*>(path));
+#else
+ String text;text.SetCString(path?path:"",-1,STRINGENCODING::UTF8);return text;
+#endif
+}
+void Identity(void* p,const client::PathChar* executable,const char* text,unsigned size,unsigned caps){auto& o=*static_cast<Output*>(p);
+ FeedbackDeferred(FeedbackLevel::Info,"worker.identity"_s,Utf8Text(text,size)+String(" executable=")+PathText(executable)+String(" capabilities=")+String::UIntToString(caps),o.context);}
 void Diagnostic(void* p,const unsigned char* bytes,unsigned size){auto& o=*static_cast<Output*>(p);char name[1024]{};o.context.document.GetCString(name,sizeof(name),STRINGENCODING::UTF8);FeedbackWorkerDiagnostic(bytes,size,name);}
 bool Applied(void*,unsigned long long epoch,unsigned long long scene,unsigned long long revision){return epoch==1&&scene==1&&revision==1;}
 Bool Fail(Output& output,const String& code,const String& text){output.failed=true;output.error=text;FeedbackDeferred(FeedbackLevel::Error,code,text,output.context);return false;}
@@ -148,7 +156,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
 }
 #include "team_render_client.inc"
 }
-RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){
+static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){
  iferr_scope_handler{return RENDERRESULT::OUTOFMEMORY;};
  if(!node||!vps||!vps->doc||!vps->render)return RENDERRESULT::FAILED;
  if(InterlockedCompareExchange(&g_finalRenderActive,1,0)){FeedbackDeferred(FeedbackLevel::Error,"render.busy"_s,"Another final render is active in this Cinema process. No second worker was launched."_s);return RENDERRESULT::FAILED;}
@@ -169,8 +177,14 @@ RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFr
   String("Combined associated RGB + separate Float32 alpha; RGB depth=")+String::IntToString(output.buffer->GetBt())+
   String(". Straight Alpha/output encoding are handled by Cinema Save."),output.context);
  FeedbackDeferred(FeedbackLevel::Info,"plugin.identity"_s,String("plugin=" CINECYCLES_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 RenderSettings=1"),output.context);
- wchar_t directory[16000]{},executable[16384]{};
- if(!runtime::ResolveWorkerFolder(directory,16000)||swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)<0){Fail(output,"render.worker"_s,"Worker folder is not configured. Choose it in Preview."_s);return RENDERRESULT::FAILED;}
+ client::PathChar directory[16000]{},executable[16384]{};
+ Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
+#if defined(_WIN32)
+ workerFound=workerFound&&swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)>=0;
+#else
+ workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
+#endif
+ if(!workerFound){Fail(output,"render.worker"_s,"Worker folder is not configured. Choose it in Preview."_s);return RENDERRESULT::FAILED;}
  Bytes payload;
  if(!Prepare(output,node,payload))return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
  if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SDK GetAllAssets + owned BaseShader traversal. Collect references, not pixels.
-maxon::Url SourceImageReference(const Plan& p, const maxon::Url& source)
+static maxon::Url SourceImageReference(const Plan& p, const maxon::Url& source)
 {
 	auto url = source;
 	if (url.GetScheme() == maxon::URLSCHEME_FILESYSTEM || url.GetScheme() == maxon::URLSCHEME_RELATIVE)
@@ -13,7 +13,7 @@ maxon::Url SourceImageReference(const Plan& p, const maxon::Url& source)
 	}
 	return url;
 }
-maxon::Result<void> RememberImage(Plan& p, const maxon::Url& source, const String& label)
+static maxon::Result<void> RememberImage(Plan& p, const maxon::Url& source, const String& label)
 {
 	iferr_scope;
 	if (source.IsEmpty()) return maxon::OK;
@@ -31,7 +31,7 @@ maxon::Result<void> RememberImage(Plan& p, const maxon::Url& source, const Strin
 	image.label = label;
 	return maxon::OK;
 }
-maxon::Result<void> OwnedShaderImages(Plan& p, BaseShader *shader, UInt32 depth = 0)
+static maxon::Result<void> OwnedShaderImages(Plan& p, BaseShader *shader, UInt32 depth = 0)
 {
 	iferr_scope;
 	if (depth > 256)
@@ -49,7 +49,7 @@ maxon::Result<void> OwnedShaderImages(Plan& p, BaseShader *shader, UInt32 depth 
 	}
 	return maxon::OK;
 }
-Bool OwnedByMaterial(BaseList2D *owner, BaseMaterial *material)
+static Bool OwnedByMaterial(BaseList2D *owner, BaseMaterial *material)
 {
 	for (UInt32 depth = 0; owner && depth < 256; ++depth)
 	{
@@ -64,7 +64,7 @@ Bool OwnedByMaterial(BaseList2D *owner, BaseMaterial *material)
 	}
 	return false;
 }
-maxon::Result<void> StoredImagePorts(Plan& p, const maxon::GraphNode& port, const String& space, UInt32 depth)
+static maxon::Result<void> StoredImagePorts(Plan& p, const maxon::GraphNode& port, const String& space, UInt32 depth)
 {
 	iferr_scope;
 	if (!port.IsValid())
@@ -95,7 +95,7 @@ maxon::Result<void> StoredImagePorts(Plan& p, const maxon::GraphNode& port, cons
 	}) iferr_return;
 	return maxon::OK;
 }
-maxon::Result<void> StoredGraphImages(Plan& p, const maxon::GraphNode& node, const String& space, UInt32 depth = 0)
+static maxon::Result<void> StoredGraphImages(Plan& p, const maxon::GraphNode& node, const String& space, UInt32 depth = 0)
 {
 	iferr_scope;
 	if (depth > 256)
@@ -110,7 +110,7 @@ maxon::Result<void> StoredGraphImages(Plan& p, const maxon::GraphNode& node, con
 	}, maxon::NODE_KIND::NODE) iferr_return;
 	return maxon::OK;
 }
-maxon::Result<void> CollectSourceImages(Plan& p, const maxon::BaseArray<AssetEntry>& assets, Bool includeOwnSpace=false)
+static maxon::Result<void> CollectSourceImages(Plan& p, const maxon::BaseArray<AssetEntry>& assets, Bool includeOwnSpace=false)
 {
 	iferr_scope;
 	for (const auto& entry : assets)
@@ -137,7 +137,7 @@ maxon::Result<void> CollectSourceImages(Plan& p, const maxon::BaseArray<AssetEnt
 	}
 	return maxon::OK;
 }
-void ImagesOnly(Plan& p)
+static void ImagesOnly(Plan& p)
 {
 	p.fields.Reset();
 	p.expressions.Reset();

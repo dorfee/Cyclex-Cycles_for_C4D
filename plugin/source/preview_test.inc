@@ -540,7 +540,7 @@ public:
             if(Max(p[0],Max(p[1],p[2]))<=1)++low;
             ++count;
         }
-        clipLow=count?Float(low)*100/count:0;clipHigh=count?Float(high)*100/count:0;valid=count>0;
+        clipLow=count?Float(low)*100/Float(count):0;clipHigh=count?Float(high)*100/Float(count):0;valid=count>0;
     }
     Bool GetMinSize(Int32& w,Int32& h) override {w=200;h=92;return true;}
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
@@ -3312,6 +3312,12 @@ public:
 	}
 };
 }
+// Entry points used by preview.cpp; prototypes for -Wmissing-prototypes.
+Bool RegisterPreview();
+void ShutdownPreview();
+Bool BackendBusy();
+Bool StopBackendForFinal();
+void TraceBackendViewport(cinema::BaseDocument* document,cinema::BaseDraw* view,cinema::Int32 selected,cinema::Bool main);
 Bool
 RegisterPreview()
 {
