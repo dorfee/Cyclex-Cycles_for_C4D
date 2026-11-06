@@ -109,7 +109,8 @@ inline String TempDirectory() {
  if(mkdir(path,0700)!=0 && errno!=EEXIST)return String();
  String result;
  result.SetCString(path,-1,STRINGENCODING::UTF8);
- return result+"/"_s;
+ result+=String("/");
+ return result;
 #else
  const char* env=getenv("TMPDIR");
  String result;
