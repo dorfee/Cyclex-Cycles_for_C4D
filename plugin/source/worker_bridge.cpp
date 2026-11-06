@@ -185,6 +185,87 @@ RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFr
  if(result==client::Result::Cancelled)return RENDERRESULT::USERBREAK;
  Fail(output,"render.worker"_s,String("Final worker failed, result=")+String::IntToString(Int32(result)));return RENDERRESULT::FAILED;
 }
+namespace {
+// N9 material preview: res/preview/Shaderball.c4d with the previewed material on every
+// tag that uses "Cyclex Preview". Own worker process, no IPR stop, one render at a time.
+struct BallOutput {Bool (*cancelled)(void*)=nullptr;void* owner=nullptr;maxon::BaseArray<Float32>* rgba=nullptr;Bool failed=false,frame=false;String error;};
+bool BallCancelled(void* p){auto& o=*static_cast<BallOutput*>(p);return o.cancelled&&o.cancelled(o.owner);}
+bool BallFrame(void* p,const float* pixels,unsigned width,unsigned height){
+ iferr_scope_handler{return false;};auto& o=*static_cast<BallOutput*>(p);if(!pixels)return false;
+ o.rgba->Resize(Int(width)*height*4) iferr_return;CopyMem(pixels,o.rgba->GetFirst(),Int(width)*height*4*sizeof(Float32));o.frame=true;return true;}
+void BallError(void* p,unsigned code,const char* text,unsigned size){auto& o=*static_cast<BallOutput*>(p);if(code==9||o.failed)return;o.failed=true;o.error=Utf8Text(text,size);}
+void BallProgress(void*,unsigned,unsigned){}
+bool BallApplied(void*,unsigned long long epoch,unsigned long long scene,unsigned long long revision){return epoch==1&&scene==1&&revision==1;}
+maxon::Spinlock g_ballLock;
+}
+Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*cancelled)(void*),void* owner,maxon::BaseArray<Float32>& rgba,String& error){
+ iferr_scope_handler{error=String(err.ToString());return false;};
+ // Main thread: the material clone and scene are owned here and freed there too.
+ BaseDocument* doc=nullptr;OcioConverter* ocio=nullptr;void* capture=nullptr;
+ finally {
+  BaseMaterial* owned=material;
+  iferr(auto cleanup=maxon::JobRef::Create([doc,ocio,capture,owned]()->maxon::Result<void>{
+   FreeFinalSceneCapture(capture);auto* c=ocio;DeleteObj(c);BaseDocument* d=doc;BaseDocument::Free(d);BaseMaterial* m=owned;BaseMaterial::Free(m);return maxon::OK;})){}
+  else cleanup.Enqueue(maxon::JobQueueRef::GetMainThreadQueue());
+ };
+ if(!material||width<1||height<1||width>2048||height>2048){error="Invalid material preview request."_s;return false;}
+ // One preview render at a time; a newer request cancels the waiting older one.
+ while(!g_ballLock.AttemptLock()){if(cancelled&&cancelled(owner))return false;GeSleep(20);}
+ finally {g_ballLock.Unlock();};
+ if(cancelled&&cancelled(owner))return false;
+ wchar_t directory[16000]{},executable[16384]{};
+ if(!runtime::ResolveWorkerFolder(directory,16000)||swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)<0){error="Worker folder is not configured."_s;return false;}
+ render::Settings settings;render::Job job;job.route=render::PictureViewer;
+ job.fullWidth=job.width=unsigned(width);job.fullHeight=job.height=unsigned(height);
+ Bytes payload;Bool pending=true;
+ const ULONGLONG deadline=GetTickCount64()+30000;
+ while(pending){
+  if((cancelled&&cancelled(owner))||GetTickCount64()>deadline){if(pending)error="Material preview capture cancelled or timed out."_s;return false;}
+  const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
+   iferr_scope;
+   if(!doc){
+    Filename file=GeGetPluginResourcePath();file+=Filename("preview"_s);file+=Filename("Shaderball.c4d"_s);
+    maxon::String loadError;
+    doc=LoadDocument(file,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr,&loadError);
+    if(!doc){error=String("Cannot load ")+file.GetString()+String(": ")+String(loadError);return false;}
+    BaseMaterial* placeholder=nullptr;
+    for(auto* m=doc->GetFirstMaterial();m;m=m->GetNext())if(m->GetName()=="Cyclex Preview"_s){placeholder=m;break;}
+    if(!placeholder){error="Shaderball.c4d has no \"Cyclex Preview\" material."_s;return false;}
+    doc->InsertMaterial(material);BaseMaterial* inserted=material;material=nullptr; // the document owns it now
+    for(BaseObject* o=doc->GetFirstObject();o;){
+     for(BaseTag* t=o->GetFirstTag();t;t=t->GetNext())
+      if(t->IsInstanceOf(Ttexture)&&static_cast<TextureTag*>(t)->GetMaterial()==placeholder)static_cast<TextureTag*>(t)->SetMaterial(inserted);
+     if(o->GetDown())o=o->GetDown();else{while(o&&!o->GetNext())o=o->GetUp();if(o)o=o->GetNext();}
+    }
+    RenderData* rd=doc->GetActiveRenderData();
+    if(rd){rd->SetParameter(ConstDescIDLevel(RDATA_XRES),GeData(Float(width)),DESCFLAGS_SET::NONE);rd->SetParameter(ConstDescIDLevel(RDATA_YRES),GeData(Float(height)),DESCFLAGS_SET::NONE);}
+    for(BaseVideoPost* vp=rd?rd->GetFirstVideoPost():nullptr;vp;vp=vp->GetNext())
+     if(vp->GetType()==kCinecyclesRendererId){ReadRenderSettings(vp->GetDataInstanceRef(),false,0,settings);break;}
+    // Preview budget: few adaptive samples, no time limit; the scene keeps its denoiser.
+    settings.values[render::Samples]=Float32(Min(settings.f(render::Samples),width*height<=128*128?32.0f:64.0f));
+    settings.values[render::TimeLimit]=0;
+    if(lux::Integer(*doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){ocio=OcioConverter::Init(doc) iferr_return;}
+    if(!doc->ExecutePasses(nullptr,true,true,true,BUILDFLAGS::EXTERNALRENDERER)){error="Cannot evaluate the shader ball scene."_s;return false;}
+   }
+   return CaptureFinalScene(doc,settings,job,payload,error,ocio,capture,pending);
+  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(30));
+  Bool ok=false;
+  iferr(ok=result){error="Material preview could not run on the main thread."_s;return false;}
+  if(!ok){if(error.IsEmpty())error="Material preview capture failed."_s;return false;}
+  if(pending)GeSleep(20);
+ }
+ BallOutput output;output.cancelled=cancelled;output.owner=owner;output.rgba=&rgba;
+ client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
+ options.width=job.width;options.height=job.height;options.revision=1;options.progressive=false;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
+ options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;options.timeout_ms=60000;
+ options.cancelled=BallCancelled;options.frame=BallFrame;options.progress=BallProgress;options.applied=BallApplied;options.error=BallError;options.context=&output;
+ const client::Result result=client::Run(options);
+ if(result!=client::Result::Ok||output.failed||!output.frame){
+  if(!(cancelled&&cancelled(owner)))error=output.error.IsPopulated()?output.error:String("Material preview worker failed, result=")+String::IntToString(Int32(result));
+  return false;
+ }
+ return true;
+}
 Bool IsFinalRenderActive(){return InterlockedCompareExchange(&g_finalRenderActive,0,0)!=0;}
 RENDERRESULT RenderWithWorker(BaseVideoPost* node,VideoPostStruct* vps){return RenderFinalInternal(node,vps,nullptr);}
 RENDERRESULT RenderTeamWithWorker(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){if(vps&&vps->net_server&&!team){FeedbackDeferred(FeedbackLevel::Error,"net.lifecycle"_s,"Missing Team Render server frame context; no local substitution was made."_s);return RENDERRESULT::FAILED;}return RenderFinalInternal(node,vps,team);}

@@ -108,6 +108,11 @@ struct PointLight
  UInt32 bounces=1024,projection=0,colorspace=0;
  Float angle=0.7853981633974483,blend=0,sunAngle=0.00918043,iesStrength=1;
  String image,ies,warning;
+ // RS Sun & Sky -> Cycles Sky Texture (LightDesc kSky). Disabled for every other light.
+ Bool sky=false,skySunDisc=true,skyFollowsObject=false; // follows: sun = -object Z (RS Viewport Widget)
+ UInt32 skyModel=delta::lighting::MultipleScattering;
+ Float skyTurbidity=2.2,skyGroundAlbedo=0.3,skyOzone=1,skySunSize=0.009512,skySunIntensity=1;
+ Vector skySun=Vector(0,1,0); // toward the sun, source world space
 };
 struct FaceAssignment
 {

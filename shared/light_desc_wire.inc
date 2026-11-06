@@ -14,6 +14,22 @@ inline bool Valid(const unsigned char *p,unsigned n)
   Finite(RF(p+28)) && RF(p+28)>=0 && RF(p+28)<=3.14159265f &&
   Finite(RF(p+32)) && RF(p+32)>=0 && RF(p+32)<=1e9;
 }
+// Light field kSky, sent with every extended light; with Enabled (Dome only) a Cycles Sky Texture replaces the Dome
+// image in World. Layout, little endian, 48 bytes:
+//  0 version=1 | 4 model (SkyModel) | 8 flags (SkyFlag) | 12 turbidity | 16 ground albedo
+// 20 ozone | 24 sun size (rad) | 28 sun disc intensity | 32..40 unit direction toward the
+// sun in source world space (the same space as Light fields 5..7) | 44 reserved 0.
+constexpr unsigned kSky=15,kSkyBytes=48,kSkyVersion=1;
+enum SkyModel:unsigned {Hosek=0,Preetham=1,MultipleScattering=2};
+enum SkyFlag:unsigned {SunDisc=1,Enabled=2};
+inline bool ValidSky(const unsigned char *p,unsigned n)
+{
+ if(!p || n!=kSkyBytes || R32(p)!=kSkyVersion || R32(p+4)>MultipleScattering || (R32(p+8)&~3u) || R32(p+44))return false;
+ for(unsigned o=12;o<44;o+=4)if(!Finite(RF(p+o)))return false;
+ const float x=RF(p+32),y=RF(p+36),z=RF(p+40),length=x*x+y*y+z*z;
+ return RF(p+12)>=1 && RF(p+12)<=10 && RF(p+16)>=0 && RF(p+16)<=1 && RF(p+20)>=0 && RF(p+20)<=10 &&
+  RF(p+24)>=0 && RF(p+24)<=1.6f && RF(p+28)>=0 && RF(p+28)<=1e6f && length>0.98f && length<1.02f;
+}
 inline bool ValidPath(const unsigned char *p,unsigned n)
 {
  if(!p || !n || n>kMaxPath || p[n-1])return false;

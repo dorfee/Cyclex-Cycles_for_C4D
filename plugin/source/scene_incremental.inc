@@ -1240,6 +1240,20 @@ struct IncrementalScene
 				}
 			}
 			if (!chosen) chosen = mesh->GetTag(Tuvw);
+			if (chosen && chosen->GetObject() && chosen->GetObject() != mesh)
+			{
+				// Generators (Backdrop, primitives, cloned/deformed copies) can carry a placeholder
+				// UVW tag while the cache polygon holds the real UV sets in the same order.
+				// Map by UVW ordinal; if the cache has fewer sets, use its first one.
+				UInt32 index = 0, at = 0;
+				for (BaseTag *t = chosen->GetObject()->GetFirstTag(); t; t = t->GetNext())
+					if (t->IsInstanceOf(Tuvw)) { if (t == chosen) at = index; ++index; }
+				BaseTag *mapped = nullptr;
+				UInt32 n = 0;
+				for (BaseTag *t = mesh->GetFirstTag(); t; t = t->GetNext())
+					if (t->IsInstanceOf(Tuvw)) { if (!mapped || n == at) mapped = t; if (n == at) break; ++n; }
+				if (mapped) chosen = mapped;
+			}
 			UInt32 ordinal = 0;
 			for (BaseTag *candidate = mesh->GetFirstTag(); candidate; candidate = candidate->GetNext())
 				if (candidate->IsInstanceOf(Tuvw)) { if (candidate == chosen) uv = ordinal; ++ordinal; }
@@ -1841,6 +1855,7 @@ struct IncrementalScene
     void AuditLightReader(BaseObject *light,UInt64 id,LightState& state)
     {
         if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread())return;
+        if(light->IsInstanceOf(Orssky))return; // no native/RS light parameters; light.translation reports it
         const Bool rs=light->IsInstanceOf(Orslight);
         const Int32 nativeIds[]={LIGHT_TYPE,LIGHT_COLOR,LIGHT_BRIGHTNESS,LIGHT_AREADETAILS_SHAPE,LIGHT_AREADETAILS_SIZEX,LIGHT_AREADETAILS_SIZEY};
         Int32 rsIds[]={REDSHIFT_LIGHT_TYPE,REDSHIFT_LIGHT_PHYSICAL_COLOR,REDSHIFT_LIGHT_PHYSICAL_INTENSITY,REDSHIFT_LIGHT_PHYSICAL_EXPOSURE,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE,REDSHIFT_LIGHT_PHYSICAL_AREA_GEOMETRY};
@@ -1866,6 +1881,14 @@ struct IncrementalScene
             else if(type==DA_REAL)message+=String::FloatToString(value.GetFloat());
             else if(type==DA_VECTOR){const auto v=value.GetVector();message+=String("(")+String::FloatToString(v.x)+String(",")+String::FloatToString(v.y)+String(",")+String::FloatToString(v.z)+String(")");}
             else {message+=String("unreadable/unsupported; no diagnostic fallback substituted");unknown=true;}
+        }
+        if(rs)
+        {
+            // Texture field: which public read path (if any) yields the file name.
+            const Bool dome=LightInteger(*light,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_DOME;
+            String trace;
+            const String file=LightFileParameter(light,dome?REDSHIFT_LIGHT_DOME_TEX0:REDSHIFT_LIGHT_PHYSICAL_TEXTURE,&trace);
+            message+=String(" | texture ")+trace+(file.IsEmpty()?String(" => no path"):String());
         }
         if(message==state.readerAudit)return;state.readerAudit=message;
         FeedbackContext c;c.document=document->GetDocumentName().GetString();c.epoch=mailbox?mailbox->Epoch():(offline?1:0);c.entity=id;
@@ -1944,6 +1967,16 @@ struct IncrementalScene
             if(!(sx>1e-12 && sy>1e-12 && sz>1e-12))return maxon::OK;
             value.position=value.type==5?Vector(0):matrix.off*kScale;value.u=matrix.sqmat.v1/sx;
             value.v=matrix.sqmat.v2/sy;value.normal=matrix.sqmat.v3/sz;
+            // RS Sun & Sky in Viewport Widget mode: rotating the object moves the sun.
+            if(value.sky && value.skyFollowsObject)
+            {
+                const Vector sun=-value.normal;
+                if(sun.GetLength()>1e-6 && !(sun.GetNormalized()==lightState.captured.skySun))
+                {
+                    value.skySun=sun.GetNormalized();lightState.captured.skySun=value.skySun;
+                    SkyField(id,value) iferr_return;
+                }
+            }
         }
         else
         {
@@ -1967,7 +2000,7 @@ struct IncrementalScene
         // The object enable switch always wins: Override may only switch an enabled light off.
         const Bool emitting=light->GetDeformMode() && (TagOverrides(settings,CC_LIGHT_OVERRIDE_VISIBILITY)?
             settings->GetDataInstanceRef().GetBool(CC_LIGHT_EMISSION_ENABLED,true):
-            (light->IsInstanceOf(Orslight)||light->IsInstanceOf(Osky)||!lux::Integer(*light,LIGHT_NOLIGHTRADIATION)));
+            (light->IsInstanceOf(Orslight)||light->IsInstanceOf(Osky)||light->IsInstanceOf(Orssky)||!lux::Integer(*light,LIGHT_NOLIGHTRADIATION)));
         const Bool enabled = inheritance.visible && !inheritance.excluded && emitting;
 		if (on) *on = enabled;
 		if (!enabled) value.strength = Vector(0);

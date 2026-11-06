@@ -77,7 +77,7 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
   if(image.GetType()==DA_FILENAME)light.image=image.GetFilename().GetString();
   if(ies.GetType()==DA_FILENAME)light.ies=ies.GetFilename().GetString();
   // Standard lights/Sky can carry a classic material, read only declared Color links.
-  if(!rs && !TagOverrides(tag,CC_LIGHT_OVERRIDE_MAPS))
+  if(!rs && !object->IsInstanceOf(Orssky) && !TagOverrides(tag,CC_LIGHT_OVERRIDE_MAPS))
    for(BaseTag *t=object->GetFirstTag();t;t=t->GetNext())if(t->IsInstanceOf(Ttexture))
    {
     auto *material=static_cast<TextureTag*>(t)->GetMaterial();if(!material || !material->IsInstanceOf(Mmaterial))continue;
@@ -117,6 +117,41 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  }
  if(readLightResources && light.ies.IsPopulated() && type!=0 && type!=3)
      return UnsupportedLight(CC_LIGHT_IES_FILE,type,"IES profile requires a Point or Spot emitter; other shapes are not substituted."_s);
+ if(object->IsInstanceOf(Orssky) && type==5)
+ {
+  // RS Sun & Sky -> Cycles Sky Texture in World (Blender's Sun + Sky setup). The sky owns
+  // the sun direction; a linked RS Sun light is exported as its own Cycles Sun, so the sky
+  // then omits its disc instead of doubling the sun.
+  light.sky=true;light.image=String();
+  const Int32 skyModel=LightInteger(*object,rssky::Model,rssky::ModelClearSky);
+  light.skyModel=skyModel==rssky::ModelHosek?delta::lighting::Hosek:skyModel==rssky::ModelPreetham?delta::lighting::Preetham:delta::lighting::MultipleScattering;
+  light.skyTurbidity=ClampValue(lux::Real(*object,rssky::Turbidity,2),1.0,10.0);
+  const Vector ground=lux::Vector(*object,rssky::GroundColor);
+  light.skyGroundAlbedo=ClampValue((ground.x+ground.y+ground.z)/3,0.0,1.0);
+  light.skyOzone=ClampValue(lux::Real(*object,rssky::Ozone,0.35)/0.35,0.0,10.0); // RS 0.35 = Cycles 1 (Earth)
+  light.skySunSize=ClampValue(0.009512*lux::Real(*object,rssky::DiskScale,1),0.0,1.6);
+  light.skySunIntensity=ClampValue(lux::Real(*object,rssky::DiskIntensity,1),0.0,1e6);
+  BaseObject *sun=nullptr;
+  GeData link;
+  if(object->GetParameter(CreateDescID(DescLevel(rssky::Sun)),link,DESCFLAGS_GET::NONE))
+   sun=static_cast<BaseObject*>(link.GetLink(document,Obase));
+  if(sun && !(sun->IsInstanceOf(Orslight) && LightInteger(*sun,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICALSUN))sun=nullptr;
+  Vector toward;
+  const Int32 mode=LightInteger(*object,rssky::PositionMode,rssky::PositionWidget);
+  if(sun)toward=-sun->GetMg().sqmat.v3; // the sun light shines along +Z
+  else if(mode==rssky::PositionWidget){toward=-light.normal;light.skyFollowsObject=true;} // arrow = object +Z = light travel
+  else if(mode==rssky::PositionDirection)toward=lux::Vector(*object,rssky::Direction);
+  else
+  {
+   // Altitude above the horizon; azimuth from +Z (north) toward +X (east).
+   const Float altitude=lux::Real(*object,rssky::Altitude,0.7853981633974483),azimuth=lux::Real(*object,rssky::Azimuth,1.5707963267948966);
+   toward=Vector(Cos(altitude)*Sin(azimuth),Sin(altitude),Cos(altitude)*Cos(azimuth));
+   if(mode==rssky::PositionTimeLocation)light.warning+="RS Sun & Sky Time and Location is not evaluated; its Altitude/Azimuth values are used. "_s;
+  }
+  if(!(toward.GetLength()>1e-6))toward=Vector(0,1,0);
+  light.skySun=toward.GetNormalized();light.skySunDisc=sun==nullptr;
+  light.warning+="RS Sun & Sky maps to Cycles Sky Texture (Hosek/Preetham/Multiple Scattering); clouds, moon, stars, horizon and color adjustments are not translated. "_s;
+ }
  if(readLightResources && light.image.IsPopulated() && type!=5)
      light.warning+="Light color image uses Cycles emitter UVs; source projection/texture graphs are not translated. "_s;
  rgb=Linear(rgb);

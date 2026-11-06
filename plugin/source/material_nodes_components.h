@@ -29,6 +29,23 @@ private:
 	maxon::Color32 _color = maxon::Color32(0.8);
 	maxon::nodes::SamplesFloat32Ref _pixels;
 };
+// N9: material-level preview rendered by Cycles on res/preview/Shaderball.c4d.
+// Iteration 0 is the flat swatch (instant), iteration 1 the shader ball render.
+class ShaderBallPreview : public maxon::Component<ShaderBallPreview, maxon::nodes::PreviewImageProviderInterface>
+{
+	MAXON_COMPONENT(NORMAL);
+public:
+	MAXON_METHOD maxon::Result<void> Initialize(maxon::DataDictionaryObjectRef request, maxon::Int numThreads);
+	MAXON_METHOD maxon::Result<void> ComputeIteration(const maxon::JobRef parentThread);
+	MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> TakeOutput();
+private:
+	maxon::IntVector2d _size;
+	maxon::Color32 _color = maxon::Color32(0.8);
+	maxon::nodes::NodesGraphModelRef _graph;
+	maxon::nodes::SamplesFloat32Ref _pixels;
+	maxon::Int _stage = 0;
+	maxon::Bool _final = false;
+};
 class MaterialViewport : public maxon::Component<MaterialViewport, maxon::nodes::MaterialExchangeInterface>
 {
 	MAXON_COMPONENT(NORMAL);

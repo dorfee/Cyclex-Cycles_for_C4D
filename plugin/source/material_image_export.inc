@@ -42,6 +42,7 @@ struct GraphCapture
  MaterialGraphData& result;
  BaseDocument *document = nullptr;
  Bool viewport = false; // Snapshot URLs; no IPR resource jobs or OIIO row conversion.
+ Filename documentDirectory; // Viewport off the main thread: cached active document folder for relative images.
  maxon::BaseArray<MaterialImagePath> *paths = nullptr;
  maxon::GraphNode global;
  maxon::BaseArray<Spec> nodes;
@@ -437,9 +438,17 @@ struct GraphCapture
      {
       // Relative authoring paths need a document directory. Do not resolve
       // them by touching a scene from a draw/texture-provider thread.
-      if (!document) return RejectMaterialInput(&result.inputRejected, "Viewport relative image requires a resolved document path."_s);
       String local;
-      ready = ResolveImagePath(url,document,nullptr,local,&result.inputRejected) iferr_return;
+      if (document) { ready = ResolveImagePath(url,document,nullptr,local,&result.inputRejected) iferr_return; }
+      else if (documentDirectory.IsPopulated())
+      {
+       // Node-editor previews run on jobs: use the folder cached on the main thread.
+       const Filename source = cinema::MaxonConvert(url);
+       Filename resolved;
+       if (GenerateTexturePath(documentDirectory, source, Filename(), &resolved)) local = resolved.GetString();
+       else local = (documentDirectory + source).GetString();
+      }
+      else return RejectMaterialInput(&result.inputRejected, "Viewport relative image requires a resolved document path."_s);
       if (local.IsPopulated()) filename = String(cinema::MaxonConvert(Filename(local),MAXONCONVERTMODE::NONE).GetUrl());
      }
      else if (url.IsPopulated()) filename = String(url.GetUrl());

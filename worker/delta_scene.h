@@ -90,6 +90,7 @@ struct LampHandle
 struct DomeNodes
 {
  ccl::EnvironmentTextureNode *image=nullptr;
+ ccl::SkyTextureNode *sky=nullptr; // RS Sun & Sky: Cycles Sky Texture instead of an image.
  ccl::VectorMathNode *tint=nullptr;
  ccl::VectorMathNode *basis[3]{};
  ccl::BackgroundNode *background=nullptr;
@@ -1519,6 +1520,16 @@ struct DeltaScene
                 if(found==domes.end() || !worldLight || !worldObject || !worldShader || !worldEditable ||
                    scene.background->get_shader()!=worldShader || worldObject->get_geometry()!=worldLight ||
                    !vectorNear(found->second.tint->get_vector2(),Data(expected,d::Light,id,2)))return fail("Dome background/shader",id);
+                const auto *skyField=expected.Get(d::Light,id,d::lighting::kSky);
+                const bool sky=skyField && (d::R32(skyField->data()+8)&d::lighting::Enabled);
+                if(sky!=bool(found->second.sky))return fail("Dome sky",id);
+                if(sky)
+                {
+                    if(!closeEnough(found->second.sky->get_turbidity(),d::RF(skyField->data()+12)) ||
+                       !closeEnough(found->second.sky->get_sun_size(),d::RF(skyField->data()+24)))return fail("Dome sky parameters",id);
+                    if(!found->second.background || bool(found->second.cameraMask)==bool(d::R32(Data(expected,d::Light,id,11))))return fail("Dome camera visibility",id);
+                    continue;
+                }
                 const auto path=LightPath(expected,id,d::lighting::kImage);
                 if(!path.empty() && ccl::path_is_file(path) && !found->second.image)return fail("Dome texture missing",id);
                 if(found->second.image && (found->second.image->get_filename().string()!=path || found->second.image->get_colorspace()!=LightColorspace(expected,id) ||

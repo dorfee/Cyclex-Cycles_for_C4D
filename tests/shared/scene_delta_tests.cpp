@@ -441,6 +441,17 @@ static void LightDescContract()
  auto portal=spec;d::W32(portal.data()+4,l::Portal);
  candidate.fields[{10,d::Light,l::kField}]=std::make_shared<const d::Bytes>(portal);
  Require(!candidate.Validate(error) && error=="Portal requires area light","Spot portal accepted");
+ // kSky: disabled payload is valid on any extended light; Enabled requires a Dome.
+ candidate.fields[{10,d::Light,l::kField}]=std::make_shared<const d::Bytes>(spec);
+ d::Bytes sky(l::kSkyBytes,0);d::W32(sky.data(),l::kSkyVersion);d::W32(sky.data()+4,l::MultipleScattering);
+ d::WF(sky.data()+12,2.2f);d::WF(sky.data()+16,.3f);d::WF(sky.data()+20,1);d::WF(sky.data()+24,.009512f);d::WF(sky.data()+28,1);
+ d::WF(sky.data()+32,0);d::WF(sky.data()+36,1);d::WF(sky.data()+40,0);
+ Require(l::ValidSky(sky.data(),unsigned(sky.size())),"valid sky rejected");
+ candidate.fields[{10,d::Light,l::kSky}]=std::make_shared<const d::Bytes>(sky);
+ Require(candidate.Validate(error),"disabled sky on a Spot rejected");
+ d::W32(sky.data()+8,l::Enabled|l::SunDisc);candidate.fields[{10,d::Light,l::kSky}]=std::make_shared<const d::Bytes>(sky);
+ Require(!candidate.Validate(error) && error=="Light sky requires an extended Dome light","enabled sky on a Spot accepted");
+ auto bad=sky;d::WF(bad.data()+36,0);Require(!l::ValidSky(bad.data(),unsigned(bad.size())),"zero sun direction accepted");
 }
 
 #include "material_nodes_ext_tests.inc"

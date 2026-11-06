@@ -48,6 +48,10 @@ ExportSnapshot(cinema::BaseDocument *document,
 							 const ExportOptions& options = ExportOptions{});
 cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,const render::Job&,Bytes&,cinema::String&,cinema::OcioConverter*,void*&,cinema::Bool&);
 void FreeFinalSceneCapture(void*);
+// N9 material preview. Job thread; takes ownership of the material clone. Renders
+// res/preview/Shaderball.c4d with it into scene-linear RGBA (associated alpha).
+cinema::Bool RenderMaterialBall(cinema::BaseMaterial* material,cinema::Int32 width,cinema::Int32 height,
+	cinema::Bool (*cancelled)(void*),void* owner,maxon::BaseArray<cinema::Float32>& rgba,cinema::String& error);
 cinema::RENDERRESULT
 RenderWithWorker(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps);
 }

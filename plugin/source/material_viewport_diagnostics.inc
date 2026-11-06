@@ -196,11 +196,28 @@ public:
   return true;
  }
 };
+// Node-editor previews are computed on jobs, where documents must not be touched.
+// The main-thread timer keeps the active document folder for relative image paths.
+maxon::Spinlock previewDirectoryLock;
+Filename previewDirectory;
+Filename PreviewDocumentDirectory()
+{
+ previewDirectoryLock.Lock();const Filename directory=previewDirectory;previewDirectoryLock.Unlock();
+ return directory;
+}
+void RefreshPreviewDocumentDirectory()
+{
+ if (!GeIsMainThreadAndNoDrawThread()) return;
+ BaseDocument *document = GetActiveDocument();
+ const Filename directory = document ? document->GetDocumentPath() : Filename();
+ previewDirectoryLock.Lock();previewDirectory=directory;previewDirectoryLock.Unlock();
+}
 class Pump final : public MessageData
 {
  Int32 GetTimer() override { return 500; }
  Bool CoreMessage(Int32, const BaseContainer&) override
  {
+  RefreshPreviewDocumentDirectory();
   if (Enabled() && GetTickCount64() >= deadline) Stop("Observation window completed"_s);
   return true;
  }
