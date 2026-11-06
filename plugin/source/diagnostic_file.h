@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <stdio.h>
+#include <sys/stat.h>
 #endif
 
 namespace cinecycles::diagnostics {
@@ -90,13 +92,24 @@ public:
  }
 };
 
-// Per-user temporary directory with a trailing separator; empty on failure.
+// Diagnostics directory with a trailing separator; empty on failure.
+// Windows: per-user Temp (unchanged). macOS: ~/Library/Logs/Cyclex (standard log
+// location, visible in Console.app). Other POSIX: $TMPDIR.
 inline String TempDirectory() {
 #if defined(_WIN32)
  wchar_t temp[MAX_PATH]{};
  const DWORD length=GetTempPathW(MAX_PATH,temp);
  if(!length||length>=MAX_PATH)return String();
  return String(reinterpret_cast<const maxon::Utf16Char*>(temp));
+#elif defined(__APPLE__)
+ const char* home=getenv("HOME");
+ if(!home || home[0]!='/')return String();
+ char path[4096]{};
+ if(snprintf(path,sizeof(path),"%s/Library/Logs/Cyclex",home)<=0)return String();
+ if(mkdir(path,0700)!=0 && errno!=EEXIST)return String();
+ String result;
+ result.SetCString(path,-1,STRINGENCODING::UTF8);
+ return result+"/"_s;
 #else
  const char* env=getenv("TMPDIR");
  String result;

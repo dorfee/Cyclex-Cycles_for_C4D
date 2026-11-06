@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <stdexcept>
@@ -31,6 +32,14 @@ inline std::filesystem::path TempDirectory() {
   const DWORD n=GetTempPathW(DWORD(sizeof(directory)/sizeof(directory[0])),directory);
   if(!n || n>=sizeof(directory)/sizeof(directory[0]))return {};
   return std::filesystem::path(directory);
+#elif defined(__APPLE__)
+  // Same folder as the plugin journal: ~/Library/Logs/Cyclex (visible in Console.app).
+  const char* home=std::getenv("HOME");
+  if(!home || home[0]!='/')return {};
+  std::error_code error;
+  const auto path=std::filesystem::path(home)/"Library"/"Logs"/"Cyclex";
+  std::filesystem::create_directories(path,error);
+  return error?std::filesystem::path():path;
 #else
   std::error_code error;
   auto path=std::filesystem::temp_directory_path(error);
