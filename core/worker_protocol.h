@@ -144,8 +144,13 @@ Result RunProtocol(const Options& initial, Transport& t)
 	if (o.incremental && !(agreed & delta::kFeatureCamera))
 	{const char message[] = "Worker lacks extended Perspective camera capability. Update plugin and worker together.";if (o.error) o.error(o.context, 5, message, unsigned(sizeof(message) - 1));return Result::UnsupportedFeature;}
 	const bool streaming = o.progressive && (agreed & 8) != 0;
-	if (persistent && (agreed & 2047u) != 2047u)
-		return Result::UnsupportedFeature;
+	// Bits 0/1 announce device availability (CPU / OptiX) and are validated above for
+	// the requested device. A CPU-only or Metal worker legitimately lacks OptiX, so the
+	// persistent-IPR requirement covers the remaining legacy bits only. (Windows' own
+	// Run() keeps its original 2047 check; its workers always build OptiX.)
+	constexpr unsigned kPersistentBits = 2047u & ~3u;
+	if (persistent && (agreed & kPersistentBits) != kPersistentBits)
+	{const char text[] = "Worker lacks persistent IPR capabilities. Update plugin and worker together.";if (o.error) o.error(o.context, 5, text, unsigned(sizeof(text) - 1));return Result::UnsupportedFeature;}
 	const bool pause_control = persistent && o.incremental && pause_capability && o.pause_request && o.pause_applied;
 	unsigned long long control_epoch = 0, control_sequence = 0, control_acked = 0, control_request = 0;
 	bool control_wanted = false, control_effective = false;
