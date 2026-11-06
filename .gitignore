@@ -27,3 +27,6 @@ Cinecycles_ Logo_WIP.ai
 
 # Personal scenes, assets, dumps and historical EXE copies
 /local/
+
+# macOS Finder metadata
+.DS_Store
