@@ -74,6 +74,7 @@ constexpr Int32 kChannelMode=2050,kBlackWhite=2051;
 constexpr Int32 kViewBody=120,kRightPanel=121,kCorrections=2054,kPause=2055,kHistogram=2061;
 constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
+constexpr Int32 kReadout=2081; // footer readouts (state, spp, progress, time)
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
 constexpr Int32 kExposure=2034,kGamma=2035,kSaturation=2036,kColorSummary=2037,kConfig=2038,kDocumentConfig=2039;
@@ -445,6 +446,30 @@ private:
     AutoAlloc<BaseBitmap> _off,_on;
     Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false;
     Int32 _action=0; // command sent on click; 0 = this area's own id
+    // Prototype SVG icons pre-rendered at 2x per tone (res/icons/transport/<glyph>_<tone>.png).
+    // Two slots: Play/Pause share one button. Loaded on the main thread in SetGlyph.
+    enum Tone { Muted, Text, Ink, Accent, Off, ToneCount };
+    AutoAlloc<BaseBitmap> _icons[2][ToneCount];
+    Glyph _iconGlyph[2]={Glyph::None,Glyph::None};
+    Bool _iconOk[2]={false,false};
+    static const char* GlyphName(Glyph glyph) {
+        switch(glyph){case Glyph::Play:return "play";case Glyph::Pause:return "pause";case Glyph::Stop:return "stop";
+            case Glyph::Reload:return "reload";case Glyph::Copy:return "copy";default:return nullptr;}
+    }
+    void LoadGlyphIcons(Glyph glyph) {
+        if(_iconGlyph[0]==glyph || _iconGlyph[1]==glyph || !GlyphName(glyph))return;
+        const Int slot=_iconGlyph[0]==Glyph::None?0:1;
+        static const char* const tones[ToneCount]={"muted","text","ink","accent","off"};
+        const Filename folder=GeGetPluginPath()+"res"_s+"icons"_s+"transport"_s;
+        Bool ok=true;
+        for(Int t=0;t<ToneCount;++t)
+            ok=ok && _icons[slot][t] && _icons[slot][t]->Init(folder+(String(GlyphName(glyph))+String("_")+String(tones[t])+String(".png")))==IMAGERESULT::OK;
+        _iconGlyph[slot]=glyph;_iconOk[slot]=ok;
+    }
+    BaseBitmap* GlyphIcon(Tone tone) const {
+        for(Int slot=0;slot<2;++slot)if(_iconGlyph[slot]==_glyph && _iconOk[slot])return _icons[slot][tone];
+        return nullptr;
+    }
     Glyph _glyph=Glyph::None;
     void Triangle(Int32 x0,Int32 y0,Int32 x1,Int32 cy) { // right-pointing, filled by scanlines
         for(Int32 x=x0;x<=x1;++x){const Int32 half=Int32(Float(x1-x)*(cy-y0)/Max(1,x1-x0)+.5);DrawLine(x,cy-half,x,cy+half);}
@@ -485,7 +510,7 @@ private:
     }
 public:
     void Label(const String& text){_label=text;}
-    void SetGlyph(Glyph glyph){_glyph=glyph;}
+    void SetGlyph(Glyph glyph){_glyph=glyph;LoadGlyphIcons(glyph);}
     void Primary(Bool value){_primary=value;} // Play/Pause toggle: green Play, grey Pause
     void Action(Int32 id){_action=id;}
     void Selected(Bool value){_selected=value;}
@@ -505,26 +530,29 @@ public:
             const Vector accent(0,1,.7686),accentInk(.012,.153,.122),accentSoft(.118,.243,.231),raised(.184,.204,.227),
                          textCol(.89,.906,.918),muted(.635,.675,.706),off(.29,.322,.353);
             DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-            Vector ink=_enabled?muted:off;
-            if(_primary&&_glyph==Glyph::Pause){RoundFace(raised);ink=_enabled?textCol:off;}
-            else if(_primary&&_enabled){RoundFace(accent);ink=accentInk;}
-            else if(_selected&&_enabled&&!_primary){RoundFace(accentSoft);ink=accent;}
-            DrawGlyph(ink);
+            Vector ink=_enabled?muted:off;Tone tone=_enabled?Muted:Off;
+            if(_primary&&_glyph==Glyph::Pause){RoundFace(raised);ink=_enabled?textCol:off;tone=_enabled?Text:Off;}
+            else if(_primary&&_enabled){RoundFace(accent);ink=accentInk;tone=Ink;}
+            else if(_selected&&_enabled&&!_primary){RoundFace(accentSoft);ink=accent;tone=Accent;}
+            if(BaseBitmap* icon=GlyphIcon(tone)) { // antialiased prototype icon, 16 pt from a 2x bitmap
+                const Int32 size=16;
+                DrawBitmap(icon,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,icon->GetBw(),icon->GetBh(),BMP_NORMALSCALED|BMP_ALLOWALPHA);
+            } else DrawGlyph(ink); // vector fallback if res/icons/transport is missing
             return;
         }
-        const Vector mint(0,1,.7686),base(.075),pressed(.11,.17,.16),edge(.24),text(.8),dim(.38);
-        // Clear the whole area first (dialog background), then frame + face.
-        DrawSetPen(Vector(.16));DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-        DrawSetPen(_selected&&_enabled?mint:edge);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-        const Vector face=_selected&&_enabled?pressed:base;
-        DrawSetPen(face);DrawRectangle(1,1,GetWidth()-2,GetHeight()-2);
-        const Vector ink=!_enabled?dim:(_selected?mint:text);
+        // Prototype .btn: off = panel background + muted text (no frame), on = soft accent
+        // face + accent text, disabled = dim text. Off must not look like a lit button.
+        const Vector mint(0,1,.7686),accentSoft(.118,.243,.231),text(.635,.675,.706),dim(.29,.322,.353);
+        DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        const Bool lit=_selected&&_enabled;
+        if(lit)RoundFace(accentSoft);
+        const Vector ink=!_enabled?dim:(lit?mint:text);
         if(_hasIcon) {
             BaseBitmap* bitmap=_selected?_on:_off;
             const Int32 size=Min(20,Min(GetWidth()-4,GetHeight()-4));
             DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED);
         } else {
-            DrawSetTextCol(ink,face);
+            if(lit)DrawSetTextCol(ink,accentSoft);else DrawSetTextCol(ink,COLOR_TRANS);
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
         }
     }
@@ -537,6 +565,46 @@ public:
 
 // Display-referred RGB histogram of the published frame. Bins are owned values set
 // on main/noDraw after publication; DrawMsg never reads frames, bitmaps or settings.
+// Transport readouts as in the RenderView prototype footer: state dot + label,
+// "done / total spp", thin progress bar, elapsed time and ETA. Values are owned copies
+// set on the main thread; DrawMsg only paints them.
+class ReadoutArea final : public GeUserArea {
+public:
+    enum class State { Idle, Loading, Rendering, Paused, Done, Failed };
+    State state=State::Idle; Int32 done=0,total=0; UInt64 elapsedMs=0,etaMs=0; Bool timed=false;
+    static String Clock(UInt64 ms) { // m:ss.t
+        const UInt64 tenths=ms/100,seconds=tenths/10,minutes=seconds/60;
+        const Int32 s2=Int32(seconds%60);
+        return String::IntToString(Int64(minutes))+String(":")+String(s2<10?"0":"")+String::IntToString(s2)+String(".")+String::IntToString(Int32(tenths%10));
+    }
+    Bool GetMinSize(Int32& w,Int32& h) override {w=420;h=24;return true;}
+    void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
+        OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight());
+        const Vector accent(0,1,.7686),warn(.91,.741,.471),muted(.635,.675,.706),quiet(.447,.494,.529),textCol(.89,.906,.918),track(.208,.231,.259),fail(.95,.42,.42);
+        DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        const Int32 cy=GetHeight()/2;Int32 x=2;
+        const Vector dot=state==State::Rendering||state==State::Done?accent:state==State::Paused||state==State::Loading?warn:state==State::Failed?fail:quiet;
+        DrawSetPen(dot);DrawRectangle(x+1,cy-3,x+5,cy+3);DrawRectangle(x,cy-2,x+6,cy+2); // 7 px dot
+        x+=14;
+        const char* label=state==State::Rendering?"Rendering":state==State::Paused?"Paused":state==State::Loading?"Loading":state==State::Done?"Done":state==State::Failed?"Failed":"Idle";
+        const auto text=[&](const String& value,const Vector& color){DrawSetTextCol(color,COLOR_TRANS);DrawText(value,x,cy,DRAWTEXT_HALIGN_LEFT|DRAWTEXT_VALIGN_CENTER);x+=DrawGetTextWidth(value);};
+        text(String(label),textCol);x+=14;
+        if(total>0){
+            text(String::IntToString(done),textCol);text(String(" / ")+String::IntToString(total)+String(" "),muted);text("spp"_s,quiet);x+=12;
+            // Thin progress bar: accent while rendering, warn when paused, dim when done.
+            const Int32 barW=110,barX=x,barY=cy-1;
+            DrawSetPen(track);DrawRectangle(barX,barY,barX+barW-1,barY+2);
+            const Int32 filled=Int32(Float(barW)*Float(Min(done,total))/Float(total)+.5);
+            if(filled>0){DrawSetPen(state==State::Paused?warn:state==State::Done?Vector(0,.55,.42):accent);DrawRectangle(barX,barY,barX+filled-1,barY+2);}
+            x+=barW+14;
+        }
+        if(timed){
+            text("Time "_s,quiet);text(Clock(elapsedMs),textCol);x+=12;
+            if(state==State::Rendering && etaMs){text("ETA "_s,quiet);text(Clock(etaMs),muted);}
+        }
+    }
+};
+
 class HistogramArea final : public GeUserArea {
 public:
     static constexpr Int32 kBins=128;
@@ -1063,6 +1131,7 @@ class PreviewDialog final : public GeDialog
 {
 	PreviewArea _area;
  HistogramArea _histogram;
+ ReadoutArea _readout;
  UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
@@ -1139,6 +1208,8 @@ class PreviewDialog final : public GeDialog
 	StopReason _stopReason = StopReason::None;
 	UInt64 _stopSince = 0, _lastStopReport = 0;
 	volatile cxplat::Atomic32 _frameReady = 0, _samplesDone = 0, _samplesTotal = 0;
+	// Wall clock of the current revision: set when it is queued, closed when samples reach total.
+	volatile cxplat::Atomic64 _revisionStartMs = 0, _revisionEndMs = 0;
 	cxplat::RwLock _pixelLock;
 	Bool _pending = false;
 	Bool _clay = false;
@@ -1266,6 +1337,8 @@ class PreviewDialog final : public GeDialog
 		self._pixelLock.Unlock();
 		cxplat::Exchange(&self._samplesDone, 0);
 		cxplat::Exchange(&self._samplesTotal, cxplat::Atomic32(client::Get32(packet->data + 16)));
+		cxplat::Exchange64(&self._revisionStartMs, cxplat::Atomic64(cxplat::NowMilliseconds()));
+		cxplat::Exchange64(&self._revisionEndMs, 0);
 		Trace((flags & delta::kFull) ? kTraceQueue : kTraceDeltaQueued,
 					nullptr,
 					0,
@@ -1345,6 +1418,7 @@ class PreviewDialog final : public GeDialog
 		Trace(kTraceProgress, nullptr, 0, UInt64(revision), Int32(samples));
 		cxplat::Exchange(&self._samplesDone, cxplat::Atomic32(samples));
 		cxplat::Exchange(&self._samplesTotal, cxplat::Atomic32(total));
+		if (total && samples >= total) cxplat::CompareExchange64(&self._revisionEndMs, cxplat::Atomic64(cxplat::NowMilliseconds()), 0);
 	}
 	static bool Frame(void *context, const float *pixels, unsigned width, unsigned height)
 	{
@@ -1495,11 +1569,10 @@ class PreviewDialog final : public GeDialog
         if(selected==kCustomZoom)AddChild(kZoomMode,kCustomZoom,String::IntToString(percent)+String("%"));
         SetInt32(kZoomMode,selected);
     }
-    // Bundled Blender OCIO config (Standard, AgX, Filmic, False Color, ACES, ...).
-    static Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
+    // Config source: 0 document, 1 Cinema 4D / Redshift (ACES), 2 bundled Blender / Cycles, 3 custom.
     void SyncConfigSource() {
         const Filename& config=_viewOptions.config;
-        SetInt32(kConfigSource,!config.IsPopulated()?0:(config==BlenderConfig()?1:2));
+        SetInt32(kConfigSource,!config.IsPopulated()?0:config==presentation::CinemaConfig()?1:config==presentation::BlenderConfig()?2:3);
         Enable(kConfigSource,_viewOptions.display);
     }
     // Final output: the Cyclex Save Here effect of the active Render Settings.
@@ -1723,13 +1796,13 @@ class PreviewDialog final : public GeDialog
                 if(GetActiveDocument()!=doc){SyncColorControls();SetString(kColorSummary,"Document changed; OCIO config was not applied."_s);return false;}
                 options.config=file;options.displayName=options.viewName=String();}
             if(id==kDocumentConfig){options.config=Filename();options.displayName=options.viewName=String();}
-            if(id==kConfigSource) { // 0 document, 1 bundled Blender / Cycles, 2 custom file
+            if(id==kConfigSource) { // 0 document, 1 Cinema 4D / Redshift, 2 bundled Blender / Cycles, 3 custom file
                 Int32 source=0;GetInt32(kConfigSource,source);
-                if(source==1) {
-                    const Filename blender=BlenderConfig();
-                    if(!GeFExist(blender)){SyncColorControls();SetString(kColorSummary,String("Bundled Blender OCIO config is missing: ")+blender.GetString());return false;}
-                    options.config=blender;
-                } else if(source==2) {
+                if(source==1 || source==2) {
+                    const Filename config=source==1?presentation::CinemaConfig():presentation::BlenderConfig();
+                    if(!GeFExist(config)){SyncColorControls();SetString(kColorSummary,String(source==1?"Cinema 4D OCIO config not found: ":"Bundled Blender OCIO config is missing: ")+config.GetString());return false;}
+                    options.config=config;
+                } else if(source==3) {
                     Filename file;if(!file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::LOAD,"Select OCIO config"_s)){SyncColorControls();return true;}
                     if(GetActiveDocument()!=doc){SyncColorControls();SetString(kColorSummary,"Document changed; OCIO config was not applied."_s);return false;}
                     options.config=file;
@@ -1757,6 +1830,23 @@ class PreviewDialog final : public GeDialog
         GetFloat(kRenderOpacity,opacity);_view->renderOpacity=opacity/100;
         _displayActive=false;if(!_prepare.SetView(_view))return false;SetTimer(20);return true;
     }
+	void UpdateReadout()
+	{
+		const Int32 done = Int32(cxplat::CompareExchange(&_samplesDone, 0, 0)), total = Int32(cxplat::CompareExchange(&_samplesTotal, 0, 0));
+		const UInt64 start = UInt64(cxplat::CompareExchange64(&_revisionStartMs, 0, 0)), end = UInt64(cxplat::CompareExchange64(&_revisionEndMs, 0, 0));
+		const Bool paused = (cxplat::CompareExchange64(&_pauseRequest, 0, 0) & 1) != 0;
+		ReadoutArea::State state = ReadoutArea::State::Idle;
+		if (_life.state == preview::State::Failed) state = ReadoutArea::State::Failed;
+		else if (_pending || _live)
+			state = paused ? ReadoutArea::State::Paused : (total > 0 && done >= total) ? ReadoutArea::State::Done : done > 0 ? ReadoutArea::State::Rendering : ReadoutArea::State::Loading;
+		else if (_hasFrame) state = ReadoutArea::State::Done;
+		const UInt64 now = cxplat::NowMilliseconds();
+		_readout.state = state; _readout.done = done; _readout.total = total;
+		_readout.timed = start != 0;
+		_readout.elapsedMs = start ? ((end ? end : now) - start) : 0;
+		_readout.etaMs = (done > 0 && total > done && start) ? _readout.elapsedMs * UInt64(total - done) / UInt64(done) : 0;
+		if (IsOpen()) _readout.Redraw();
+	}
 	void ToolState(SquareViewButton& button, Bool enabled, Bool pressed)
 	{
 		button.Enabled(enabled);button.Selected(pressed);
@@ -1787,6 +1877,7 @@ class PreviewDialog final : public GeDialog
 		ToolState(_stopButton,(busy || _live || _reloadRequested) && !_closing,false);
 		ToolState(_reloadButton,!stopping,_reloadButton.IsSelected());
 		ToolState(_copyButton,true,false); // CopyImage reports "No preview frame" itself
+		UpdateReadout();
 		Enable(kClay,!stopping && !held && !cxplat::CompareExchange(&_workerFault, 0, 0));SetBool(kClay,_clay);
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
@@ -2049,10 +2140,8 @@ class PreviewDialog final : public GeDialog
 		quality += String::IntToString(_displayWidth);
 		quality += " x "_s;
 		quality += String::IntToString(_displayHeight);
-		quality += " | "_s;
-		quality += String::IntToString(_displayTotal);
-		quality += " spp"_s;
 		SetString(kQualityInfo, quality);
+		UpdateReadout();
 		ShowState();
 		if (!_firstFrameMs)
 		{
@@ -2857,6 +2946,7 @@ public:
         _finalButton.Label("Final"_s);AddUserArea(kIprUseFinal,BFH_LEFT|BFV_CENTER,52,28);AttachUserArea(_finalButton,kIprUseFinal);
         _denoiseButton.Label("Denoise"_s);AddUserArea(kDenoise,BFH_LEFT|BFV_CENTER,68,28);AttachUserArea(_denoiseButton,kDenoise);
         GroupEnd();
+
         AddSeparatorV(20,BFV_CENTER);
         AddComboBox(kChannelMode,BFH_LEFT|BFV_CENTER,80,0);
         AddChild(kChannelMode,0,"RGBA"_s);AddChild(kChannelMode,1,"RGB"_s);AddChild(kChannelMode,2,"Alpha"_s);
@@ -2889,7 +2979,8 @@ public:
         label(150,"Transform"_s);AddCheckbox(kDisplayEnabled,BFH_SCALEFIT,0,0,"Display transform (OFF = linear)"_s);
         label(154,"OCIO config"_s);
         AddComboBox(kConfigSource,BFH_SCALEFIT,160,0);
-        AddChild(kConfigSource,0,"Document"_s);AddChild(kConfigSource,1,"Blender / Cycles"_s);AddChild(kConfigSource,2,"Custom file..."_s);
+        AddChild(kConfigSource,0,"Document"_s);AddChild(kConfigSource,1,"Cinema 4D / Redshift (ACES)"_s);
+        AddChild(kConfigSource,2,"Blender (AgX, Filmic, Standard)"_s);AddChild(kConfigSource,3,"Custom file..."_s);
         label(151,"Display"_s);AddComboBox(kDisplayName,BFH_SCALEFIT,160,0);
         label(152,"Tone mapping"_s);AddCheckbox(kToneEnabled,BFH_SCALEFIT,0,0,"OCIO view"_s);
         label(153,"View"_s);AddComboBox(kViewName,BFH_SCALEFIT,160,0);
@@ -2979,9 +3070,10 @@ public:
         GroupEnd(); // body
 
         // Layer 3 - one status line: state/messages left, quality (spp, time, device) right.
-        GroupBegin(137,BFH_SCALEFIT,3,1,String(),0);GroupBorderSpace(8,2,8,3);GroupSpace(12,0);
+        GroupBegin(137,BFH_SCALEFIT,4,1,String(),0);GroupBorderSpace(8,2,8,3);GroupSpace(12,0);
+        AddUserArea(kReadout,BFH_LEFT|BFV_CENTER,420,24);AttachUserArea(_readout,kReadout);
         AddStaticText(kStatus,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
-        AddStaticText(kQualityInfo,BFH_RIGHT|BFV_CENTER,420,0,String(),0);
+        AddStaticText(kQualityInfo,BFH_RIGHT|BFV_CENTER,200,0,String(),0);
         _feedbackButton.Label("Log"_s);AddUserArea(kFeedback,BFH_RIGHT|BFV_CENTER,64,24);AttachUserArea(_feedbackButton,kFeedback);
         GroupEnd();
         return true;
@@ -3330,6 +3422,7 @@ public:
 		PumpWorkerFault();
 		ConsumeAck();
 		PumpPause();
+		if(_pending || _live) UpdateReadout(); // clock and progress between frames
 		if(_histogramPending)UpdateHistogram();
 		if(auto* doc=GetActiveDocument()) {
             auto* settings=FindRenderSettings(doc);

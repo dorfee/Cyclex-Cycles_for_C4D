@@ -130,7 +130,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   if(!stopped)WaitForSingleObject(output.preparationWait.h,20);
  }
  if(!stopped||Cancelled(&output))return Fail(output,"render.cancelled"_s,"Render preparation was cancelled or timed out while stopping IPR."_s);
- Bool captured=false,pending=true;String lastPending;
+ Bool captured=false,pending=true,colorLogged=false;String lastPending;
  while(pending&&!Cancelled(&output)&&GetTickCount64()<deadline){
  const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
   iferr_scope;
@@ -141,6 +141,11 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   }
   if(!output.ocio&&lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){output.ocio=OcioConverter::Init(vps->doc) iferr_return;}
   else {const InitRenderStruct init(vps->doc);output.basicNonlinear=!init.linear_workflow;}
+  if(!colorLogged){colorLogged=true; // which colour path writes the Picture Viewer buffer (see WriteFrame)
+   const Bool ocioDoc=lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO;
+   FeedbackDeferred(FeedbackLevel::Info,"render.color_path"_s,String("document=")+String(ocioDoc?"OCIO":"Basic")+String(" path=")+
+    String(output.viewSnapshot?"Cyclex Look/view transform baked into PV buffer":output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform")+
+    String(" | PV profiles: rendering=linear default, view/display=Cyclex Look"),output.context);}
   return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending);
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
  iferr(captured=result){return Fail(output,"render.capture_context"_s,"Final capture timed out/cancelled or could not run on the main thread. No worker was started."_s);}

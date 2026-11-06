@@ -281,7 +281,15 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     const auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
     job.collect_aux=request.route==cinecycles::render::TeamSingleFrame&&settings.b(cinecycles::render::Denoise);
     if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
-    if(settings.b(cinecycles::render::Denoise) && !(devices.front().denoisers&cinecycles::worker::Denoiser()))
+    ccl::DeviceInfo denoise_device=devices.front();
+#if defined(__APPLE__)
+    // As Blender: OIDN on the render device when it supports it (Metal), else on the CPU.
+    if(settings.b(cinecycles::render::Denoise) && !(denoise_device.denoisers&cinecycles::worker::Denoiser())) {
+      const auto cpu=ccl::Device::available_devices(ccl::DEVICE_MASK_CPU);
+      if(!cpu.empty() && (cpu.front().denoisers&cinecycles::worker::Denoiser())) denoise_device=cpu.front();
+    }
+#endif
+    if(settings.b(cinecycles::render::Denoise) && !(denoise_device.denoisers&cinecycles::worker::Denoiser()))
       throw std::runtime_error(cinecycles::worker::kDenoiserMissing);
     job.window_x=request.x;job.window_y=request.fullHeight-request.y-request.height;
     ccl::SessionParams params;
@@ -298,7 +306,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     params.background = !interactive_session; params.headless = !job.progressive;
     params.use_resolution_divider = false;
     params.samples = samples; params.use_auto_tile = false;
-    if(settings.b(cinecycles::render::Denoise))params.denoise_device=params.device;
+    if(settings.b(cinecycles::render::Denoise))params.denoise_device=denoise_device;
     ccl::SceneParams scene_params;
     scene_params.background = !interactive_session;
     if (delta_model) scene_params.bvh_type=ccl::BVH_TYPE_DYNAMIC;

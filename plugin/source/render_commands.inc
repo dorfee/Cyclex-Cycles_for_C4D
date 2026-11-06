@@ -58,7 +58,11 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  const auto addField=[&](render::Field field,Bool ipr,Int32 parent)->Bool {
   const auto& d=render::definitions[field];
   const Int32 type=d.type==render::F?DTYPE_REAL:d.type==render::B?DTYPE_BOOL:DTYPE_LONG;
-  BaseContainer p=GetCustomDataTypeDefault(type);p.SetString(DESC_NAME,String(d.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+  String label(d.name);
+#if defined(__APPLE__)
+  if(field==render::Denoise)label="Denoise (OpenImageDenoise)"_s; // same toggle; the macOS worker runs OIDN on Metal/CPU
+#endif
+  BaseContainer p=GetCustomDataTypeDefault(type);p.SetString(DESC_NAME,label);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
   if(d.type==render::F){p.SetFloat(DESC_MIN,d.minimum);p.SetFloat(DESC_MAX,d.maximum);p.SetFloat(DESC_STEP,.01);p.SetFloat(DESC_DEFAULT,d.initial);}
   else if(d.type==render::B)p.SetBool(DESC_DEFAULT,d.initial!=0);
   else{p.SetInt32(DESC_MIN,Int32(d.minimum));p.SetInt32(DESC_MAX,Int32(d.maximum));p.SetInt32(DESC_STEP,1);p.SetInt32(DESC_DEFAULT,field==render::Samples?(ipr?1024:4096):Int32(d.initial));}
@@ -82,6 +86,13 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
    if(!addField(field,false,groupId))return false;
   }
  }
+#if defined(__APPLE__)
+ {
+  BaseContainer p=GetCustomDataTypeDefault(DTYPE_BOOL);p.SetString(DESC_NAME,"OptiX Denoising (NVIDIA only, not on macOS)"_s);
+  p.SetBool(DESC_DEFAULT,false);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+  if(!desc->SetParameter(RenderDescId(kOptixUnavailableId,DTYPE_BOOL),p,RenderDescId(kTabDenoising,DTYPE_GROUP)))return false;
+ }
+#endif
  // IPR-only, explicitly separated: never read by Picture Viewer, Team Render or Save.
  if(!addGroup(kIprQualityGroup,"IPR only (RenderView) - not used by Final"_s,RenderDescId(tabs[0],DTYPE_GROUP),true))return false;
  {

@@ -41,6 +41,27 @@
   страницы; тест truncated mapping обновлён. Результат транспорта теперь пишется в
   Feedback (transport.result). Graceful Stop шлёт начальную revision — как на Windows,
   worker отвечает "Revision mismatch" и всё равно завершается (не причина).
+- Пользователь 2026-11-06 ~23:00 (Cinema 2027, Metal): IPR работает, камера обновляется,
+  Picture Viewer рендерит, но цвет в PV неверный (предположительно linear) — не
+  разобрано; добавлена диагностика render.color_path (какой цветовой путь пишет
+  буфер PV). RenderView: Final/Denoise в выключенном виде без подсветки (стиль
+  прототипа), счётчик "N / M spp" во время рендера. Выбор PV Buckets добавлялся и
+  убран по решению пользователя (AutoTile/TileSize остаются в Render Settings).
+- Пользователь 2026-11-07: render.color_path = "document=Basic, Cyclex Look baked";
+  с конфигом Redshift (/Applications/Maxon Cinema 4D 2027/Redshift/res/core/Data/
+  OCIO/config.ocio) IPR и PV совпали. Исходники (без сборки):
+  * Config source: Document / Cinema 4D / Redshift (ACES) / Blender (AgX, Filmic,
+    Standard) / Custom. Путь Cinema берётся из запущенной Cinema (GeGetStartupPath),
+    не копируется. Новые Render Settings по умолчанию на конфиге Cinema, если он есть
+    (затрагивает и Windows-умолчание для новых документов).
+  * Денойзер: на macOS поле Denoise подписано "OpenImageDenoise" и доступно на CPU и
+    Metal; отдельная недоступная строка "OptiX (NVIDIA only)". Worker на macOS берёт
+    OIDN на Metal, иначе на CPU (как Blender). Windows-поведение прежнее.
+  * Подвал RenderView как в прототипе: точка состояния, N / M spp, полоса прогресса,
+    время и ETA текущей ревизии; справа разрешение.
+  * Иконки ▶ ❚❚ ■ ⟳ copy — SVG прототипа, отрисованы в PNG 2x по тонам
+    (plugin/res/icons/transport), векторный fallback оставлен.
+  * Render Region в IPR — не начат (нужен Job field в IPR delta и композит региона).
 - tools/build_worker_macos.sh: WITH_CYCLES_DEVICE_METAL=ON, WITH_CYCLES_OPENIMAGEDENOISE=ON
   (OIDN из lib/macos_arm64, dylibs ставит upstream install). Не собрано, не запускалось.
 
