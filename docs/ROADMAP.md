@@ -250,10 +250,11 @@ push/PR требует отдельного изменения политики.
 Цель первой поставки: нативная пара arm64 plugin/worker, CPU и готовый Metal
 backend закреплённого Cycles, локальные IPR/Picture Viewer, существующие scene/
 material/light/camera/particle/CurveDesc данные и ресурсы. Работа ведётся отдельно
-в codex/macos, worktree E:/VIBECODE/Cyclex-macos от 5753967. Исправления Windows
+в codex/macos (Mac: /Users/laptop/Dev/Cyclex-Cycles_for_C4D; прежний Windows worktree
+E:/VIBECODE/Cyclex-macos) от 5753967. Исправления Windows
 интегрируются контрольными коммитами, без редактирования чужого checkout.
 HTML RenderView остаётся отдельным UI-этапом; первый порт использует текущий
-native UI. Intel/universal и сетевые маршруты требуют отдельной приёмки.
+native UI: только Cyclex RenderView, legacy Cyclex IPR на Mac не включается. Intel/universal и сетевые маршруты требуют отдельной приёмки.
 
 #### Среда и граница Windows/macOS
 

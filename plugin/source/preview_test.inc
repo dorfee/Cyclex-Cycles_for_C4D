@@ -5,6 +5,7 @@
 #include "../../core/worker_client.h"
 #include "../../core/worker_location.h"
 #include "../../core/preview_foundation.h"
+#include "../../core/platform/primitives.h"
 #include "maxon/utilities/undef_win_macros.h"
 #include "c4d.h"
 #include "c4d_shader.h"
@@ -25,6 +26,7 @@
 #include "save_here.h"
 #include "build_version.h"
 #include "feedback.h"
+#include "diagnostic_file.h"
 #include "../../shared/build_identity.h"
 #include "../res/description/cc_future_ids.h"
 #include "lux_parameter_access.h"
@@ -36,6 +38,20 @@ namespace cinecycles_test
 {
 using namespace cinecycles;
 using namespace cinema;
+namespace cxplat = ::cinecycles::platform;
+// Native worker path text (UTF-16 on Windows, UTF-8 elsewhere) for UI/Feedback only.
+inline String PathText(const client::PathChar* path)
+{
+	if (!path)
+		return String();
+#if defined(_WIN32)
+	return String(reinterpret_cast<const maxon::Utf16Char*>(path));
+#else
+	String text;
+	text.SetCString(path, -1, STRINGENCODING::UTF8);
+	return text;
+#endif
+}
 namespace
 {
 constexpr Int32 kRender = 2000;
@@ -66,21 +82,22 @@ constexpr Int32 kLoadImage=2040,kClearImage=2041,kImagePosition=2042,kImageOpaci
 constexpr Int32 kTraceMaterialCapture = 70; // detail = descriptor captures, not sent revisions.
 constexpr Int32 kTraceDeltaQueued = 40, kTraceApplied = 41, kTraceRegistry = 42, kTraceGeometryCapture = 43;
 
-ULONGLONG
+UInt64
 MonotonicUs()
 {
-	LARGE_INTEGER counter, frequency;
-	QueryPerformanceCounter(&counter);
-	QueryPerformanceFrequency(&frequency);
-	return ULONGLONG(counter.QuadPart / frequency.QuadPart) * 1000000ull +
-				 ULONGLONG(counter.QuadPart % frequency.QuadPart) * 1000000ull / ULONGLONG(frequency.QuadPart);
+	return cxplat::NowMicroseconds();
 }
 
+Int32 SdkButtons();
 Bool
 MouseHeld()
 {
+#if defined(_WIN32)
 	return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0 ||
 				 (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+#else
+	return SdkButtons() > 0;
+#endif
 }
 
 // Diagnostic ring. No file/console output from C4D's drawing path.
@@ -198,34 +215,38 @@ TraceName(Int32 kind)
 }
 struct TraceEntry
 {
-	ULONGLONG ms = 0, us = 0;
+	UInt64 ms = 0, us = 0;
 	UInt64 epoch = 0, budgetWindowUs = 0, budgetSpentUs = 0, sceneRevision = 0;
 	UInt64 view = 0;
 	UInt64 revision = 0;
 	UInt64 cameraGeneration = 0, cameraFingerprint = 0, frameSequence = 0;
-	DWORD thread = 0;
+	UInt64 thread = 0;
 	Int32 kind = 0, mainThread = 0, selectedView = 0, detail = 0;
 	Int32 winButtons = 0, sdkButtons = -1;
 };
 constexpr Int32 kTraceCapacity = 32768;
 struct TraceRing
 {
-	SRWLOCK lock = SRWLOCK_INIT;
+	cxplat::RwLock lock;
 	TraceEntry entries[kTraceCapacity]{};
 	UInt64 written = 0;
-	volatile LONG enabled = 0;
-	volatile LONG64 epoch = 0;
-	volatile LONG64 sceneRevision = 0;
-	volatile LONG64 dropped = 0;
+	volatile cxplat::Atomic32 enabled = 0;
+	volatile cxplat::Atomic64 epoch = 0;
+	volatile cxplat::Atomic64 sceneRevision = 0;
+	volatile cxplat::Atomic64 dropped = 0;
 };
 TraceRing g_trace;
 
 Int32
 WinButtons()
 {
+#if defined(_WIN32)
 	return ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? 1 : 0) |
 				 ((GetAsyncKeyState(VK_MBUTTON) & 0x8000) ? 2 : 0) |
 				 ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? 4 : 0);
+#else
+	return -1; // No asynchronous global button state outside Win32; see sdk_buttons.
+#endif
 }
 Int32
 SdkButtons()
@@ -258,19 +279,19 @@ Trace(Int32 kind,
 			UInt64 budgetSpentUs = 0,
 			UInt64 sceneRevision = 0)
 {
-	if (InterlockedCompareExchange(&g_trace.enabled, 0, 0) == 0)
+	if (cxplat::CompareExchange(&g_trace.enabled, 0, 0) == 0)
 		return;
 	TraceEntry entry;
-	entry.ms = GetTickCount64();
+	entry.ms = cxplat::NowMilliseconds();
 	entry.us = MonotonicUs();
-	entry.epoch = epoch ? epoch : UInt64(InterlockedCompareExchange64(&g_trace.epoch, 0, 0));
+	entry.epoch = epoch ? epoch : UInt64(cxplat::CompareExchange64(&g_trace.epoch, 0, 0));
 	entry.budgetWindowUs = budgetWindowUs;
 	entry.budgetSpentUs = budgetSpentUs;
 	entry.sceneRevision =
-		sceneRevision ? sceneRevision : UInt64(InterlockedCompareExchange64(&g_trace.sceneRevision, 0, 0));
-	entry.thread = GetCurrentThreadId();
+		sceneRevision ? sceneRevision : UInt64(cxplat::CompareExchange64(&g_trace.sceneRevision, 0, 0));
+	entry.thread = cxplat::CurrentThreadId();
 	entry.kind = kind;
-	entry.view = UInt64(reinterpret_cast<UINT_PTR>(view));
+	entry.view = UInt64(reinterpret_cast<uintptr_t>(view));
 	entry.revision = revision;
 	entry.cameraGeneration = cameraGeneration;
 	entry.cameraFingerprint = cameraFingerprint;
@@ -281,14 +302,14 @@ Trace(Int32 kind,
 	entry.winButtons = WinButtons();
 	if (entry.mainThread && kind == kTraceViewDraw)
 		entry.sdkButtons = SdkButtons();
-	if (!TryAcquireSRWLockExclusive(&g_trace.lock))
+	if (!g_trace.lock.TryLock())
 	{
-		InterlockedIncrement64(&g_trace.dropped);
+		cxplat::Increment64(&g_trace.dropped);
 		return;
 	}
 	g_trace.entries[g_trace.written % kTraceCapacity] = entry;
 	++g_trace.written;
-	ReleaseSRWLockExclusive(&g_trace.lock);
+	g_trace.lock.Unlock();
 }
 // Main-thread-only diagnostic strings. Worker/Draw trace writers use only the
 // numeric ring. Console/file output is deferred to Timer or explicit SaveTrace.
@@ -307,8 +328,8 @@ TraceCaptureFailure(const String& reason)
 	if (g_captureErrors.GetLength() >= limit)
 		return;
 	String entry = String("\r\nerror=") + String::IntToString(g_captureErrorCount) +
-		String(" epoch=") + String::IntToString(InterlockedCompareExchange64(&g_trace.epoch, 0, 0)) +
-		String(" ms=") + String::IntToString(Int64(GetTickCount64())) +
+		String(" epoch=") + String::IntToString(cxplat::CompareExchange64(&g_trace.epoch, 0, 0)) +
+		String(" ms=") + String::IntToString(Int64(cxplat::NowMilliseconds())) +
 		String(" us=") + String::IntToString(Int64(MonotonicUs())) + String("\r\n") + reason + String("\r\n");
 	const Int available = limit - g_captureErrors.GetLength();
 	if (entry.GetLength() > available)
@@ -326,18 +347,12 @@ PrintCaptureFailures()
 }
 
 void
-SaveCaptureFailures(const wchar_t *csvPath)
+SaveCaptureFailures(const String& logPath)
 {
 	if (!GeIsMainThreadAndNoDrawThread() || g_captureErrors.IsEmpty())
 		return;
-	wchar_t path[MAX_PATH]{};
-	if (wcscpy_s(path, csvPath) != 0)
-		return;
-	wchar_t *extension = wcsrchr(path, L'.');
-	if (!extension || wcscpy_s(extension, MAX_PATH - size_t(extension - path), L".log") != 0)
-		return;
-	HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (file == INVALID_HANDLE_VALUE)
+	diagnostics::File file;
+	if (!file.Open(logPath, true))
 	{
 		GePrint("Cyclex: could not save capture diagnostic sidecar; see Console."_s);
 		return;
@@ -345,11 +360,10 @@ SaveCaptureFailures(const wchar_t *csvPath)
 	// A bounded UTF-32 string requires at most 4 bytes per code point in UTF-8.
 	char text[65536]{};
 	const Int32 bytes = g_captureErrors.GetCString(text, sizeof(text), STRINGENCODING::UTF8);
-	DWORD written = 0;
-	const Bool saved = bytes >= 0 && WriteFile(file, text, DWORD(bytes), &written, nullptr) && written == DWORD(bytes);
-	CloseHandle(file);
+	const Bool saved = bytes >= 0 && file.Write(text, bytes);
+	file.Close();
 	if (saved)
-		GePrint(String("Cyclex capture diagnostic saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)));
+		GePrint(String("Cyclex capture diagnostic saved: ") + logPath);
 	else
 		GePrint("Cyclex: could not write capture diagnostic sidecar completely; see Console."_s);
 }
@@ -358,63 +372,63 @@ void
 SaveTrace()
 {
 	PrintCaptureFailures();
-	if (InterlockedExchange(&g_trace.enabled, 0) == 0)
+	if (cxplat::Exchange(&g_trace.enabled, 0) == 0)
 		return;
-	wchar_t temp[MAX_PATH]{}, path[MAX_PATH]{};
-	const DWORD length = GetTempPathW(MAX_PATH, temp);
-	if (!length || length >= MAX_PATH ||
-			swprintf_s(path, L"%sCinecycles-IPR-%lu-%llu.csv", temp, GetCurrentProcessId(), GetTickCount64()) < 0)
+	const String temp = diagnostics::TempDirectory();
+	if (temp.IsEmpty())
 		return;
-	HANDLE file =
-		CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (file == INVALID_HANDLE_VALUE)
+	const String stem = temp + String("Cinecycles-IPR-") + String::IntToString(Int64(cxplat::CurrentProcessId())) +
+		String("-") + String::IntToString(Int64(cxplat::NowMilliseconds()));
+	const String path = stem + String(".csv");
+	diagnostics::File file;
+	if (!file.Open(path, true))
 		return;
 	const char header[] = "ms,kind,thread,main,view,selected,win_buttons,sdk_buttons,revision,detail,"
 												"camera_generation,camera_fingerprint,frame_sequence,kind_name,epoch,us,budget_"
 												"window_us,budget_spent_us,scene_revision\r\n";
-	DWORD count = 0;
-	WriteFile(file, header, DWORD(sizeof(header) - 1), &count, nullptr);
+	file.Write(header, Int(sizeof(header) - 1));
 	UInt64 cursor = 0, end = 0;
-	AcquireSRWLockShared(&g_trace.lock);
+	g_trace.lock.LockShared();
 	end = g_trace.written;
 	cursor = end > kTraceCapacity ? end - kTraceCapacity : 0;
-	ReleaseSRWLockShared(&g_trace.lock);
+	g_trace.lock.UnlockShared();
 	for (; cursor < end; ++cursor)
 	{
 		TraceEntry entry;
-		AcquireSRWLockShared(&g_trace.lock);
+		g_trace.lock.LockShared();
 		entry = g_trace.entries[cursor % kTraceCapacity];
-		ReleaseSRWLockShared(&g_trace.lock);
+		g_trace.lock.UnlockShared();
 		char line[512]{};
 		const int size =
-			sprintf_s(line,
-								"%llu,%d,%lu,%d,%llu,%d,%d,%d,%llu,%d,%llu,%llu,%llu,%s,%llu,%llu,%llu,%llu,%llu\r\n",
-								entry.ms,
+			snprintf(line,
+								sizeof(line),
+								"%llu,%d,%llu,%d,%llu,%d,%d,%d,%llu,%d,%llu,%llu,%llu,%s,%llu,%llu,%llu,%llu,%llu\r\n",
+								(unsigned long long)entry.ms,
 								entry.kind,
-								entry.thread,
+								(unsigned long long)entry.thread,
 								entry.mainThread,
-								entry.view,
+								(unsigned long long)entry.view,
 								entry.selectedView,
 								entry.winButtons,
 								entry.sdkButtons,
-								entry.revision,
+								(unsigned long long)entry.revision,
 								entry.detail,
-								entry.cameraGeneration,
-								entry.cameraFingerprint,
-								entry.frameSequence,
+								(unsigned long long)entry.cameraGeneration,
+								(unsigned long long)entry.cameraFingerprint,
+								(unsigned long long)entry.frameSequence,
 								TraceName(entry.kind),
-								entry.epoch,
-								entry.us,
-								entry.budgetWindowUs,
-								entry.budgetSpentUs,
-								entry.sceneRevision);
+								(unsigned long long)entry.epoch,
+								(unsigned long long)entry.us,
+								(unsigned long long)entry.budgetWindowUs,
+								(unsigned long long)entry.budgetSpentUs,
+								(unsigned long long)entry.sceneRevision);
 		if (size > 0)
-			WriteFile(file, line, DWORD(size), &count, nullptr);
+			file.Write(line, Int(size < int(sizeof(line)) ? size : int(sizeof(line)) - 1));
 	}
-	CloseHandle(file);
-	SaveCaptureFailures(path);
-	GePrint(String("Cyclex IPR trace saved: ") + String(reinterpret_cast<const maxon::Utf16Char *>(path)) +
-					String("; dropped=") + String::IntToString(InterlockedCompareExchange64(&g_trace.dropped, 0, 0)));
+	file.Close();
+	SaveCaptureFailures(stem + String(".log"));
+	GePrint(String("Cyclex IPR trace saved: ") + path +
+					String("; dropped=") + String::IntToString(cxplat::CompareExchange64(&g_trace.dropped, 0, 0)));
 }
 
 // Main thread prepares/commits bitmaps. A draw thread may read the front bitmap.
@@ -612,7 +626,7 @@ class PreviewArea final : public GeUserArea
 public:
 	AutoAlloc<BaseBitmap> bitmap;
  maxon::StrongRef<PreparedPreviewFrame> frame; // Protected/published with bitmapLock.
-	SRWLOCK bitmapLock = SRWLOCK_INIT;
+	cxplat::RwLock bitmapLock;
 	UInt64 bitmapRevision = 0, bitmapSequence = 0, bitmapEpoch = 0, bitmapSceneRevision = 0, bitmapPresentation=0;
  Int32 zoomMode=0;
  Float zoom=1,panX=0,panY=0;
@@ -632,7 +646,7 @@ public:
         const Int32 channel=msg.GetInt32(BFM_INPUT_CHANNEL);
         if(channel==BFM_INPUT_MOUSEWHEEL) {
             Int32 x=msg.GetInt32(BFM_INPUT_X),y=msg.GetInt32(BFM_INPUT_Y);Global2Local(&x,&y);
-            AcquireSRWLockShared(&bitmapLock);const Float oldScale=ImageScale();ReleaseSRWLockShared(&bitmapLock);
+            bitmapLock.LockShared();const Float oldScale=ImageScale();bitmapLock.UnlockShared();
             const Float next=ClampValue(oldScale*Pow(1.1,msg.GetFloat(BFM_INPUT_VSCROLL)/120),Float(.1),Float(8));
             const Float ratio=oldScale>0?next/oldScale:1;
             panX=ClampValue(x-GetWidth()*.5-(x-GetWidth()*.5-panX)*ratio,Float(-1000000),Float(1000000));
@@ -662,10 +676,10 @@ public:
 	}
 	void DrawMsg(Int32, Int32, Int32, Int32, const BaseContainer&) override
 	{
-		AcquireSRWLockShared(&bitmapLock);
+		bitmapLock.LockShared();
 		finally
 		{
-			ReleaseSRWLockShared(&bitmapLock);
+			bitmapLock.UnlockShared();
 		};
 		Trace(kTracePanelDraw,
 					nullptr,
@@ -710,14 +724,14 @@ struct RawPreviewFrame {
 };
 class DisplayPreparation
 {
-	SRWLOCK _inputLock = SRWLOCK_INIT, _outputLock = SRWLOCK_INIT;
-	HANDLE _event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	cxplat::RwLock _inputLock, _outputLock;
+	cxplat::Event _event{false, false};
 	maxon::ThreadRef _thread;
 	maxon::StrongRef<presentation::Snapshot> _view;
  maxon::StrongRef<RawPreviewFrame> _input, _latest;
 	maxon::StrongRef<PreparedPreviewFrame> _output;
 	PreparedFrameInfo _inputInfo;
-	volatile LONG _stop = 1, _inputReady = 0, _ready = 0, _failed = 0, _done = 1;
+	volatile cxplat::Atomic32 _stop = 1, _inputReady = 0, _ready = 0, _failed = 0, _done = 1;
 	Bool _started = false, _working = false; // _working is protected by _inputLock.
 	// A newer Look snapshot always preempts (latest wins while dragging); a newer
 	// interactive image preempts a full one. Same-view interactive images finish,
@@ -730,12 +744,12 @@ class DisplayPreparation
 	// 0 keep going, 1 newer interactive image (unbounded, as before), 2 newer Look (bounded).
 	Int32 Superseded(const PreparedFrameInfo& info, const maxon::StrongRef<presentation::Snapshot>& view, Bool allowView)
 	{
-		if (!InterlockedCompareExchange(&_inputReady, 0, 0))
+		if (!cxplat::CompareExchange(&_inputReady, 0, 0))
 			return 0;
-		AcquireSRWLockShared(&_inputLock);
+		_inputLock.LockShared();
 		const Bool newerView = allowView && _view && view && _view->generation != view->generation;
 		const Bool newerImage = !info.interactive && _inputInfo.interactive && _inputInfo.sequence > info.sequence;
-		ReleaseSRWLockShared(&_inputLock);
+		_inputLock.UnlockShared();
 		return newerImage ? 1 : (newerView ? 2 : 0);
 	}
 	Bool Run()
@@ -746,33 +760,33 @@ class DisplayPreparation
 		};
 		maxon::StrongRef<RawPreviewFrame> raw;
 		maxon::BaseArray<Vector32> colors,converted;
-		while (!InterlockedCompareExchange(&_stop, 0, 0))
+		while (!cxplat::CompareExchange(&_stop, 0, 0))
 		{
-			if (!InterlockedCompareExchange(&_inputReady, 0, 0))
+			if (!cxplat::CompareExchange(&_inputReady, 0, 0))
 			{
-				WaitForSingleObject(_event, 20);
+				_event.Wait(20);
 				continue;
 			}
 			PreparedFrameInfo info;
             maxon::StrongRef<presentation::Snapshot> view;
-			AcquireSRWLockExclusive(&_inputLock);
-			const Bool ready = InterlockedExchange(&_inputReady, 0) != 0;
+			_inputLock.Lock();
+			const Bool ready = cxplat::Exchange(&_inputReady, 0) != 0;
 			if (ready)
 			{
 				raw = _input; _input=nullptr;
 				info = _inputInfo; view=_view; info.presentation=view?view->generation:0;
 				_working = true;
 			}
-			ReleaseSRWLockExclusive(&_inputLock);
+			_inputLock.Unlock();
 			if (!ready || !raw || !view)
 				continue;
 			finally
 			{
-				AcquireSRWLockExclusive(&_inputLock);
+				_inputLock.Lock();
 				_working = false; // Publication precedes this handoff, including error exits.
-				ReleaseSRWLockExclusive(&_inputLock);
+				_inputLock.Unlock();
 			};
-			const ULONGLONG started = MonotonicUs();
+			const UInt64 started = MonotonicUs();
 			const Int pixels = Int(info.width) * info.height;
 			// Frame-sized scratch reused across frames: each parallel band owns its slice.
 			// Shrink after a much larger frame so a one-off full preview does not keep
@@ -791,7 +805,7 @@ class DisplayPreparation
             const Bool keepRender=view->imageEnabled && view->reference;
             if(keepRender){prepared->render.Resize(pixels*4) iferr_return;}
 			// 0 running, 1 stop, 2 superseded by image, 3 non-finite input, 4 superseded by Look.
-			volatile LONG outcome = 0;
+			volatile cxplat::Atomic32 outcome = 0;
 			constexpr Int32 bandRows = 8;
 			const Int32 bands = (info.height + bandRows - 1) / bandRows;
 			const Float32* rawPixels = raw->pixels.GetFirst();
@@ -802,16 +816,16 @@ class DisplayPreparation
 			maxon::ParallelFor::Dynamic(Int32(0), bands, [&](Int32 band) -> maxon::Result<void>
 			{
 				iferr_scope;
-				if (InterlockedCompareExchange(&outcome, 0, 0))
+				if (cxplat::CompareExchange(&outcome, 0, 0))
 					return maxon::OK;
-				if (InterlockedCompareExchange(&_stop, 0, 0))
+				if (cxplat::CompareExchange(&_stop, 0, 0))
 				{
-					InterlockedCompareExchange(&outcome, 1, 0);
+					cxplat::CompareExchange(&outcome, 1, 0);
 					return maxon::OK;
 				}
 				if (const Int32 reason = Superseded(info, view, allowViewPreemption))
 				{
-					InterlockedCompareExchange(&outcome, reason == 2 ? 4 : 2, 0);
+					cxplat::CompareExchange(&outcome, reason == 2 ? 4 : 2, 0);
 					return maxon::OK;
 				}
 				const Int32 row = band * bandRows, rows = Min(bandRows, info.height - row), count = info.width * rows;
@@ -823,7 +837,7 @@ class DisplayPreparation
 					if (!(input[0] > -1e30f && input[0] < 1e30f && input[1] > -1e30f && input[1] < 1e30f &&
 								input[2] > -1e30f && input[2] < 1e30f && input[3] > -1e30f && input[3] < 1e30f))
 					{
-						InterlockedCompareExchange(&outcome, 3, 0);
+						cxplat::CompareExchange(&outcome, 3, 0);
 						return maxon::OK;
 					}
 					// Cycles Combined is associated. Transform straight RGB, preserve raw alpha.
@@ -851,7 +865,7 @@ class DisplayPreparation
                 }
 				return maxon::OK;
 			}) iferr_return;
-			const LONG result = InterlockedCompareExchange(&outcome, 0, 0);
+			const cxplat::Atomic32 result = cxplat::CompareExchange(&outcome, 0, 0);
 			if (result == 1)
 				return true;
 			if (result == 3)
@@ -873,13 +887,13 @@ class DisplayPreparation
 						0,
 						0,
 						info.scene);
-			if (InterlockedCompareExchange(&_stop, 0, 0))
+			if (cxplat::CompareExchange(&_stop, 0, 0))
 				return true;
-			AcquireSRWLockExclusive(&_outputLock);
+			_outputLock.Lock();
 			_viewPreemptions = 0; // a frame was published
 			maxon::Swap(prepared, _output);
-			InterlockedExchange(&_ready, 1);
-			ReleaseSRWLockExclusive(&_outputLock);
+			cxplat::Exchange(&_ready, 1);
+			_outputLock.Unlock();
 			Trace(kTracePrepared, nullptr, 0, info.render, 0, 0, 0, info.sequence, info.epoch, 0, 0, info.scene);
 		}
 		return true;
@@ -889,8 +903,6 @@ public:
 	~DisplayPreparation()
 	{
 		Shutdown();
-		if (_event)
-			CloseHandle(_event);
 	}
 	Bool Start(const maxon::StrongRef<presentation::Snapshot>& view, Bool keepFrame=false)
 	{
@@ -903,22 +915,22 @@ public:
 		_working = false; // The old job has already joined in Shutdown.
 		_input=nullptr; if(!keepFrame)_latest=nullptr;
 		_output=nullptr;
-		InterlockedExchange(&_inputReady, 0);
-		InterlockedExchange(&_ready, 0);
-		InterlockedExchange(&_failed, 0);
-		InterlockedExchange(&_stop, 0);
-		InterlockedExchange(&_done, 0);
-		if (!_event)
+		cxplat::Exchange(&_inputReady, 0);
+		cxplat::Exchange(&_ready, 0);
+		cxplat::Exchange(&_failed, 0);
+		cxplat::Exchange(&_stop, 0);
+		cxplat::Exchange(&_done, 0);
+		if (!_event.Valid())
 			return false;
 		_thread = maxon::ThreadRef::Create(
 			[this]() -> maxon::Result<void>
 			{
 				finally
 				{
-					InterlockedExchange(&_done, 1);
+					cxplat::Exchange(&_done, 1);
 					SpecialEventAdd(kCinecyclesPreviewEventId);
 				};
-				if (!Run()) InterlockedExchange(&_failed, 1);
+				if (!Run()) cxplat::Exchange(&_failed, 1);
 				return maxon::OK;
 			}) iferr_return;
 		_thread.Start() iferr_return;
@@ -931,77 +943,76 @@ public:
 		{
 			return false;
 		};
-		if (InterlockedCompareExchange(&_stop, 0, 0))
+		if (cxplat::CompareExchange(&_stop, 0, 0))
 			return false;
 		maxon::StrongRef<RawPreviewFrame> replacement=NewObj(RawPreviewFrame) iferr_return;
         replacement->pixels.Resize(Int(info.width)*info.height*4) iferr_return;
         replacement->info=info;
         CopyMem(pixels,replacement->pixels.GetFirst(),replacement->pixels.GetCount()*sizeof(Float32));
-		AcquireSRWLockExclusive(&_inputLock);
+		_inputLock.Lock();
 		_input=replacement; _latest=replacement;
 		_inputInfo = info;
-		InterlockedExchange(&_inputReady, 1);
-		ReleaseSRWLockExclusive(&_inputLock);
-		SetEvent(_event);
+		cxplat::Exchange(&_inputReady, 1);
+		_inputLock.Unlock();
+		_event.Notify();
 		return true;
 	}
     void ClearFrame() {
-        AcquireSRWLockExclusive(&_inputLock);_input=nullptr;_latest=nullptr;InterlockedExchange(&_inputReady,0);ReleaseSRWLockExclusive(&_inputLock);
-        AcquireSRWLockExclusive(&_outputLock);InterlockedExchange(&_ready,0);_output=nullptr;ReleaseSRWLockExclusive(&_outputLock);
+        _inputLock.Lock();_input=nullptr;_latest=nullptr;cxplat::Exchange(&_inputReady,0);_inputLock.Unlock();
+        _outputLock.Lock();cxplat::Exchange(&_ready,0);_output=nullptr;_outputLock.Unlock();
     }
     Bool SetView(const maxon::StrongRef<presentation::Snapshot>& view) {
         // Main/noDraw only. Snapshot refs are immutable and captured with each input.
-        if(InterlockedCompareExchange(&_stop,0,0)) {
+        if(cxplat::CompareExchange(&_stop,0,0)) {
             if(!JoinIfFinished())return false;
         }
         if(!_started && !Start(view,true))return false;
-        AcquireSRWLockExclusive(&_inputLock);
+        _inputLock.Lock();
         _view=view;
-        if(_latest){_input=_latest;_inputInfo=_latest->info;InterlockedExchange(&_inputReady,1);}
-        ReleaseSRWLockExclusive(&_inputLock);
-        SetEvent(_event);return true;
+        if(_latest){_input=_latest;_inputInfo=_latest->info;cxplat::Exchange(&_inputReady,1);}
+        _inputLock.Unlock();
+        _event.Notify();return true;
     }
 	Bool Ready() const
 	{
-		return InterlockedCompareExchange(const_cast<volatile LONG *>(&_ready), 0, 0) != 0;
+		return cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_ready), 0, 0) != 0;
 	}
 	// Only the main/noDraw completion drain calls this. A frame being
 	// converted is still pending even though Ready() has not been published.
 	Bool HasPendingFrame()
 	{
-		AcquireSRWLockShared(&_inputLock);
-		const Bool pending = _working || InterlockedCompareExchange(&_inputReady, 0, 0);
-		ReleaseSRWLockShared(&_inputLock);
+		_inputLock.LockShared();
+		const Bool pending = _working || cxplat::CompareExchange(&_inputReady, 0, 0);
+		_inputLock.UnlockShared();
 		if (pending && (!_thread || _thread.Wait(maxon::Seconds(0))))
 		{
 			// An SDK-cancelled job may never enter Run/finally. Do not wait
 			// forever for its unconsumed input or claim a complete final frame.
-			InterlockedExchange(&_failed, 1);
+			cxplat::Exchange(&_failed, 1);
 			return Ready();
 		}
 		return pending || Ready();
 	}
 	Bool Failed() const
 	{
-		return InterlockedCompareExchange(const_cast<volatile LONG *>(&_failed), 0, 0) != 0;
+		return cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_failed), 0, 0) != 0;
 	}
 	Bool Take(maxon::StrongRef<PreparedPreviewFrame>& frame)
 	{
-		if (!TryAcquireSRWLockExclusive(&_outputLock))
+		if (!_outputLock.TryLock())
 			return false;
-		const Bool ready = InterlockedExchange(&_ready, 0) != 0;
+		const Bool ready = cxplat::Exchange(&_ready, 0) != 0;
 		if (ready)
 		{
 			maxon::Swap(frame, _output);
 		}
-		ReleaseSRWLockExclusive(&_outputLock);
+		_outputLock.Unlock();
 		return ready;
 	}
 	void StopAsync()
 	{
-		InterlockedExchange(&_stop, 1);
-		if (_event)
-			SetEvent(_event);
+		cxplat::Exchange(&_stop, 1);
+		_event.Notify();
 	}
 	Bool JoinIfFinished()
 	{
@@ -1032,7 +1043,7 @@ class PreviewDialog final : public GeDialog
 {
 	PreviewArea _area;
  HistogramArea _histogram;
- ULONGLONG _histogramTick=0;
+ UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
  SquareViewButton _settingsButton,_playButton,_pauseButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
@@ -1050,8 +1061,8 @@ class PreviewDialog final : public GeDialog
 	delta::Mailbox _mailbox;
 	IncrementalScene *_incremental = nullptr;
 	Bool _monitor = true, _closing = false;
-	volatile LONG64 _ackScene = 0, _ackRender = 0;
-	volatile LONG _ackReady = 0;
+	volatile cxplat::Atomic64 _ackScene = 0, _ackRender = 0;
+	volatile cxplat::Atomic32 _ackReady = 0;
 	Int32 _pixelWidth = 0, _pixelHeight = 0, _displayWidth = 0, _displayHeight = 0, _pixelTotal = 0,
 				_displayTotal = 0;
 	UInt64 _pixelEpoch = 0, _pixelScene = 0, _displayEpoch = 0, _displayScene = 0;
@@ -1060,7 +1071,7 @@ class PreviewDialog final : public GeDialog
 	preview::PresentationBudget _displayBudget;
 	Bool _reloadRequested = false, _suppressFrames = false, _finalCamera = false;
 	Bool _notificationDirty = false;
-	volatile LONG64 _wantedRevision = 0;
+	volatile cxplat::Atomic64 _wantedRevision = 0;
 	UInt64 _revision = 0;
 	Bool _inTick = false, _capturing = false;
 	const char *_captureStage = "not started";
@@ -1079,8 +1090,8 @@ class PreviewDialog final : public GeDialog
 	Bool _hasFrame = false;
 	Bool _displayActive = false, _displayFailed = false, _joined = false, _stopRequested = false;
 	Int32 _displayRow = 0;
-	ULONGLONG _lastScenePoll = 0, _lastMotionPoll = 0;
-	ULONGLONG _lastRedrawProbe = 0;
+	UInt64 _lastScenePoll = 0, _lastMotionPoll = 0;
+	UInt64 _lastRedrawProbe = 0;
 	// Main-thread camera observation; independent of render/transport revision.
 	UInt64 _cameraGeneration = 0, _cameraFingerprint = 0, _cameraIdentity = 0;
 	BaseDraw *_cameraView = nullptr; // Identity only, never dereferenced later.
@@ -1090,25 +1101,25 @@ class PreviewDialog final : public GeDialog
 	// Frame metadata follows the same ownership exchange as its pixel buffer.
 	UInt64 _receivedSequence = 0, _pixelRevision = 0, _pixelSequence = 0;
 	UInt64 _displayRevision = 0, _displaySequence = 0;
-	volatile LONG64 _coreMoves = 0, _timerTicks = 0;
-	ULONGLONG _cloneMs = 0, _exportMs = 0, _maxDisplayMs = 0, _firstFrameMs = 0, _renderStarted = 0;
+	volatile cxplat::Atomic64 _coreMoves = 0, _timerTicks = 0;
+	UInt64 _cloneMs = 0, _exportMs = 0, _maxDisplayMs = 0, _firstFrameMs = 0, _renderStarted = 0;
 	BaseDocument *_scene = nullptr; // Main-thread clone, never read by the worker thread.
-	wchar_t _directory[16000]{};
-	wchar_t _executable[16384]{};
+	client::PathChar _directory[16000]{};
+	client::PathChar _executable[16384]{};
 	Int32 _width = 0, _height = 0;
 	client::Result _result = client::Result::LaunchFailed;
 	char _workerError[1025]{}; // Published by _workerFault=2; retained until explicit Start/Reload.
-	volatile LONG _workerFault = 0; // 0 empty, 1 writing, 2 published.
-	volatile LONG64 _pauseRequest = 0, _pauseAck = 0; // Packed UI generation + desired flag.
-	volatile LONG _pauseAvailable = 0, _pauseUiDirty = 0;
+	volatile cxplat::Atomic32 _workerFault = 0; // 0 empty, 1 writing, 2 published.
+	volatile cxplat::Atomic64 _pauseRequest = 0, _pauseAck = 0; // Packed UI generation + desired flag.
+	volatile cxplat::Atomic32 _pauseAvailable = 0, _pauseUiDirty = 0;
 	Bool _workerFaultShown = false;
-	volatile LONG _finished = 0, _acceptCallbacks = 0;
-	volatile LONG64 _sessionEpoch = 0;
+	volatile cxplat::Atomic32 _finished = 0, _acceptCallbacks = 0;
+	volatile cxplat::Atomic64 _sessionEpoch = 0;
 	BaseDocument *_sessionDocument = nullptr; // Identity only, never dereferenced.
 	StopReason _stopReason = StopReason::None;
-	ULONGLONG _stopSince = 0, _lastStopReport = 0;
-	volatile LONG _frameReady = 0, _samplesDone = 0, _samplesTotal = 0;
-	SRWLOCK _pixelLock = SRWLOCK_INIT;
+	UInt64 _stopSince = 0, _lastStopReport = 0;
+	volatile cxplat::Atomic32 _frameReady = 0, _samplesDone = 0, _samplesTotal = 0;
+	cxplat::RwLock _pixelLock;
 	Bool _pending = false;
 	Bool _clay = false;
 	Bool _iprUseFinal = false; // Mirrors kIprUseFinalId of the active Cyclex settings.
@@ -1136,47 +1147,51 @@ class PreviewDialog final : public GeDialog
 
 	Bool AcceptCallbacks(UInt64 epoch = 0) const
 	{
-		return !InterlockedCompareExchange(const_cast<volatile LONG *>(&_workerFault), 0, 0) &&
-			InterlockedCompareExchange(const_cast<volatile LONG *>(&_acceptCallbacks), 0, 0) &&
-			(!epoch || epoch == UInt64(InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_sessionEpoch), 0, 0)));
+		return !cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_workerFault), 0, 0) &&
+			cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_acceptCallbacks), 0, 0) &&
+			(!epoch || epoch == UInt64(cxplat::CompareExchange64(const_cast<volatile cxplat::Atomic64 *>(&_sessionEpoch), 0, 0)));
 	}
 	Bool PauseHeld() const
 	{
-		const auto request=UInt64(InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_pauseRequest),0,0));
-		return (request&1) || request!=UInt64(InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&_pauseAck),0,0));
+		const auto request=UInt64(cxplat::CompareExchange64(const_cast<volatile cxplat::Atomic64 *>(&_pauseRequest),0,0));
+		return (request&1) || request!=UInt64(cxplat::CompareExchange64(const_cast<volatile cxplat::Atomic64 *>(&_pauseAck),0,0));
 	}
 	static unsigned long long RequestedPause(void *context)
 	{
 		auto& self=*static_cast<PreviewDialog*>(context);
-		return UInt64(InterlockedCompareExchange64(&self._pauseRequest,0,0));
+		return UInt64(cxplat::CompareExchange64(&self._pauseRequest,0,0));
 	}
 	static void AppliedPause(void *context, unsigned long long request)
 	{
 		auto& self=*static_cast<PreviewDialog*>(context);
 		if(!self.AcceptCallbacks())return;
-		InterlockedExchange64(&self._pauseAck,LONG64(request));
-		InterlockedExchange(&self._pauseUiDirty,1);
+		cxplat::Exchange64(&self._pauseAck,cxplat::Atomic64(request));
+		cxplat::Exchange(&self._pauseUiDirty,1);
 		SpecialEventAdd(kCinecyclesPreviewEventId);
 	}
 	void PumpPause()
 	{
-		if(!GeIsMainThreadAndNoDrawThread() || !InterlockedExchange(&_pauseUiDirty,0))return;
+		if(!GeIsMainThreadAndNoDrawThread() || !cxplat::Exchange(&_pauseUiDirty,0))return;
 		Controls(_pending);ShowState();
 	}
 	static bool Cancel(void *context)
 	{
 		return !static_cast<PreviewDialog *>(context)->AcceptCallbacks() || maxon::ThreadRef::IsCurrentThreadCancelled();
 	}
-	static void WorkerIdentity(void *context,const wchar_t *executable,const char *text,unsigned size,unsigned features)
+	static void WorkerIdentity(void *context,const client::PathChar *executable,const char *text,unsigned size,unsigned features)
  {
   auto& self=*static_cast<PreviewDialog*>(context);
   if (!self.AcceptCallbacks()) return;
-  InterlockedExchange(&self._pauseAvailable,preview_control::HasCapability(text,size)?1:0);
-  InterlockedExchange(&self._pauseUiDirty,1);SpecialEventAdd(kCinecyclesPreviewEventId);
+  cxplat::Exchange(&self._pauseAvailable,preview_control::HasCapability(text,size)?1:0);
+  cxplat::Exchange(&self._pauseUiDirty,1);SpecialEventAdd(kCinecyclesPreviewEventId);
+#if defined(_WIN32)
   char path[49152]{};WideCharToMultiByte(CP_UTF8,0,executable,-1,path,sizeof(path),nullptr,nullptr);
+#else
+  const char* path=executable?executable:"";
+#endif
   char message[53248]{};
-  _snprintf_s(message,_TRUNCATE,"%.*s exe=%s agreed_capabilities=0x%08x",int(size),text,path,features);
-  FeedbackWorker(message,unsigned(strlen(message)),UInt64(InterlockedCompareExchange64(&self._sessionEpoch,0,0)),false,self._feedbackDocument);
+  snprintf(message,sizeof(message),"%.*s exe=%s agreed_capabilities=0x%08x",int(size),text,path,features);
+  FeedbackWorker(message,unsigned(strlen(message)),UInt64(cxplat::CompareExchange64(&self._sessionEpoch,0,0)),false,self._feedbackDocument);
  }
  static void WorkerDiagnostic(void *context,const unsigned char *data,unsigned size)
  {
@@ -1190,13 +1205,13 @@ class PreviewDialog final : public GeDialog
 		if (code == 9)
 			return;
 		auto& self = *static_cast<PreviewDialog *>(context);
-		if (!self.AcceptCallbacks() || InterlockedCompareExchange(&self._workerFault, 1, 0)) return;
+		if (!self.AcceptCallbacks() || cxplat::CompareExchange(&self._workerFault, 1, 0)) return;
 		const unsigned count = size < 1024 ? size : 1024;
 		memcpy(self._workerError, text, count);
 		self._workerError[count] = 0;
-		InterlockedExchange(&self._workerFault, 2);
+		cxplat::Exchange(&self._workerFault, 2);
 		SpecialEventAdd(kCinecyclesPreviewEventId);
-		FeedbackWorker(text,size,UInt64(InterlockedCompareExchange64(&self._sessionEpoch,0,0)),true,self._feedbackDocument);
+		FeedbackWorker(text,size,UInt64(cxplat::CompareExchange64(&self._sessionEpoch,0,0)),true,self._feedbackDocument);
 	}
 	static void TransportPhase(void *, unsigned phase, unsigned long long revision)
 	{
@@ -1225,12 +1240,12 @@ class PreviewDialog final : public GeDialog
 														 ? delta::kValidate
 														 : ((flags & delta::kFull) ? delta::kLoad : delta::kUpdate);
 		self._transportInteractive = (flags & delta::kInteractive) != 0;
-		AcquireSRWLockExclusive(&self._pixelLock);
-		InterlockedExchange64(&self._wantedRevision, LONG64(options.revision));
+		self._pixelLock.Lock();
+		cxplat::Exchange64(&self._wantedRevision, cxplat::Atomic64(options.revision));
 		// A newer reset does not invalidate a pending frame of this epoch.
-		ReleaseSRWLockExclusive(&self._pixelLock);
-		InterlockedExchange(&self._samplesDone, 0);
-		InterlockedExchange(&self._samplesTotal, LONG(client::Get32(packet->data + 16)));
+		self._pixelLock.Unlock();
+		cxplat::Exchange(&self._samplesDone, 0);
+		cxplat::Exchange(&self._samplesTotal, cxplat::Atomic32(client::Get32(packet->data + 16)));
 		Trace((flags & delta::kFull) ? kTraceQueue : kTraceDeltaQueued,
 					nullptr,
 					0,
@@ -1254,10 +1269,10 @@ class PreviewDialog final : public GeDialog
 		if (!self.AcceptCallbacks(epoch)) return true; // Retired session, intentionally ignored.
 		if (!self._mailbox.Applied(epoch, scene, render))
 			return false;
-		InterlockedExchange64(&self._ackScene, LONG64(scene));
-		InterlockedExchange64(&self._ackRender, LONG64(render));
-		InterlockedExchange64(&g_trace.sceneRevision, LONG64(scene));
-		InterlockedExchange(&self._ackReady, 1);
+		cxplat::Exchange64(&self._ackScene, cxplat::Atomic64(scene));
+		cxplat::Exchange64(&self._ackRender, cxplat::Atomic64(render));
+		cxplat::Exchange64(&g_trace.sceneRevision, cxplat::Atomic64(scene));
+		cxplat::Exchange(&self._ackReady, 1);
 		Trace(kTraceApplied, nullptr, 0, render, 0, 0, 0, 0, epoch, 0, 0, scene);
 		return true;
 	}
@@ -1308,8 +1323,8 @@ class PreviewDialog final : public GeDialog
 		if (!self.AcceptCallbacks()) return;
 		self._mailbox.Progress(revision, samples);
 		Trace(kTraceProgress, nullptr, 0, UInt64(revision), Int32(samples));
-		InterlockedExchange(&self._samplesDone, LONG(samples));
-		InterlockedExchange(&self._samplesTotal, LONG(total));
+		cxplat::Exchange(&self._samplesDone, cxplat::Atomic32(samples));
+		cxplat::Exchange(&self._samplesTotal, cxplat::Atomic32(total));
 	}
 	static bool Frame(void *context, const float *pixels, unsigned width, unsigned height)
 	{
@@ -1330,7 +1345,7 @@ class PreviewDialog final : public GeDialog
 		PreparedFrameInfo info;
 		info.width = Int32(width);
 		info.height = Int32(height);
-		info.total = Int32(InterlockedCompareExchange(&self._samplesTotal, 0, 0));
+		info.total = Int32(cxplat::CompareExchange(&self._samplesTotal, 0, 0));
 		info.render = revision;
 		info.epoch = self._incomingEpoch;
 		info.scene = self._incomingScene;
@@ -1424,7 +1439,7 @@ class PreviewDialog final : public GeDialog
             _reference=nullptr;_referenceFile=Filename();SetString(kImageName,"No image"_s);
             _prepare.ClearFrame();_displayActive=false;_hasFrame=false;_histogram.Clear();_histogram.Redraw();
             _displayFrame=nullptr;
-            AcquireSRWLockExclusive(&_area.bitmapLock);_area.frame=nullptr;if(_area.bitmap)_area.bitmap->FlushAll();ReleaseSRWLockExclusive(&_area.bitmapLock);
+            _area.bitmapLock.Lock();_area.frame=nullptr;if(_area.bitmap)_area.bitmap->FlushAll();_area.bitmapLock.Unlock();
             _area.Redraw();
             SelectChannel(2);SetInt32(kImagePosition,1);SetInt32(kImageFit,0);
             SetBool(kImageEnabled,true);SetBool(kRenderEnabled,true);SetBool(kUseAlpha,true);
@@ -1558,9 +1573,9 @@ class PreviewDialog final : public GeDialog
         AttachUserArea(_settingsButton,kToggleSidebar);return true;
     }
     maxon::StrongRef<PreparedPreviewFrame> PublishedFrame() {
-        AcquireSRWLockShared(&_area.bitmapLock);
+        _area.bitmapLock.LockShared();
         auto frame=_area.frame;
-        ReleaseSRWLockShared(&_area.bitmapLock);return frame;
+        _area.bitmapLock.UnlockShared();return frame;
     }
     // ---- Scene authoring shortcuts: main/noDraw, explicit user action, Undo. ----
     Bool AddCyclexMaterial() {
@@ -1633,7 +1648,7 @@ class PreviewDialog final : public GeDialog
     }
     void UpdateHistogram() {
         // Main/noDraw after publication; at most ~10 Hz while samples stream in.
-        const ULONGLONG now=GetTickCount64();
+        const UInt64 now=cxplat::NowMilliseconds();
         const auto frame=PublishedFrame();
         if(!frame || frame->rgb.GetCount()!=Int(frame->info.width)*frame->info.height*3){_histogramPending=false;return;}
         const Bool newLook=frame->info.presentation!=_histogramPresentation;
@@ -1738,20 +1753,20 @@ class PreviewDialog final : public GeDialog
 		const Bool stopping = _stopRequested || _reloadRequested;
 		const Bool held = PauseHeld();
 		Enable(kPause,busy && _live && !stopping && !_closing &&
-			InterlockedCompareExchange(&_pauseAvailable,0,0) && !InterlockedCompareExchange(&_workerFault,0,0) &&
+			cxplat::CompareExchange(&_pauseAvailable,0,0) && !cxplat::CompareExchange(&_workerFault,0,0) &&
 			_life.state!=preview::State::ReloadRequired);
 		Enable(kRender, !busy && !_live && !stopping);
 		Enable(kReload, !stopping);
 		Enable(kStop, (busy || _live || _reloadRequested) && !_closing);
-		const Bool paused=(InterlockedCompareExchange64(&_pauseRequest,0,0)&1)!=0;
+		const Bool paused=(cxplat::CompareExchange64(&_pauseRequest,0,0)&1)!=0;
 		// Pressed states: Play while a session runs and is not paused, Pause while held.
 		ToolState(_playButton,!busy && !_live && !stopping,(busy || _live) && !paused && !stopping);
-		ToolState(_pauseButton,busy && _live && !stopping && !_closing && InterlockedCompareExchange(&_pauseAvailable,0,0) &&
-			!InterlockedCompareExchange(&_workerFault,0,0) && _life.state!=preview::State::ReloadRequired,paused);
+		ToolState(_pauseButton,busy && _live && !stopping && !_closing && cxplat::CompareExchange(&_pauseAvailable,0,0) &&
+			!cxplat::CompareExchange(&_workerFault,0,0) && _life.state!=preview::State::ReloadRequired,paused);
 		ToolState(_stopButton,(busy || _live || _reloadRequested) && !_closing,false);
 		ToolState(_reloadButton,!stopping,_reloadButton.IsSelected());
 		ToolState(_copyButton,true,false); // CopyImage reports "No preview frame" itself
-		Enable(kClay,!stopping && !held && !InterlockedCompareExchange(&_workerFault, 0, 0));SetBool(kClay,_clay);
+		Enable(kClay,!stopping && !held && !cxplat::CompareExchange(&_workerFault, 0, 0));SetBool(kClay,_clay);
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
 		Enable(kSamples, !stopping && !_iprUseFinal);
@@ -1760,9 +1775,9 @@ class PreviewDialog final : public GeDialog
 		Enable(kInteractiveEdge, !stopping);
 		Enable(kInteractiveSamples, !stopping);
 		Enable(kInputResolution, !stopping);
-		Enable(kValidate, busy && !stopping && !held && !_clay && !InterlockedCompareExchange(&_workerFault, 0, 0) && _life.state != preview::State::ReloadRequired);
+		Enable(kValidate, busy && !stopping && !held && !_clay && !cxplat::CompareExchange(&_workerFault, 0, 0) && _life.state != preview::State::ReloadRequired);
 		Enable(kScale, !stopping);
-		Enable(kClay, !stopping && !held && !InterlockedCompareExchange(&_workerFault, 0, 0));
+		Enable(kClay, !stopping && !held && !cxplat::CompareExchange(&_workerFault, 0, 0));
 		Enable(kCameraMode, !stopping);
 		Enable(kWorker, !busy && !stopping);
 		Enable(kBrowse, !busy && !stopping);
@@ -1811,8 +1826,8 @@ class PreviewDialog final : public GeDialog
 		if (_clay) state += " | Clay: user shaders deferred"_s;
 		if(!desynced && _live)
 		{
-			const auto request=UInt64(InterlockedCompareExchange64(&_pauseRequest,0,0));
-			const auto ack=UInt64(InterlockedCompareExchange64(&_pauseAck,0,0));
+			const auto request=UInt64(cxplat::CompareExchange64(&_pauseRequest,0,0));
+			const auto ack=UInt64(cxplat::CompareExchange64(&_pauseAck,0,0));
 			const Bool wanted=(request&1)!=0;
 			if(request!=ack)state+=wanted?" | Pause requested (waiting for worker)"_s:" | Resume requested (waiting for worker)"_s;
 			else if(wanted)state+=" | Paused (current Cycles work may finish)"_s;
@@ -1829,14 +1844,14 @@ class PreviewDialog final : public GeDialog
 	{
 		if (_stopReason == reason && (_stopRequested || _reloadRequested)) return;
 		_stopReason = reason;
-		if (!_stopSince) _stopSince = GetTickCount64();
+		if (!_stopSince) _stopSince = cxplat::NowMilliseconds();
 		_reloadRequested = reason == StopReason::Reload;
 		_stopRequested = !_reloadRequested;
 		_live = false;
-		InterlockedExchange(&_acceptCallbacks, 0);
-		InterlockedExchange64(&_pauseRequest,0);InterlockedExchange64(&_pauseAck,0);
-		InterlockedExchange(&_pauseAvailable,0);InterlockedExchange(&_pauseUiDirty,1);
-		InterlockedExchange(&_ackReady, 0);
+		cxplat::Exchange(&_acceptCallbacks, 0);
+		cxplat::Exchange64(&_pauseRequest,0);cxplat::Exchange64(&_pauseAck,0);
+		cxplat::Exchange(&_pauseAvailable,0);cxplat::Exchange(&_pauseUiDirty,1);
+		cxplat::Exchange(&_ackReady, 0);
 		_suppressFrames = true;
 		_displayActive = false;
 		_sourceDocument = nullptr;
@@ -1859,7 +1874,7 @@ class PreviewDialog final : public GeDialog
 	}
 	void ReportStopWait(const char *part)
 	{
-		const ULONGLONG now = GetTickCount64();
+		const UInt64 now = cxplat::NowMilliseconds();
 		if (_stopSince && now - _stopSince >= 2000 && now - _lastStopReport >= 1000)
 		{
 			_lastStopReport = now;
@@ -1901,9 +1916,9 @@ class PreviewDialog final : public GeDialog
 		DeleteObj(_ocio);
 		BaseDocument::Free(_scene);
 	}
-	Bool Publish(ULONGLONG allowanceUs)
+	Bool Publish(UInt64 allowanceUs)
 	{
-		const ULONGLONG started = MonotonicUs();
+		const UInt64 started = MonotonicUs();
 		if (!_displayActive)
 		{
 			if (!_prepare.Take(_displayFrame))
@@ -1980,7 +1995,7 @@ class PreviewDialog final : public GeDialog
 			_displayActive = false;
 			return true;
 		}
-		if (!TryAcquireSRWLockExclusive(&_area.bitmapLock))
+		if (!_area.bitmapLock.TryLock())
 			return true;
 		BaseBitmap *previous = _area.bitmap.Disconnect();
 		_area.bitmap.Assign(_backBitmap.Disconnect());
@@ -1990,7 +2005,7 @@ class PreviewDialog final : public GeDialog
 		_area.bitmapSequence = _displaySequence;
 		_area.bitmapEpoch = _displayEpoch;
 		_area.bitmapSceneRevision = _displayScene; _area.bitmapPresentation=_displayPresentation;
-		ReleaseSRWLockExclusive(&_area.bitmapLock);
+		_area.bitmapLock.Unlock();
         _displayFrame=nullptr; // Release the previous RGBA outside the drawing lock.
 		Trace(kTraceBitmapCommit,
 					nullptr,
@@ -2020,7 +2035,7 @@ class PreviewDialog final : public GeDialog
 		ShowState();
 		if (!_firstFrameMs)
 		{
-			_firstFrameMs = GetTickCount64() - _renderStarted;
+			_firstFrameMs = cxplat::NowMilliseconds() - _renderStarted;
 			SetString(kStatus, "Live IPR active."_s);
 		}
 		return true;
@@ -2071,6 +2086,7 @@ class PreviewDialog final : public GeDialog
 		{
 			String folder;
 			GetString(kWorker, folder);
+#if defined(_WIN32)
 			maxon::Utf16CharBuffer wide;
 			folder.GetUtf16(wide) iferr_return;
 			if (wide.GetCount() >= 16000)
@@ -2080,8 +2096,17 @@ class PreviewDialog final : public GeDialog
 			_directory[wide.GetCount()] = 0;
 			if (!_directory[0] || swprintf_s(_executable, L"%s\\cinecycles_worker.exe", _directory) < 0 ||
 					GetFileAttributesW(_executable) == INVALID_FILE_ATTRIBUTES)
+#else
+			const Int32 utf8 = folder.GetCString(_directory, sizeof(_directory), STRINGENCODING::UTF8);
+			if (utf8 <= 0 || utf8 >= Int32(sizeof(_directory)) - 1 || !runtime::HasWorker(_directory) ||
+					!runtime::WorkerExecutablePath(_directory, _executable, sizeof(_executable)))
+#endif
 			{
+#if defined(_WIN32)
 				SetString(kStatus, "Select the folder containing cinecycles_worker.exe."_s);
+#else
+				SetString(kStatus, "Select the folder containing cinecycles_worker."_s);
+#endif
 				return false;
 			}
 			if (!runtime::RememberWorkerFolder(_directory))
@@ -2113,25 +2138,25 @@ class PreviewDialog final : public GeDialog
 		}
 		_life.BeginFullLoad();
 		_sessionDocument = active;
-		InterlockedExchange64(&_sessionEpoch, LONG64(_life.epoch));
+		cxplat::Exchange64(&_sessionEpoch, cxplat::Atomic64(_life.epoch));
   FeedbackContext feedbackContext;feedbackContext.document=active->GetDocumentName().GetString();feedbackContext.epoch=_life.epoch;
   feedbackContext.document.GetCString(_feedbackDocument,sizeof(_feedbackDocument),STRINGENCODING::UTF8);
   FeedbackSession(feedbackContext.document,feedbackContext.epoch);
   Feedback(FeedbackLevel::Info,"plugin.identity"_s,String("plugin=" CINECYCLES_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1"),feedbackContext);
-  Feedback(FeedbackLevel::Info,String("worker.identity"),String("worker=unknown (awaiting handshake) executable=")+String(reinterpret_cast<const maxon::Utf16Char*>(_executable)),feedbackContext);
+  Feedback(FeedbackLevel::Info,String("worker.identity"),String("worker=unknown (awaiting handshake) executable=")+PathText(_executable),feedbackContext);
 		_revision = 0;
-		InterlockedExchange64(&g_trace.epoch, LONG64(_life.epoch));
-		InterlockedExchange64(&g_trace.sceneRevision, 0);
+		cxplat::Exchange64(&g_trace.epoch, cxplat::Atomic64(_life.epoch));
+		cxplat::Exchange64(&g_trace.sceneRevision, 0);
 		_pixelRevision = 0;
 		_pixelEpoch = 0;
 		_incomingEpoch = 0;
 		_receivedSequence = 0;
-		InterlockedExchange(&_ackReady, 0);
-		InterlockedExchange64(&_ackScene, 0);
-		InterlockedExchange64(&_ackRender, 0);
+		cxplat::Exchange(&_ackReady, 0);
+		cxplat::Exchange64(&_ackScene, 0);
+		cxplat::Exchange64(&_ackRender, 0);
 		Trace(kTraceEpoch);
 		ShowState();
-		const ULONGLONG started = GetTickCount64();
+		const UInt64 started = cxplat::NowMilliseconds();
 		Trace(kTraceCaptureBegin);
 		ReleaseScene();
 		_captureStage = "editor task synchronization";
@@ -2140,14 +2165,14 @@ class PreviewDialog final : public GeDialog
 		// Begin is restricted to explicit Start/Reload outside any drawing context;
 		// this barrier is never part of Draw, Timer polling or camera-only deltas.
 		captureGuard.refreshEditor = true;
-		ULONGLONG phaseStarted = GetTickCount64();
+		UInt64 phaseStarted = cxplat::NowMilliseconds();
 		Trace(kTraceEditorStopBegin);
 		StopAllThreads();
-		Trace(kTraceEditorStopEnd, nullptr, 0, 0, Int32(Min(GetTickCount64() - phaseStarted, 2147483647ull)));
-		const ULONGLONG cloneStarted = GetTickCount64();
+		Trace(kTraceEditorStopEnd, nullptr, 0, 0, Int32(Min(cxplat::NowMilliseconds() - phaseStarted, 2147483647ull)));
+		const UInt64 cloneStarted = cxplat::NowMilliseconds();
 		_captureStage = "document clone";
 		_scene = static_cast<BaseDocument *>(active->GetClone(COPYFLAGS::NONE, nullptr));
-		_cloneMs = GetTickCount64() - cloneStarted;
+		_cloneMs = cxplat::NowMilliseconds() - cloneStarted;
 		if (!_scene)
 			return false;
 		_captureStage = "color management";
@@ -2166,10 +2191,10 @@ class PreviewDialog final : public GeDialog
 		if (!_mailbox.Begin(_life.epoch, quality))
 			return false;
 		_captureStage = "document evaluation";
-		phaseStarted = GetTickCount64();
+		phaseStarted = cxplat::NowMilliseconds();
 		Trace(kTraceEvaluationBegin);
 		const Bool evaluated = active->ExecutePasses(nullptr, true, true, true, BUILDFLAGS::NONE);
-		Trace(kTraceEvaluationEnd, nullptr, 0, 0, evaluated ? Int32(Min(GetTickCount64() - phaseStarted, 2147483647ull)) : -1);
+		Trace(kTraceEvaluationEnd, nullptr, 0, 0, evaluated ? Int32(Min(cxplat::NowMilliseconds() - phaseStarted, 2147483647ull)) : -1);
 		if (!evaluated)
 			return false;
 		String error;
@@ -2184,32 +2209,32 @@ class PreviewDialog final : public GeDialog
 		Trace(kTraceSnapshotReady);
 		_captureStage = "worker transport startup";
 		_sourceDocument = active;
-		_exportMs = GetTickCount64() - started - _cloneMs;
+		_exportMs = cxplat::NowMilliseconds() - started - _cloneMs;
 		_hasFrame = false;
 		_displayActive = _displayFailed = _joined = _stopRequested = false;
 		_displayRow = 0;
 		_maxDisplayMs = _firstFrameMs = 0;
-		_renderStarted = GetTickCount64();
+		_renderStarted = cxplat::NowMilliseconds();
 		_workerError[0] = 0;
 		_workerFaultShown = false;
-		InterlockedExchange(&_workerFault, 0);
-		InterlockedExchange64(&_pauseRequest,0);InterlockedExchange64(&_pauseAck,0);
-		InterlockedExchange(&_pauseAvailable,0);InterlockedExchange(&_pauseUiDirty,1);
+		cxplat::Exchange(&_workerFault, 0);
+		cxplat::Exchange64(&_pauseRequest,0);cxplat::Exchange64(&_pauseAck,0);
+		cxplat::Exchange(&_pauseAvailable,0);cxplat::Exchange(&_pauseUiDirty,1);
 		_displayPixels.Reset();
 		_displayFrame=nullptr;
 		_sourceStamp = Stamp(active);
 		_sourceTime = active->GetTime();
 		_notificationDirty = false;
 		_pixels.Reset();
-		InterlockedExchange(&_finished, 0);
-		InterlockedExchange(&_frameReady, 0);
-		InterlockedExchange(&_samplesDone, 0);
+		cxplat::Exchange(&_finished, 0);
+		cxplat::Exchange(&_frameReady, 0);
+		cxplat::Exchange(&_samplesDone, 0);
 		_thread = maxon::ThreadRef::Create(
 			[this]() -> maxon::Result<void>
 			{
 				finally
 				{
-					InterlockedExchange(&_finished, 1);
+					cxplat::Exchange(&_finished, 1);
 					SpecialEventAdd(kCinecyclesPreviewEventId);
 				};
 				client::Options options{};
@@ -2245,10 +2270,10 @@ class PreviewDialog final : public GeDialog
 			}) iferr_return;
 		if (!_prepare.Start(_view))
 			return false;
-		InterlockedExchange(&_acceptCallbacks, 1);
+		cxplat::Exchange(&_acceptCallbacks, 1);
 		iferr (_thread.Start())
 		{
-			InterlockedExchange(&_acceptCallbacks, 0);
+			cxplat::Exchange(&_acceptCallbacks, 0);
 			_prepare.Shutdown();
 			return false;
 		}
@@ -2332,9 +2357,9 @@ class PreviewDialog final : public GeDialog
 	void Observe(Int32 source)
 	{
 		if(PauseHeld())return; // Resume observes current document; no hidden capture/reset while paused.
-		if (InterlockedCompareExchange(&_workerFault, 0, 0) || !_live || !_sourceDocument || _capturing || _reloadRequested || _stopRequested)
+		if (cxplat::CompareExchange(&_workerFault, 0, 0) || !_live || !_sourceDocument || _capturing || _reloadRequested || _stopRequested)
 			return;
-		const ULONGLONG now = GetTickCount64();
+		const UInt64 now = cxplat::NowMilliseconds();
 		const Bool motionOnly = source == 1 || !GeIsMainThreadAndNoDrawThread();
 		auto& lastPoll = motionOnly ? _lastMotionPoll : _lastScenePoll;
 		if (now - lastPoll < 80)
@@ -2431,7 +2456,7 @@ class PreviewDialog final : public GeDialog
 	}
 	void PumpWorkerFault()
 	{
-		if (!GeIsMainThreadAndNoDrawThread() || _workerFaultShown || InterlockedCompareExchange(&_workerFault, 0, 0) != 2)
+		if (!GeIsMainThreadAndNoDrawThread() || _workerFaultShown || cxplat::CompareExchange(&_workerFault, 0, 0) != 2)
 			return;
 		_workerFaultShown = true;
 		_live = false;
@@ -2445,7 +2470,7 @@ class PreviewDialog final : public GeDialog
 	{
 		if (!AcceptCallbacks())
 		{
-			InterlockedExchange(&_ackReady, 0);
+			cxplat::Exchange(&_ackReady, 0);
 			return;
 		}
 		const int validation = _mailbox.ValidationResult();
@@ -2455,9 +2480,9 @@ class PreviewDialog final : public GeDialog
 			SetString(kStatus, "Validation passed: native Cycles state matches a fresh full export."_s);
 		else if (validation == 2)
 			SetString(kStatus, "Scene changed after reference capture. Retry validation when idle."_s);
-		if (InterlockedExchange(&_ackReady, 0) && AcceptCallbacks())
+		if (cxplat::Exchange(&_ackReady, 0) && AcceptCallbacks())
 		{
-			_revision = UInt64(InterlockedCompareExchange64(&_ackRender, 0, 0));
+			_revision = UInt64(cxplat::CompareExchange64(&_ackRender, 0, 0));
 			_life.WorkerApplied();
 			if (_mailbox.HasSceneChanges())
 				_life.BeginApply();
@@ -2466,15 +2491,15 @@ class PreviewDialog final : public GeDialog
 	}
 	void PumpPresentation()
 	{
-		if (InterlockedCompareExchange(&_workerFault, 0, 0) || (_suppressFrames && _pending) || _stopRequested || _displayFailed ||
+		if (cxplat::CompareExchange(&_workerFault, 0, 0) || (_suppressFrames && _pending) || _stopRequested || _displayFailed ||
 				(!_displayActive && !_prepare.Ready()))
 			return;
-		const ULONGLONG start = MonotonicUs();
-		const ULONGLONG allowance = _displayBudget.Remaining(start, MouseHeld());
+		const UInt64 start = MonotonicUs();
+		const UInt64 allowance = _displayBudget.Remaining(start, MouseHeld());
 		if (!allowance)
 			return;
 		const Bool ok = Publish(allowance);
-		const ULONGLONG spent = MonotonicUs() - start;
+		const UInt64 spent = MonotonicUs() - start;
 		_displayBudget.Charge(spent); // Shared by every Draw and Timer invocation.
 		_maxDisplayMs = Max(_maxDisplayMs, (spent + 999) / 1000);
 		Trace(kTraceBudgetSlice,
@@ -2552,7 +2577,7 @@ class PreviewDialog final : public GeDialog
 				Feedback(FeedbackLevel::Info, "worker.identity"_s, "worker=not started (scene preparation failed)"_s, failure);
 			TraceCaptureFailure(String("Preview stage=") + String(_captureStage) + String("\n") + reason);
 			_live = false;
-			InterlockedExchange(&_acceptCallbacks, 0);
+			cxplat::Exchange(&_acceptCallbacks, 0);
 			_sessionDocument = nullptr;
 			_life.Fail();
 			if (_pending)
@@ -2601,13 +2626,14 @@ public:
 			const Int32 action[4] = { kRender, kStop, kReload, kValidate };
 			return Command(action[subid - 1], BaseContainer());
 		}
-		wchar_t folder[MAX_PATH]{}, path[MAX_PATH]{};
-		if (!GetTempPathW(MAX_PATH, folder))
+		const String folder = diagnostics::TempDirectory();
+		if (folder.IsEmpty())
 			return false;
+		const String pid = String::IntToString(Int64(cxplat::CurrentProcessId()));
 		if (subid == 5)
 		{
-			swprintf_s(path, L"%sCinecycles-preview-%lu.png", folder, GetCurrentProcessId());
-            return _hasFrame && SavePreparedPng(PublishedFrame(),Filename(String(reinterpret_cast<const maxon::Utf16Char *>(path))));
+			const String path = folder + String("Cinecycles-preview-") + pid + String(".png");
+            return _hasFrame && SavePreparedPng(PublishedFrame(),Filename(path));
 		}
 		if (subid == 6)
 		{
@@ -2628,49 +2654,41 @@ public:
 			for (Int32 i = 0; i < 2; ++i)
 			{
 				const Bytes& data = i ? local : legacy;
-				swprintf_s(
-					path, L"%sCinecycles-reference-%lu-%s.bin", folder, GetCurrentProcessId(), i ? L"local" : L"baked");
-				HANDLE file = CreateFileW(
-					path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-				if (file == INVALID_HANDLE_VALUE)
-					return false;
-				DWORD written = 0;
-				const Bool ok = WriteFile(file, data.GetFirst(), DWORD(data.GetCount()), &written, nullptr) &&
-												written == DWORD(data.GetCount());
-				CloseHandle(file);
-				if (!ok)
+				const String path = folder + String("Cinecycles-reference-") + pid + String(i ? "-local.bin" : "-baked.bin");
+				diagnostics::File file;
+				if (!file.Open(path, false) || !file.Write(data.GetFirst(), Int(data.GetCount())))
 					return false;
 			}
 			return true;
 		}
 		if (subid == 7)
 		{
-			swprintf_s(path, L"%sCinecycles-state-%lu.txt", folder, GetCurrentProcessId());
-			FILE *file = nullptr;
-			if (_wfopen_s(&file, path, L"wb") || !file)
+			const String path = folder + String("Cinecycles-state-") + pid + String(".txt");
+			diagnostics::File file;
+			if (!file.Open(path, false))
 				return false;
 			String status;
 			GetString(kStatus, status);
-			auto utf8 = status.GetCStringCopy(STRINGENCODING::UTF8);
-			fprintf(file,
+			char text[1024]{};
+			const int size = snprintf(text,
+							sizeof(text),
 							"build=%s\nepoch=%llu\nscene=%llu\nrender=%llu\nbitmap_scene=%llu\nbitmap_render=%"
 							"llu\nsequence=%llu\npending=%d\nstate=%d\n",
 							CINECYCLES_BUILD_ID,
-							_life.epoch,
-							UInt64(InterlockedCompareExchange64(&_ackScene, 0, 0)),
-							_revision,
-							_area.bitmapSceneRevision,
-							_area.bitmapRevision,
-							_area.bitmapSequence,
+							(unsigned long long)_life.epoch,
+							(unsigned long long)UInt64(cxplat::CompareExchange64(&_ackScene, 0, 0)),
+							(unsigned long long)_revision,
+							(unsigned long long)_area.bitmapSceneRevision,
+							(unsigned long long)_area.bitmapRevision,
+							(unsigned long long)_area.bitmapSequence,
 							Int32(_pending),
 							Int32(_life.state));
-			if (utf8)
-			{
-				fprintf(file, "status=%s\n", utf8);
-				DeleteMem(utf8);
-			}
-			fclose(file);
-			return true;
+			if (size <= 0 || !file.Write(text, Int(size < int(sizeof(text)) ? size : int(sizeof(text)) - 1)))
+				return false;
+			const String line = String("status=") + status + String("\n");
+			char utf8[16384]{};
+			const Int32 bytes = line.GetCString(utf8, sizeof(utf8), STRINGENCODING::UTF8);
+			return bytes >= 0 && file.Write(utf8, bytes);
 		}
 		return false;
 	}
@@ -2682,7 +2700,7 @@ public:
 		Service(1);
 		if (!_pending || !_live || !IsOpen() || !MouseHeld())
 			return;
-		const ULONGLONG now = GetTickCount64();
+		const UInt64 now = cxplat::NowMilliseconds();
 		if (now - _lastRedrawProbe >= 100)
 		{
 			_lastRedrawProbe = now;
@@ -2697,7 +2715,7 @@ public:
 	void Shutdown()
 	{
 		SaveTrace();
-		InterlockedExchange(&_acceptCallbacks, 0);
+		cxplat::Exchange(&_acceptCallbacks, 0);
 		_sessionDocument = nullptr;
 		_live = false;
 		_reloadRequested = false;
@@ -2722,9 +2740,9 @@ public:
 		_displayPixels.Reset();
 		_displayFrame=nullptr;
         _hasFrame=false;
-        AcquireSRWLockExclusive(&_area.bitmapLock);
+        _area.bitmapLock.Lock();
         _area.frame=nullptr;if(_area.bitmap)_area.bitmap->FlushAll();
-        ReleaseSRWLockExclusive(&_area.bitmapLock);
+        _area.bitmapLock.Unlock();
 		_payload.Reset();
 	}
 	Bool AskClose() override
@@ -2940,9 +2958,9 @@ public:
         SetRightPanelVisible(_rightPanelVisible);
         UpdateFeedbackButton();
 
-		wchar_t directory[16000]{};
+		client::PathChar directory[16000]{};
 		if (runtime::ResolveWorkerFolder(directory, 16000))
-			SetString(kWorker, String(reinterpret_cast<const maxon::Utf16Char *>(directory)));
+			SetString(kWorker, PathText(directory));
 		Controls(_pending);
 		ShowState();
 		SetString(kStatus, "Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
@@ -2955,15 +2973,15 @@ public:
         if(id==kPause)
         {
             if(!_pending || !_live || _stopRequested || _reloadRequested || !AcceptCallbacks() ||
-                !InterlockedCompareExchange(&_pauseAvailable,0,0) || _life.state==preview::State::ReloadRequired)
+                !cxplat::CompareExchange(&_pauseAvailable,0,0) || _life.state==preview::State::ReloadRequired)
             {SetString(kStatus,"Pause is unavailable for the current worker/session."_s);return true;}
-            const auto previous=UInt64(InterlockedCompareExchange64(&_pauseRequest,0,0));
+            const auto previous=UInt64(cxplat::CompareExchange64(&_pauseRequest,0,0));
             if((previous>>1)==preview_control::kMaxSequence)
             {SetString(kStatus,"Pause request sequence exhausted; Reload Scene is required."_s);return true;}
             const Bool wanted=(previous&1)==0;
             const UInt64 request=(((previous>>1)+1)<<1)|(wanted?1ull:0ull);
-            InterlockedExchange64(&_pauseRequest,LONG64(request));
-            InterlockedExchange(&_pauseUiDirty,1);
+            cxplat::Exchange64(&_pauseRequest,cxplat::Atomic64(request));
+            cxplat::Exchange(&_pauseUiDirty,1);
             if(!wanted){_lastScenePoll=0;_notificationDirty=true;}
             PumpPause();SetTimer(20);return true;
         }
@@ -3007,15 +3025,15 @@ public:
 		{
 			if (_capturing || _reloadRequested || _stopRequested || (id == kRender && _pending))
 				return true;
-			if (InterlockedCompareExchange(&g_trace.enabled, 0, 0) == 0)
+			if (cxplat::CompareExchange(&g_trace.enabled, 0, 0) == 0)
 			{
-				AcquireSRWLockExclusive(&g_trace.lock);
+				g_trace.lock.Lock();
 				g_trace.written = 0;
-				ReleaseSRWLockExclusive(&g_trace.lock);
+				g_trace.lock.Unlock();
 				g_captureErrors = String();
 				g_captureErrorsPrinted = g_captureErrorCount = 0;
-				InterlockedExchange64(&g_trace.dropped, 0);
-				InterlockedExchange(&g_trace.enabled, 1);
+				cxplat::Exchange64(&g_trace.dropped, 0);
+				cxplat::Exchange(&g_trace.enabled, 1);
 			}
 			if (_pending)
 			{
@@ -3027,7 +3045,7 @@ public:
 				StartExplicit();
 			}
 		}
-		if (id == kClay && !InterlockedCompareExchange(&_workerFault, 0, 0))
+		if (id == kClay && !cxplat::CompareExchange(&_workerFault, 0, 0))
 		{
 			const Bool next = !_clay;
 			if (_pending)
@@ -3074,7 +3092,7 @@ public:
 			_lastScenePoll = 0; // Next allowed observer captures settings/camera, never calls Begin.
 
         if(id==kOpenRenderSettings){CallCommand(12161);return true;} // Edit Render Settings: shared profile
-		if (id == kValidate && _pending && !_stopRequested && !_reloadRequested && !InterlockedCompareExchange(&_workerFault, 0, 0))
+		if (id == kValidate && _pending && !_stopRequested && !_reloadRequested && !cxplat::CompareExchange(&_workerFault, 0, 0))
 		{
 			_capturing = true;
 			Bytes reference;
@@ -3133,7 +3151,7 @@ public:
             SetTimer(20); // Shared color settings may change while the worker is idle.
 			Trace(id == EVMSG_CHANGE ? kTraceCoreChange : kTraceCoreMove);
 			if (id == EVMSG_ASYNCEDITORMOVE)
-				InterlockedIncrement64(&_coreMoves);
+				cxplat::Increment64(&_coreMoves);
 		}
 		return GeDialog::CoreMessage(id, message);
 	}
@@ -3149,12 +3167,12 @@ public:
 				ReportStopWait("transport thread");
 				return;
 			}
-			if (!InterlockedCompareExchange(&_finished, 0, 0))
+			if (!cxplat::CompareExchange(&_finished, 0, 0))
 				_result = (_stopRequested || _reloadRequested) ? client::Result::Cancelled : client::Result::TransportFailed;
-			InterlockedExchange(&_acceptCallbacks, 0);
-			InterlockedExchange(&_ackReady, 0);
-			InterlockedExchange64(&_pauseRequest,0);InterlockedExchange64(&_pauseAck,0);
-			InterlockedExchange(&_pauseAvailable,0);InterlockedExchange(&_pauseUiDirty,1);
+			cxplat::Exchange(&_acceptCallbacks, 0);
+			cxplat::Exchange(&_ackReady, 0);
+			cxplat::Exchange64(&_pauseRequest,0);cxplat::Exchange64(&_pauseAck,0);
+			cxplat::Exchange(&_pauseAvailable,0);cxplat::Exchange(&_pauseUiDirty,1);
 			_thread = nullptr;
 			_joined = true;
 			Trace(kTraceTransportDone);
@@ -3198,7 +3216,7 @@ public:
 		_displayFrame=nullptr;
 		_pixels.Reset();
 		_payload.Reset();
-		InterlockedExchange(&_frameReady, 0);
+		cxplat::Exchange(&_frameReady, 0);
 		Trace(kTraceCleanupDone, nullptr, 0, _revision, Int32(_stopReason));
 		const Bool reload = _reloadRequested && GetActiveDocument() == _sessionDocument;
 		_sessionDocument = nullptr;
@@ -3242,7 +3260,7 @@ public:
 			_inTick = false;
 		};
         ApplyPendingPanelLayout();
-		InterlockedIncrement64(&_timerTicks);
+		cxplat::Increment64(&_timerTicks);
 		CheckDocumentIdentity();
 		PumpWorkerFault();
 		ConsumeAck();

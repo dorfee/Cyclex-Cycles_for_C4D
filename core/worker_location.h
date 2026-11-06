@@ -2,6 +2,8 @@
 #pragma once
 #if defined(_WIN32)
 #include "platform/windows/worker_location.h"
+#elif defined(__APPLE__)
+#include "platform/darwin/worker_location.h"
 #else
-#error Cyclex Darwin worker location/UTF-8 paths are not implemented yet (B2.2)
+#error Cyclex worker location is implemented for Windows and macOS only
 #endif

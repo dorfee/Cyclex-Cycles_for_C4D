@@ -1,8 +1,75 @@
-# Текущее состояние — 2026-11-05
+# Текущее состояние — 2026-11-06
 
 Только факты реализации/поставки и наблюдения с указанием источника. Задачи и
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
+
+## B2.0 Mac preflight — 2026-11-06
+
+- Рабочая копия macOS: /Users/laptop/Dev/Cyclex-Cycles_for_C4D, ветка codex/macos,
+  remote github.com/dorfee/Cyclex-Cycles_for_C4D (HEAD e557d70 на момент preflight).
+  E:/VIBECODE/Cyclex-macos ниже — прежний Windows worktree этой ветки.
+- Read-only `tools/mac_preflight.sh` (запуск пользователем, отчёт в ignored
+  local/preflight/mac-preflight-20261106-103055.txt): Apple M5 Max (6P+12E CPU,
+  32 GPU cores, Metal 4), 36 ГБ, macOS 26.6.2, диск вне облачной синхронизации.
+- Toolchain: только Command Line Tools (macOS SDK 26.5, Apple clang 21);
+  **полного Xcode нет** (xcodebuild/metal/metallib недоступны). Нет CMake, Git LFS,
+  ninja; Python 3.9.6 только как python3 (команды python нет). Homebrew есть.
+- Cinema 4D 2026.2 и 2027.0 (universal x86_64+arm64), sdk.zip в каталоге каждой
+  версии. Установленная 2026 — 2026.2, а не базовая 2026.3; выбор SDK для Mac
+  (2026.3 отдельно или SDK 2027 с ABI 2026000) не сделан.
+- third_party/cycles = a456b76 (верно). Его lib/macos_arm64: gitlink 5a140a8,
+  checkout пустой (4 КБ) на 3cc5e2a; остальные lib/* подмодули — посторонние
+  ревизии с индексом удалений после копирования. В .git/config локально
+  submodule.third_party/cycles.ignore=dirty, чтобы не коммитить этот мусор.
+- Обновлено пользователем 2026-11-06: Cinema 4D 2026.3.4 (база SDK 2026.3 сохраняется),
+  Xcode установлен, Homebrew git-lfs 3.8.1 и CMake 4.4.5 (SDK preset требует ≥3.30;
+  4.x с Cycles/deps ещё не проверялся). SDK 2027 распакован в ~/Dev/c4d-sdk-2027
+  (ABI 2026000, preset macos_universal_xcode = Xcode, arm64;x86_64) — для сверки API;
+  SDK 2026.3 распакован в ~/Dev/c4d-sdk-2026.3 (ABI 2026000, presets те же, что
+  в 2027). SDK ищет Python через find_package(Python3): системный python3 3.9.6
+  подходит, отдельная команда python не нужна.
+- Повторный preflight 20261106-113346: Cinema 2026.3 подтверждена; cmake/git-lfs
+  найдены; xcode-select всё ещё указывает на Command Line Tools (Xcode не выбран);
+  lib/macos_arm64 не получен — в Cycles .gitmodules у lib/* стоит update=none.
+- Решение пользователя: на macOS переносится только Cyclex RenderView
+  (preview_test.inc); legacy Cyclex IPR (preview_legacy.inc) на Mac не собирается.
+- Ничего не собиралось/не устанавливалось; Cinema не запускалась.
+
+## B2.2 RenderView: переносимые примитивы — исходники 2026-11-06, без сборки
+
+- preview_test.inc: Interlocked*/LONG/SRWLOCK/CreateEvent/GetTickCount64/QPC
+  заменены на core/platform/primitives.h (на Windows те же Interlocked/SRW/Event/
+  GetTickCount64/QPC; на POSIX — __atomic/pthread/CLOCK_MONOTONIC). Алгоритмы,
+  поля и порядок операций не менялись. В primitives добавлены NowMicroseconds,
+  CurrentThreadId, CurrentProcessId для обоих backend.
+- Диагностические файлы (IPR trace CSV/.log, Automation 5–7) пишутся через новый
+  plugin/source/diagnostic_file.h: UTF-8 String пути; Win32 — прежние CreateFileW/
+  GetTempPathW, POSIX — open/write и $TMPDIR. Имя .log теперь строится от того же
+  stem, что и .csv (результат прежний). sprintf_s → snprintf.
+- MouseHeld/WinButtons: Win32 GetAsyncKeyState сохранён; вне Windows MouseHeld
+  берёт SDK GetInputState (только main thread), win_buttons в trace = -1.
+- Пути worker: client::PathChar = wchar_t на Windows (без изменений), UTF-8 char на
+  POSIX; Options.executable/resources и Identity callback используют его. RenderView
+  выбирает путь/имя через #if: Windows-ветка прежняя, macOS — UTF-8 + runtime::HasWorker.
+- Новый core/worker_protocol.h: протокол клиента (HELLO/capabilities, mapped scene,
+  progressive frames/FrameAck, PreviewControl, side packets, Stop) перенесён из
+  windows/worker_client.h Run() без изменения сообщений/проверок/результатов, как
+  шаблон поверх транспорта. **Windows его пока не использует** — прежний Run()
+  не тронут; переключение Windows на общий шаблон — отдельный шаг с regression.
+- core/platform/darwin/worker_client.h: транспорт для шаблона на WorkerSession
+  (posix_spawn, AF_UNIX, shm). Scene upload — host Mapping + Freeze, удерживается до
+  следующей ревизии; frame — OpenRead + Close до ACK; Stop → EOF → bounded wait,
+  exit 0. Приоритет BELOW_NORMAL для progressive на Mac пока не задаётся.
+- core/platform/darwin/worker_location.h: тот же порядок, что на Windows
+  (CINECYCLES_WORKER_DIR → cinecycles.ini [Cinecycles] WorkerDirectory рядом с
+  модулем → worker/, cycles-install/, каталог модуля); имя cinecycles_worker без .exe.
+- Агентом в Linux VM (g++ 11, не Darwin): worker_protocol.h компилируется с mock
+  transport; posix primitives компилируются и выполняются; darwin/worker_location.h
+  проверен на временных файлах (package layout, INI rewrite без дублей с чужими
+  секциями, кириллица и пробелы, отказ относительного пути). Darwin headers и
+  plugin/worker под Xcode не компилировались; worker/main.cpp ещё без Darwin сервера.
+- Ни Windows, ни Mac сборка этих правок не выполнялась; нужна Windows regression.
 
 ## Синхронизация актуальных исходников в macOS — 2026-11-05
 

@@ -106,7 +106,9 @@ host/render/performance запуски и численный memory/latency base
 ## B2 — этапы порта macOS (B2.1/B2.2 частично в исходниках)
 
 Объём и решения — ROADMAP/«B2 — Cyclex для Apple Silicon / Cinema 4D 2027».
-Первая цель — arm64/2027; рабочая папка E:/VIBECODE/Cyclex-macos. Это очередь
+Первая цель — arm64/2027; рабочая папка Mac /Users/laptop/Dev/Cyclex-Cycles_for_C4D
+(прежний Windows worktree E:/VIBECODE/Cyclex-macos). На Mac переносится только
+RenderView; legacy Cyclex IPR не собирается. Это очередь
 реализации, а не разрешение запусков. Общая Windows рабочая папка другого агента
 не меняется; сборки/SDK-generated outputs/установка разделяются между агентами.
 
@@ -120,6 +122,9 @@ host/render/performance запуски и численный memory/latency base
 | B2.5 | Подключить и принять OIDN | DenoiseOIDN=1, реальная доступность/метод в UI; CPU/Metal clean и noisy fixtures, alpha неизменна, auxiliary passes внутренние; unavailable/error без тихого отключения |
 | B2.6 | Подготовить полный runtime и повторяемый Mac build | arm64 .xlib+worker+dylibs/Metal resources/res/licenses/manifest/dSYM; package работает вне build/deps/Homebrew, paths/signatures проверены, pair install/rollback не меняют чужие плагины |
 
+B2.0 preflight 2026-11-06 получен (STATE): M5 Max/36 ГБ/macOS 26.6.2. Открыто до
+первой сборки: полный Xcode 26, CMake 3.30.x, Git LFS, команда python, checkout
+lib/macos_arm64 на 5a140a8 и выбор Cinema SDK (2026.2 установлена, база 2026.3).
 B2.0: актуальные исходники claud3 (HEAD + dirty/new files) перенесены 2026-11-05
 с сохранением macOS OS foundation; source snapshot/backup receipt указан в STATE.
 Локальные revisions сверены, macos_arm64 зависимости ещё не скачаны;

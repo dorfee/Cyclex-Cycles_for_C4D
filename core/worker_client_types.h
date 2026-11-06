@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// Existing callback/options boundary. No SDK or OS headers. Path arguments remain
-// the existing Windows wide API until the explicit UTF-8 path migration in B2.2.
+// Existing callback/options boundary. No SDK or OS headers. Path arguments are
+// the native OS path type: unchanged wchar_t (UTF-16) on Windows, UTF-8 char on POSIX.
 namespace cinecycles::client
 {
+#if defined(_WIN32)
+using PathChar = wchar_t;
+#else
+using PathChar = char;
+#endif
 using Cancelled = bool (*)(void *);
 using Frame = bool (*)(void *, const float *, unsigned, unsigned);
 using Progress = void (*)(void *, unsigned, unsigned);
@@ -18,7 +23,7 @@ using Applied = bool (*)(void *, unsigned long long, unsigned long long, unsigne
 using SceneFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
 using Validated = bool (*)(void*, unsigned long long, unsigned long long, unsigned long long, bool, const char*,unsigned);
 using WaitChanges = void (*)(void *, unsigned);
-using Identity = void (*)(void *, const wchar_t *, const char *, unsigned, unsigned);
+using Identity = void (*)(void *, const PathChar *, const char *, unsigned, unsigned);
 using Error = void (*)(void *, unsigned, const char *, unsigned);
 using AuxFrame=bool (*)(void*,const float*,const float*,unsigned,unsigned);
 using EndRevision=bool (*)(void*);
@@ -28,8 +33,8 @@ using PauseRequest = unsigned long long (*)(void *);
 using PauseApplied = void (*)(void *, unsigned long long);
 struct Options
 {
-	const wchar_t *executable;
-	const wchar_t *resources;
+	const PathChar *executable;
+	const PathChar *resources;
 	const unsigned char *payload;
 	unsigned payload_size;
 	unsigned width, height;

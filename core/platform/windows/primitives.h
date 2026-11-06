@@ -24,6 +24,15 @@ inline Atomic64 CompareExchange64(volatile Atomic64* value,Atomic64 next,Atomic6
 inline Atomic32 Load(const volatile Atomic32* value) {return CompareExchange(const_cast<volatile Atomic32*>(value),0,0);}
 inline Atomic64 Load64(const volatile Atomic64* value) {return CompareExchange64(const_cast<volatile Atomic64*>(value),0,0);}
 inline uint64_t NowMilliseconds() {return GetTickCount64();}
+inline uint64_t NowMicroseconds() {
+ LARGE_INTEGER counter,frequency;
+ if(!QueryPerformanceCounter(&counter)||!QueryPerformanceFrequency(&frequency)||frequency.QuadPart<=0)return 0;
+ return uint64_t(counter.QuadPart/frequency.QuadPart)*1000000ull+
+  uint64_t(counter.QuadPart%frequency.QuadPart)*1000000ull/uint64_t(frequency.QuadPart);
+}
+inline void SleepMilliseconds(unsigned milliseconds) {Sleep(milliseconds);}
+inline uint64_t CurrentThreadId() {return GetCurrentThreadId();}
+inline uint64_t CurrentProcessId() {return GetCurrentProcessId();}
 inline void* Allocate(size_t bytes,bool zero=false) {return HeapAlloc(GetProcessHeap(),zero?HEAP_ZERO_MEMORY:0,bytes);}
 inline void* Reallocate(void* memory,size_t bytes) {return memory?HeapReAlloc(GetProcessHeap(),0,memory,bytes):Allocate(bytes);}
 inline void Deallocate(void* memory) {if(memory)HeapFree(GetProcessHeap(),0,memory);}
