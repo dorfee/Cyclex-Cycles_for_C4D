@@ -466,7 +466,7 @@ private:
             ok=ok && _icons[slot][t] && _icons[slot][t]->Init(folder+(String(GlyphName(glyph))+String("_")+String(tones[t])+String(".png")))==IMAGERESULT::OK;
         _iconGlyph[slot]=glyph;_iconOk[slot]=ok;
     }
-    BaseBitmap* GlyphIcon(Tone tone) const {
+    BaseBitmap* GlyphIcon(Tone tone) {
         for(Int slot=0;slot<2;++slot)if(_iconGlyph[slot]==_glyph && _iconOk[slot])return _icons[slot][tone];
         return nullptr;
     }
