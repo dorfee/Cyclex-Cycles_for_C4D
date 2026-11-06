@@ -29,7 +29,8 @@
   camera_update, scene_delta_model, delta_mailbox расширены до Metal=2 (нужна
   пересборка и worker, и плагина). Выбор устройства без Cyclex Render Settings в
   документе хранится в панели (раньше откатывался на значение по умолчанию).
-  Кнопки ▶/❚❚/■/⟳ перерисованы в стиле прототипа RenderView v2.
+  Кнопки в стиле прототипа RenderView v2: ▶ и ❚❚ объединены в одну (зелёный Play →
+  при рендере Pause на сером фоне → в паузе снова зелёный Play = Resume); ■/⟳ без рамок.
 - tools/build_worker_macos.sh: WITH_CYCLES_DEVICE_METAL=ON, WITH_CYCLES_OPENIMAGEDENOISE=ON
   (OIDN из lib/macos_arm64, dylibs ставит upstream install). Не собрано, не запускалось.
 

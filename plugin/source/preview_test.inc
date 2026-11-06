@@ -444,6 +444,7 @@ private:
     String _label;
     AutoAlloc<BaseBitmap> _off,_on;
     Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false;
+    Int32 _action=0; // command sent on click; 0 = this area's own id
     Glyph _glyph=Glyph::None;
     void Triangle(Int32 x0,Int32 y0,Int32 x1,Int32 cy) { // right-pointing, filled by scanlines
         for(Int32 x=x0;x<=x1;++x){const Int32 half=Int32(Float(x1-x)*(cy-y0)/Max(1,x1-x0)+.5);DrawLine(x,cy-half,x,cy+half);}
@@ -485,7 +486,8 @@ private:
 public:
     void Label(const String& text){_label=text;}
     void SetGlyph(Glyph glyph){_glyph=glyph;}
-    void Primary(Bool value){_primary=value;} // filled accent while it is the next action (Play)
+    void Primary(Bool value){_primary=value;} // Play/Pause toggle: green Play, grey Pause
+    void Action(Int32 id){_action=id;}
     void Selected(Bool value){_selected=value;}
     Bool IsSelected() const {return _selected;}
     void Enabled(Bool value){_enabled=value;}
@@ -504,9 +506,9 @@ public:
                          textCol(.89,.906,.918),muted(.635,.675,.706),off(.29,.322,.353);
             DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
             Vector ink=_enabled?muted:off;
-            if(_primary&&_enabled&&!_selected){RoundFace(accent);ink=accentInk;}
-            else if(_primary&&_selected){RoundFace(raised);ink=textCol;}
-            else if(_selected&&_enabled){RoundFace(accentSoft);ink=accent;}
+            if(_primary&&_glyph==Glyph::Pause){RoundFace(raised);ink=_enabled?textCol:off;}
+            else if(_primary&&_enabled){RoundFace(accent);ink=accentInk;}
+            else if(_selected&&_enabled&&!_primary){RoundFace(accentSoft);ink=accent;}
             DrawGlyph(ink);
             return;
         }
@@ -529,7 +531,7 @@ public:
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
         if(!_enabled)return true;
-        BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,GetId());SendParentMessage(action);return true;
+        BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,_action?_action:GetId());SendParentMessage(action);return true;
     }
 };
 
@@ -1064,7 +1066,7 @@ class PreviewDialog final : public GeDialog
  UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
- SquareViewButton _settingsButton,_playButton,_pauseButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
+ SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
  Bool _denoise=false; // Mirrors render::Denoise of the active Cyclex settings (toolbar toggle).
  Float _imageSplit=.5; // Reference wipe position, 0..1 of the image width.
  Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA
@@ -1770,17 +1772,18 @@ class PreviewDialog final : public GeDialog
 	{
 		const Bool stopping = _stopRequested || _reloadRequested;
 		const Bool held = PauseHeld();
-		Enable(kPause,busy && _live && !stopping && !_closing &&
-			cxplat::CompareExchange(&_pauseAvailable,0,0) && !cxplat::CompareExchange(&_workerFault,0,0) &&
-			_life.state!=preview::State::ReloadRequired);
-		Enable(kRender, !busy && !_live && !stopping);
+		// kRender is the Play/Pause toggle; its own enabled state is drawn, the gadget stays clickable.
 		Enable(kReload, !stopping);
 		Enable(kStop, (busy || _live || _reloadRequested) && !_closing);
 		const Bool paused=(cxplat::CompareExchange64(&_pauseRequest,0,0)&1)!=0;
-		// Pressed states: Play while a session runs and is not paused, Pause while held.
-		ToolState(_playButton,!busy && !_live && !stopping,(busy || _live) && !paused && !stopping);
-		ToolState(_pauseButton,busy && _live && !stopping && !_closing && cxplat::CompareExchange(&_pauseAvailable,0,0) &&
-			!cxplat::CompareExchange(&_workerFault,0,0) && _life.state!=preview::State::ReloadRequired,paused);
+		// One transport toggle as in the RenderView prototype: green Play starts (kRender)
+		// or resumes (kPause); while rendering it becomes Pause on a grey face (kPause).
+		const Bool pauseEnabled=busy && _live && !stopping && !_closing && cxplat::CompareExchange(&_pauseAvailable,0,0) &&
+			!cxplat::CompareExchange(&_workerFault,0,0) && _life.state!=preview::State::ReloadRequired;
+		const Bool idle=!busy && !_live && !stopping;
+		_playButton.SetGlyph(idle || paused || stopping ? SquareViewButton::Glyph::Play : SquareViewButton::Glyph::Pause);
+		_playButton.Action(idle ? kRender : kPause);
+		ToolState(_playButton,idle || pauseEnabled,false);
 		ToolState(_stopButton,(busy || _live || _reloadRequested) && !_closing,false);
 		ToolState(_reloadButton,!stopping,_reloadButton.IsSelected());
 		ToolState(_copyButton,true,false); // CopyImage reports "No preview frame" itself
@@ -2616,8 +2619,8 @@ class PreviewDialog final : public GeDialog
 			String workerFolder;
 			GetString(kWorker, workerFolder);
 			Feedback(FeedbackLevel::Error, "capture.error"_s, String(_captureStage) + String(": ") + reason +
-				String(" | device=") + String::IntToString(chosenDevice) + String(" worker folder=") + (workerFolder.IsEmpty() ? "(empty)"_s : workerFolder) +
-				String(" render settings=") + (FindRenderSettings(GetActiveDocument()) ? "Cyclex"_s : "none (Cyclex is not the active renderer)"_s), failure);
+				String(" | device=") + String::IntToString(chosenDevice) + String(" worker folder=") + (workerFolder.IsEmpty() ? String("(empty)") : workerFolder) +
+				String(" render settings=") + (FindRenderSettings(GetActiveDocument()) ? String("Cyclex") : String("none (Cyclex is not the active renderer)")), failure);
 			if (!_pending)
 				Feedback(FeedbackLevel::Info, "worker.identity"_s, "worker=not started (scene preparation failed)"_s, failure);
 			TraceCaptureFailure(String("Preview stage=") + String(_captureStage) + String("\n") + reason);
@@ -2842,7 +2845,7 @@ public:
         GroupBegin(132,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,3);GroupSpace(6,0);
         GroupBegin(136,BFH_LEFT|BFV_CENTER,5,1,String(),0);GroupSpace(2,0);
         const struct { Int32 id; SquareViewButton* button; SquareViewButton::Glyph glyph; } transport[] = {
-            {kRender,&_playButton,SquareViewButton::Glyph::Play},{kPause,&_pauseButton,SquareViewButton::Glyph::Pause},
+            {kRender,&_playButton,SquareViewButton::Glyph::Play},
             {kStop,&_stopButton,SquareViewButton::Glyph::Stop},{kReload,&_reloadButton,SquareViewButton::Glyph::Reload},
             {kCopyImage,&_copyButton,SquareViewButton::Glyph::Copy}};
         _playButton.Primary(true);
