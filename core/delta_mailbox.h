@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h> // qsort keeps the shared mailbox free of STL/SDK dependencies.
 #include "../shared/scene_delta_wire.h"
+#include "../shared/gpu_backend.h"
 #include "../shared/material_graph_wire.h"
 #include "../shared/scene_limits.h"
 
@@ -477,7 +478,7 @@ public:
 	}
 	bool SetQuality(const Quality& quality)
 	{
-		if (!quality.width || !quality.height || !quality.samples || quality.device > 1 || quality.edge < 64 ||
+		if (!quality.width || !quality.height || !quality.samples || quality.device > cinecycles::backend::kMetal || quality.edge < 64 ||
 				quality.edge > 2048 || !quality.interactiveSamples || quality.interactiveSamples > 64 ||
 				quality.fullResolutionDuringInput > 1)
 			return false;

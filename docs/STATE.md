@@ -21,6 +21,15 @@
 - Плагин: на macOS список CPU/Metal, по умолчанию для новых документов Metal; на
   Windows значения/подписи/умолчание (1, "OptiX") прежние, Windows Run() не менялся.
   Сохранённое значение 1 на Mac не переписывается — показывается отказ, нужен выбор.
+- Сборка пользователем 2026-11-06 (19:39) в Cinema 2027: IPR не стартовал — Begin()
+  молча отклонял device=2 (проверка device>1) и показывал устаревший статус
+  "Select the folder…". Исправлено (исходники, без сборки): Begin принимает CPU и
+  платформенный GPU, каждый отказ пишет свою причину; capture.error дополнен
+  device / worker folder / наличием Cyclex Render Settings. Валидаторы device>1 в
+  camera_update, scene_delta_model, delta_mailbox расширены до Metal=2 (нужна
+  пересборка и worker, и плагина). Выбор устройства без Cyclex Render Settings в
+  документе хранится в панели (раньше откатывался на значение по умолчанию).
+  Кнопки ▶/❚❚/■/⟳ перерисованы в стиле прототипа RenderView v2.
 - tools/build_worker_macos.sh: WITH_CYCLES_DEVICE_METAL=ON, WITH_CYCLES_OPENIMAGEDENOISE=ON
   (OIDN из lib/macos_arm64, dylibs ставит upstream install). Не собрано, не запускалось.
 

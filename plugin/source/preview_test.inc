@@ -443,43 +443,49 @@ public:
 private:
     String _label;
     AutoAlloc<BaseBitmap> _off,_on;
-    Bool _selected=false,_hasIcon=false,_enabled=true;
+    Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false;
     Glyph _glyph=Glyph::None;
     void Triangle(Int32 x0,Int32 y0,Int32 x1,Int32 cy) { // right-pointing, filled by scanlines
         for(Int32 x=x0;x<=x1;++x){const Int32 half=Int32(Float(x1-x)*(cy-y0)/Max(1,x1-x0)+.5);DrawLine(x,cy-half,x,cy+half);}
     }
+    // Icons follow the RenderView prototype (16-unit viewBox, ~14 px at 28 px).
+    Int32 U(Float units,Int32 center) const {return center+Int32((units-8)*Float(Min(GetWidth(),GetHeight()))/32+(units>=8?.5:-.5));}
+    void Box(Float x0,Float y0,Float x1,Float y1) {const Int32 cx=GetWidth()/2,cy=GetHeight()/2;DrawRectangle(U(x0,cx),U(y0,cy),U(x1,cx)-1,U(y1,cy)-1);}
+    void Stroke(Float x0,Float y0,Float x1,Float y1) { // ~1.5 px line
+        const Int32 cx=GetWidth()/2,cy=GetHeight()/2,a=U(x0,cx),b=U(y0,cy),c=U(x1,cx),d=U(y1,cy);
+        DrawLine(a,b,c,d);DrawLine(a+1,b,c+1,d);DrawLine(a,b+1,c,d+1);
+    }
     void DrawGlyph(const Vector& color) {
-        const Int32 w=GetWidth(),h=GetHeight(),cx=w/2,cy=h/2,r=Min(w,h)/4;
+        const Int32 cx=GetWidth()/2,cy=GetHeight()/2;
         DrawSetPen(color);
         switch(_glyph) {
-            case Glyph::Play: Triangle(cx-r+1,cy-r,cx+r+1,cy); break;
-            case Glyph::Pause: DrawRectangle(cx-r,cy-r,cx-r/3-1,cy+r);DrawRectangle(cx+r/3+1,cy-r,cx+r,cy+r); break;
-            case Glyph::Stop: DrawRectangle(cx-r+1,cy-r+1,cx+r-1,cy+r-1); break;
+            case Glyph::Play: Triangle(U(5,cx),U(3.2,cy),U(12.6,cx),U(8,cy)); break;
+            case Glyph::Pause: Box(4.5,3,6.9,13);Box(9.1,3,11.5,13); break;
+            case Glyph::Stop: Box(4,4,12,12); break;
             case Glyph::Reload: {
-                // 300-degree arc with an arrow head at its open end.
-                Int32 px=0,py=0;
-                for(Int32 step=0;step<=20;++step) {
-                    const Float a=PI*(.35+step*(1.65/20)); // radians, clockwise gap at the top-right
-                    const Int32 x=cx+Int32(Cos(a)*r+.5),y=cy-Int32(Sin(a)*r+.5);
-                    if(step){DrawLine(px,py,x,y);DrawLine(px,py+1,x,y+1);}
-                    px=x;py=y;
+                // Arc r=5 from 0 deg clockwise to ~314 deg, arrow corner at its open end.
+                Float px=13,py=8;
+                for(Int32 step=1;step<=24;++step) {
+                    const Float a=PI*2*(314.0/360)*step/24,x=8+5*Cos(a),y=8+5*Sin(a);
+                    Stroke(px,py,x,y);px=x;py=y;
                 }
-                const Int32 ax=cx+Int32(Cos(PI*.35)*r+.5),ay=cy-Int32(Sin(PI*.35)*r+.5);
-                DrawLine(ax,ay,ax-4,ay-1);DrawLine(ax,ay,ax+1,ay+4);
+                Stroke(13,2.5,13,5.5);Stroke(10,5.5,13,5.5);
                 break;
             }
-            case Glyph::Copy: { // two overlapping sheets
-                DrawLine(cx-r,cy-r+2,cx-r,cy+r-2);DrawLine(cx-r,cy-r+2,cx+r-3,cy-r+2);
-                DrawLine(cx-r+3,cy-r+5,cx+r,cy-r+5);DrawLine(cx+r,cy-r+5,cx+r,cy+r+1);
-                DrawLine(cx+r,cy+r+1,cx-r+3,cy+r+1);DrawLine(cx-r+3,cy+r+1,cx-r+3,cy-r+5);
-                break;
-            }
+            case Glyph::Copy: Box(3,5,4.4,13);Box(3,5,10,6.4);Box(6,8,13,9.4);Box(6,12,13,13.4);Box(6,8,7.4,13.4);Box(11.6,8,13,13.4); break;
             default: break;
         }
+    }
+    // Filled face with 1-2 px corner steps (prototype radius 3 px).
+    void RoundFace(const Vector& color) {
+        const Int32 x1=GetWidth()-2,y1=GetHeight()-2;
+        DrawSetPen(color);DrawRectangle(3,1,x1-2,y1);DrawRectangle(1,3,x1,y1-2);DrawRectangle(2,2,x1-1,y1-1);
+        DrawRectangle(3,1,x1-2,1);DrawRectangle(3,y1,x1-2,y1);
     }
 public:
     void Label(const String& text){_label=text;}
     void SetGlyph(Glyph glyph){_glyph=glyph;}
+    void Primary(Bool value){_primary=value;} // filled accent while it is the next action (Play)
     void Selected(Bool value){_selected=value;}
     Bool IsSelected() const {return _selected;}
     void Enabled(Bool value){_enabled=value;}
@@ -491,6 +497,19 @@ public:
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         if(GetWidth()<4 || GetHeight()<4)return;
         OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight()); // (x,y,w,h): full area, no stale last row/column
+        if(_glyph!=Glyph::None) {
+            // Transport icons as in the prototype: no frame on the panel background.
+            // Primary: accent face + dark ink; running: raised face; toggled: soft accent.
+            const Vector accent(0,1,.7686),accentInk(.012,.153,.122),accentSoft(.118,.243,.231),raised(.184,.204,.227),
+                         textCol(.89,.906,.918),muted(.635,.675,.706),off(.29,.322,.353);
+            DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+            Vector ink=_enabled?muted:off;
+            if(_primary&&_enabled&&!_selected){RoundFace(accent);ink=accentInk;}
+            else if(_primary&&_selected){RoundFace(raised);ink=textCol;}
+            else if(_selected&&_enabled){RoundFace(accentSoft);ink=accent;}
+            DrawGlyph(ink);
+            return;
+        }
         const Vector mint(0,1,.7686),base(.075),pressed(.11,.17,.16),edge(.24),text(.8),dim(.38);
         // Clear the whole area first (dialog background), then frame + face.
         DrawSetPen(Vector(.16));DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
@@ -498,8 +517,7 @@ public:
         const Vector face=_selected&&_enabled?pressed:base;
         DrawSetPen(face);DrawRectangle(1,1,GetWidth()-2,GetHeight()-2);
         const Vector ink=!_enabled?dim:(_selected?mint:text);
-        if(_glyph!=Glyph::None) DrawGlyph(ink);
-        else if(_hasIcon) {
+        if(_hasIcon) {
             BaseBitmap* bitmap=_selected?_on:_off;
             const Int32 size=Min(20,Min(GetWidth()-4,GetHeight()-4));
             DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED);
@@ -2044,8 +2062,12 @@ class PreviewDialog final : public GeDialog
 	Bool Begin()
 	{
         PreviewUiPhase(PreviewRoute::RenderViewTest, "capture.begin");
+		SetString(kStatus, String()); // a failure below must not reuse an older status text
 		if (_capturing || _pending || _thread || !GeIsMainThreadAndNoDrawThread())
+		{
+			SetString(kStatus, "Previous IPR session is still active or closing."_s);
 			return false;
+		}
         if(OtherPreviewActive(PreviewRoute::RenderViewTest)) {
             SetString(kStatus,"Stop the other IPR panel before starting this one."_s);return false;
         }
@@ -2117,17 +2139,34 @@ class PreviewDialog final : public GeDialog
 		GetInt32(kScale, divisor);
 		GetInt32(kSamples, samples); samples = EffectiveIprSamples(active, samples);
 		GetInt32(kDevice, device);
-		if (samples < 1 || samples > 1048576 || device < 0 || device > 1)
+		if (samples < 1 || samples > 1048576)
+		{
+			SetString(kStatus, String("IPR samples out of range: ") + String::IntToString(samples));
 			return false;
+		}
+		if (device != cinema::Int32(cinecycles::backend::kCpu) && device != cinema::Int32(cinecycles::backend::kGpu))
+		{
+			SetString(kStatus, String("Select a render device (CPU or ") + String(cinecycles::backend::kGpuName) + String("); stored device=") + String::IntToString(device));
+			return false;
+		}
 		if (divisor != 1 && divisor != 2 && divisor != 4 && divisor != 8)
+		{
+			SetString(kStatus, String("Invalid IPR scale divisor: ") + String::IntToString(divisor));
 			return false;
+		}
 		RenderData *renderData = active->GetActiveRenderData();
 		if (!renderData)
+		{
+			SetString(kStatus, "The document has no active Render Settings."_s);
 			return false;
+		}
 		const Float xres = lux::Real(*renderData, RDATA_XRES, 640),
 								yres = lux::Real(*renderData, RDATA_YRES, 360);
 		if (!(xres > 0 && xres <= 1000000 && yres > 0 && yres <= 1000000))
+		{
+			SetString(kStatus, "Render Settings resolution is out of range."_s);
 			return false;
+		}
 		_width = Max(1, Int32(xres / divisor + 0.5));
 		_height = Max(1, Int32(yres / divisor + 0.5));
 		if (Int64(_width) * _height > 16777216)
@@ -2572,7 +2611,13 @@ class PreviewDialog final : public GeDialog
 			FeedbackContext failure;
 			if (BaseDocument *active = GetActiveDocument()) failure.document = active->GetDocumentName().GetString();
 			failure.epoch = _life.epoch;
-			Feedback(FeedbackLevel::Error, "capture.error"_s, String(_captureStage) + String(": ") + reason, failure);
+			Int32 chosenDevice = -1;
+			GetInt32(kDevice, chosenDevice);
+			String workerFolder;
+			GetString(kWorker, workerFolder);
+			Feedback(FeedbackLevel::Error, "capture.error"_s, String(_captureStage) + String(": ") + reason +
+				String(" | device=") + String::IntToString(chosenDevice) + String(" worker folder=") + (workerFolder.IsEmpty() ? "(empty)"_s : workerFolder) +
+				String(" render settings=") + (FindRenderSettings(GetActiveDocument()) ? "Cyclex"_s : "none (Cyclex is not the active renderer)"_s), failure);
 			if (!_pending)
 				Feedback(FeedbackLevel::Info, "worker.identity"_s, "worker=not started (scene preparation failed)"_s, failure);
 			TraceCaptureFailure(String("Preview stage=") + String(_captureStage) + String("\n") + reason);
@@ -2598,6 +2643,8 @@ class PreviewDialog final : public GeDialog
 		}
 	}
 	Int32 _cameraModeValue = 0;
+	// Device chosen in this panel when the document has no Cyclex render settings to store it.
+	Int32 _deviceChoice = cinema::Int32(cinecycles::backend::kDefault);
 
 public:
  Bool BackendBusy() const {return _pending || _capturing || bool(_thread);}
@@ -2611,7 +2658,7 @@ public:
   SetInt32(kSamples,s.i(render::Samples),1,1048576);_denoise=s.b(render::Denoise);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
-  SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):Int32(cinecycles::backend::kDefault));
+  SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):_deviceChoice);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;SetInt32(kScale,scale<=13?8:scale<=25?4:scale<=50?2:1);
   if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
   Controls(_pending);
@@ -2798,6 +2845,7 @@ public:
             {kRender,&_playButton,SquareViewButton::Glyph::Play},{kPause,&_pauseButton,SquareViewButton::Glyph::Pause},
             {kStop,&_stopButton,SquareViewButton::Glyph::Stop},{kReload,&_reloadButton,SquareViewButton::Glyph::Reload},
             {kCopyImage,&_copyButton,SquareViewButton::Glyph::Copy}};
+        _playButton.Primary(true);
         for(const auto& t:transport){t.button->SetGlyph(t.glyph);AddUserArea(t.id,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(*t.button,t.id);}
         GroupEnd();
         AddSeparatorV(20,BFV_CENTER);
@@ -3073,6 +3121,7 @@ public:
 			_finalCamera = _cameraModeValue == 1;
 			ShowState();
 		}
+        if(id==kDevice)GetInt32(kDevice,_deviceChoice);
         if((id==kScale||id==kSamples||id==kNoise||id==kIprUseFinal||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
           if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
             if(id==kSamples){GetInt32(kSamples,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SAMPLES,value);}

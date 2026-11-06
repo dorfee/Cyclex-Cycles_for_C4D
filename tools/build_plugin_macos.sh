@@ -2,7 +2,8 @@
 # macOS arm64 counterpart of tools/manual_build.ps1 -Target Plugin (B2.2).
 # Official Maxon SDK 2026.3 CMake + Xcode generator, this repository's plugin/ as the
 # only module (custom paths file in build/, the SDK folder is not modified).
-# Produces build/manual-macos/<stamp>/Cyclex/{Cyclex.xlib,res}. Never installs or runs Cinema.
+# Produces build/manual-macos/<stamp>/Cyclex/{Cyclex.xlib,res}; older stamps move to
+# build/manual-macos-backup. Never installs or runs Cinema.
 # Usage (macOS Terminal, repository root):
 #   bash tools/build_plugin_macos.sh                 # SDK at ~/Dev/c4d-sdk-2026.3
 #   C4D_SDK=/path/to/sdk bash tools/build_plugin_macos.sh
@@ -71,4 +72,12 @@ rsync -a --exclude '.DS_Store' "$ROOT/plugin/res/" "$PACKAGE/res/"
 { echo "# result"; echo "$BINARY"; file "$PACKAGE/Cyclex.xlib"; shasum -a 256 "$PACKAGE/Cyclex.xlib"; otool -L "$PACKAGE/Cyclex.xlib"; } >>"$LOG" 2>&1
 file "$PACKAGE/Cyclex.xlib"
 shasum -a 256 "$PACKAGE/Cyclex.xlib"
+# Keep only the newest package in manual-macos; older stamps go to manual-macos-backup.
+BACKUP="$ROOT/build/manual-macos-backup"
+mkdir -p "$BACKUP"
+for old in "$ROOT/build/manual-macos"/*/; do
+  old="${old%/}"; [ "$(basename "$old")" = "$STAMP" ] && continue
+  [ -e "$BACKUP/$(basename "$old")" ] || mv "$old" "$BACKUP/"
+done
+echo "==> Previous packages moved to $BACKUP"
 echo "BUILT macOS plugin package: $PACKAGE (Cyclex.xlib + res) — not installed into Cinema, not run."
