@@ -1,4 +1,4 @@
-# Cyclex (репозиторий Cinecycles)
+# Cyclex (Cycles renderer port for cinema 4d)
 
 Плагин Cycles для Cinema4D, целевые C4D2026.3/2027 Windows x64 и CPU/OptiX,
 SDK-база2026.3. Собственный код GPL-3.0-or-later, готовое закреплённое ядро Cycles.
