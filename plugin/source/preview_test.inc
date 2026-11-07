@@ -1589,10 +1589,10 @@ class PreviewDialog final : public GeDialog
         if(selected==kCustomZoom)AddChild(kZoomMode,kCustomZoom,String::IntToString(percent)+String("%"));
         SetInt32(kZoomMode,selected);
     }
-    // Config source: 0 document, 1 Cinema 4D / Redshift (ACES), 2 bundled Blender / Cycles, 3 custom.
+    // Config source: 0 document, 1 bundled ACES (OpenColorIO), 2 bundled Blender / Cycles, 3 custom.
     void SyncConfigSource() {
         const Filename& config=_viewOptions.config;
-        SetInt32(kConfigSource,!config.IsPopulated()?0:config==presentation::CinemaConfig()?1:config==presentation::BlenderConfig()?2:3);
+        SetInt32(kConfigSource,!config.IsPopulated()?0:config==presentation::AcesConfig()?1:config==presentation::BlenderConfig()?2:3);
         Enable(kConfigSource,_viewOptions.display);
     }
     // Final output: the Cyclex Save Here effect of the active Render Settings.
@@ -1827,11 +1827,11 @@ class PreviewDialog final : public GeDialog
                 if(GetActiveDocument()!=doc){SyncColorControls();SetString(kColorSummary,"Document changed; OCIO config was not applied."_s);return false;}
                 options.config=file;options.displayName=options.viewName=String();}
             if(id==kDocumentConfig){options.config=Filename();options.displayName=options.viewName=String();}
-            if(id==kConfigSource) { // 0 document, 1 Cinema 4D / Redshift, 2 bundled Blender / Cycles, 3 custom file
+            if(id==kConfigSource) { // 0 document, 1 bundled ACES, 2 bundled Blender / Cycles, 3 custom file
                 Int32 source=0;GetInt32(kConfigSource,source);
                 if(source==1 || source==2) {
-                    const Filename config=source==1?presentation::CinemaConfig():presentation::BlenderConfig();
-                    if(!GeFExist(config)){SyncColorControls();SetString(kColorSummary,String(source==1?"Cinema 4D OCIO config not found: ":"Bundled Blender OCIO config is missing: ")+config.GetString());return false;}
+                    const Filename config=source==1?presentation::AcesConfig():presentation::BlenderConfig();
+                    if(!GeFExist(config)){SyncColorControls();SetString(kColorSummary,String(source==1?"Bundled ACES OCIO config is missing: ":"Bundled Blender OCIO config is missing: ")+config.GetString());return false;}
                     options.config=config;
                 } else if(source==3) {
                     Filename file;if(!file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::LOAD,"Select OCIO config"_s)){SyncColorControls();return true;}
@@ -3022,7 +3022,7 @@ public:
         label(150,"Transform"_s);AddCheckbox(kDisplayEnabled,BFH_SCALEFIT,0,0,"Display transform (OFF = linear)"_s);
         label(154,"OCIO config"_s);
         AddComboBox(kConfigSource,BFH_SCALEFIT,160,0);
-        AddChild(kConfigSource,0,"Document"_s);AddChild(kConfigSource,1,"Cinema 4D / Redshift (ACES)"_s);
+        AddChild(kConfigSource,0,"Document"_s);AddChild(kConfigSource,1,"ACES (built-in, as Cinema 4D / Redshift)"_s);
         AddChild(kConfigSource,2,"Blender (AgX, Filmic, Standard)"_s);AddChild(kConfigSource,3,"Custom file..."_s);
         label(151,"Display"_s);AddComboBox(kDisplayName,BFH_SCALEFIT,160,0);
         label(152,"Tone mapping"_s);AddCheckbox(kToneEnabled,BFH_SCALEFIT,0,0,"OCIO view"_s);
@@ -3151,11 +3151,10 @@ public:
 		ShowState();
 		SetStatus("Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
         PreviewUiPhase(PreviewRoute::RenderViewTest, "init.ready");
-        { // Which OCIO config "Cinema 4D / Redshift (ACES)" resolves to on this install.
-            const Filename cinemaConfig=presentation::CinemaConfig();
-            Feedback(FeedbackLevel::Info,"color.cinema_config"_s,String("config=")+(cinemaConfig.IsPopulated()?cinemaConfig.GetString():String("NOT FOUND"))+
-                String(" | resource=")+GeGetC4DPath(C4D_PATH_RESOURCE).GetString()+String(" | startup=")+GeGetStartupPath().GetString()+
-                String(" | look source=")+String::IntToString(_viewOptions.config.IsPopulated()?(_viewOptions.config==cinemaConfig?1:2):0));
+        { // Bundled ACES config used as the Look default.
+            const Filename aces=presentation::AcesConfig();
+            Feedback(FeedbackLevel::Info,"color.aces_config"_s,String(GeFExist(aces)?"found ":"MISSING ")+aces.GetString()+
+                String(" | look source=")+String::IntToString(_viewOptions.config.IsPopulated()?(_viewOptions.config==aces?1:2):0));
         }
 		return true;
 	}

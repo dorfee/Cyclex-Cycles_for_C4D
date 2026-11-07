@@ -27,9 +27,12 @@
 - Time/ETA не идут во время паузы (время паузы вычитается, на каждую ревизию заново).
 - Строка состояния (Live IPR active, Cycles stopped, ошибки) — отдельная область,
   текст прижат вправо к разрешению; readouts шире (600), ETA не обрезается.
-- Look: новый параметр ConfigSource (3911). Нет записи и нет файла (старые сцены и
-  новые) → OCIO Cinema 4D / Redshift (ACES); явный выбор Document сохраняется как 0.
-  Путь Cinema ищется вверх от GeGetStartupPath (на macOS он может быть внутри .app).
+- Look: новый параметр ConfigSource (3911). Нет записи и нет файла (старые и новые
+  сцены) → встроенный ACES; явный выбор Document сохраняется как 0. Поиск конфига в
+  установке Cinema/Redshift не нашёл файл на Mac (причина не выяснена) и заменён:
+  plugin/res/ocio/aces/config.ocio — официальный ACES CG config OpenColorIO (BSD-3,
+  28 КБ, без LUT), вид sRGB / ACES 1.0 - SDR Video как у Cinema + Redshift. Источники
+  ACES/Blender хранятся номером и при чтении указывают на папку плагина этой машины.
 - Final/Denoise/Log: включено = тёмно-серая подложка темнее панели + мятный текст;
   подложка на всю площадь кнопки (убрано кольцо 1 px по краю).
 - Общий UI-код (preview_test.inc, preview_display.h): изменения видны и на Windows;

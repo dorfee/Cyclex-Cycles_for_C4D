@@ -118,7 +118,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  // Shared document presentation, not a second set of worker/profile settings.
  const Int32 ids[]={presentation::CorrectionsEnabled,presentation::DisplayEnabled,presentation::ToneEnabled,presentation::ConfigFile,presentation::DisplayName,presentation::ViewName,presentation::Exposure,presentation::Gamma,presentation::Saturation};
  const Int32 types[]={DTYPE_BOOL,DTYPE_BOOL,DTYPE_BOOL,DTYPE_FILENAME,DTYPE_STRING,DTYPE_STRING,DTYPE_REAL,DTYPE_REAL,DTYPE_REAL};
- const char* names[]={"Color Corrections","Display / output transform","Tone Mapping / OCIO view","OCIO config (empty = document; menu in RenderView Look)","Display name (empty = document)","View name (empty = document)","Exposure EV (before view)","Gamma (before view)","Saturation (before view)"};
+ const char* names[]={"Color Corrections","Display / output transform","Tone Mapping / OCIO view","OCIO config (empty = document; ACES/Blender menu in RenderView Look)","Display name (empty = document)","View name (empty = document)","Exposure EV (before view)","Gamma (before view)","Saturation (before view)"};
  for(Int32 i=0;i<9;++i){
   BaseContainer p=GetCustomDataTypeDefault(types[i]);p.SetString(DESC_NAME,String(names[i]));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
   if(i<3)p.SetBool(DESC_DEFAULT,true);

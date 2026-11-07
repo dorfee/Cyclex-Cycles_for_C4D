@@ -14,7 +14,7 @@ namespace presentation {
 using namespace cinema;
 constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3903,
  ViewName=3904, ConfigFile=3905, Exposure=3906, Gamma=3907, Saturation=3908, Info=3909, CorrectionsEnabled=3910,
- ConfigSource=3911; // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
+ ConfigSource=3911; // 0 document, 1 ACES (bundled), 2 Blender, 3 custom; absent = ACES (default)
 struct Options {
  Bool display=true, tone=true, corrections=true;
  String displayName, viewName;
@@ -26,27 +26,13 @@ struct Options {
  }
 };
 // OCIO configs offered by the Config source menu (paths, so documents stay plain data).
-// Cinema 4D / Redshift: the ACES config Cinema itself installs (same view as Cinema +
-// Redshift, e.g. ACES sRGB); resolved from the running Cinema, never copied.
-inline Filename CinemaConfig() {
- // The Redshift folder sits next to Cinema's resource folder in every install. The
- // startup path is a second route (on macOS it may point inside the .app bundle), so
- // both are walked up a few levels.
- const Filename starts[]={GeGetC4DPath(C4D_PATH_RESOURCE),GeGetStartupPath()};
- for(const Filename& start:starts) {
-  Filename folder=start;
-  for(Int32 level=0;level<6 && folder.IsPopulated();++level) {
-   const Filename config=folder+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
-   if(GeFExist(config))return config;
-   folder=folder.GetDirectory();
-  }
- }
- return Filename();
-}
+// ACES: OpenColorIO-Config-ACES CG config (BSD-3), bundled in res/ocio/aces; same view as
+// Cinema 4D + Redshift (sRGB, ACES 1.0 - SDR Video). No dependency on the Cinema install.
+inline Filename AcesConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"aces"_s+"config.ocio"_s;}
 // Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
 inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
-// New Cyclex Render Settings start on Cinema's OCIO config when it exists.
-inline Options Defaults() {Options o;const Filename cinemaConfig=CinemaConfig();if(GeFExist(cinemaConfig))o.config=cinemaConfig;return o;}
+// New Cyclex Render Settings (and settings that never chose a source) use the bundled ACES config.
+inline Options Defaults() {Options o;const Filename aces=AcesConfig();if(GeFExist(aces))o.config=aces;return o;}
 inline Bool Valid(const Options& o) {
  return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
 }
@@ -68,14 +54,19 @@ inline Options Read(const BaseContainer* bc) {
  Options o; if(!bc)return Defaults(); // no Cyclex settings yet: same defaults as new Render Settings
  o.display=bc->GetBool(DisplayEnabled,true);o.tone=bc->GetBool(ToneEnabled,true);o.corrections=bc->GetBool(CorrectionsEnabled,true);
  o.displayName=bc->GetString(DisplayName);o.viewName=bc->GetString(ViewName);o.config=bc->GetFilename(ConfigFile);
- // Settings saved before ConfigSource existed (or never set) with no file: Cinema default.
- if(!bc->GetDataPointer(ConfigSource) && !o.config.IsPopulated())o.config=Defaults().config;
+ // Settings saved before ConfigSource existed (or never set) with no file: ACES default.
+ // Bundled sources are re-resolved to this machine's plugin folder, so a scene saved on
+ // Windows opens on macOS (and back) with the same Look.
+ const Int32 source=bc->GetInt32(ConfigSource,-1);
+ if(source==1)o.config=AcesConfig();
+ else if(source==2)o.config=BlenderConfig();
+ else if(source<0 && !o.config.IsPopulated())o.config=Defaults().config;
  o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);return o;
 }
 inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
  bc.SetString(DisplayName,o.displayName);bc.SetString(ViewName,o.viewName);bc.SetFilename(ConfigFile,o.config);
- bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==CinemaConfig()?1:o.config==BlenderConfig()?2:3);
+ bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==AcesConfig()?1:o.config==BlenderConfig()?2:3);
  bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
 }
 inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
