@@ -105,7 +105,7 @@ public:
         const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
         if(parameter==cinecycles::presentation::Exposure || parameter==cinecycles::presentation::Gamma || parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
         const auto* doc=node->GetDocument();
-        const cinema::Bool ocio=bc.GetFilename(cinecycles::presentation::ConfigFile).IsPopulated() ||
+        const cinema::Bool ocio=cinecycles::presentation::Read(&bc).config.IsPopulated() ||
           (doc && doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO);
         if(parameter==cinecycles::presentation::ToneEnabled || parameter==cinecycles::presentation::DisplayName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&ocio;
         if(parameter==cinecycles::presentation::ViewName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&bc.GetBool(cinecycles::presentation::ToneEnabled,true)&&ocio;

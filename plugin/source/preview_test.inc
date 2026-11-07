@@ -503,10 +503,10 @@ private:
         }
     }
     // Filled face with 1-2 px corner steps (prototype radius 3 px).
+    // Fills the whole area with 1-2 px corner steps; no edge ring is left in the clear colour.
     void RoundFace(const Vector& color) {
-        const Int32 x1=GetWidth()-2,y1=GetHeight()-2;
-        DrawSetPen(color);DrawRectangle(3,1,x1-2,y1);DrawRectangle(1,3,x1,y1-2);DrawRectangle(2,2,x1-1,y1-1);
-        DrawRectangle(3,1,x1-2,1);DrawRectangle(3,y1,x1-2,y1);
+        const Int32 x1=GetWidth()-1,y1=GetHeight()-1;
+        DrawSetPen(color);DrawRectangle(2,0,x1-2,y1);DrawRectangle(0,2,x1,y1-2);DrawRectangle(1,1,x1-1,y1-1);
     }
 public:
     void Label(const String& text){_label=text;}
@@ -540,9 +540,9 @@ public:
             } else DrawGlyph(ink); // vector fallback if res/icons/transport is missing
             return;
         }
-        // Prototype .btn: off = panel background + muted text (no frame), on = soft accent
-        // face + accent text, disabled = dim text. Off must not look like a lit button.
-        const Vector mint(0,1,.7686),accentSoft(.118,.243,.231),text(.635,.675,.706),dim(.29,.322,.353);
+        // Toggle labels (Final, Denoise, Log): off = panel background + muted text, no frame;
+        // on = dark grey face (darker than the panel) + accent text; disabled = dim text.
+        const Vector mint(0,1,.7686),accentSoft(.118,.125,.137),text(.635,.675,.706),dim(.29,.322,.353);
         DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
         const Bool lit=_selected&&_enabled;
         if(lit)RoundFace(accentSoft);
@@ -577,7 +577,7 @@ public:
         const Int32 s2=Int32(seconds%60);
         return String::IntToString(Int64(minutes))+String(":")+String(s2<10?"0":"")+String::IntToString(s2)+String(".")+String::IntToString(Int32(tenths%10));
     }
-    Bool GetMinSize(Int32& w,Int32& h) override {w=420;h=24;return true;}
+    Bool GetMinSize(Int32& w,Int32& h) override {w=600;h=24;return true;}
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight());
         const Vector accent(0,1,.7686),warn(.91,.741,.471),muted(.635,.675,.706),quiet(.447,.494,.529),textCol(.89,.906,.918),track(.208,.231,.259),fail(.95,.42,.42);
@@ -602,6 +602,22 @@ public:
             text("Time "_s,quiet);text(Clock(elapsedMs),textCol);x+=12;
             if(state==State::Rendering && etaMs){text("ETA "_s,quiet);text(Clock(etaMs),muted);}
         }
+    }
+};
+
+// Status line (Live IPR active, Cycles stopped, errors) drawn right-aligned so it sits
+// against the resolution readout; a message wider than the area starts at the left edge.
+class StatusArea final : public GeUserArea {
+public:
+    String text;
+    Bool GetMinSize(Int32& w,Int32& h) override {w=120;h=24;return true;}
+    void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
+        OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight());
+        DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+        if(text.IsEmpty())return;
+        DrawSetTextCol(Vector(.635,.675,.706),COLOR_TRANS);
+        const Bool fits=DrawGetTextWidth(text)<=GetWidth()-4;
+        DrawText(text,fits?GetWidth()-2:2,GetHeight()/2,(fits?DRAWTEXT_HALIGN_RIGHT:DRAWTEXT_HALIGN_LEFT)|DRAWTEXT_VALIGN_CENTER);
     }
 };
 
@@ -1132,6 +1148,8 @@ class PreviewDialog final : public GeDialog
 	PreviewArea _area;
  HistogramArea _histogram;
  ReadoutArea _readout;
+ StatusArea _statusArea;
+ String _statusText; // last status message; kStatus is the StatusArea
  UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
@@ -1210,6 +1228,8 @@ class PreviewDialog final : public GeDialog
 	volatile cxplat::Atomic32 _frameReady = 0, _samplesDone = 0, _samplesTotal = 0;
 	// Wall clock of the current revision: set when it is queued, closed when samples reach total.
 	volatile cxplat::Atomic64 _revisionStartMs = 0, _revisionEndMs = 0;
+	// Main thread only: time spent paused in the current revision, excluded from Time/ETA.
+	UInt64 _clockRevisionStart = 0, _pausedMs = 0, _pauseSinceMs = 0;
 	cxplat::RwLock _pixelLock;
 	Bool _pending = false;
 	Bool _clay = false;
@@ -1594,10 +1614,10 @@ class PreviewDialog final : public GeDialog
         auto* doc=GetActiveDocument();RenderData* rd=doc?doc->GetActiveRenderData():nullptr;
         if(!rd || FindSaveHere(doc)){UpdateSaveHere();return true;}
         BaseVideoPost* vp=BaseVideoPost::Alloc(kCyclexSaveHereId);
-        if(!vp){SetString(kStatus,"Cyclex Save Here is unavailable."_s);return false;}
-        if(!doc->StartUndo()){BaseVideoPost::Free(vp);SetString(kStatus,"Cannot start Undo; Save Here was not added."_s);return false;}
+        if(!vp){SetStatus("Cyclex Save Here is unavailable."_s);return false;}
+        if(!doc->StartUndo()){BaseVideoPost::Free(vp);SetStatus("Cannot start Undo; Save Here was not added."_s);return false;}
         rd->InsertVideoPostLast(vp);doc->AddUndo(UNDOTYPE::NEWOBJ,vp);doc->EndUndo();EventAdd();
-        UpdateSaveHere();SetString(kStatus,"Added Cyclex Save Here to the active Render Settings; set the path there."_s);
+        UpdateSaveHere();SetStatus("Added Cyclex Save Here to the active Render Settings; set the path there."_s);
         return true;
     }
     // Add Object / Light / Camera tag: the existing tag commands (selected objects, one Undo).
@@ -1608,24 +1628,24 @@ class PreviewDialog final : public GeDialog
     // Copy the displayed frame (display-referred RGB, what the viewer shows) to the clipboard.
     Bool CopyImage() {
         const auto frame=PublishedFrame();
-        if(!_hasFrame || !frame){SetString(kStatus,"No preview frame to copy."_s);return false;}
+        if(!_hasFrame || !frame){SetStatus("No preview frame to copy."_s);return false;}
         const Int32 w=Int32(frame->info.width),h=Int32(frame->info.height);
-        if(frame->rgb.GetCount()!=Int(w)*h*3){SetString(kStatus,"No preview frame to copy."_s);return false;}
+        if(frame->rgb.GetCount()!=Int(w)*h*3){SetStatus("No preview frame to copy."_s);return false;}
         AutoAlloc<BaseBitmap> bitmap;
-        if(!bitmap || bitmap->Init(w,h,24)!=IMAGERESULT::OK){SetString(kStatus,"Cannot allocate the clipboard image."_s);return false;}
+        if(!bitmap || bitmap->Init(w,h,24)!=IMAGERESULT::OK){SetStatus("Cannot allocate the clipboard image."_s);return false;}
         for(Int32 y=0;y<h;++y)bitmap->SetPixelCnt(0,y,w,const_cast<UChar*>(frame->rgb.GetFirst()+Int(y)*w*3),3,COLORMODE::RGB,PIXELCNT::NONE);
         CopyToClipboard(bitmap,kCinecyclesRenderViewTestCommandId);
-        SetString(kStatus,String("Copied ")+String::IntToString(w)+String("x")+String::IntToString(h)+String(" preview to the clipboard."));
+        SetStatus(String("Copied ")+String::IntToString(w)+String("x")+String::IntToString(h)+String(" preview to the clipboard."));
         return true;
     }
     // Reference snapshot: the current composited display frame becomes the reference.
     Bool SnapshotReference() {
         const auto frame=PublishedFrame();
-        if(!_hasFrame || !frame){SetString(kStatus,"Render a frame before taking a snapshot."_s);return false;}
+        if(!_hasFrame || !frame){SetStatus("Render a frame before taking a snapshot."_s);return false;}
         const Int32 w=Int32(frame->info.width),h=Int32(frame->info.height);
         const Bool own=frame->render.GetCount()==Int(w)*h*4;
         if(!own && frame->rgba.GetCount()!=Int(w)*h*4)return false;
-        iferr_scope_handler{SetString(kStatus,String(err.ToString()));return false;};
+        iferr_scope_handler{SetStatus(String(err.ToString()));return false;};
         maxon::StrongRef<presentation::Reference> reference=NewObj(presentation::Reference) iferr_return;
         reference->width=w;reference->height=h;reference->rgba.Resize(Int(w)*h*4) iferr_return;
         const Float32* source=own?frame->render.GetFirst():frame->rgba.GetFirst();Float32* target=reference->rgba.GetFirst();
@@ -1678,11 +1698,11 @@ class PreviewDialog final : public GeDialog
         BaseMaterial* before=doc->GetFirstMaterial();
         // Existing native Add path: graph, end node, validation and its own Undo.
         CallCommand(kCinecyclesStandardMaterialCommandId);
-        if(GetActiveDocument()!=doc){SetString(kStatus,"Document changed; material was not assigned."_s);return true;}
+        if(GetActiveDocument()!=doc){SetStatus("Document changed; material was not assigned."_s);return true;}
         BaseMaterial* material=doc->GetFirstMaterial();
-        if(!material || material==before){SetString(kStatus,"Cyclex material was not created; see Cyclex Feedback / console."_s);return false;}
-        if(!selected->GetCount()){SetString(kStatus,String("Created '")+material->GetName()+String("'. Select objects before Add to assign it."));return true;}
-        if(!doc->StartUndo()){SetString(kStatus,"Cannot start Undo; material was created but not assigned."_s);return false;}
+        if(!material || material==before){SetStatus("Cyclex material was not created; see Cyclex Feedback / console."_s);return false;}
+        if(!selected->GetCount()){SetStatus(String("Created '")+material->GetName()+String("'. Select objects before Add to assign it."));return true;}
+        if(!doc->StartUndo()){SetStatus("Cannot start Undo; material was created but not assigned."_s);return false;}
         Int32 assigned=0;
         for(Int32 i=0;i<selected->GetCount();++i) {
             auto* object=static_cast<BaseObject*>(selected->GetIndex(i));
@@ -1693,7 +1713,7 @@ class PreviewDialog final : public GeDialog
             doc->AddUndo(UNDOTYPE::NEWOBJ,tag);++assigned;
         }
         doc->EndUndo();EventAdd();
-        SetString(kStatus,String("Created '")+material->GetName()+String("' and assigned it to ")+String::IntToString(assigned)+String(" object(s)."));
+        SetStatus(String("Created '")+material->GetName()+String("' and assigned it to ")+String::IntToString(assigned)+String(" object(s)."));
         return true;
     }
     Bool AddSceneObject(Int32 id) {
@@ -1709,7 +1729,7 @@ class PreviewDialog final : public GeDialog
         else if(id==kAddSunSky) {
             // RS Sun & Sky -> Cycles Sky Texture in World; needs Redshift (no native equivalent).
             object=BaseObject::Alloc(Orssky);family="Redshift Sun & Sky"_s;name="Cyclex Sun & Sky"_s;
-            if(!object){SetString(kStatus,"Sun and Sky needs Redshift (RS Sun & Sky object)."_s);return false;}
+            if(!object){SetStatus("Sun and Sky needs Redshift (RS Sun & Sky object)."_s);return false;}
         }
         else {
             // Redshift light first (one Orslight with a type); native light/Sky when
@@ -1729,7 +1749,7 @@ class PreviewDialog final : public GeDialog
             } else {object=BaseObject::Alloc(Osky);family="native Sky"_s;}
             name=id==kAddArea?"Cyclex Area Light"_s:id==kAddSpot?"Cyclex Spot Light"_s:id==kAddSun?"Cyclex Sun"_s:"Cyclex Dome Light"_s;
         }
-        if(!object){SetString(kStatus,"Cannot allocate the object."_s);return false;}
+        if(!object){SetStatus("Cannot allocate the object."_s);return false;}
         object->SetName(name);
         if(id==kAddCamera) {
             // Start from the current view, so the new camera frames what is visible now.
@@ -1740,14 +1760,14 @@ class PreviewDialog final : public GeDialog
             // Sun and Sky (Viewport Widget mode) takes its sun from the object Z axis, like the Sun light.
             object->SetRelPos(Vector(0,500,0));object->SetRelRot(Vector(maxon::PI*.25,-maxon::PI*.3,0)); // afternoon key angle
         }
-        if(!object->MakeTag(tagId)){BaseObject::Free(object);SetString(kStatus,"Cyclex tag plugin is unavailable; nothing was created."_s);return false;}
-        if(!doc->StartUndo()){BaseObject::Free(object);SetString(kStatus,"Cannot start Undo; nothing was created."_s);return false;}
+        if(!object->MakeTag(tagId)){BaseObject::Free(object);SetStatus("Cyclex tag plugin is unavailable; nothing was created."_s);return false;}
+        if(!doc->StartUndo()){BaseObject::Free(object);SetStatus("Cannot start Undo; nothing was created."_s);return false;}
         doc->InsertObject(object,nullptr,nullptr);
         doc->AddUndo(UNDOTYPE::NEWOBJ,object);
         doc->EndUndo();
         doc->SetActiveObject(object,SELECTION_NEW);
         EventAdd();
-        SetString(kStatus,String("Created ")+name+String(" (")+family+String(") with Cyclex tag."));
+        SetStatus(String("Created ")+name+String(" (")+family+String(") with Cyclex tag."));
         return true;
     }
     void UpdateHistogram() {
@@ -1764,18 +1784,18 @@ class PreviewDialog final : public GeDialog
     Bool SavePreview() {
         // Pin before FileSelect: incoming frames or Stop cannot change this image.
         const auto frame=PublishedFrame();
-        if(!_hasFrame || !frame){SetString(kStatus,"No preview frame to save."_s);return false;}
+        if(!_hasFrame || !frame){SetStatus("No preview frame to save."_s);return false;}
         Filename file("Cyclex-preview.png"_s);
         if(!file.FileSelect(FILESELECTTYPE::IMAGES,FILESELECT::SAVE,"Save Cyclex preview PNG (.png)"_s))return true;
-        if(file.GetSuffix()!="png"_s && file.GetSuffix()!="PNG"_s){SetString(kStatus,"Choose a .png filename to save the preview."_s);return false;}
+        if(file.GetSuffix()!="png"_s && file.GetSuffix()!="PNG"_s){SetStatus("Choose a .png filename to save the preview."_s);return false;}
         if(!SavePreparedPng(frame,file)) {
-            SetString(kStatus,"Cannot save preview RGBA PNG."_s);return false;
+            SetStatus("Cannot save preview RGBA PNG."_s);return false;
         }
-        SetString(kStatus,String("Preview saved: ")+file.GetString());return true;
+        SetStatus(String("Preview saved: ")+file.GetString());return true;
     }
     Bool PresentationCommand(Int32 id) {
         if(!GeIsMainThreadAndNoDrawThread())return false;
-        if(_stopRequested || _reloadRequested){SetString(kStatus,"Wait for the current worker to stop before changing the preview."_s);return true;}
+        if(_stopRequested || _reloadRequested){SetStatus("Wait for the current worker to stop before changing the preview."_s);return true;}
         if(id==kSavePreview)return SavePreview();
         if(id==kZoomMode || id==kZoom) {
             // Combo ids: 0 Fit, 1 Fill, 100+percent presets, kCustomZoom = current wheel zoom.
@@ -1789,8 +1809,8 @@ class PreviewDialog final : public GeDialog
         if(!doc)return false;
         if(id==kLoadImage) {
             Filename file;if(!file.FileSelect(FILESELECTTYPE::IMAGES,FILESELECT::LOAD,"Load preview image layer"_s))return true;
-            if(GetActiveDocument()!=doc){SetString(kStatus,"Document changed; image layer was not applied."_s);return false;}
-            iferr(_reference=presentation::LoadReference(file)) {SetString(kStatus,String(err.ToString()));return false;}
+            if(GetActiveDocument()!=doc){SetStatus("Document changed; image layer was not applied."_s);return false;}
+            iferr(_reference=presentation::LoadReference(file)) {SetStatus(String(err.ToString()));return false;}
             _referenceFile=file;SetString(kImageName,file.GetFileString());SetBool(kImageEnabled,true);
         }
         if(id==kClearImage){_reference=nullptr;_referenceFile=Filename();SetString(kImageName,"No image"_s);}
@@ -1841,6 +1861,11 @@ class PreviewDialog final : public GeDialog
         GetFloat(kRenderOpacity,opacity);_view->renderOpacity=opacity/100;
         _displayActive=false;if(!_prepare.SetView(_view))return false;SetTimer(20);return true;
     }
+	void SetStatus(const String& text)
+	{
+		_statusText = text; _statusArea.text = text;
+		if (IsOpen()) _statusArea.Redraw();
+	}
 	void UpdateReadout()
 	{
 		const Int32 done = Int32(cxplat::CompareExchange(&_samplesDone, 0, 0)), total = Int32(cxplat::CompareExchange(&_samplesTotal, 0, 0));
@@ -1852,9 +1877,14 @@ class PreviewDialog final : public GeDialog
 			state = paused ? ReadoutArea::State::Paused : (total > 0 && done >= total) ? ReadoutArea::State::Done : done > 0 ? ReadoutArea::State::Rendering : ReadoutArea::State::Loading;
 		else if (_hasFrame) state = ReadoutArea::State::Done;
 		const UInt64 now = cxplat::NowMilliseconds();
+		if (start != _clockRevisionStart) { _clockRevisionStart = start; _pausedMs = 0; _pauseSinceMs = 0; } // new revision
+		const Bool clockPaused = state == ReadoutArea::State::Paused;
+		if (clockPaused && !_pauseSinceMs) _pauseSinceMs = now;
+		if (!clockPaused && _pauseSinceMs) { _pausedMs += now - _pauseSinceMs; _pauseSinceMs = 0; }
+		const UInt64 stop = end ? end : (_pauseSinceMs ? _pauseSinceMs : now);
 		_readout.state = state; _readout.done = done; _readout.total = total;
 		_readout.timed = start != 0;
-		_readout.elapsedMs = start ? ((end ? end : now) - start) : 0;
+		_readout.elapsedMs = start && stop > start + _pausedMs ? stop - start - _pausedMs : 0;
 		_readout.etaMs = (done > 0 && total > done && start) ? _readout.elapsedMs * UInt64(total - done) / UInt64(done) : 0;
 		if (IsOpen()) _readout.Redraw();
 	}
@@ -1993,7 +2023,7 @@ class PreviewDialog final : public GeDialog
 		if (_stopReason == StopReason::DocumentChanged || _stopReason == StopReason::Close) return;
 		Trace(kTraceDocumentSwitch, nullptr, 0, _revision);
 		RequestStop(StopReason::DocumentChanged);
-		SetString(kStatus, "Document changed; stopping its IPR asynchronously..."_s);
+		SetStatus("Document changed; stopping its IPR asynchronously..."_s);
 	}
 	void ReportStopWait(const char *part)
 	{
@@ -2001,7 +2031,7 @@ class PreviewDialog final : public GeDialog
 		if (_stopSince && now - _stopSince >= 2000 && now - _lastStopReport >= 1000)
 		{
 			_lastStopReport = now;
-			SetString(kStatus, String("Stopping: waiting for ") + String(part) + String(" (") +
+			SetStatus(String("Stopping: waiting for ") + String(part) + String(" (") +
 				String::IntToString(Int64(now - _stopSince)) + String(" ms). Resources are retained until completion."));
 		}
 	}
@@ -2020,7 +2050,7 @@ class PreviewDialog final : public GeDialog
   {Char bytes[16384]{};reason.GetCString(bytes,sizeof(bytes),STRINGENCODING::UTF8);FeedbackWorker(bytes,unsigned(strlen(bytes)),_life.epoch,true,_feedbackDocument);}
   String status = reason;
 		status += " Press Reload Scene; automatic full export is disabled."_s;
-		SetString(kStatus, status);
+		SetStatus(status);
 		ShowState();
 		Controls(_pending);
 	}
@@ -2157,7 +2187,7 @@ class PreviewDialog final : public GeDialog
 		if (!_firstFrameMs)
 		{
 			_firstFrameMs = cxplat::NowMilliseconds() - _renderStarted;
-			SetString(kStatus, "Live IPR active."_s);
+			SetStatus("Live IPR active."_s);
 		}
 		return true;
 	}
@@ -2165,16 +2195,16 @@ class PreviewDialog final : public GeDialog
 	Bool Begin()
 	{
         PreviewUiPhase(PreviewRoute::RenderViewTest, "capture.begin");
-		SetString(kStatus, String()); // a failure below must not reuse an older status text
+		SetStatus(String()); // a failure below must not reuse an older status text
 		if (_capturing || _pending || _thread || !GeIsMainThreadAndNoDrawThread())
 		{
-			SetString(kStatus, "Previous IPR session is still active or closing."_s);
+			SetStatus("Previous IPR session is still active or closing."_s);
 			return false;
 		}
         if(OtherPreviewActive(PreviewRoute::RenderViewTest)) {
-            SetString(kStatus,"Stop the other IPR panel before starting this one."_s);return false;
+            SetStatus("Stop the other IPR panel before starting this one."_s);return false;
         }
-        if(IsFinalRenderActive()){SetString(kStatus,"Final render is active. Start IPR manually after it finishes."_s);return false;}
+        if(IsFinalRenderActive()){SetStatus("Final render is active. Start IPR manually after it finishes."_s);return false;}
 		_capturing = true;
 		_captureStage = "preview settings";
 		struct CaptureGuard
@@ -2199,13 +2229,13 @@ class PreviewDialog final : public GeDialog
 			if (!_pending)
 				ReleaseScene();
 			Controls(_pending);
-			SetString(kStatus, String("Preview stage=") + String(_captureStage) + String(": ") + String(err.ToString()));
+			SetStatus(String("Preview stage=") + String(_captureStage) + String(": ") + String(err.ToString()));
 			return false;
 		};
 		BaseDocument *active = GetActiveDocument();
 		if (!active)
 		{
-			SetString(kStatus, "Open a scene first."_s);
+			SetStatus("Open a scene first."_s);
 			return false;
 		}
 		{
@@ -2228,9 +2258,9 @@ class PreviewDialog final : public GeDialog
 #endif
 			{
 #if defined(_WIN32)
-				SetString(kStatus, "Select the folder containing cinecycles_worker.exe."_s);
+				SetStatus("Select the folder containing cinecycles_worker.exe."_s);
 #else
-				SetString(kStatus, "Select the folder containing cinecycles_worker."_s);
+				SetStatus("Select the folder containing cinecycles_worker."_s);
 #endif
 				return false;
 			}
@@ -2244,37 +2274,37 @@ class PreviewDialog final : public GeDialog
 		GetInt32(kDevice, device);
 		if (samples < 1 || samples > 1048576)
 		{
-			SetString(kStatus, String("IPR samples out of range: ") + String::IntToString(samples));
+			SetStatus(String("IPR samples out of range: ") + String::IntToString(samples));
 			return false;
 		}
 		if (device != cinema::Int32(cinecycles::backend::kCpu) && device != cinema::Int32(cinecycles::backend::kGpu))
 		{
-			SetString(kStatus, String("Select a render device (CPU or ") + String(cinecycles::backend::kGpuName) + String("); stored device=") + String::IntToString(device));
+			SetStatus(String("Select a render device (CPU or ") + String(cinecycles::backend::kGpuName) + String("); stored device=") + String::IntToString(device));
 			return false;
 		}
 		if (divisor != 1 && divisor != 2 && divisor != 4 && divisor != 8)
 		{
-			SetString(kStatus, String("Invalid IPR scale divisor: ") + String::IntToString(divisor));
+			SetStatus(String("Invalid IPR scale divisor: ") + String::IntToString(divisor));
 			return false;
 		}
 		RenderData *renderData = active->GetActiveRenderData();
 		if (!renderData)
 		{
-			SetString(kStatus, "The document has no active Render Settings."_s);
+			SetStatus("The document has no active Render Settings."_s);
 			return false;
 		}
 		const Float xres = lux::Real(*renderData, RDATA_XRES, 640),
 								yres = lux::Real(*renderData, RDATA_YRES, 360);
 		if (!(xres > 0 && xres <= 1000000 && yres > 0 && yres <= 1000000))
 		{
-			SetString(kStatus, "Render Settings resolution is out of range."_s);
+			SetStatus("Render Settings resolution is out of range."_s);
 			return false;
 		}
 		_width = Max(1, Int32(xres / divisor + 0.5));
 		_height = Max(1, Int32(yres / divisor + 0.5));
 		if (Int64(_width) * _height > 16777216)
 		{
-			SetString(kStatus,
+			SetStatus(
 								"Preview exceeds 16 megapixels. Lower Preview scale or Render Settings resolution."_s);
 			return false;
 		}
@@ -2344,7 +2374,7 @@ class PreviewDialog final : public GeDialog
 		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _clay, _ocio, error);
 		if (!_incremental)
 		{
-			SetString(kStatus, error);
+			SetStatus(error);
 			return false;
 		}
 		PrintMaterialDiagnostics();
@@ -2428,7 +2458,7 @@ class PreviewDialog final : public GeDialog
 		ReadCamera(active, active->GetRenderBaseDraw(), false);
 		Controls(true);
 		SetTimer(30);
-		SetString(kStatus, "Cycles rendering..."_s);
+		SetStatus("Cycles rendering..."_s);
 		return true;
 	}
 
@@ -2511,7 +2541,7 @@ class PreviewDialog final : public GeDialog
 		if (active != _sourceDocument)
 		{
 			RequestStop(StopReason::DocumentChanged);
-			SetString(kStatus, "Document changed; stopping its IPR."_s);
+			SetStatus("Document changed; stopping its IPR."_s);
 			return;
 		}
 		if (_life.state == preview::State::ReloadRequired || _life.state == preview::State::Failed)
@@ -2604,7 +2634,7 @@ class PreviewDialog final : public GeDialog
 		_live = false;
 		_suppressFrames = true;
 		_life.Fail();
-		SetString(kStatus, String("Cycles: ") + String(_workerError) + String(". Reload Scene to retry."));
+		SetStatus(String("Cycles: ") + String(_workerError) + String(". Reload Scene to retry."));
 		ShowState();
 		Controls(_pending);
 	}
@@ -2619,9 +2649,9 @@ class PreviewDialog final : public GeDialog
 		if (validation < 0)
 			RequireReload("State validation failed; see console. Reload Scene is required."_s);
 		else if (validation == 1)
-			SetString(kStatus, "Validation passed: native Cycles state matches a fresh full export."_s);
+			SetStatus("Validation passed: native Cycles state matches a fresh full export."_s);
 		else if (validation == 2)
-			SetString(kStatus, "Scene changed after reference capture. Retry validation when idle."_s);
+			SetStatus("Scene changed after reference capture. Retry validation when idle."_s);
 		if (cxplat::Exchange(&_ackReady, 0) && AcceptCallbacks())
 		{
 			_revision = UInt64(cxplat::CompareExchange64(&_ackRender, 0, 0));
@@ -2673,7 +2703,7 @@ class PreviewDialog final : public GeDialog
 			if (_thread)
 				_thread.Cancel();
 			_prepare.StopAsync();
-			SetString(kStatus, "Preview conversion failed. Reload Scene to retry."_s);
+			SetStatus("Preview conversion failed. Reload Scene to retry."_s);
 			ShowState();
 		}
 	}
@@ -2697,7 +2727,7 @@ class PreviewDialog final : public GeDialog
 	{
         // Reject UI ownership conflicts before changing this backend lifecycle.
         if(OtherPreviewActive(PreviewRoute::RenderViewTest)) {
-            SetString(kStatus,"Stop the other IPR panel before starting this one."_s);return;
+            SetStatus("Stop the other IPR panel before starting this one."_s);return;
         }
 		GetBool(kLive, _monitor);
 		_live = true;
@@ -2709,7 +2739,7 @@ class PreviewDialog final : public GeDialog
 		if (!Begin())
 		{
 			String reason;
-			GetString(kStatus, reason);
+			reason = _statusText;
 			if (reason.IsEmpty()) reason = String("Preview failed during ") + String(_captureStage);
 			FeedbackContext failure;
 			if (BaseDocument *active = GetActiveDocument()) failure.document = active->GetDocumentName().GetString();
@@ -2733,7 +2763,7 @@ class PreviewDialog final : public GeDialog
 				// A late Begin error can occur after transport startup. Retain both
 				// jobs and their scene until the common asynchronous drain joins them.
 				RequestStop(StopReason::Failure);
-				SetString(kStatus, reason);
+				SetStatus(reason);
 				return;
 			}
 			_thread = nullptr; // Created but not started; no callbacks can be outstanding.
@@ -2818,7 +2848,7 @@ public:
 			if (!file.Open(path, false))
 				return false;
 			String status;
-			GetString(kStatus, status);
+			status = _statusText;
 			char text[1024]{};
 			const int size = snprintf(text,
 							sizeof(text),
@@ -3084,8 +3114,8 @@ public:
 
         // Layer 3 - one status line: state/messages left, quality (spp, time, device) right.
         GroupBegin(137,BFH_SCALEFIT,4,1,String(),0);GroupBorderSpace(8,2,8,3);GroupSpace(12,0);
-        AddUserArea(kReadout,BFH_LEFT|BFV_CENTER,420,24);AttachUserArea(_readout,kReadout);
-        AddStaticText(kStatus,BFH_SCALEFIT|BFV_CENTER,0,0,String(),0);
+        AddUserArea(kReadout,BFH_LEFT|BFV_CENTER,600,24);AttachUserArea(_readout,kReadout);
+        AddUserArea(kStatus,BFH_SCALEFIT|BFV_CENTER,120,24);AttachUserArea(_statusArea,kStatus); // right-aligned against the resolution
         AddStaticText(kQualityInfo,BFH_RIGHT|BFV_CENTER,200,0,String(),0);
         _feedbackButton.Label("Log"_s);AddUserArea(kFeedback,BFH_RIGHT|BFV_CENTER,64,24);AttachUserArea(_feedbackButton,kFeedback);
         GroupEnd();
@@ -3119,7 +3149,7 @@ public:
 			SetString(kWorker, PathText(directory));
 		Controls(_pending);
 		ShowState();
-		SetString(kStatus, "Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
+		SetStatus("Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
         PreviewUiPhase(PreviewRoute::RenderViewTest, "init.ready");
 		return true;
 	}
@@ -3130,10 +3160,10 @@ public:
         {
             if(!_pending || !_live || _stopRequested || _reloadRequested || !AcceptCallbacks() ||
                 !cxplat::CompareExchange(&_pauseAvailable,0,0) || _life.state==preview::State::ReloadRequired)
-            {SetString(kStatus,"Pause is unavailable for the current worker/session."_s);return true;}
+            {SetStatus("Pause is unavailable for the current worker/session."_s);return true;}
             const auto previous=UInt64(cxplat::CompareExchange64(&_pauseRequest,0,0));
             if((previous>>1)==preview_control::kMaxSequence)
-            {SetString(kStatus,"Pause request sequence exhausted; Reload Scene is required."_s);return true;}
+            {SetStatus("Pause request sequence exhausted; Reload Scene is required."_s);return true;}
             const Bool wanted=(previous&1)==0;
             const UInt64 request=(((previous>>1)+1)<<1)|(wanted?1ull:0ull);
             cxplat::Exchange64(&_pauseRequest,cxplat::Atomic64(request));
@@ -3142,7 +3172,7 @@ public:
             PumpPause();SetTimer(20);return true;
         }
         if(PauseHeld() && (id==kClay || id==kValidate))
-        {if(id==kClay)SetBool(kClay,_clay);SetString(kStatus,"Resume IPR before changing Clay or validating the scene."_s);return true;}
+        {if(id==kClay)SetBool(kClay,_clay);SetStatus("Resume IPR before changing Clay or validating the scene."_s);return true;}
         if(id==kImage) {
             ZoomChoices();return true;
         }
@@ -3163,7 +3193,7 @@ public:
         }
         if(id==kDenoise && GeIsMainThreadAndNoDrawThread()) {
             auto* doc=GetActiveDocument();auto* settings=FindRenderSettings(doc);
-            if(!settings){SetString(kStatus,"Select Cyclex in Render Settings to change denoising."_s);return true;}
+            if(!settings){SetStatus("Select Cyclex in Render Settings to change denoising."_s);return true;}
             const Bool enabled=!_denoise;
             doc->StartUndo();doc->AddUndo(UNDOTYPE::CHANGE,settings);
             settings->GetDataInstanceRef().SetBool(SettingId(render::Denoise,true),enabled);settings->GetDataInstanceRef().SetInt32(kSettingsSchemaId,1);
@@ -3194,7 +3224,7 @@ public:
 			if (_pending)
 			{
 				RequestStop(StopReason::Reload);
-				SetString(kStatus, "Reload requested; waiting asynchronously for old worker to stop..."_s);
+				SetStatus("Reload requested; waiting asynchronously for old worker to stop..."_s);
 			}
 			else
 			{
@@ -3259,15 +3289,15 @@ public:
 			_capturing = false;
 			if (captured &&
 					_mailbox.RequestValidation(reference.GetFirst(), unsigned(reference.GetCount()), generation))
-				SetString(kStatus, "Independent reference captured; validating native Cycles nodes..."_s);
+				SetStatus("Independent reference captured; validating native Cycles nodes..."_s);
 			else
-				SetString(kStatus,
+				SetStatus(
 									error.IsPopulated() ? error : String("Validation capture was busy. Retry when idle."));
 		}
 		if (id == kStop)
 		{
 			RequestStop(StopReason::User);
-			SetString(kStatus, _pending ? "Stopping Cycles..."_s : "IPR stopped."_s);
+			SetStatus(_pending ? "Stopping Cycles..."_s : "IPR stopped."_s);
 			if (!_pending)
 			{
 				_stopRequested = false;
@@ -3366,14 +3396,14 @@ public:
 						String(") frame received=") + String(_hasFrame ? "yes" : "no") + String(" display failed=") + String(_displayFailed ? "yes" : "no") +
 						(_workerError[0] ? String(" worker: ") + String(_workerError) : String()), failure);
 				}
-				SetString(kStatus, _workerError[0]
+				SetStatus(_workerError[0]
 					? String("Cycles: ") + String(_workerError) + String(". Reload Scene to retry.")
 					: String("Cycles preview failed (transport/result ") + String::IntToString(Int32(_result)) +
 					  String("). Reload Scene to retry."));
 			}
 			else
 			{
-				SetString(kStatus, "Snapshot ready; automatic scene export is disabled."_s);
+				SetStatus("Snapshot ready; automatic scene export is disabled."_s);
 			}
 		}
 		GePrint(String("Cyclex timing ms: clone=") + String::IntToString(Int64(_cloneMs)) +
@@ -3396,9 +3426,9 @@ public:
 			return;
 		}
 		if (_stopReason == StopReason::DocumentChanged)
-			SetString(kStatus, "Stopped: document changed. Press Start for the active document."_s);
+			SetStatus("Stopped: document changed. Press Start for the active document."_s);
 		else if (_stopReason == StopReason::User || _stopReason == StopReason::Close)
-			SetString(kStatus, "Cycles stopped."_s);
+			SetStatus("Cycles stopped."_s);
 		_stopRequested = _reloadRequested = false;
 		_stopSince = _lastStopReport = 0;
 		ShowState();

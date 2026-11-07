@@ -13,7 +13,8 @@ namespace cinecycles {
 namespace presentation {
 using namespace cinema;
 constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3903,
- ViewName=3904, ConfigFile=3905, Exposure=3906, Gamma=3907, Saturation=3908, Info=3909, CorrectionsEnabled=3910;
+ ViewName=3904, ConfigFile=3905, Exposure=3906, Gamma=3907, Saturation=3908, Info=3909, CorrectionsEnabled=3910,
+ ConfigSource=3911; // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
 struct Options {
  Bool display=true, tone=true, corrections=true;
  String displayName, viewName;
@@ -27,7 +28,17 @@ struct Options {
 // OCIO configs offered by the Config source menu (paths, so documents stay plain data).
 // Cinema 4D / Redshift: the ACES config Cinema itself installs (same view as Cinema +
 // Redshift, e.g. ACES sRGB); resolved from the running Cinema, never copied.
-inline Filename CinemaConfig() {return GeGetStartupPath()+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;}
+inline Filename CinemaConfig() {
+ // Startup path is the Cinema folder on Windows; on macOS it can point inside the app
+ // bundle, so walk up a few levels to the folder that holds Redshift/.
+ Filename folder=GeGetStartupPath();
+ for(Int32 level=0;level<5 && folder.IsPopulated();++level) {
+  const Filename config=folder+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
+  if(GeFExist(config))return config;
+  folder=folder.GetDirectory();
+ }
+ return GeGetStartupPath()+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
+}
 // Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
 inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
 // New Cyclex Render Settings start on Cinema's OCIO config when it exists.
@@ -50,14 +61,17 @@ inline UInt64 DocumentStamp(BaseDocument* doc) {
  return stamp^UInt64(doc->GetOcioConfigPath().GetString().GetHashCode());
 }
 inline Options Read(const BaseContainer* bc) {
- Options o; if(!bc)return o;
+ Options o; if(!bc)return Defaults(); // no Cyclex settings yet: same defaults as new Render Settings
  o.display=bc->GetBool(DisplayEnabled,true);o.tone=bc->GetBool(ToneEnabled,true);o.corrections=bc->GetBool(CorrectionsEnabled,true);
  o.displayName=bc->GetString(DisplayName);o.viewName=bc->GetString(ViewName);o.config=bc->GetFilename(ConfigFile);
+ // Settings saved before ConfigSource existed (or never set) with no file: Cinema default.
+ if(!bc->GetDataPointer(ConfigSource) && !o.config.IsPopulated())o.config=Defaults().config;
  o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);return o;
 }
 inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
  bc.SetString(DisplayName,o.displayName);bc.SetString(ViewName,o.viewName);bc.SetFilename(ConfigFile,o.config);
+ bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==CinemaConfig()?1:o.config==BlenderConfig()?2:3);
  bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
 }
 inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
