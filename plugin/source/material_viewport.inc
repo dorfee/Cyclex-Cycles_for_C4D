@@ -467,6 +467,8 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::Data
 			node.extension=UInt32(record.Get(v::kExtension,Int32(0)));node.alpha=UInt32(record.Get(v::kAlpha,Int32(0)));
 		}
 	}
+	if(_single && _programs.IsEmpty())
+		FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,"Node preview has no dynamic program; the preview stays empty."_s);
 	if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::ProviderInit,_diagnosticId,
 		String("requested_channels=")+String::IntToString(ids.GetCount())+String(" programs=")+String::IntToString(_programs.GetCount())+
 		String(" images=")+String::IntToString(_images.GetCount())+String(" requested=")+String::IntToString(_requested.x)+String("x")+String::IntToString(_requested.y),_diagnosticContext);
@@ -533,7 +535,12 @@ maxon::Result<void> ViewportTextureProvider::Prepare(const maxon::JobRef& parent
     // (material_viewport_noise.inc); no constant fallback is needed any more.
 	for(auto& program:_programs) for(const auto& node:program.nodes)
 		if(node.type==delta::material::ImageTexture && (node.image<0 || node.image>=_images.GetCount() || !_images[node.image].loaded))
-		{if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,String("Image unavailable for channel ")+String(program.id.ToString()),_diagnosticContext);program.ready=false;}
+		{
+			if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,String("Image unavailable for channel ")+String(program.id.ToString()),_diagnosticContext);
+			if(_single && node.image>=0 && node.image<_images.GetCount())
+				FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,String("Node preview image could not be decoded: ")+String(_images[node.image].url.ToString()));
+			program.ready=false;
+		}
 	Int width=1,height=1;for(const auto& image:_images) if(image.loaded){width=Max(width,image.size.x);height=Max(height,image.size.y);}
 	maxon::IntVector2d size=_requested;
 	if(_resize==Int(maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::OFF)) size=maxon::IntVector2d(width,height);
@@ -784,29 +791,67 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	iferr_scope;
 	namespace v=viewport39;
 	namespace m=delta::material;
-	if(!subject.IsValid() || !v::Enabled()) return false;
+	if(!subject.IsValid()) return false;
+	if(!v::Enabled()) {FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,"Node previews are off: CINECYCLES_VIEWPORT_TEXTURES=0."_s);return false;}
+	// SDK: SUBJECT is either the node itself or directly its output (sampling) port.
+	// Node Editor/Attribute Manager thumbnails pass the port; preview exactly that output.
+	maxon::GraphNode node=subject;
+	maxon::Id output;
+	const auto skip=[&](const String& reason)->Bool
+	{
+		FeedbackContext c;c.path=String(subject.GetPath().ToString());
+		FeedbackDeferred(FeedbackLevel::Info,"preview.node.skip"_s,String("Node preview not handled: ")+reason+
+			String(" kind=")+String::IntToString(Int64(subject.GetKind())),c);
+		return false;
+	};
+	if(subject.GetKind()==maxon::NODE_KIND::OUTPORT)
+	{
+		node=subject.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+		output=static_cast<const maxon::Id&>(subject.GetId());
+	}
+	else if(subject.GetKind()!=maxon::NODE_KIND::NODE) return skip("subject is neither node nor output port"_s);
+	if(!node.IsValid()) return skip("no owner node"_s);
 	MaterialGraphData data;GraphCapture capture(data);capture.viewport=true;
-	// Relative image paths need the document folder; read it only on the main thread.
+	// Relative image paths need the document folder; read it only on the main thread,
+	// otherwise use the folder the main-thread timer cached.
 	if(GeIsMainThreadAndNoDrawThread()) capture.document=GetActiveDocument();
-	const auto asset=capture.Asset(subject) iferr_return;
+	else capture.documentDirectory=viewportdiag43::PreviewDocumentDirectory();
+	const auto asset=capture.Asset(node) iferr_return;
 	const UInt32 type=GraphCapture::NodeType(asset);
 	const Bool supported=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
 		type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
 		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture;
-	if(!supported) return false;
-	maxon::Id output;
-	if(type==m::ImageTexture) output=maxon::Id("color");
-	else if(type==m::MaskMultiply) output=maxon::Id("value");
-	else if(type==m::NormalMap || type==m::Bump) output=maxon::Id("normal");
-	else
+	if(!supported)
 	{
-		// Other nodes: the first declared output is the one Blender shows too.
-		subject.GetOutputs().GetChildren([&](const maxon::GraphNode& port)->maxon::Result<Bool>
-			{output=static_cast<const maxon::Id&>(port.GetId());return false;}) iferr_return;
+		// Closures keep the swatch by design; only report assets we do not recognise at all.
+		if(!type) return skip(String("unknown asset ")+String(asset.ToString()));
+		return false;
 	}
-	if(output.IsEmpty()) return false;
-	const auto from=capture.VisitNode(subject,output,capture.global,1) iferr_return;
-	if(!from.id || capture.result.pendingImages) return false;
+	if(output.IsEmpty())
+	{
+		if(type==m::ImageTexture) output=maxon::Id("color");
+		else if(type==m::MaskMultiply) output=maxon::Id("value");
+		else if(type==m::NormalMap || type==m::Bump) output=maxon::Id("normal");
+		else
+		{
+			// Other nodes: the first declared output is the one Blender shows too.
+			node.GetOutputs().GetChildren([&](const maxon::GraphNode& port)->maxon::Result<Bool>
+				{output=static_cast<const maxon::Id&>(port.GetId());return false;}) iferr_return;
+		}
+	}
+	if(output.IsEmpty()) return skip("no output port"_s);
+	// Report why a texture node falls back to the flat swatch (job thread: deferred).
+	const auto refuse=[&](const String& reason)->Bool
+	{
+		FeedbackContext c;c.path=String(node.GetPath().ToString());
+		FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,String("Node preview uses the flat swatch: ")+reason+String(" output=")+String(output.ToString()),c);
+		return false;
+	};
+	GraphCapture::Spec from;
+	iferr(from=capture.VisitNode(node,output,capture.global,1))
+		return refuse(String("capture failed: ")+String(err.ToString()));
+	if(capture.result.pendingImages) return refuse("image is still loading"_s);
+	if(!from.id) return refuse(capture.result.inputRejected?"input rejected"_s:"no translated output"_s);
 	UInt64 hash=14695981039346656037ull;
 	const auto program=v::Snapshot(capture,from.id,0,from.type,Vector(.5),hash) iferr_return;
 	maxon::DataDictionary channels;
@@ -814,5 +859,10 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,ViewportTextureProvider::GetClass()) iferr_return;
 	request.Set(v::kPlan,channels) iferr_return;
 	request.Set(v::kNodePreview,true) iferr_return;
+	{
+		FeedbackContext c;c.path=String(node.GetPath().ToString());
+		FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,String("Node preview configured: type=")+String::IntToString(Int64(type))+
+			String(" output=")+String(output.ToString())+String(" dynamic=")+String::IntToString(program.Get(v::kDynamic,false)?1:0),c);
+	}
 	return true;
 }

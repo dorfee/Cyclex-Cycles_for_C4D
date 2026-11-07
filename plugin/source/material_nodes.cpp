@@ -24,6 +24,7 @@
 #include "c4d_thread.h"
 #include "c4d_messagedata.h"
 #include "build_version.h"
+#include "scene_bridge.h"
 #include <cstring>
 #include <cfloat>
 #include <cmath>
@@ -520,6 +521,7 @@ MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
 #include "material_gradient_preview.inc"
 // N7: texture/color node previews use the viewport CPU evaluator (material_viewport.inc).
 maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef request,const maxon::GraphNode& subject);
+maxon::Result<Bool> ShaderBallSubject(const maxon::GraphNode& subject);
 
 maxon::Result<void>
 MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
@@ -532,11 +534,136 @@ MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
     }
     if(intent==maxon::nodes::PREVIEWIMAGEREQUEST::INTENT_NODE2D) {
         // Any failure keeps the flat swatch; a preview never blocks graph editing.
-        iferr(const Bool texture=ConfigureNodeTexturePreview(request,request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode()))) {}
+        iferr(const Bool texture=ConfigureNodeTexturePreview(request,request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode())))
+        {FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,String("Node preview setup failed, flat swatch: ")+String(err.ToString()));}
         else if(texture) return maxon::OK;
+        const auto subject=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode());
+        Bool ball=false;
+        iferr(ball=ShaderBallSubject(subject)) {ball=false;}
+        if(ball) {
+            request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,ShaderBallPreview::GetClass()) iferr_return;
+            return maxon::OK;
+        }
     }
+    else FeedbackDeferred(FeedbackLevel::Info,"preview.node.intent"_s,String("Preview request with intent ")+String(intent.ToString())+String(" uses the flat swatch."));
 	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER, MaterialSwatch::GetClass()) iferr_return;
 	return maxon::OK;
+}
+
+// N9: which preview subjects render the shader ball (whole material) instead of a swatch.
+maxon::Result<Bool> ShaderBallSubject(const maxon::GraphNode& subject)
+{
+	iferr_scope;
+	if(!subject.IsValid()) return false;
+	maxon::GraphNode node=subject;
+	if(node.GetKind()!=maxon::NODE_KIND::NODE) { node=subject.GetAncestor(maxon::NODE_KIND::NODE) iferr_return; }
+	if(!node.IsValid()) return false;
+	const auto value=node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+	const maxon::Id asset=value.Get<0>();
+	if(asset.IsEmpty()) return true; // graph root: the material itself
+	if(asset==kMaterialOutput || IsCinecyclesSurface(asset)) return true;
+	for(const Char* id:{"org.cinecycles.node.glass","org.cinecycles.node.metallic","org.cinecycles.node.toon",
+		"org.cinecycles.node.translucent","org.cinecycles.node.transparent","org.cinecycles.node.mix_shader"})
+		if(asset==maxon::Id(id)) return true;
+	return false;
+}
+maxon::Result<maxon::Color32> SwatchColor(const maxon::GraphNode& subject)
+{
+	iferr_scope;
+	maxon::Color32 result(0.8f);
+	maxon::GraphNode node = subject;
+	if (node.IsValid() && node.GetKind() != maxon::NODE_KIND::NODE)
+	{ node = subject.GetAncestor(maxon::NODE_KIND::NODE) iferr_return; }
+	if (node.IsValid())
+	{
+		const auto surface = node.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+		const auto source = ImageSource(surface, nullptr) iferr_return;
+		if (source.IsValid()) { node = source.GetAncestor(maxon::NODE_KIND::NODE) iferr_return; }
+	}
+	if (node.IsValid())
+	{
+		auto port = node.GetInputs().FindChild(maxon::Id("base_color")) iferr_return;
+		if (!port.IsValid()) { port = node.GetInputs().FindChild(maxon::Id("color")) iferr_return; }
+		if (port.IsValid())
+		{
+			const auto color = port.GetEffectivePortValue<maxon::Color>() iferr_return;
+			if (color) result = maxon::Color32(color.GetValueOrDefault());
+		}
+	}
+	return result;
+}
+
+MAXON_METHOD maxon::Result<void>
+ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int)
+{
+	iferr_scope_handler { _size=maxon::IntVector2d(64,64);_stage=2;_final=true;return maxon::OK; };
+	_size=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURESIZE,maxon::IntVector2d(128,128));
+	_size.x=Max(Int(16),Min(Int(512),_size.x));_size.y=Max(Int(16),Min(Int(512),_size.y));
+	const maxon::GraphNode subject=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode());
+	iferr(_color=SwatchColor(subject)) {}
+	_graph=maxon::Cast<maxon::nodes::NodesGraphModelRef>(subject.GetGraph());
+	_stage=0;_final=false;
+	return maxon::OK;
+}
+static Bool ShaderBallCancelled(void* job){return static_cast<const maxon::JobRef*>(job)->IsCancelled();}
+MAXON_METHOD maxon::Result<void>
+ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
+{
+	iferr_scope_handler
+	{
+		FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball preview failed, flat swatch kept: ")+String(err.ToString()));
+		_stage=2;_final=true;return maxon::OK;
+	};
+	if(_stage==0)
+	{
+		_pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
+		_pixels->Resize(_size.x*_size.y) iferr_return;
+		for(Int i=0;i<_size.x*_size.y;++i)(*_pixels)[i]=maxon::nodes::SampleFloat32(_color.GetVector(),1);
+		_stage=1;return maxon::OK;
+	}
+	if(_stage!=1) return maxon::OK;
+	_stage=2;_final=true;
+	// Debounce: editing a value restarts the request, so wait before the render starts.
+	for(Int i=0;i<15;++i){if(parent.IsCancelled())return maxon::OK;GeSleep(20);}
+	if(_graph==nullptr) return maxon::OK;
+	const maxon::nodes::NodesGraphModelRef graph=_graph;
+	const auto result=maxon::ExecuteOnMainThread([graph]()->maxon::Result<BaseMaterial*>{
+		BaseMaterial* material=NodeMaterial::GetMaterial(graph);
+		if(!material) return static_cast<BaseMaterial*>(nullptr);
+		return static_cast<BaseMaterial*>(material->GetClone(COPYFLAGS::NONE,nullptr));
+	},maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(10));
+	BaseMaterial* clone=nullptr;
+	iferr(clone=result) return maxon::OK;
+	if(!clone) return maxon::OK;
+	maxon::BaseArray<Float32> rgba;String error;
+	if(!RenderMaterialBall(clone,Int32(_size.x),Int32(_size.y),ShaderBallCancelled,const_cast<maxon::JobRef*>(&parent),rgba,error))
+	{
+		if(error.IsPopulated())FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball preview not rendered, flat swatch kept: ")+error);
+		return maxon::OK;
+	}
+	if(rgba.GetCount()!=_size.x*_size.y*4) return maxon::OK;
+	auto pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
+	pixels->Resize(_size.x*_size.y) iferr_return;
+	// Worker rows are top-down, as written to the Picture Viewer; alpha is ignored (opaque scene).
+	for(Int i=0;i<_size.x*_size.y;++i)
+		(*pixels)[i]=maxon::nodes::SampleFloat32(rgba[i*4],rgba[i*4+1],rgba[i*4+2],1);
+	_pixels=pixels;
+	FeedbackResolved("preview.material"_s,FeedbackContext());
+	return maxon::OK;
+}
+MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput>
+ShaderBallPreview::TakeOutput()
+{
+	iferr_scope;
+	maxon::nodes::PreviewImageProviderOutput output;
+	output._iterationCount=2;output._currentIterationIndex=Max(Int(0),Min(Int(1),_stage-1));output._isFinal=_final;
+	if(_pixels)
+	{
+		maxon::nodes::PreviewImageProviderOutputImage image;
+		image._imageSize=_size;image._samplesFloat32Linear=_pixels;image._isFinal=_final;
+		output.SetResult(image) iferr_return;
+	}
+	return output;
 }
 
 MAXON_METHOD maxon::Result<void>
@@ -555,17 +682,7 @@ MaterialSwatch::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int)
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 	const maxon::GraphNode subject =
 		request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT, maxon::GraphNode());
-	if (subject.IsValid())
-	{
-		auto port = subject.GetInputs().FindChild(maxon::Id("base_color")) iferr_return;
-		if (!port.IsValid()) { port = subject.GetInputs().FindChild(maxon::Id("color")) iferr_return; } // Glass/Metallic/Toon/Translucent
-		if (port.IsValid())
-		{
-			const auto color = port.GetEffectivePortValue<maxon::Color>() iferr_return;
-			if (color)
-				_color = maxon::Color32(color.GetValueOrDefault());
-		}
-	}
+	_color = SwatchColor(subject) iferr_return; // node, its output port, or Material Output -> Surface
 	return maxon::OK;
 }
 MAXON_METHOD maxon::Result<void>
@@ -608,6 +725,7 @@ MaterialSwatch::TakeOutput()
 // Official example's lazy-description processor and registration lifecycle.
 MAXON_COMPONENT_CLASS_REGISTER(MaterialNodeSystem, "org.cinecycles.class.nodesystem");
 MAXON_COMPONENT_CLASS_REGISTER(MaterialSwatch, "org.cinecycles.class.materialswatch");
+MAXON_COMPONENT_CLASS_REGISTER(ShaderBallPreview, "org.cinecycles.class.shaderballpreview");
 MAXON_COMPONENT_CLASS_REGISTER(MaterialViewport, "org.cinecycles.class.viewportmaterial");
 MAXON_COMPONENT_CLASS_REGISTER(ViewportTextureProvider, "org.cinecycles.class.viewporttextureprovider");
 MAXON_COMPONENT_OBJECT_REGISTER(MaterialNodeSpace, "org.cinecycles.nodespace");

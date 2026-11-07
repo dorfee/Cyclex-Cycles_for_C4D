@@ -81,6 +81,7 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
             {
                 if(!lighting::ValidPath(p+cursor,n) || !protocol::IsValidUtf8(std::span<const std::byte>(reinterpret_cast<const std::byte*>(p+cursor),n-1)))return fail("Invalid light resource path");
             }
+            else if(key.field==lighting::kSky){if(!lighting::ValidSky(p+cursor,n))return fail("Invalid light sky");}
             else if(!ValidScalar(key,p+cursor,n))return fail("Invalid extended light type/field");
         }
         else if (key.kind == Settings && key.field == render::kSettingsField)
@@ -312,10 +313,18 @@ struct Model
 					for (unsigned slot = 0; slot < R32(map->data() + 16); ++slot)
 					{
 						const unsigned ordinal = R32(binding::Record(meta->data(), slot) + 8);
-						if (!Present(Material, R64(binding::Slot(map->data(), slot) + 8)) ||
-								(ordinal != binding::kNoUv && (!uv || !binding::HasUv(uv->data(), ordinal))))
+						// Separate messages: a missing material and a missing UV set have
+						// different causes on the capture side.
+						if (!Present(Material, R64(binding::Slot(map->data(), slot) + 8)))
 						{
-							error = "Unknown binding material/UV map";
+							error = "Unknown binding material: mesh=" + std::to_string(key.id) + " slot=" + std::to_string(slot) +
+								" material=" + std::to_string(R64(binding::Slot(map->data(), slot) + 8)) + " is not in the scene";
+							return false;
+						}
+						if (ordinal != binding::kNoUv && (!uv || !binding::HasUv(uv->data(), ordinal)))
+						{
+							error = std::string("Unknown binding UV map: mesh=") + std::to_string(key.id) + " slot=" + std::to_string(slot) +
+								" uv=" + std::to_string(ordinal) + (uv ? " is not in the mesh UV field" : " but the mesh has no UV field");
 							return false;
 						}
 					}
@@ -415,6 +424,8 @@ struct Model
                         if(!lighting::Valid(ext->data(),unsigned(ext->size())) || !image || !ies){error="Incomplete extended light resources";return false;}
                         if((R32(ext->data()+4)&lighting::Portal) && (!type || (R32(type->data())!=1 && R32(type->data())!=2))){error="Portal requires area light";return false;}
                     }
+                    if(const auto *sky=Get(Light,key.id,lighting::kSky))
+                        if(!ext || ((R32(sky->data()+8)&lighting::Enabled) && (!type || R32(type->data())!=lighting::Dome))){error="Light sky requires an extended Dome light";return false;}
                 }
 				for (unsigned f = 1; f <= (key.kind == Material ? 9u : 11u); ++f)
 					if (!Get(key.kind, key.id, f))

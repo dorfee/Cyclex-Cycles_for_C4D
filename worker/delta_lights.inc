@@ -130,7 +130,32 @@ ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& m
   nodes.tint=graph->create_node<ccl::VectorMathNode>();nodes.tint->set_math_type(ccl::NODE_VECTOR_MATH_MULTIPLY);
   nodes.tint->set_vector1(ccl::make_float3(1,1,1));nodes.tint->set_vector2(Vec(Data(model,d::Light,id,2)));
   const std::string path=LightPath(model,id,d::lighting::kImage);
-  if(!path.empty() && (retained?ccl::path_is_file(path):domes.at(id).image!=nullptr))
+  const auto *skyField=model.Get(d::Light,id,d::lighting::kSky);
+  if(skyField && (d::R32(skyField->data()+8)&d::lighting::Enabled))
+  {
+   // RS Sun & Sky -> Cycles Sky Texture. Source space is Y-up; the sky is Z-up. Use the
+   // unrotated Dome axis mapping (X=x, Y=-z, Z=y) for both the lookup and the sun.
+   const unsigned char *s=skyField->data();
+   auto *sky=graph->create_node<ccl::SkyTextureNode>();nodes.sky=sky;
+   const unsigned skyModel=d::R32(s+4);
+   sky->set_sky_type(skyModel==d::lighting::Hosek?ccl::NODE_SKY_HOSEK:skyModel==d::lighting::Preetham?ccl::NODE_SKY_PREETHAM:ccl::NODE_SKY_MULTIPLE_SCATTERING);
+   const ccl::float3 sun=ccl::normalize(ccl::make_float3(d::RF(s+32),-d::RF(s+40),d::RF(s+36)));
+   sky->set_sun_direction(sun);
+   // Kernel: sun = spherical(elevation-pi/2, rotation-pi/2) -> rotation = atan2(-x, y).
+   sky->set_sun_elevation(std::asin(std::clamp(sun.z,-1.0f,1.0f)));sky->set_sun_rotation(std::atan2(-sun.x,sun.y));
+   sky->set_turbidity(d::RF(s+12));sky->set_ground_albedo(d::RF(s+16));sky->set_ozone_density(d::RF(s+20));
+   sky->set_sun_disc((d::R32(s+8)&d::lighting::SunDisc)!=0);sky->set_sun_size(d::RF(s+24));sky->set_sun_intensity(d::RF(s+28));
+   auto *coordinates=graph->create_node<ccl::TextureCoordinateNode>();auto *combine=graph->create_node<ccl::CombineXYZNode>();
+   const ccl::float3 basis[3]={ccl::make_float3(1,0,0),ccl::make_float3(0,0,-1),ccl::make_float3(0,1,0)};const char *axis[3]={"X","Y","Z"};
+   for(unsigned i=0;i<3;++i)
+   {
+    nodes.basis[i]=graph->create_node<ccl::VectorMathNode>();nodes.basis[i]->set_math_type(ccl::NODE_VECTOR_MATH_DOT_PRODUCT);
+    nodes.basis[i]->set_vector2(basis[i]);graph->connect(coordinates->output("Generated"),nodes.basis[i]->input("Vector1"));
+    graph->connect(nodes.basis[i]->output("Value"),combine->input(axis[i]));
+   }
+   graph->connect(combine->output("Vector"),sky->input("Vector"));graph->connect(sky->output("Color"),nodes.tint->input("Vector1"));
+  }
+  else if(!path.empty() && (retained?ccl::path_is_file(path):domes.at(id).image!=nullptr))
   {
    nodes.image=graph->create_node<ccl::EnvironmentTextureNode>();nodes.image->set_filename(ccl::ustring(path));
    nodes.image->set_colorspace(LightColorspace(model,id));
@@ -171,7 +196,7 @@ void World(ccl::Scene& scene,const d::Model& model)
   if(key.kind==d::Light && !key.field && d::R32(value->data()) && d::R32(Data(model,d::Light,key.id,4))==d::lighting::Dome)
   {
    ++count;unsigned char identity[8];d::W64(identity,key.id);hash=d::Hash(identity,8,hash);
-   for(unsigned f:{2u,5u,6u,7u,11u,d::lighting::kField,d::lighting::kImage})if(const auto *p=model.Get(d::Light,key.id,f))hash=d::Hash(p->data(),unsigned(p->size()),hash);
+   for(unsigned f:{2u,5u,6u,7u,11u,d::lighting::kField,d::lighting::kImage,d::lighting::kSky})if(const auto *p=model.Get(d::Light,key.id,f))hash=d::Hash(p->data(),unsigned(p->size()),hash);
   }
  if(!count)
  {

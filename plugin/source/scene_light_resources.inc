@@ -64,6 +64,8 @@ maxon::Result<void> ExtendedLightFields(UInt64 id,PointLight& light,LightState& 
  PutFloat(ext+20,light.angle);PutFloat(ext+24,light.blend);PutFloat(ext+28,light.sunAngle);PutFloat(ext+32,light.iesStrength);
  if(!delta::lighting::Valid(ext,sizeof(ext)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid LightDesc v1 values."_s);
  Add({id,delta::Light,delta::lighting::kField},ext,sizeof(ext)) iferr_return;
+ // kSky goes with every extended light, so a light that stops being a sky clears it.
+ SkyField(id,light) iferr_return;
  for(UInt32 field:{delta::lighting::kImage,delta::lighting::kIes})
  {
   const String& text=field==delta::lighting::kImage?state.image:state.ies;
@@ -72,5 +74,18 @@ maxon::Result<void> ExtendedLightFields(UInt64 id,PointLight& light,LightState& 
   Bytes bytes;bytes.Resize(length+1) iferr_return;text.GetCString(reinterpret_cast<Char*>(bytes.GetFirst()),length+1,STRINGENCODING::UTF8);
   Add({id,delta::Light,field},bytes.GetFirst(),bytes.GetCount()) iferr_return;
  }
+ return maxon::OK;
+}
+maxon::Result<void> SkyField(UInt64 id,const PointLight& light)
+{
+ iferr_scope;
+ UChar sky[delta::lighting::kSkyBytes]{};
+ Put32(sky,delta::lighting::kSkyVersion);Put32(sky+4,light.skyModel);
+ Put32(sky+8,(light.sky?delta::lighting::Enabled:0)|(light.skySunDisc?delta::lighting::SunDisc:0));
+ PutFloat(sky+12,light.skyTurbidity);PutFloat(sky+16,light.skyGroundAlbedo);PutFloat(sky+20,light.skyOzone);
+ PutFloat(sky+24,light.skySunSize);PutFloat(sky+28,light.skySunIntensity);
+ PutFloat(sky+32,light.skySun.x);PutFloat(sky+36,light.skySun.y);PutFloat(sky+40,light.skySun.z);
+ if(!delta::lighting::ValidSky(sky,sizeof(sky)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid light sky values."_s);
+ Add({id,delta::Light,delta::lighting::kSky},sky,sizeof(sky)) iferr_return;
  return maxon::OK;
 }

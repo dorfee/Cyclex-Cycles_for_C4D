@@ -58,7 +58,7 @@ constexpr Int32 kChannelMode=2050,kBlackWhite=2051;
 constexpr Int32 kViewBody=120,kRightPanel=121,kCorrections=2054,kPause=2055,kHistogram=2061;
 constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
-constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080;
+constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
 constexpr Int32 kExposure=2034,kGamma=2035,kSaturation=2036,kColorSummary=2037,kConfig=2038,kDocumentConfig=2039;
 constexpr Int32 kLoadImage=2040,kClearImage=2041,kImagePosition=2042,kImageOpacity=2043,
@@ -1579,8 +1579,7 @@ class PreviewDialog final : public GeDialog
         for(Int32 i=0;i<selected->GetCount();++i) {
             auto* object=static_cast<BaseObject*>(selected->GetIndex(i));
             if(!object)continue;
-            auto* tag=static_cast<TextureTag*>(object->MakeTag(Ttexture,object->GetLastTag()));
-            if(!tag)continue;
+            auto* tag=static_cast<TextureTag*>(object->MakeTag(Ttexture,object->GetLastTag()));            if(!tag)continue;
             tag->SetMaterial(material);
             tag->SetParameter(ConstDescIDLevel(TEXTURETAG_PROJECTION),GeData(Int32(TEXTURETAG_PROJECTION_UVW)),DESCFLAGS_SET::NONE);
             doc->AddUndo(UNDOTYPE::NEWOBJ,tag);++assigned;
@@ -1592,7 +1591,18 @@ class PreviewDialog final : public GeDialog
     Bool AddSceneObject(Int32 id) {
         auto* doc=GetActiveDocument();if(!doc)return false;
         BaseObject* object=nullptr;Int32 tagId=kCinecyclesLightTagId;String name,family;
-        if(id==kAddCamera){object=BaseObject::Alloc(Ocamera);tagId=kCinecyclesCameraTagId;name="Cyclex Camera"_s;family="Camera"_s;}
+        if(id==kAddCamera) {
+            // Redshift camera first, like the lights; native camera when Redshift is absent.
+            // Both are read by the existing camera adapter (scene_export.cpp).
+            object=BaseObject::Alloc(Orscamera);family="Redshift camera"_s;
+            if(!object){object=BaseObject::Alloc(Ocamera);family="native camera"_s;}
+            tagId=kCinecyclesCameraTagId;name="Cyclex Camera"_s;
+        }
+        else if(id==kAddSunSky) {
+            // RS Sun & Sky -> Cycles Sky Texture in World; needs Redshift (no native equivalent).
+            object=BaseObject::Alloc(Orssky);family="Redshift Sun & Sky"_s;name="Cyclex Sun & Sky"_s;
+            if(!object){SetString(kStatus,"Sun and Sky needs Redshift (RS Sun & Sky object)."_s);return false;}
+        }
         else {
             // Redshift light first (one Orslight with a type); native light/Sky when
             // Redshift is not installed. Both are read by the existing light adapter.
@@ -1618,7 +1628,8 @@ class PreviewDialog final : public GeDialog
             if(BaseDraw* view=doc->GetActiveBaseDraw())if(BaseObject* editor=view->GetEditorCamera())object->SetMg(editor->GetMg());
         } else if(id==kAddArea || id==kAddSpot) {
             object->SetRelPos(Vector(0,300,0));object->SetRelRot(Vector(0,-maxon::PI05,0)); // above origin, facing down
-        } else if(id==kAddSun) {
+        } else if(id==kAddSun || id==kAddSunSky) {
+            // Sun and Sky (Viewport Widget mode) takes its sun from the object Z axis, like the Sun light.
             object->SetRelPos(Vector(0,500,0));object->SetRelRot(Vector(maxon::PI*.25,-maxon::PI*.3,0)); // afternoon key angle
         }
         if(!object->MakeTag(tagId)){BaseObject::Free(object);SetString(kStatus,"Cyclex tag plugin is unavailable; nothing was created."_s);return false;}
@@ -2762,7 +2773,7 @@ public:
         MenuSubBegin("Add"_s);
         MenuAddString(kAddCamera,"Camera"_s);
         MenuAddString(kAddArea,"Area Light"_s);MenuAddString(kAddSpot,"Spot Light"_s);
-        MenuAddString(kAddSun,"Sun"_s);MenuAddString(kAddDome,"Dome Light"_s);
+        MenuAddString(kAddSun,"Sun"_s);MenuAddString(kAddSunSky,"Sun and Sky"_s);MenuAddString(kAddDome,"Dome Light"_s);
         MenuAddSeparator();
         MenuAddString(kAddObjectTag,"Add Object tag"_s);MenuAddString(kAddLightTag,"Add Light tag"_s);
         MenuAddString(kAddCameraTag,"Add Camera tag"_s);
@@ -2983,7 +2994,7 @@ public:
         if (id==kFeedback) return OpenFeedback();
         if(GeIsMainThreadAndNoDrawThread()) {
             if(id==kAddMaterial)return AddCyclexMaterial();
-            if(id==kAddCamera || id==kAddArea || id==kAddSpot || id==kAddSun || id==kAddDome)return AddSceneObject(id);
+            if(id==kAddCamera || id==kAddArea || id==kAddSpot || id==kAddSun || id==kAddSunSky || id==kAddDome)return AddSceneObject(id);
             if(id==kAddObjectTag || id==kAddLightTag || id==kAddCameraTag)return AddTag(id);
             if(id==kAddSaveHere)return AddSaveHere();
             if(id==kCopyImage)return CopyImage();

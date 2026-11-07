@@ -2035,6 +2035,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4650,6 +4655,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.vec<3,float64>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -4941,6 +4951,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.vec<3,float64>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5138,6 +5153,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5331,6 +5351,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -5482,6 +5507,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "float"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -8183,6 +8213,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -8612,6 +8647,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -8857,6 +8897,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
@@ -9390,6 +9435,11 @@
                 {
                   "dataType": "net.maxon.datatype.id",
                   "content": "net.maxon.parametrictype.col<3,float>"
+                },
+                "net.maxon.node.attribute.ispreviewport",
+                {
+                  "dataType": "bool",
+                  "content": true
                 }
               ]
             }
