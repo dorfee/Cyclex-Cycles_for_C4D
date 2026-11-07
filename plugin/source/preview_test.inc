@@ -3151,6 +3151,12 @@ public:
 		ShowState();
 		SetStatus("Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
         PreviewUiPhase(PreviewRoute::RenderViewTest, "init.ready");
+        { // Which OCIO config "Cinema 4D / Redshift (ACES)" resolves to on this install.
+            const Filename cinemaConfig=presentation::CinemaConfig();
+            Feedback(FeedbackLevel::Info,"color.cinema_config"_s,String("config=")+(cinemaConfig.IsPopulated()?cinemaConfig.GetString():String("NOT FOUND"))+
+                String(" | resource=")+GeGetC4DPath(C4D_PATH_RESOURCE).GetString()+String(" | startup=")+GeGetStartupPath().GetString()+
+                String(" | look source=")+String::IntToString(_viewOptions.config.IsPopulated()?(_viewOptions.config==cinemaConfig?1:2):0));
+        }
 		return true;
 	}
 	Bool Command(Int32 id, const BaseContainer&) override

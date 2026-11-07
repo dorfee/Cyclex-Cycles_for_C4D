@@ -29,15 +29,19 @@ struct Options {
 // Cinema 4D / Redshift: the ACES config Cinema itself installs (same view as Cinema +
 // Redshift, e.g. ACES sRGB); resolved from the running Cinema, never copied.
 inline Filename CinemaConfig() {
- // Startup path is the Cinema folder on Windows; on macOS it can point inside the app
- // bundle, so walk up a few levels to the folder that holds Redshift/.
- Filename folder=GeGetStartupPath();
- for(Int32 level=0;level<5 && folder.IsPopulated();++level) {
-  const Filename config=folder+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
-  if(GeFExist(config))return config;
-  folder=folder.GetDirectory();
+ // The Redshift folder sits next to Cinema's resource folder in every install. The
+ // startup path is a second route (on macOS it may point inside the .app bundle), so
+ // both are walked up a few levels.
+ const Filename starts[]={GeGetC4DPath(C4D_PATH_RESOURCE),GeGetStartupPath()};
+ for(const Filename& start:starts) {
+  Filename folder=start;
+  for(Int32 level=0;level<6 && folder.IsPopulated();++level) {
+   const Filename config=folder+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
+   if(GeFExist(config))return config;
+   folder=folder.GetDirectory();
+  }
  }
- return GeGetStartupPath()+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
+ return Filename();
 }
 // Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
 inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
