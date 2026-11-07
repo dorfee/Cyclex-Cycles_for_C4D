@@ -200,12 +200,12 @@ public:
 // The main-thread timer keeps the active document folder for relative image paths.
 maxon::Spinlock previewDirectoryLock;
 Filename previewDirectory;
-Filename PreviewDocumentDirectory()
+static Filename PreviewDocumentDirectory()
 {
  previewDirectoryLock.Lock();const Filename directory=previewDirectory;previewDirectoryLock.Unlock();
  return directory;
 }
-void RefreshPreviewDocumentDirectory()
+static void RefreshPreviewDocumentDirectory()
 {
  if (!GeIsMainThreadAndNoDrawThread()) return;
  BaseDocument *document = GetActiveDocument();

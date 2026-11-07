@@ -571,7 +571,7 @@ maxon::Result<Bool> ShaderBallSubject(const maxon::GraphNode& subject)
 		if(asset==maxon::Id(id)) return true;
 	return false;
 }
-maxon::Result<maxon::Color32> SwatchColor(const maxon::GraphNode& subject)
+static maxon::Result<maxon::Color32> SwatchColor(const maxon::GraphNode& subject)
 {
 	iferr_scope;
 	maxon::Color32 result(0.8f);
