@@ -4,6 +4,7 @@
 // scene/graph reads, SDK bitmaps or file access on the preparation thread.
 #include "c4d.h"
 #include "../../shared/rgba.h"
+#include "feedback.h"
 #include "ddoc.h"
 #include "c4d_shader.h"
 #include "maxon/gfx_image_colorprofile.h"
@@ -14,7 +15,7 @@ namespace presentation {
 using namespace cinema;
 constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3903,
  ViewName=3904, ConfigFile=3905, Exposure=3906, Gamma=3907, Saturation=3908, Info=3909, CorrectionsEnabled=3910,
- ConfigSource=3911; // 0 document, 1 ACES (bundled), 2 Blender, 3 custom; absent = ACES (default)
+ ConfigSource=3911; // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
 struct Options {
  Bool display=true, tone=true, corrections=true;
  String displayName, viewName;
@@ -26,13 +27,26 @@ struct Options {
  }
 };
 // OCIO configs offered by the Config source menu (paths, so documents stay plain data).
-// ACES: OpenColorIO-Config-ACES CG config (BSD-3), bundled in res/ocio/aces; same view as
-// Cinema 4D + Redshift (sRGB, ACES 1.0 - SDR Video). No dependency on the Cinema install.
-inline Filename AcesConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"aces"_s+"config.ocio"_s;}
+// Cinema 4D / Redshift: the ACES config installed with Cinema (Redshift/res/core/Data/
+// OCIO/config.ocio; sRGB / ACES 1.0 SDR-video), referenced in place, never copied.
+// GeGetStartupPath is the install folder (checked on macOS 2027); the resource folder is
+// a second route. Both are walked up a few levels. Empty when not installed.
+inline Filename CinemaConfig() {
+ const Filename starts[]={GeGetStartupPath(),GeGetC4DPath(C4D_PATH_RESOURCE)};
+ for(const Filename& start:starts) {
+  Filename folder=start;
+  for(Int32 level=0;level<6 && folder.IsPopulated();++level) {
+   const Filename config=folder+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;
+   if(GeFExist(config))return config;
+   folder=folder.GetDirectory();
+  }
+ }
+ return Filename();
+}
 // Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
 inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
-// New Cyclex Render Settings (and settings that never chose a source) use the bundled ACES config.
-inline Options Defaults() {Options o;const Filename aces=AcesConfig();if(GeFExist(aces))o.config=aces;return o;}
+// New Cyclex Render Settings (and settings that never chose a source) use Cinema's ACES config.
+inline Options Defaults() {Options o;o.config=CinemaConfig();return o;}
 inline Bool Valid(const Options& o) {
  return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
 }
@@ -54,11 +68,11 @@ inline Options Read(const BaseContainer* bc) {
  Options o; if(!bc)return Defaults(); // no Cyclex settings yet: same defaults as new Render Settings
  o.display=bc->GetBool(DisplayEnabled,true);o.tone=bc->GetBool(ToneEnabled,true);o.corrections=bc->GetBool(CorrectionsEnabled,true);
  o.displayName=bc->GetString(DisplayName);o.viewName=bc->GetString(ViewName);o.config=bc->GetFilename(ConfigFile);
- // Settings saved before ConfigSource existed (or never set) with no file: ACES default.
+ // Settings saved before ConfigSource existed (or never set) with no file: Cinema default.
  // Bundled sources are re-resolved to this machine's plugin folder, so a scene saved on
  // Windows opens on macOS (and back) with the same Look.
  const Int32 source=bc->GetInt32(ConfigSource,-1);
- if(source==1)o.config=AcesConfig();
+ if(source==1)o.config=CinemaConfig();
  else if(source==2)o.config=BlenderConfig();
  else if(source<0 && !o.config.IsPopulated())o.config=Defaults().config;
  o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);return o;
@@ -66,7 +80,7 @@ inline Options Read(const BaseContainer* bc) {
 inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
  bc.SetString(DisplayName,o.displayName);bc.SetString(ViewName,o.viewName);bc.SetFilename(ConfigFile,o.config);
- bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==AcesConfig()?1:o.config==BlenderConfig()?2:3);
+ bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==CinemaConfig()?1:o.config==BlenderConfig()?2:3);
  bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
 }
 inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
@@ -85,12 +99,30 @@ inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseD
   if(!scratch->SetParameter(ConstDescIDLevel(DOCUMENT_OCIO_CONFIG),configValue,DESCFLAGS_SET::NONE))
    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot apply OCIO config to the color-only document."_s);
   scratch->UpdateOcioColorSpaces();
+  // The copied document still names its own render space/display/view (Cinema's default
+  // config: ACEScg / sRGB / ACES 2.0 SDR-video). A config that lacks those names (the
+  // bundled ACES config calls the display "sRGB - Display") then offers no views and
+  // no OCIO converter. Fall back to the config's own first entry for each name that does
+  // not exist in it; explicitly chosen display/view names are applied further below.
+  {
+   const Int32 categories[]={DOCUMENT_OCIO_RENDER_COLORSPACE,DOCUMENT_OCIO_DISPLAY_COLORSPACE,DOCUMENT_OCIO_VIEW_TRANSFORM};
+   for(Int32 category:categories) {
+    maxon::CString renderName,displayName,viewName,thumbnailName;
+    scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
+    const maxon::CString& active=category==DOCUMENT_OCIO_RENDER_COLORSPACE?renderName:category==DOCUMENT_OCIO_DISPLAY_COLORSPACE?displayName:viewName;
+    if(scratch->GetColorSpaceIdFromName(category,active)!=NOTOK)continue;
+    if(scratch->SetParameter(DescID::Create(DescLevel(category)),GeData(Int32(0)),DESCFLAGS_SET::NONE))scratch->UpdateOcioColorSpaces();
+   }
+  }
   if(!scratch->GetColorConverter()->IsOcioConverter()) {
-   // The bundled default must never stop rendering: if this Cinema cannot load it, keep
+   // The default config must never stop rendering: if this Cinema cannot load it, keep
    // the document's own colour management. A config the user picked still fails loudly.
-   if(!(o.config==AcesConfig()))
+   if(!(o.config==CinemaConfig()))
     return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"The selected OCIO config could not be loaded."_s);
    BaseDocument::CopyLinearWorkflow(source,scratch,false);scratch->UpdateOcioColorSpaces();
+   FeedbackDeferred(FeedbackLevel::Warning,"color.fallback"_s,String("Cinema 4D / Redshift OCIO config was not loaded (")+o.config.GetString()+
+    String("); this view uses the document colour management instead (")+
+    String(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO?"OCIO":"Basic")+String(")."));
   }
  }
  if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)!=DOCUMENT_COLOR_MANAGEMENT_OCIO) {
@@ -157,7 +189,8 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
   AutoAlloc<BaseDocument> scratch;
   Configure(doc,o,scratch) iferr_return;
   display="sRGB"_s;view="Standard"_s;
-  if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+  const Bool ocioActive=scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO;
+  if(ocioActive) {
    maxon::ColorProfile render,displayProfile,viewProfile,thumbnail;
    scratch->GetOcioProfiles(render,displayProfile,viewProfile,thumbnail);
    if(!render || !displayProfile || (o.tone && !viewProfile))
@@ -167,6 +200,12 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
    scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
    display=String(displayName);view=o.tone?String(viewName):"OFF"_s;
   }
+  // Every resolved profile is journaled (repeats collapse to xN), so IPR, Picture Viewer
+  // and file output can be compared: which config, OCIO or Basic, display and view.
+  const String configText=o.config.IsPopulated()?o.config.GetString():String("document");
+  FeedbackDeferred(FeedbackLevel::Info,"color.profile"_s,String("config=")+configText+String(" | colour management=")+String(ocioActive?"OCIO":"Basic")+
+   String(" | display=")+display+String(" | view=")+view+String(" | tone=")+String(o.tone?"on":"off")+
+   String(" | doc=")+(doc?doc->GetDocumentName().GetString():String("none")));
  }
  if(!s->displayProfile)s->displayProfile=target;
  s->viewProfile=target;

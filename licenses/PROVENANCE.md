@@ -1,15 +1,5 @@
 # Происхождение заимствованного кода
 
-## 2026-11-07 — Bundled ACES OCIO config (RenderView Look default)
-
-plugin/res/ocio/aces/config.ocio is an unmodified copy of
-cg-config-v1.0.0_aces-v1.3_ocio-v2.1.ocio from AcademySoftwareFoundation/OpenColorIO-Config-ACES
-release v1.0.0 (SHA-256 in plugin/res/ocio/aces/README.txt). Profile 2.1: the
-cg-config-v2.2.0 (profile 2.3/2.4) did not load in Cinema 4D 2027 on macOS. License: BSD-3-Clause,
-Copyright Contributors to the OpenColorIO Project (plugin/res/ocio/aces/LICENSE.txt).
-Built-in OCIO transforms only, no LUT files. Chosen instead of copying Redshift's
-config.ocio / maxon-cg-*.ocio, which carry no redistribution license.
-
 ## 2026-11-05 — RenderView v4: Blender OCIO config, references, Save Here (source only)
 
 plugin/res/ocio/blender is an unmodified copy of Blender release/datafiles/colormanagement
