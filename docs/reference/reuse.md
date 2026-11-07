@@ -161,6 +161,77 @@ No strands simulator, Sweep mesh fallback, private APIs or new renderer. Hair
 GenerateHair/locking/ownership requires a separate source adapter; guides are not
 exported as render hairs. Source review only; no build/host/test/install.
 
+## B2: готовая macOS-поддержка Cycles/Blender — сверка исходников
+
+Портируется Windows-only интеграция Cyclex/Cinema, не renderer Cycles. В pinned
+Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 уже существуют:
+
+| Готовая часть | Источник | Применение / граница |
+|---|---|---|
+| Metal device/queue/memory/BVH/kernel plumbing | src/device/metal, src/kernel/device/metal | Собрать штатную реализацию WITH_CYCLES_DEVICE_METAL; не копировать/переписывать GPU код в plugin |
+| macOS configure и dependencies | CMakeLists.txt, src/cmake, BUILDING.md, .gitmodules/lib/macos_arm64 | Использовать standalone build и pinned LFS библиотеки; сохранять наш CMake hook, не обновлять main |
+| OIDN | src/integrator/denoiser_oidn*, CMake option WITH_CYCLES_OPENIMAGEDENOISE | Подключать штатный denoiser, проверять actual device/build availability; наличие исходника не доказывает готовность нашей сборки |
+| Переносимые worker helpers | src/util/thread.h, time.h, path.h | Переиспользовать в worker при подходящем контракте; не тянуть STL/Cycles types в SDK plugin |
+
+Blender reference checkout сверён на3894a0daa57f61a2c73c20156ef50817c1808170.
+source/blender/blenlib/BLI_subprocess.hh явно включает BLI_SUBPROCESS_SUPPORT
+только при _WIN32 или __linux__: на macOS этот API отключён. Кроме того,
+BlenderSubprocess запускает текущий Blender executable, не произвольный worker,
+и зависит от BLI/std. Его нельзя объявлять готовым Mac transport для Cyclex.
+BLI_mmap является файловым mmap helper, не аналогом shm_open и не готовым
+протоколом RGBA/ACK. Он полезен как reference поведения при SIGBUS/обрезанных
+файлах; владение, immutable/ACK lifetime и очистку shm проектируем в нашем glue.
+BLI_* относится к Blender; это только reference, GPL-код BLI не копируется.
+Само ядро Cycles использует Apache-2.0; конкретные notices сохраняются по файлам.
+
+Для plugin уже доступны public Maxon SystemProcess/thread/time/path/file APIs;
+конкретные подходящие операции брать из SDK. Оставшийся platform glue должен
+обслуживать наш executable, scene/frame mappings, deadlines/cancel/process exit
+и прежний wire. Порядок/решения — ROADMAP/B2, критерии — TODO/B2.
+
+Репозитории: https://github.com/blender/cycles и https://github.com/blender/blender.
+Standalone инструкция: https://github.com/blender/cycles/blob/a456b761034dda42c32eef9f4aae0fa5a5c9f604/BUILDING.md.
+Ни upstream, ни исполняемый код этой сверкой не менялись; копирования BLI кода,
+build/test/host/render запусков не было. Фактические заимствования и notices
+фиксируются при адаптации в licenses/PROVENANCE.md.
+
+### B2.1 — platform foundation, source only
+
+Mailbox/Blob/Buffer остаются существующими; OS-вызовы вынесены в
+core/platform/primitives.h. Windows сохраняет Heap/Interlocked/SRW/Event.
+Darwin/POSIX использует pthread_rwlock, mutex/condition, clock_gettime и compiler
+atomic builtins; SDK-free header не добавляет STL в plugin. Это собственный glue
+под конкретный auto-reset/ACK контракт, не скопированная библиотека BLI.
+Вызовы Maxon предназначены для SDK adapter; core также включён в независимые
+shared targets и не требует SDK. Готовые Cycles Metal/OIDN реализации не менялись.
+Windows transport/location перенесены без изменения алгоритма; Darwin transport
+не заменён заглушкой. Источники/границы — macos.md и licenses/PROVENANCE.md.
+Только чтение/diff и подготовка исходников, без configure/build/test/install.
+
+### B2.2 — Darwin OS transport foundation, source only
+
+core/platform/darwin/ipc.h/process.h — собственный SDK/STL-free glue поверх
+public Darwin posix_spawn, AF_UNIX, peer credentials, shm_open/mmap/pthread и
+monotonic time. Реестр mappings в приватном каталоге принадлежит одной сессии;
+он позволяет убрать shm после аварии child без перебора чужих глобальных имён.
+Готового совместимого Mac BLI_subprocess нет; BLI_mmap не даёт эту модель владения.
+Код BLI/SDK/Apple implementations не копировался, используются публичные headers.
+
+API flags и ограничения сверены с официальными Apple XNU headers:
+[spawn flags](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/spawn.h),
+[spawn declarations](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/spawn/spawn.h),
+[un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h),
+[posix_shm.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/posix_shm.h).
+Эти ссылки документируют OS API, а не обновляют закреплённый Cycles/библиотеки.
+Cycles a456b76: device/device.h и device/metal/device_impl.mm дают фактические
+MetalRT settings/flags и device-specific kernel status; session/session.cpp
+передаёт device status. Выбор/статусы/лимиты — наша интеграция, не автоматическая
+поддержка от наличия upstream backend. OIDN также требует worker glue/capability.
+
+Darwin foundation ещё не подключён к Run/worker main, HELLO/FrameAck loop общий
+не перенесён. Чтение/diff only; исходник native OS fixture подготовлен, не запущен.
+Ограничения teardown/host SIGCHLD и контракт — macos.md; это не Mac runtime PASS.
+
 ### Converter HTML prototype
 
 prototypes/converter/Cyclex-Converter.html использует стандартные HTML
@@ -189,3 +260,11 @@ public GetParameter/Trsobject plus installed Redshift description IDs provide
 metadata only. RenderData GetClone/Insert/SetActive and BITS/NEWOBJ Undo reused.
 Own glue: conservative partial mapping, report diagnostics and detached ownership;
 no RS implementation, private API, worker/wire change or renderer kernel copied.
+
+## macOS source sync — 2026-11-05
+
+Existing claud3 chunked-mailbox logic is reused through the existing platform
+primitives. The C runtime qsort sorts the same POD Sent records by unit/id/kind/
+field, replacing std::sort to preserve the shared no-STL/no-SDK boundary; no new
+sort implementation or runtime dependency. MaterialNodes level negotiation is
+reused in the relocated Windows client. Upstream/SDK unchanged; source only.

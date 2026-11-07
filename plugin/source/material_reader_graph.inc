@@ -2,7 +2,7 @@
 // Same neutral Plan as the converter; no temporary C4D graphs at runtime.
 namespace convert
 {
-Float Luminance(const Vector& v) { return v.x*.2126+v.y*.7152+v.z*.0722; }
+static Float Luminance(const Vector& v) { return v.x*.2126+v.y*.7152+v.z*.0722; }
 struct Portable
 {
  struct ImageIdentity { UInt32 node=0;maxon::Url source; };

@@ -37,7 +37,7 @@ public:
   }
   _pixels->Resize(requested.x) iferr_return;
   for(Int i=0;i<requested.x;++i) {
-   Float rgba[4];sampleAt(low+(high-low)*(Float(i)+0.5)/requested.x,rgba);
+   Float rgba[4];sampleAt(low+(high-low)*(Float(i)+0.5)/Float(requested.x),rgba);
    (*_pixels)[i]=maxon::nodes::SampleFloat32(Float32(rgba[0]),Float32(rgba[1]),Float32(rgba[2]),Float32(rgba[3]));
   }
   return maxon::OK;

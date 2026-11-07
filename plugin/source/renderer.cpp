@@ -36,6 +36,10 @@
 #include "team_render_server.inc"
 #include "../res/description/vpcinecycles.h"
 #include "../res/description/cc_future_ids.h"
+#include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
+#if defined(__APPLE__)
+#include <stdio.h> // renamex_np
+#endif
 
 namespace
 {
@@ -97,7 +101,7 @@ public:
 		if (!node)
 			return false;
 		const cinema::Int32 parameter = id[0].id;
-        if(parameter==cinecycles::kUnsupportedText || parameter==cinecycles::presentation::Info)return false;
+        if(parameter==cinecycles::kUnsupportedText || parameter==cinecycles::presentation::Info || parameter==cinecycles::kOptixUnavailableId)return false;
         const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
         if(parameter==cinecycles::presentation::Exposure || parameter==cinecycles::presentation::Gamma || parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
         const auto* doc=node->GetDocument();
@@ -114,7 +118,11 @@ public:
             if(f==cinecycles::render::LightThreshold)return !settings.b(cinecycles::render::LightTree);
             if(f==cinecycles::render::TimeLimit||f==cinecycles::render::AutoTile)return profile==0;
             if(f==cinecycles::render::TileSize)return profile==0&&settings.b(cinecycles::render::AutoTile);
-            if(f==cinecycles::render::Denoise)return bc.GetInt32(CC_DEVICE,1)==1||settings.b(cinecycles::render::Denoise);
+#if defined(__APPLE__)
+            if(f==cinecycles::render::Denoise)return true; // OpenImageDenoise runs with CPU and Metal
+#else
+            if(f==cinecycles::render::Denoise)return bc.GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault))==cinema::Int32(cinecycles::backend::kGpu)||settings.b(cinecycles::render::Denoise);
+#endif
             if(f==cinecycles::render::DenoiseStart||f==cinecycles::render::DenoiseInputs)return settings.b(cinecycles::render::Denoise);
             return true;
           }
@@ -226,6 +234,7 @@ public:
 
 #include "save_here.inc"
 
+cinema::Bool RegisterCinecyclesRenderer(); // Called from main.cpp.
 cinema::Bool
 RegisterCinecyclesRenderer()
 {

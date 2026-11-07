@@ -8,7 +8,9 @@ target_include_directories(cinecycles_worker PRIVATE
 if(cycles_defines)
   target_compile_definitions(cinecycles_worker PRIVATE ${cycles_defines})
 endif()
-target_compile_definitions(cinecycles_worker PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(WIN32)
+  target_compile_definitions(cinecycles_worker PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 target_compile_features(cinecycles_worker PRIVATE cxx_std_20)
 target_link_libraries(cinecycles_worker PRIVATE ${cycles_libraries})
 set_target_properties(cinecycles_worker PROPERTIES

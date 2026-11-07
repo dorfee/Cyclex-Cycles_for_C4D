@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Reference-only inventory, deliberately independent of the translated graph.
 maxon::Result<void> NativeImageUses(Plan&,BaseShader*,const String&,maxon::BaseArray<BaseShader*>&,UInt32);
-maxon::Result<void> LayerImageUses(Plan& p,LayerShaderLayer *layer,const String& path,maxon::BaseArray<BaseShader*>& visiting,UInt32 depth)
+static maxon::Result<void> LayerImageUses(Plan& p,LayerShaderLayer *layer,const String& path,maxon::BaseArray<BaseShader*>& visiting,UInt32 depth)
 {
  iferr_scope;
  if(depth>=32)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Layer inventory depth limit."));
@@ -48,7 +48,7 @@ maxon::Result<void> NativeImageUses(Plan& p,BaseShader *shader,const String& pat
  }
  return maxon::OK;
 }
-maxon::Result<void> NativeMaterialImageUses(Plan& p)
+static maxon::Result<void> NativeMaterialImageUses(Plan& p)
 {
  iferr_scope;
  const auto& data=p.source->GetDataInstanceRef();maxon::BaseArray<BaseShader*> visiting;

@@ -76,7 +76,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 | R4 P2 | Stereo/штатный Multi-Pass, scripts/CLI/Queue | Отдельный safe capture/capability/acceptance; без тихой подмены Combined |
 | B1 P3 | Принять source receipts; продолжить воспроизводимую Windows сборку | Helper source-only: archive/hash/worker ID/input guards; остаются clean checkout, matching PDB/full runtime, installer/rollback, presets и приёмка; CI отдельно |
 | B3 P3 | Подготовить публичную поставку | Maxon-issued IDs/совместимая миграция, licensing, подпись и полный runtime package |
-| B2 P3 | Apple Silicon CPU→Metal→IPR/PV | Platform IPC, Mac SDK/package/lifecycle/color; до Mac-приёмки нет заявления о поддержке |
+| B2 P3 | Порт Apple Silicon/Cinema2027 в codex/macos | Актуальный source snapshot claud3 перенесён 2026-11-05; B2.1/B2.2 OS foundation частично подготовлен. OS adapter → CPU → Metal → OIDN → arm64 package; этапы/приёмка ниже; build/runtime не приняты |
 
 ## P2–P3 — расширение Blender/Cycles (исходники / будущий объём)
 
@@ -103,6 +103,48 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 worker и прежних сцен, отсутствие stale ACK и лишней пересылки geometry. Конкретные
 host/render/performance запуски и численный memory/latency baseline согласуются
 отдельно перед реализацией; PASS по этой сверке не выставлялся.
+
+## B2 — этапы порта macOS (B2.1/B2.2 частично в исходниках)
+
+Объём и решения — ROADMAP/«B2 — Cyclex для Apple Silicon / Cinema 4D 2027».
+Первая цель — arm64/2027; рабочая папка Mac /Users/laptop/Dev/Cyclex-Cycles_for_C4D
+(прежний Windows worktree E:/VIBECODE/Cyclex-macos). На Mac переносится только
+RenderView; legacy Cyclex IPR не собирается. Это очередь
+реализации, а не разрешение запусков. Общая Windows рабочая папка другого агента
+не меняется; сборки/SDK-generated outputs/установка разделяются между агентами.
+
+| Этап | Действие | Критерий завершения |
+|---|---|---|
+| B2.0 | Зафиксировать актуальные sources и Mac preflight | Commit+dirty/untracked receipt, chip/RAM/macOS/Xcode/Metal tools/SDK/CMake/Python/Cinema, pinned Mac libs и deployment target; нет незаметного обновления Cycles/main |
+| B2.1 | Выделить Windows OS adapter | Windows IPC/ACK/mailbox/lifecycle сохраняются; переносимые shared targets не включают windows.h; concrete Windows build/shared/transport checks по отдельным командам |
+| B2.2 | Darwin transport/OS glue, native CPU build | Запуск/HELLO/scene load/RGBA/ACK/large mappings, partial I/O/timeout/cancel/EOF и child reap корректны; UTF-8 пути с пробелами/кириллицей; нет stale/cross-session resources |
+| B2.3 | Принять локальные CPU IPR/Picture Viewer | Изменения камеры/света/материалов/геометрии, Pause/Resume/Stop/Reload; два Final, Final после IPR, scene/doc/panel/host close; checker не попадает в PNG/EXR; alpha/straight edges проверены отдельно |
+| B2.4 | Подключить и принять Metal | Worker glue device/MetalRT/kernel compilation status/memory metrics/errors, BackendMetal=1/device2, корректный отказ старого worker/отсутствующего GPU, нет fallback на CPU; тот же набор IPR/PV и cold/warm kernels, device error/no auto-restart; CPU/Metal color/alpha сопоставлены |
+| B2.5 | Подключить и принять OIDN | DenoiseOIDN=1, реальная доступность/метод в UI; CPU/Metal clean и noisy fixtures, alpha неизменна, auxiliary passes внутренние; unavailable/error без тихого отключения |
+| B2.6 | Подготовить полный runtime и повторяемый Mac build | arm64 .xlib+worker+dylibs/Metal resources/res/licenses/manifest/dSYM; package работает вне build/deps/Homebrew, paths/signatures проверены, pair install/rollback не меняют чужие плагины |
+
+B2.0 preflight 2026-11-06 получен (STATE): M5 Max/36 ГБ/macOS 26.6.2. Открыто до
+первой сборки: полный Xcode 26, CMake 3.30.x, Git LFS, команда python, checkout
+lib/macos_arm64 на 5a140a8 и выбор Cinema SDK (2026.2 установлена, база 2026.3).
+B2.0: актуальные исходники claud3 (HEAD + dirty/new files) перенесены 2026-11-05
+с сохранением macOS OS foundation; source snapshot/backup receipt указан в STATE.
+Локальные revisions сверены, macos_arm64 зависимости ещё не скачаны;
+нативный Mac preflight отсутствует. B2.1: подготовлены platform primitives,
+общий mailbox, отдельный Windows backend и переносимый scene_delta target.
+B2.2: подготовлен OS foundation posix_spawn/socket/shm и отдельный native fixture.
+Run/worker loop ещё не соединены с ним. До подключения закрыть bounded teardown,
+host SIGCHLD/reap/parent exit и cached fault context; fixture не запускался.
+Полного удаления Win32 из plugin/worker ещё нет. Подробности границы —
+[macOS contract](reference/macos.md); source/build/install/runtime — STATE.
+Сборка и подготовленные проверки не запускались, этап не принят.
+
+Отдельная regression приёмка после refactor: существующие Windows CPU/OptiX и
+shared suites; сохранённые сцены/IDs/новые Materials/CurveDesc1 не теряются.
+Mac NET не объявлять поддержанным до отдельных client/capability/animation/tile
+запусков. Local IPR/PV — первый gate; HTML-прототип не подменяет native acceptance.
+Public Developer ID/notarization и CI/удалённый Mac запуск — отдельные команды;
+автоматические build/test на push не включать. Статусы source/build/install/runtime
+записываются раздельно, результаты Windows не считаются результатами macOS.
 
 ## Приёмка H1 native Curves (не запускалась)
 

@@ -4,9 +4,18 @@
 #include "../../core/worker_client.h"
 #include "maxon/utilities/undef_win_macros.h"
 #include "preview_routes.h"
+#if defined(_WIN32)
 #include "preview_legacy.inc"
+#else
+#include "../../core/platform/win32_compat.h"
+#endif
 #include "preview_test.inc"
 namespace cinecycles {
+// Entry points called from main.cpp and other routes; prototypes for -Wmissing-prototypes.
+Bool RegisterPreview();
+Bool RegisterEditorProbe();
+void ShutdownPreview();
+#if defined(_WIN32)
 Bool RegisterPreview() {
  return cinecycles_legacy::RegisterPreview() && cinecycles_test::RegisterPreview();
 }
@@ -14,6 +23,12 @@ Bool RegisterEditorProbe() { return cinecycles_legacy::RegisterEditorProbe(); }
 void ShutdownPreview() {
  cinecycles_legacy::ShutdownPreview();cinecycles_test::ShutdownPreview();
 }
+#else
+// macOS ships RenderView only; legacy Cyclex IPR is not built (B2 decision).
+Bool RegisterPreview() { return cinecycles_test::RegisterPreview(); }
+Bool RegisterEditorProbe() { return true; }
+void ShutdownPreview() { cinecycles_test::ShutdownPreview(); }
+#endif
 void PreviewUiPhase(PreviewRoute route, const char* phase, cinema::Int32 control) {
  if (!GeIsMainThreadAndNoDrawThread()) return;
  static Int32 phaseCount[2] = {};
@@ -27,13 +42,21 @@ void PreviewUiPhase(PreviewRoute route, const char* phase, cinema::Int32 control
   String("build=" CINECYCLES_BUILD_ID " | ") + String(phase), context);
 }
 Bool OtherPreviewActive(PreviewRoute route) {
+#if defined(_WIN32)
  return route==PreviewRoute::Legacy?cinecycles_test::BackendBusy():cinecycles_legacy::BackendBusy();
+#else
+ return route==PreviewRoute::Legacy?cinecycles_test::BackendBusy():false;
+#endif
 }
 void TraceRenderViewTestViewport(cinema::BaseDocument* doc,cinema::BaseDraw* view,cinema::Int32 selected,cinema::Bool main) {
  cinecycles_test::TraceBackendViewport(doc,view,selected,main);
 }
 Bool StopPreviewForFinal() {
+#if defined(_WIN32)
  const Bool legacy=cinecycles_legacy::StopBackendForFinal();
+#else
+ const Bool legacy=true;
+#endif
  const Bool test=cinecycles_test::StopBackendForFinal();return legacy && test;
 }
 Bool PreviewIsStoppedForFinal() { return StopPreviewForFinal(); }

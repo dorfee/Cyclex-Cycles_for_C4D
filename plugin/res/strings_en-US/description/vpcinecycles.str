@@ -6,6 +6,7 @@ STRINGTABLE vpcinecycles
 	CC_DEVICE "Device";
 	CC_DEVICE_CPU "CPU";
 	CC_DEVICE_OPTIX "OptiX";
+	CC_DEVICE_METAL "Metal";
 	CC_FINAL_SAMPLES "Final samples";
 	CC_PREVIEW_SAMPLES "IPR samples";
 	CC_PREVIEW_SCALE "IPR scale";

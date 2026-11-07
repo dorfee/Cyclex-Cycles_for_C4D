@@ -1025,6 +1025,31 @@ snapshot/delta/lifetime/capability glue is GPL-3.0-or-later. Native resources ex
 the existing Object Tag without adopting any third-party UI code or icons.
 Prepared source, not compiled/installed/tested or verified in Cinema2027.
 
+## B2.1 process-local platform foundation — 2026-11-04, source only
+
+Original GPL-3.0-or-later glue wraps Windows Heap/Interlocked/SRW/Event APIs and
+POSIX malloc/pthread/clock_gettime plus compiler __atomic builtins. The Darwin
+relative condition wait preserves a monotonic deadline; no BLI, SDK, Cycles or
+other third-party implementation was copied. Existing mailbox algorithms and
+Windows transport/path implementation are reused within the project. No new
+runtime dependency, wire field or SDK object crosses IPC. Prepared tests are
+original source and were not executed. SDK/upstream are unmodified. This is not
+a verified macOS renderer, build or runtime package; Metal/OIDN remain upstream
+API references pending the corresponding implementation/acceptance stages.
+
+## B2.2 Darwin OS transport foundation — 2026-11-04, source only
+
+Original GPL-3.0-or-later headers wrap public Darwin posix_spawn, AF_UNIX peer
+credentials, shm_open/mmap, poll and waitpid APIs. Namespace/marker ownership,
+read-only publication and session cleanup are original project glue. Apple XNU
+spawn.h/un.h/posix_shm.h were consulted for public flags and limits; no Apple,
+BLI, Blender, SDK or Cycles implementation source was copied into these headers.
+BLI_subprocess/BLI_mmap remain behavior/limitations references only. Cycles
+a456b761034dda42c32eef9f4aae0fa5a5c9f604 Metal/OIDN code and pinned arm64 gitlink
+5a140a8ccc8c070221b1b06e2c6f89f136c5758d are unchanged. Device selection/MetalRT,
+kernel status, memory observations and errors still require our worker integration.
+Native fixture source is original and unexecuted; no build/runtime support claim.
+
 ## Scene Converter prototype / Blender SVG icons — 2026-11-04
 
 prototypes/converter retains 15 original icons from local Blender
@@ -1073,3 +1098,11 @@ and Voronoi 3D F1 Euclidean paths are ported; notices kept in the file header. B
 licenses are GPL-3.0 compatible. Row-parallel evaluation glue uses the public Maxon
 ParallelFor API. ACEScg→linear Rec.709 matrix (worker OCIO space and viewport) is the
 published ACES AP1→sRGB/Rec.709 Bradford matrix. Source only, not built.
+
+## macOS source sync — 2026-11-05
+
+Existing claud3 chunked-mailbox logic is reused through the existing platform
+primitives. The C runtime qsort sorts the same POD Sent records by unit/id/kind/
+field, replacing std::sort to preserve the shared no-STL/no-SDK boundary; no new
+sort implementation or runtime dependency. MaterialNodes level negotiation is
+reused in the relocated Windows client. Upstream/SDK unchanged; source only.

@@ -24,6 +24,14 @@ struct Options {
    config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation;
  }
 };
+// OCIO configs offered by the Config source menu (paths, so documents stay plain data).
+// Cinema 4D / Redshift: the ACES config Cinema itself installs (same view as Cinema +
+// Redshift, e.g. ACES sRGB); resolved from the running Cinema, never copied.
+inline Filename CinemaConfig() {return GeGetStartupPath()+"Redshift"_s+"res"_s+"core"_s+"Data"_s+"OCIO"_s+"config.ocio"_s;}
+// Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
+inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
+// New Cyclex Render Settings start on Cinema's OCIO config when it exists.
+inline Options Defaults() {Options o;const Filename cinemaConfig=CinemaConfig();if(GeFExist(cinemaConfig))o.config=cinemaConfig;return o;}
 inline Bool Valid(const Options& o) {
  return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
 }

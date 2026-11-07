@@ -57,10 +57,14 @@
 // Maxon headers (gradientmath/graph_helper) must precede <windows.h>; the SDK
 // detect_win_macros check rejects a Maxon include after Windows macros.
 #include "material_gradient.h"
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include "../../core/platform/win32_compat.h"
+#endif
 #include "../../shared/material_graph_wire.h"
 
 namespace cinecycles
@@ -414,7 +418,7 @@ maxon::Result<Bool> ResolveLightResource(const String& source,BaseDocument *docu
  const auto url=cinema::MaxonConvert(Filename(source),MAXONCONVERTMODE::NONE);
  return ResolveImagePath(url,document,&paths,local,&rejected);
 }
-UInt64 NativeShaderStamp(BaseShader *shader,UInt32 depth=0)
+static UInt64 NativeShaderStamp(BaseShader *shader,UInt32 depth=0)
 {
  if(depth>=256)return 0;
  UInt64 h=14695981039346656037ull;

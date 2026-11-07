@@ -17,9 +17,9 @@ alignas(8) volatile LONG64 nextId = 0;
 UInt64 deadline = 0, capture = 0, counts[StageCount]{};
 String captureDocument;
 
-UInt64 NewId() { return UInt64(InterlockedIncrement64(&nextId)); }
-Bool Enabled() { return InterlockedCompareExchange(&active, 0, 0) != 0; }
-void Owner(const maxon::nodes::NodesGraphModelRef& graph, FeedbackContext& context)
+static UInt64 NewId() { return UInt64(InterlockedIncrement64(&nextId)); }
+static Bool Enabled() { return InterlockedCompareExchange(&active, 0, 0) != 0; }
+static void Owner(const maxon::nodes::NodesGraphModelRef& graph, FeedbackContext& context)
 {
  if (!GeIsMainThreadAndNoDrawThread() || context.path.IsPopulated()) return;
  auto *material = NodeMaterial::GetMaterial(graph);
@@ -29,7 +29,7 @@ void Owner(const maxon::nodes::NodesGraphModelRef& graph, FeedbackContext& conte
 }
 // Counters include every observed call; only the first eight of each stage
 // enter Feedback. An idle redraw must not emit a JSONL line indefinitely.
-Bool Reserve(Stage stage, UInt64& serial)
+static Bool Reserve(Stage stage, UInt64& serial)
 {
  if (!Enabled()) return false;
  AcquireSRWLockExclusive(&lock);
@@ -39,7 +39,7 @@ Bool Reserve(Stage stage, UInt64& serial)
  ReleaseSRWLockExclusive(&lock);
  return live && number <= 8;
 }
-void Record(Stage stage, UInt64 instance, const String& detail, const FeedbackContext& context)
+static void Record(Stage stage, UInt64 instance, const String& detail, const FeedbackContext& context)
 {
  UInt64 serial = 0;
  if (!Reserve(stage, serial)) return;
@@ -48,7 +48,7 @@ void Record(Stage stage, UInt64 instance, const String& detail, const FeedbackCo
  FeedbackDeferred(stage == Failure ? FeedbackLevel::Warning : FeedbackLevel::Info,
   String("viewport.v0.") + String(names[stage]), text, context);
 }
-void Error(UInt64 instance, const char *where, const maxon::Error& error, const FeedbackContext& context)
+static void Error(UInt64 instance, const char *where, const maxon::Error& error, const FeedbackContext& context)
 {
  if (Enabled()) Record(Failure, instance, String(where) + String(": ") + String(error.ToString()), context);
  // Addressed historical status also survives outside an explicitly enabled V0
@@ -56,7 +56,7 @@ void Error(UInt64 instance, const char *where, const maxon::Error& error, const 
  FeedbackDeferred(FeedbackLevel::Info, String("viewport.exchange.error.") + String(where),
   String(where) + String(": ") + String(error.ToString()) + String(" | viewport uses available fallback"), context);
 }
-void Stop(const String& reason)
+static void Stop(const String& reason)
 {
  if (!GeIsMainThreadAndNoDrawThread() || !Enabled()) return;
  UInt64 snapshot[StageCount]{};
@@ -72,7 +72,7 @@ void Stop(const String& reason)
  FeedbackContext context; context.document = captureDocument;
  Feedback(FeedbackLevel::Info, "viewport.v0.summary"_s, text, context);
 }
-void ParametersSnapshot(UInt64 instance, const maxon::DataDictionary& parameters, UInt stamp,
+static void ParametersSnapshot(UInt64 instance, const maxon::DataDictionary& parameters, UInt stamp,
  const FeedbackContext& context)
 {
  iferr_scope_handler { Error(instance, "parameter diagnostic", err, context); return; };
@@ -94,7 +94,7 @@ void ParametersSnapshot(UInt64 instance, const maxon::DataDictionary& parameters
  }
  FeedbackDeferred(FeedbackLevel::Info, "viewport.v0.exchange.parameters"_s, text, context);
 }
-maxon::Result<void> Space(const maxon::Id& id, const FeedbackContext& context)
+static maxon::Result<void> Space(const maxon::Id& id, const FeedbackContext& context)
 {
  iferr_scope;
  namespace ns = maxon::nodes::NODESPACE;
@@ -116,7 +116,7 @@ maxon::Result<void> Space(const maxon::Id& id, const FeedbackContext& context)
  Feedback(FeedbackLevel::Info, String("viewport.v0.space.") + String(id.ToString()), text, context);
  return maxon::OK;
 }
-maxon::Result<void> Material(BaseMaterial *material, BaseDocument *document)
+static maxon::Result<void> Material(BaseMaterial *material, BaseDocument *document)
 {
  iferr_scope;
  FeedbackContext context; context.document = document->GetDocumentName().GetString(); context.path = material->GetName();

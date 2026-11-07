@@ -9,7 +9,7 @@ struct ConversionReport
  Int omittedTextures=0;
  Bool cancelled=false,changed=false;
 };
-String TextureSpaceName(const String& space)
+static String TextureSpaceName(const String& space)
 {
  if(space=="srgb"_s)return "sRGB"_s;
  if(space=="linear_srgb"_s)return "Linear sRGB"_s;
@@ -19,7 +19,7 @@ String TextureSpaceName(const String& space)
 }
 // Capture source color metadata before an images-only fallback discards fields.
 // Conflicting uses of one file must not turn into an arbitrary fallback profile.
-void RememberTextureSpaces(Plan& plan)
+static void RememberTextureSpaces(Plan& plan)
 {
  const auto remember=[&](const Field& field)
  {
@@ -47,7 +47,7 @@ void RememberTextureSpaces(Plan& plan)
  for(const auto& field:plan.fields)remember(field);
  for(const auto& expression:plan.expressions)if(expression.kind==1)remember(expression.image);
 }
-maxon::Result<Bool> ApplyTextureColorPolicy(Plan& plan,TextureColorPolicy policy,ConversionReport& result)
+static maxon::Result<Bool> ApplyTextureColorPolicy(Plan& plan,TextureColorPolicy policy,ConversionReport& result)
 {
  iferr_scope;
  Bool valid=true;

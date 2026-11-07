@@ -2,7 +2,7 @@
 // Public SDK Material/ReflectionLayer/GetParameter, not a second shader engine.
 // Classic bitmap recovery after the ready SDK exchange. No shader evaluation,
 // baking, source mutation, filename-role guessing or recursive bitmap selection.
-maxon::Result<GeData> NativeParameter(BaseList2D *owner, Int32 id)
+static maxon::Result<GeData> NativeParameter(BaseList2D *owner, Int32 id)
 {
 	iferr_scope;
 	GeData value;
@@ -11,7 +11,7 @@ maxon::Result<GeData> NativeParameter(BaseList2D *owner, Int32 id)
 			"Cannot read native material parameter "_s + maxon::String::IntToString(id));
 	return value;
 }
-maxon::Result<Float> NativeNumber(BaseList2D *owner, Int32 id)
+static maxon::Result<Float> NativeNumber(BaseList2D *owner, Int32 id)
 {
 	iferr_scope;
 	const auto value = NativeParameter(owner, id) iferr_return;
@@ -19,7 +19,7 @@ maxon::Result<Float> NativeNumber(BaseList2D *owner, Int32 id)
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Native material number has an unexpected datatype."_s);
 	return value.GetType() == DA_LONG ? Float(value.GetInt32()) : value.GetFloat();
 }
-maxon::Result<Int32> NativeInteger(BaseList2D *owner, Int32 id)
+static maxon::Result<Int32> NativeInteger(BaseList2D *owner, Int32 id)
 {
 	iferr_scope;
 	const auto value = NativeParameter(owner, id) iferr_return;
@@ -27,7 +27,7 @@ maxon::Result<Int32> NativeInteger(BaseList2D *owner, Int32 id)
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Native material enum/flag has an unexpected datatype."_s);
 	return value.GetInt32();
 }
-maxon::Result<Vector> NativeColor(BaseList2D *owner, Int32 id)
+static maxon::Result<Vector> NativeColor(BaseList2D *owner, Int32 id)
 {
 	iferr_scope;
 	const auto value = NativeParameter(owner, id) iferr_return;
@@ -35,7 +35,7 @@ maxon::Result<Vector> NativeColor(BaseList2D *owner, Int32 id)
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Native material color has an unexpected datatype."_s);
 	return value.GetVector();
 }
-maxon::Result<BaseShader *> NativeShader(Plan& p, Int32 id)
+static maxon::Result<BaseShader *> NativeShader(Plan& p, Int32 id)
 {
 	iferr_scope;
 	const auto value = NativeParameter(p.source, id) iferr_return;
@@ -48,7 +48,7 @@ maxon::Result<BaseShader *> NativeShader(Plan& p, Int32 id)
 		return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Native texture slot links a non-shader entity."_s);
 	return static_cast<BaseShader *>(node);
 }
-Field *Target(Plan& p, const maxon::Id& source)
+static Field *Target(Plan& p, const maxon::Id& source)
 {
 	for (auto& field : p.fields)
 	{
@@ -57,10 +57,10 @@ Field *Target(Plan& p, const maxon::Id& source)
 	}
 	return nullptr;
 }
-void TextureNote(Plan& p, const String& text)
+static void TextureNote(Plan& p, const String& text)
 {
 	p.details += String("  [IMAGE] ") + text + String("\n");
  iferr(p.notices.Append(ReaderNotice{false,p.diagnosticLayer,p.diagnosticParameter,p.diagnosticPath,text})){p.diagnosticFailure=err;}
 }
 #include "material_reader_classic.inc"
-maxon::Result<void> RecoverClassicImages(Plan&) { return maxon::OK; }
+static maxon::Result<void> RecoverClassicImages(Plan&) { return maxon::OK; }

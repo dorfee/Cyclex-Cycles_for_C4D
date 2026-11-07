@@ -4,7 +4,7 @@
 #ifdef GetObject
 #undef GetObject // windows.h maps it to GetObjectW; BaseTag::GetObject is meant here.
 #endif
-maxon::Result<Int32> RsObjectInteger(BaseTag *tag,Int32 id)
+static maxon::Result<Int32> RsObjectInteger(BaseTag *tag,Int32 id)
 {
  iferr_scope;
  GeData value;
@@ -17,7 +17,7 @@ maxon::Result<Int32> RsObjectInteger(BaseTag *tag,Int32 id)
 }
 // Called on an owned detached target before publication. Animated RS tags must
 // be rejected by GatherSceneTags: static values are not animation transfer.
-maxon::Result<void> PrepareRsObjectTag(BaseTag *source,BaseTag *target,String& report)
+static maxon::Result<void> PrepareRsObjectTag(BaseTag *source,BaseTag *target,String& report)
 {
  iferr_scope;
  auto& data=target->GetDataInstanceRef();

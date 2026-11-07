@@ -1,8 +1,258 @@
-# Текущее состояние — 2026-11-04
+# Текущее состояние — 2026-11-06
 
 Только факты реализации/поставки и наблюдения с указанием источника. Задачи и
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
+
+## Слияние main (PR #2 dorfee) + codex/macos в ветке dev/merge — 2026-11-07, без сборки
+
+- Ветка dev/merge от origin/main 4602e4e, влита codex/macos 4f4644b (--no-ff).
+- 21 конфликт. Причина: codex/macos содержит снимок claud3 (= d37e035 dorfee) +
+  Mac-слой, а main — тот же код плюс новые коммиты dorfee. Решение: трёхстороннее
+  слияние каждого файла с базой «версия dorfee, совпадающая со снимком» (d37e035 /
+  032bf25 / 8398601), чтобы применялись только Mac-изменения, а не откат новых правок
+  dorfee (проверено: например converter-sources.json сохранил пути licenses/...).
+- Ручные решения: .gitignore — версия main + .DS_Store; tags.cpp — SupportCommand
+  dorfee + прототипы RegisterTags/BuildMenus; preview_test.inc — id 2081 занят
+  kAddSunSky (dorfee), kReadout перенесён на 2082; core/worker_client.h и
+  core/delta_mailbox.h — версия codex/macos (разделение Windows/Darwin от dorfee
+  df47a9c; правки MaterialNodes level / FailureReason из b12ad32 в ней уже есть).
+- Новый код dorfee (превью шара материала, RenderMaterialBall) получил Mac-ветку
+  пути воркера (PathChar + WorkerExecutablePath), Windows-строки без изменений.
+- Нужно: сборка на Mac (worker + plugin), сборка и проверка на Windows (dorfee),
+  затем коммит слияния; в main — только через PR.
+
+## B2.4/B2.5 Metal + OIDN — исходники 2026-11-06, без сборки
+
+- Наблюдение пользователя (Cinema 2026, сборка 20261106-151610): в RenderView только
+  CPU/OptiX; новый документ по умолчанию OptiX (CC_DEVICE=1) → worker.error
+  "Requested render device is unavailable", IPR не стартует. Предупреждения
+  camera/light.approximation (RS камера/свет) — информационные, не причина.
+- По ROADMAP B2 п.5–6: значения устройства CPU=0, OptiX=1, Metal=2
+  (shared/gpu_backend.h, CC_DEVICE_METAL в vpcinecycles.h/.str). Бит маски не
+  занимается: worker на macOS объявляет в BuildInfo "BackendMetal=1" и
+  "DenoiseOIDN=1" только если Cycles их реально видит. RunProtocol (только macOS)
+  проверяет Metal по BuildInfo, без fallback на CPU.
+- Worker: render(device) выбирает ccl::DEVICE_METAL/OPTIX/CPU; на macOS денойзер
+  OpenImageDenoise (Cycles сам берёт Metal или CPU OIDN), на Windows прежний OptiX.
+  Устройство 2 на Windows-worker → прежний явный отказ "Requested device unavailable".
+- Плагин: на macOS список CPU/Metal, по умолчанию для новых документов Metal; на
+  Windows значения/подписи/умолчание (1, "OptiX") прежние, Windows Run() не менялся.
+  Сохранённое значение 1 на Mac не переписывается — показывается отказ, нужен выбор.
+- Сборка пользователем 2026-11-06 (19:39) в Cinema 2027: IPR не стартовал — Begin()
+  молча отклонял device=2 (проверка device>1) и показывал устаревший статус
+  "Select the folder…". Исправлено (исходники, без сборки): Begin принимает CPU и
+  платформенный GPU, каждый отказ пишет свою причину; capture.error дополнен
+  device / worker folder / наличием Cyclex Render Settings. Валидаторы device>1 в
+  camera_update, scene_delta_model, delta_mailbox расширены до Metal=2 (нужна
+  пересборка и worker, и плагина). Выбор устройства без Cyclex Render Settings в
+  документе хранится в панели (раньше откатывался на значение по умолчанию).
+  Кнопки в стиле прототипа RenderView v2: ▶ и ❚❚ объединены в одну (зелёный Play →
+  при рендере Pause на сером фоне → в паузе снова зелёный Play = Resume); ■/⟳ без рамок.
+- Сборка пользователем 2026-11-06 (~22:20), Cinema 2027, Metal: первый IPR кадр получен
+  (куб, 1024 samples за ~1 с); первая компиляция ядер Metal ~90 с, далее кэш. Логи
+  ~/Library/Logs/Cyclex: после смены камеры и при каждом новом запуске плагин
+  закрывал транспорт на первом кадре навигации (1 sample) без записи в Feedback.
+  Причина: Darwin округляет размер shm до страницы (16 KiB), а Mapping::OpenRead
+  требовал точного совпадения st_size — кадры с размером не кратным странице
+  отклонялись (FrameFailed). Исправлено (исходники): допускается ровно округление до
+  страницы; тест truncated mapping обновлён. Результат транспорта теперь пишется в
+  Feedback (transport.result). Graceful Stop шлёт начальную revision — как на Windows,
+  worker отвечает "Revision mismatch" и всё равно завершается (не причина).
+- Пользователь 2026-11-06 ~23:00 (Cinema 2027, Metal): IPR работает, камера обновляется,
+  Picture Viewer рендерит, но цвет в PV неверный (предположительно linear) — не
+  разобрано; добавлена диагностика render.color_path (какой цветовой путь пишет
+  буфер PV). RenderView: Final/Denoise в выключенном виде без подсветки (стиль
+  прототипа), счётчик "N / M spp" во время рендера. Выбор PV Buckets добавлялся и
+  убран по решению пользователя (AutoTile/TileSize остаются в Render Settings).
+- Пользователь 2026-11-07: render.color_path = "document=Basic, Cyclex Look baked";
+  с конфигом Redshift (/Applications/Maxon Cinema 4D 2027/Redshift/res/core/Data/
+  OCIO/config.ocio) IPR и PV совпали. Исходники (без сборки):
+  * Config source: Document / Cinema 4D / Redshift (ACES) / Blender (AgX, Filmic,
+    Standard) / Custom. Путь Cinema берётся из запущенной Cinema (GeGetStartupPath),
+    не копируется. Новые Render Settings по умолчанию на конфиге Cinema, если он есть
+    (затрагивает и Windows-умолчание для новых документов).
+  * Денойзер: на macOS поле Denoise подписано "OpenImageDenoise" и доступно на CPU и
+    Metal; отдельная недоступная строка "OptiX (NVIDIA only)". Worker на macOS берёт
+    OIDN на Metal, иначе на CPU (как Blender). Windows-поведение прежнее.
+  * Подвал RenderView как в прототипе: точка состояния, N / M spp, полоса прогресса,
+    время и ETA текущей ревизии; справа разрешение.
+  * Иконки ▶ ❚❚ ■ ⟳ copy — SVG прототипа, отрисованы в PNG 2x по тонам
+    (plugin/res/icons/transport), векторный fallback оставлен.
+  * Render Region в IPR — не начат (нужен Job field в IPR delta и композит региона).
+- tools/build_worker_macos.sh: WITH_CYCLES_DEVICE_METAL=ON, WITH_CYCLES_OPENIMAGEDENOISE=ON
+  (OIDN из lib/macos_arm64, dylibs ставит upstream install). Не собрано, не запускалось.
+
+## B2.0 Mac preflight — 2026-11-06
+
+- Рабочая копия macOS: /Users/laptop/Dev/Cyclex-Cycles_for_C4D, ветка codex/macos,
+  remote github.com/dorfee/Cyclex-Cycles_for_C4D (HEAD e557d70 на момент preflight).
+  E:/VIBECODE/Cyclex-macos ниже — прежний Windows worktree этой ветки.
+- Read-only `tools/mac_preflight.sh` (запуск пользователем, отчёт в ignored
+  local/preflight/mac-preflight-20261106-103055.txt): Apple M5 Max (6P+12E CPU,
+  32 GPU cores, Metal 4), 36 ГБ, macOS 26.6.2, диск вне облачной синхронизации.
+- Toolchain: только Command Line Tools (macOS SDK 26.5, Apple clang 21);
+  **полного Xcode нет** (xcodebuild/metal/metallib недоступны). Нет CMake, Git LFS,
+  ninja; Python 3.9.6 только как python3 (команды python нет). Homebrew есть.
+- Cinema 4D 2026.2 и 2027.0 (universal x86_64+arm64), sdk.zip в каталоге каждой
+  версии. Установленная 2026 — 2026.2, а не базовая 2026.3; выбор SDK для Mac
+  (2026.3 отдельно или SDK 2027 с ABI 2026000) не сделан.
+- third_party/cycles = a456b76 (верно). Его lib/macos_arm64: gitlink 5a140a8,
+  checkout пустой (4 КБ) на 3cc5e2a; остальные lib/* подмодули — посторонние
+  ревизии с индексом удалений после копирования. В .git/config локально
+  submodule.third_party/cycles.ignore=dirty, чтобы не коммитить этот мусор.
+- Обновлено пользователем 2026-11-06: Cinema 4D 2026.3.4 (база SDK 2026.3 сохраняется),
+  Xcode установлен, Homebrew git-lfs 3.8.1 и CMake 4.4.5 (SDK preset требует ≥3.30;
+  4.x с Cycles/deps ещё не проверялся). SDK 2027 распакован в ~/Dev/c4d-sdk-2027
+  (ABI 2026000, preset macos_universal_xcode = Xcode, arm64;x86_64) — для сверки API;
+  SDK 2026.3 распакован в ~/Dev/c4d-sdk-2026.3 (ABI 2026000, presets те же, что
+  в 2027). SDK ищет Python через find_package(Python3): системный python3 3.9.6
+  подходит, отдельная команда python не нужна.
+- Повторный preflight 20261106-113346: Cinema 2026.3 подтверждена; cmake/git-lfs
+  найдены; xcode-select всё ещё указывает на Command Line Tools (Xcode не выбран);
+  lib/macos_arm64 не получен — в Cycles .gitmodules у lib/* стоит update=none.
+- Решение пользователя: на macOS переносится только Cyclex RenderView
+  (preview_test.inc); legacy Cyclex IPR (preview_legacy.inc) на Mac не собирается.
+- Ничего не собиралось/не устанавливалось; Cinema не запускалась.
+
+## B2.2 RenderView: переносимые примитивы — исходники 2026-11-06, без сборки
+
+- preview_test.inc: Interlocked*/LONG/SRWLOCK/CreateEvent/GetTickCount64/QPC
+  заменены на core/platform/primitives.h (на Windows те же Interlocked/SRW/Event/
+  GetTickCount64/QPC; на POSIX — __atomic/pthread/CLOCK_MONOTONIC). Алгоритмы,
+  поля и порядок операций не менялись. В primitives добавлены NowMicroseconds,
+  CurrentThreadId, CurrentProcessId для обоих backend.
+- Диагностические файлы (IPR trace CSV/.log, Automation 5–7) пишутся через новый
+  plugin/source/diagnostic_file.h: UTF-8 String пути; Win32 — прежние CreateFileW/
+  GetTempPathW, POSIX — open/write и $TMPDIR. Имя .log теперь строится от того же
+  stem, что и .csv (результат прежний). sprintf_s → snprintf.
+- MouseHeld/WinButtons: Win32 GetAsyncKeyState сохранён; вне Windows MouseHeld
+  берёт SDK GetInputState (только main thread), win_buttons в trace = -1.
+- Пути worker: client::PathChar = wchar_t на Windows (без изменений), UTF-8 char на
+  POSIX; Options.executable/resources и Identity callback используют его. RenderView
+  выбирает путь/имя через #if: Windows-ветка прежняя, macOS — UTF-8 + runtime::HasWorker.
+- Новый core/worker_protocol.h: протокол клиента (HELLO/capabilities, mapped scene,
+  progressive frames/FrameAck, PreviewControl, side packets, Stop) перенесён из
+  windows/worker_client.h Run() без изменения сообщений/проверок/результатов, как
+  шаблон поверх транспорта. **Windows его пока не использует** — прежний Run()
+  не тронут; переключение Windows на общий шаблон — отдельный шаг с regression.
+- core/platform/darwin/worker_client.h: транспорт для шаблона на WorkerSession
+  (posix_spawn, AF_UNIX, shm). Scene upload — host Mapping + Freeze, удерживается до
+  следующей ревизии; frame — OpenRead + Close до ACK; Stop → EOF → bounded wait,
+  exit 0. Приоритет BELOW_NORMAL для progressive на Mac пока не задаётся.
+- core/platform/darwin/worker_location.h: тот же порядок, что на Windows
+  (CINECYCLES_WORKER_DIR → cinecycles.ini [Cinecycles] WorkerDirectory рядом с
+  модулем → worker/, cycles-install/, каталог модуля); имя cinecycles_worker без .exe.
+- Агентом в Linux VM (g++ 11, не Darwin): worker_protocol.h компилируется с mock
+  transport; posix primitives компилируются и выполняются; darwin/worker_location.h
+  проверен на временных файлах (package layout, INI rewrite без дублей с чужими
+  секциями, кириллица и пробелы, отказ относительного пути). Darwin headers и
+  plugin/worker под Xcode не компилировались; worker/main.cpp ещё без Darwin сервера.
+- Ни Windows, ни Mac сборка этих правок не выполнялась; нужна Windows regression.
+
+## B2.2 worker: OS boundary + macOS build script — исходники 2026-11-06
+
+- Новый worker/worker_platform.h: Channel (Windows: прежние CreateNamedPipeA
+  PIPE_NOWAIT/ConnectNamedPipe/PeekNamedPipe/ReadFile/WriteFile; macOS: Namespace::
+  OpenWorker + Socket::Connect к getppid()), FrameMapping (Windows: Local\\cinecycles-
+  frame-pid-seq; macOS: darwin::Mapping worker + Freeze), SceneMapping (Windows: прежняя
+  проверка Local\\cinecycles-scene- + OpenFileMappingA; macOS: AcceptsName + OpenRead),
+  TempDirectory/NowMs/ProcessId/SleepMs. worker/main.cpp использует его; протокол,
+  сообщения, проверки, тексты ошибок и порядок ACK не менялись.
+- worker/fault_diagnostics.h: NVML только под _WIN32; на macOS FaultMemory сообщает
+  "unavailable", а не нулевую VRAM. Dump: temp/время/CUDA_LAUNCH_BLOCKING через
+  переносимый код (Windows — прежний GetSystemTime).
+- tools/build_worker_macos.sh: pinned Cycles a456b76 + lib/macos_arm64 5a140a8, upstream
+  CMake (Unix Makefiles, arm64, deployment target Cycles по умолчанию 11.2), тот же
+  список отключённых WITH_CYCLES_* что в build_cycles.ps1 плюс DEVICE_METAL=OFF (CPU
+  gate первым), hook worker/cmake-hook.cmake, install в build/cycles-install-macos.
+- Пользователь 2026-11-06 разрешил «подготовку и сборку»; сборку запускает в Терминале
+  macOS (агентский shell — Linux VM без Xcode).
+- **Собрано пользователем 2026-11-06** (лог build/logs/macos-worker-20261106-133312.log,
+  исходники = 9c80393 + незакоммиченные worker/ правки): первая попытка — Cycles собран,
+  worker упал на ULONGLONG/alias os (исправлено); вторая — успешно. cinecycles_worker
+  Mach-O arm64, SHA-256 b8c52bd05c2a3dd89d24a4ae1a339784c722745c604f1f46c97463ab58172a84,
+  CPU only. Зависимости: системные frameworks + @rpath OIIO/OCIO/OpenEXR/Imath/TBB,
+  LC_RPATH @loader_path/lib; install-каталог build/cycles-install-macos самодостаточен
+  (lib/*.dylib, source/kernel, cycles). Предупреждение одно — прежнее
+  scene_delta_model.h:150. Worker не запускался, плагин .xlib ещё не собирался.
+
+## B2.2 плагин macOS: подготовка к первой сборке — исходники 2026-11-06
+
+- core/platform/win32_compat.h (только POSIX; на Windows пуст): GetTickCount64,
+  Interlocked*, SRWLOCK (pthread_rwlock), события CreateEventW/SetEvent/WaitFor
+  SingleObject/CloseHandle (platform::Event), Sleep, GetCurrentProcessId/ThreadId,
+  GetEnvironmentVariableA, strncpy_s(_TRUNCATE), client::Handle. Файлы/пути/pipe
+  не эмулируются. Благодаря ему scene_incremental, scene_motion_capture,
+  final_capture, material_viewport(_diagnostics), team_render_client на macOS
+  компилируются без правок Windows-кода. Проверен g++ в Linux VM.
+- Явные #if: feedback.cpp (JSONL журнал через diagnostics::File в $TMPDIR, Export —
+  GeFCopyFile), save_here.inc (UTF-8 путь, лексическая нормализация как
+  GetFullPathNameW, публикация renamex_np с RENAME_EXCL без Overwrite),
+  worker_bridge.cpp (PathChar, cinecycles_worker без .exe), material_nodes.cpp
+  (windows.h только _WIN32), preview.cpp (legacy Cyclex IPR не собирается на macOS).
+- projectdefinition.txt: Platform=windows;macos.
+- tools/build_plugin_macos.sh: SDK 2026.3 (~/Dev/c4d-sdk-2026.3, ABI 2026000), Xcode
+  generator, arm64, custom_paths.txt в build/ только с plugin/; пакет
+  build/manual-macos/<stamp>/Cyclex/{Cyclex.xlib,res}; без установки. Общий прогресс
+  tools/macos_progress.sh.
+- Итерации сборки пользователем 2026-11-06: sourceprocessor (скобки в #if), затем
+  Maxon clang -Werror (missing-prototypes, shadow, implicit-int-float-conversion).
+  Исправлено без изменения поведения: static/прототипы, переименования, явные Float().
+  Остальной объём найден агентом g++ -fsyntax-only по заголовкам SDK в Linux VM.
+- **Собрано пользователем 2026-11-06, коммит 9aa131d** (лог build/logs/macos-plugin-
+  20261106-140929.log): BUILD SUCCEEDED, 0 ошибок; предупреждения — прежние
+  (GetUrl deprecated с 2026.2, misleading indentation object_settings.h). Пакет
+  build/manual-macos/20261106-140929/Cyclex: Cyclex.xlib universal (x86_64+arm64 —
+  SDK собирает обе архитектуры несмотря на CMAKE_OSX_ARCHITECTURES=arm64), SHA-256
+  20ef8c601449059c1f15334e2bc42529712f51a3c09350f9827d0f36399e777d, зависимости только
+  libc++/libSystem; res/ скопирован. Worker остаётся arm64 only. Не установлено,
+  Cinema не запускалась; загрузка плагина и IPR не проверены.
+
+## Синхронизация актуальных исходников в macOS — 2026-11-05
+
+- В E:/VIBECODE/Cyclex-macos перенесён текущий source snapshot из
+  E:/VIBECODE/Cinecycles, ветка claud3, HEAD 462e569e04ce,
+  включая незакоммиченные изменения и новые исходники. Это обновление рабочего
+  дерева codex/macos поверх 5753967b37b9; commit/index не менялись.
+- Сохранены macOS CMake, primitives, Darwin foundation и выделенные Windows
+  backend/types. Новые chunked scene load/FailureReason используют прежний
+  platform adapter; сортировка тех же POD Sent выполняется C qsort вместо
+  std::sort, без добавления STL/SDK зависимости. MaterialNodes level 2 negotiation
+  перенесён в core/platform/windows/worker_client.h, public dispatch сохранён.
+- Предыдущее состояние затронутых файлов и незакоммиченной macOS-работы,
+  исходные Git status и SHA-256 находятся в
+  `local/source-sync-backups/20261105-165807-utc/manifest.json` (локально, исключено из Git).
+- Только перенос, трёхстороннее объединение и сверка исходников/ресурсов.
+  Configure/build/tests/host/render/install не запускались. Исторические Windows
+  receipts ниже относятся к исходному проекту, не подтверждают эту пару/macOS.
+  Darwin Run/worker loop, Metal/OIDN и arm64 package остаются незавершёнными (B2).
+
+## Ветка macOS — B2.1 и B2.2 OS foundation, только исходники
+
+- Worktree E:/VIBECODE/Cyclex-macos, ветка codex/macos от 5753967 (Materials-step2).
+  Цель пользователя — Apple Silicon / Cinema4D2027. Другой checkout
+  E:/VIBECODE/Cinecycles/claud3, SDK, third_party и установка не изменялись.
+- Из mailbox выделены process-local allocation/refcount/RW-lock/event/monotonic
+  clock: Windows использует прежние Heap/Interlocked/SRW/Event, POSIX — malloc,
+  compiler atomics и pthread. Darwin timed wait относительный; auto-reset/coalescing
+  сохранены. Общий алгоритм epoch/revision/ACK/latest-wins не разделялся.
+- Windows worker client/location вынесены в core/platform/windows, callback API
+  отделён от реализации. Подготовлены Darwin process/channel/mappings: posix_spawn,
+  UTF-8 argv/cwd, AF_UNIX peer checks, immutable mmap и registry cleanup после
+  аварии child. Это OS foundation; public Run/worker main к нему ещё не подключены,
+  вне Windows dispatch сохраняет compile-time отказ. Финальный reap/host SIGCHLD
+  требуют lifecycle gate; bounded host shutdown не объявлен готовым.
+- Scene delta target подготовлен для POSIX; есть исходники primitives checks и
+  отдельного Darwin OS fixture. Configure/build/tests/host/render/install не
+  запускались; fixture не включён автоматически в fast CTest.
+- Исходники Blender 3894a0d и официальный Cycles a456b76 доступны локально;
+  E:/VIBECODE/cycles имеет другую ревизию c231d55 и не заменяет pinned core.
+  macos_arm64 libs 5a140a8 пока не скачаны. Mac/Xcode preflight ещё не получен.
+- Это частичные B2.1/B2.2, не готовая Mac-сборка: прямые Win32 sites в plugin/worker
+  ещё остаются, platform/project enablement/Metal/OIDN не включены. Нет новых
+  build/install/runtime результатов или .xlib. Контракт — reference/macos.md,
+  критерии — TODO/B2; Windows regression тоже ждёт отдельных команд.
 
 ## Converter compact — 2026-11-05, source only
 

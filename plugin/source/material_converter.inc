@@ -14,19 +14,19 @@ template<typename T> maxon::Result<void> Set(const maxon::GraphNode& node, const
  input.SetPortValue(value) iferr_return;
  return maxon::OK;
 }
-maxon::Result<void> Option(const maxon::GraphNode& node, const char *name, const char *value)
+static maxon::Result<void> Option(const maxon::GraphNode& node, const char *name, const char *value)
 {
  iferr_scope;
  const auto id=maxon::InternedId::Create(value) iferr_return;
  Set(node,name,id) iferr_return;
  return maxon::OK;
 }
-Bool Cancelled()
+static Bool Cancelled()
 {
  auto *thread=GeGetEscTestThread();
  return thread && thread->TestBreak();
 }
-maxon::Result<void> Connect(const maxon::GraphNode& from, const maxon::GraphNode& node, const char *name)
+static maxon::Result<void> Connect(const maxon::GraphNode& from, const maxon::GraphNode& node, const char *name)
 {
  iferr_scope;
  const auto input=node.GetInputs().FindChild(maxon::Id(name)) iferr_return;
@@ -34,7 +34,7 @@ maxon::Result<void> Connect(const maxon::GraphNode& from, const maxon::GraphNode
  from.Connect(input) iferr_return;
  return maxon::OK;
 }
-maxon::Result<maxon::GraphNode> Add(const maxon::nodes::NodesGraphModelRef& graph, const char *asset, const char *label)
+static maxon::Result<maxon::GraphNode> Add(const maxon::nodes::NodesGraphModelRef& graph, const char *asset, const char *label)
 {
  iferr_scope;
  const auto templ=maxon::nodes::NodesLib::LoadTemplate(maxon::AssetInterface::GetBuiltinRepository(),maxon::Id(asset)) iferr_return;
@@ -50,7 +50,7 @@ struct ImageCache
  Bool packed=false;
  maxon::GraphNode node;
 };
-maxon::Result<maxon::GraphNode> Image(const maxon::nodes::NodesGraphModelRef& graph, const Field& field, maxon::BaseArray<ImageCache>& cache)
+static maxon::Result<maxon::GraphNode> Image(const maxon::nodes::NodesGraphModelRef& graph, const Field& field, maxon::BaseArray<ImageCache>& cache)
 {
  iferr_scope;
  const Bool packed=field.data || field.channel=="R"_s || field.channel=="G"_s || field.channel=="B"_s;
@@ -87,7 +87,7 @@ maxon::Result<maxon::GraphNode> Image(const maxon::nodes::NodesGraphModelRef& gr
  return image;
 }
  #include "material_converter_expression.inc"
-maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool standard)
+static maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool standard)
 {
  iferr_scope;
  auto *owner=static_cast<NodeMaterial *>(material);
@@ -212,7 +212,7 @@ maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool standard
 }
 enum class Action : Int32 { AddSpace=0, CopyOnly=1, CopyAndAssign=2 };
 MAXON_ENUM_LIST(Action);
-String ResultName(Action action,Bool standard=true)
+static String ResultName(Action action,Bool standard=true)
 {
  const String family=standard?String("«Cyclex» "):String("«Cycles (Blender)» ");
  switch(action)
@@ -231,8 +231,8 @@ struct Options
  TextureColorPolicy colorPolicy=TextureColorPolicy::Source;
 };
 struct Assignment { TextureTag *tag=nullptr;BaseMaterial *oldMaterial=nullptr,*replacement=nullptr; };
-Bool AppliesShading(const Plan& plan) {return !plan.imagesOnly || (plan.textureSet && plan.applyTextureSet); }
-maxon::Result<void> GatherTags(BaseObject *object, const maxon::BaseArray<Plan>& plans, maxon::BaseArray<Assignment>& tags, UInt32 depth=0)
+static Bool AppliesShading(const Plan& plan) {return !plan.imagesOnly || (plan.textureSet && plan.applyTextureSet); }
+static maxon::Result<void> GatherTags(BaseObject *object, const maxon::BaseArray<Plan>& plans, maxon::BaseArray<Assignment>& tags, UInt32 depth=0)
 {
  iferr_scope;
  if (depth>1024) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Object hierarchy too deep for material reassignment."_s);
@@ -260,7 +260,7 @@ struct SceneTagPlan
  Bool inserted=false;
 };
 struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0; };
-maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
+static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
  maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,String& report,UInt32 depth=0)
 {
  iferr_scope;
@@ -297,7 +297,7 @@ maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
  }
  return maxon::OK;
 }
-maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool apply, String& report,ConversionReport& result)
+static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bool apply, String& report,ConversionReport& result)
 {
  iferr_scope;
  if (!doc || !GeIsMainThreadAndNoDrawThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Conversion requires the main thread outside drawing."_s);
