@@ -85,8 +85,13 @@ inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseD
   if(!scratch->SetParameter(ConstDescIDLevel(DOCUMENT_OCIO_CONFIG),configValue,DESCFLAGS_SET::NONE))
    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot apply OCIO config to the color-only document."_s);
   scratch->UpdateOcioColorSpaces();
-  if(!scratch->GetColorConverter()->IsOcioConverter())
-   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"The selected OCIO config could not be loaded."_s);
+  if(!scratch->GetColorConverter()->IsOcioConverter()) {
+   // The bundled default must never stop rendering: if this Cinema cannot load it, keep
+   // the document's own colour management. A config the user picked still fails loudly.
+   if(!(o.config==AcesConfig()))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"The selected OCIO config could not be loaded."_s);
+   BaseDocument::CopyLinearWorkflow(source,scratch,false);scratch->UpdateOcioColorSpaces();
+  }
  }
  if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)!=DOCUMENT_COLOR_MANAGEMENT_OCIO) {
   if(o.displayName.IsPopulated() || o.viewName.IsPopulated())
