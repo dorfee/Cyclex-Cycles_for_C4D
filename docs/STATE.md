@@ -1,8 +1,35 @@
-# Текущее состояние — 2026-11-06
+# Текущее состояние — 2026-11-08
 
 Только факты реализации/поставки и наблюдения с указанием источника. Задачи и
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
+
+## Main / M9 — 2026-11-08
+
+- Пользователь сообщил, что Windows-сборка прошла отлично, и разрешил слияние.
+  PR #3 dev/merge → main слит на GitHub, merge commit 1159bf72465736aac6eacba827675aa0139badd4;
+  влит собранный HEAD aead9a2. Это пользовательское подтверждение сборки,
+  не запись прохождения всех host/render-сценариев агентом.
+- M9: подготовлено исправление инвалидации device shader IDs при смене
+  used_shaders у меша (worker/delta_scene.h, штатный Cycles tag_shader_modified).
+  Наблюдение и причина — [materials-viewport](issues/materials-viewport.md), приёмка — TODO.
+  Правка остаётся в локальной dev/merge; в main не включена. После неё сборка,
+  запуск Cinema/worker и тесты не выполнялись; номера последней сборки сохранены.
+
+## Windows Release — 2026-11-08, dev/merge, собрано без установки
+
+- Исходники: dev/merge, HEAD aead9a2b56584de356437afbbfb7358e61c71510.
+- Штатная сборка tools/manual_build.ps1 -Target All -Jobs 4 завершилась успешно:
+  plugin local-20261108-195555-669 (SDK 2026.3),
+  worker local-worker-20261108-195555-669 (закреплённый Cycles a456b761).
+  Принятая схема нумерации local/local-worker с временной меткой сохранена.
+- Пакет: build/manual/20261108-195555-669-all; build-info.json complete=true,
+  latest.json обновлён. Исходники в source.zip/source-manifest.json;
+  observed inputs/configuration/HEAD/pin неизменны, хэши всех 114 файлов пакета сверены.
+- Plugin: plugin/Cyclex/Cyclex.xdl64 + res; worker/cinecycles_worker.exe — только EXE,
+  требует отдельного совместимого Cycles runtime. Логи: build/logs/manual/20261108-195555-669-all.
+- Установка, Cinema/worker, host/UI/render и другие тесты не запускались.
+  Успешная компиляция не подтверждает runtime-приёмку слияния и RenderView.
 
 ## Слияние main (PR #2 dorfee) + codex/macos в ветке dev/merge — 2026-11-07, без сборки
 

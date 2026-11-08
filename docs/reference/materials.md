@@ -28,6 +28,14 @@ Opacity, Normal+Bump, Transmission, Emission, Coat/Sheen. Приближения
   Projected Normal/Bump имеют отдельные ограничения. C4D Layers, Reflectance и
   Layer Shader — разные механизмы. [Известные проблемы](../issues/materials-viewport.md).
 
+## Смена шейдера слота в IPR
+
+При замене Shader в used_shaders меш помечает shader socket через штатный Cycles
+Mesh::tag_shader_modified(), даже если номера слотов треугольников не изменились.
+Это обновляет device tri_shader при переходе binding variant ↔ основной shader;
+Geometry::tag_update(scene,false) самостоятельно этого не делает. Сохранённые
+значения портов и топология меша остаются прежними. Статус реализации/приёмки — M9.
+
 ## Адресная UV provenance диагностика
 
 Capture сохраняет owned текстовый audit вместе с native UV snapshot: polygon count,

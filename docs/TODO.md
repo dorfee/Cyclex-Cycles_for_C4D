@@ -39,6 +39,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 |---|---|---|
 | I2 | Принять RGBA/alpha, этап1 | Восемь сценариев ниже + Save > Alpha Channel ON сам даёт прозрачный фон (Film Transparent, Feedback render.alpha_source) в IPR/PV/файле/Team; Float32 до кодирования, нет checker/ошибок ассоциации |
 | I1 | Принять два IPR и PV profiles | Пять сценариев ниже; lifecycle/CM/Undo, без stale frame и второго worker |
+| M9 | Принять исправление чёрного Base Color при отсоединении Gradient Texture (source only) | В живом IPR: заданный цвет → Gradient Color/Fac → отсоединение последней текстуры возвращает заданный цвет без Reload/restart; повторное подключение и Undo/Redo; два объекта с общим материалом, второй материал остаётся прежним; переход при оставшейся texture-ветви; scalar-only правка без лишней замены shader. Сборка и runtime-проверка правки не запускались. Причина/наблюдение: [materials-viewport](issues/materials-viewport.md) |
 | M1 | Принять source-fix раннего final; локализовать initial texture load | Empty provider poll не финален; текстуры без чужого объекта/Reload, правильная инвалидация/освобождение |
 | M2 | Принять source-space handling и объяснить высветление IPR | sRGB/Raw/Linear Rec.709 сохраняются; unsupported profile адресен; сопоставлены decode/source/working/view, нет слепой gamma-компенсации |
 | M3 | Принять UV provenance и исправить Corn Plant MissingUv | Доказан source→Cloner/cache→binding/UV, нет magenta/потери назначений |

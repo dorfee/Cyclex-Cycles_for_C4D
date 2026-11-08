@@ -1059,6 +1059,10 @@ struct DeltaScene
 				// does, so it is recompiled now that this mesh references it.
 				for (ccl::Node *node : shaders) static_cast<ccl::Shader *>(node)->tag_used(&scene);
 				h.mesh->set_used_shaders(shaders);
+				// Slot indices can stay unchanged while the resolved Shader changes
+				// (e.g. disconnecting the last texture switches variant -> base).
+				// Cycles packs device tri_shader only when the shader socket is tagged.
+				h.mesh->tag_shader_modified();
 				h.mesh->tag_update(&scene, false);
 			}
 		}
