@@ -220,6 +220,16 @@ bool BallApplied(void*,unsigned long long epoch,unsigned long long scene,unsigne
 void BallDiagnostic(void*,const unsigned char* bytes,unsigned size){FeedbackWorkerDiagnostic(bytes,size,"Cyclex material preview");}
 maxon::Spinlock g_ballLock;
 }
+// res/preview/Shaderball.c4d keeps the render device it was saved with (OptiX on
+// Windows). On macOS that device does not exist, so the preview uses Metal; Windows
+// keeps the document's value unchanged.
+static void BallDevice(Bytes& bytes){
+#if defined(__APPLE__)
+ if(bytes.GetCount()>=24 && delta::R32(bytes.GetFirst()+20)==backend::kOptix)delta::W32(bytes.GetFirst()+20,backend::kMetal);
+#else
+ (void)bytes;
+#endif
+}
 Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*cancelled)(void*),void* owner,maxon::BaseArray<Float32>& rgba,String& error,Int32 maxSamples){
  iferr_scope_handler{error=String(err.ToString());return false;};
  // Main thread: the material clone and scene are owned here and freed there too.
@@ -282,6 +292,7 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
   if(!ok){if(error.IsEmpty())error="Material preview capture failed."_s;return false;}
   if(pending)GeSleep(20);
  }
+ BallDevice(payload);
  BallOutput output;output.cancelled=cancelled;output.owner=owner;output.rgba=&rgba;
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  // Same frame layout as the Final route (progressive): the last published frame is the result.
@@ -508,6 +519,7 @@ Bool CaptureBall(BallSession& s,MaterialBallTask& task)
  }
  s.captureMs+=GeGetMilliSeconds()-started;
  if(capture.GetCount()<64) return false;
+ BallDevice(capture);
  ++s.serial;
  if(s.loaded)
  {

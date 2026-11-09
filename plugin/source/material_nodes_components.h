@@ -15,6 +15,10 @@ namespace cinecycles
 class MaterialNodeSystem : public maxon::Component<MaterialNodeSystem, maxon::nodes::NodeSystemClassInterface>
 {
 	MAXON_COMPONENT(FINAL, maxon::nodes::BaseCoreNodesNodeSystemClass().GetClass());
+public:
+	// Material Output Surface accepts colour/value wires (rendered as Emission, as in Blender).
+	MAXON_METHOD maxon::Result<maxon::CONVERSION_FLAGS> GetConversionFlags(const maxon::DataType& dest, const maxon::DataType& src) const;
+	MAXON_METHOD maxon::Result<maxon::Data> Convert(const maxon::DataType& dest, const maxon::ConstDataPtr& value) const;
 };
 class MaterialSwatch : public maxon::Component<MaterialSwatch, maxon::nodes::PreviewImageProviderInterface>
 {

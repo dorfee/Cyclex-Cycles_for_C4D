@@ -4,6 +4,22 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## macOS: шарики материалов, Surface ← цвет, Solo — 2026-11-09, ветка macos, без сборки
+
+- Тест пользователя (Cinema 2027, Metal) после коммитов dorfee 0ba7955/6c6aafa: шарики
+  материалов не рендерились. Журнал: "Shader ball worker: Requested render device is
+  unavailable" (result=8). Причина: res/preview/Shaderball.c4d сохранён с устройством
+  OptiX (1); на macOS его нет. Исправление (worker_bridge.cpp BallDevice): на macOS
+  OptiX в payload шарика заменяется на Metal; Windows без изменений.
+- Material Output Surface принимает цвет/значение: при захвате графа такой провод
+  превращается в Emission (сила 1), как в Blender. Чтобы Node Editor разрешил провод,
+  MaterialNodeSystem объявляет преобразование Color/Vector/Float → ShaderToken
+  (GetConversionFlags/Convert). Не проверено в Cinema.
+- Solo ноды в Node Editor: захват рендера (IPR/PV/шарик) берёт soloed-ноду вместо
+  Material Output; цвет/значение — через тот же Emission. Не проверено в Cinema.
+- Не сделано: квадратное превью вместо шарика при текстуре в Surface; объединение
+  Gradient + Color Ramp в Ramp (Source Auto/UV Map/Alt).
+
 ## Main / M9 — 2026-11-08
 
 - Пользователь сообщил, что Windows-сборка прошла отлично, и разрешил слияние.

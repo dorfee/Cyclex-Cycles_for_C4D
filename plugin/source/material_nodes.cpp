@@ -71,6 +71,30 @@ namespace cinecycles
 {
 using namespace cinema;
 #include "material_context_type.inc"
+// Colour, vector or value outputs may be wired to a shader input (Material Output
+// Surface). The token carries no data: capture turns the wire into an Emission closure.
+static Bool ShaderConvertible(const maxon::DataType& src)
+{
+	return src==maxon::GetDataType<maxon::Color>() || src==maxon::GetDataType<maxon::Color32>() ||
+		src==maxon::GetDataType<maxon::ColorA>() || src==maxon::GetDataType<maxon::ColorA32>() ||
+		src==maxon::GetDataType<maxon::Vector>() || src==maxon::GetDataType<maxon::Float>() || src==maxon::GetDataType<maxon::Float32>();
+}
+maxon::Result<maxon::CONVERSION_FLAGS> MaterialNodeSystem::GetConversionFlags(const maxon::DataType& dest, const maxon::DataType& src) const
+{
+	if (dest==maxon::GetDataType<ShaderToken>() && ShaderConvertible(src)) return maxon::CONVERSION_FLAGS::WIDENING_LOSSY;
+	return super.GetConversionFlags(dest, src);
+}
+maxon::Result<maxon::Data> MaterialNodeSystem::Convert(const maxon::DataType& dest, const maxon::ConstDataPtr& value) const
+{
+	iferr_scope;
+	if (dest==maxon::GetDataType<ShaderToken>() && ShaderConvertible(value.GetType()))
+	{
+		maxon::Data token;
+		token.Set(ShaderToken()) iferr_return;
+		return token;
+	}
+	return super.Convert(dest, value);
+}
 namespace
 {
 const maxon::Id kSpace = maxon::Id("org.cinecycles.nodespace");
