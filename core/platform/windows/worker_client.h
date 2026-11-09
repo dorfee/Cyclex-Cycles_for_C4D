@@ -621,8 +621,8 @@ Run(const Options& initial)
 				const bool copied =
 					o.incremental && o.scene_frame
 						? o.scene_frame(o.context, static_cast<const float *>(pixels), o.width, o.height,
-							o.revision, Get64(response + 48 + name_size + 12),
-							Get64(response + 48 + name_size + 20), Get64(response + 8))
+							o.revision, Get64(response + 48 + name_size + (streaming ? 12 : 0)),
+							Get64(response + 48 + name_size + (streaming ? 20 : 8)), Get64(response + 8))
 						: o.revision_frame
 						? o.revision_frame(o.context, static_cast<const float *>(pixels), o.width, o.height, o.revision)
 						: o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);

@@ -8,6 +8,7 @@
 #include <atomic>
 #include "material_viewport_plan.h"
 #include "feedback.h"
+#include "scene_bridge.h"
 
 namespace cinecycles
 {
@@ -29,12 +30,34 @@ private:
 	maxon::Color32 _color = maxon::Color32(0.8);
 	maxon::nodes::SamplesFloat32Ref _pixels;
 };
+// N10: instant CPU shader ball. PBR channels come from our viewport exchange
+// (constants + baked dynamic channels); the sphere is shaded analytically.
+struct QuickBall
+{
+	maxon::Vector base = maxon::Vector(0.8), emission = maxon::Vector(0);
+	maxon::Float metal = 0, rough = 0.5, specular = 0.5, emissionWeight = 0, alpha = 1, transmission = 0;
+	maxon::Bool ready = false, baking = false;
+	maxon::nodes::PreviewImageProviderRef bake;
+	struct Channel { maxon::Id id; maxon::IntVector2d size; maxon::nodes::SamplesFloat32ConstRef pixels; };
+	maxon::BaseArray<Channel> channels; // dynamic channels after baking
+};
+// One queued Cycles ball render, shared by the provider (polls) and the N11 session.
+struct ShaderBallTask : public MaterialBallTask
+{
+	maxon::nodes::NodesGraphModelRef graph;
+	maxon::UInt stamp = 0;          // graph modification stamp at request time
+	maxon::Bool refresh = false;    // Material Manager: ask Cinema to re-request the thumbnail
+	cinema::BaseMaterial* CloneMaterial() override;
+	void Completed() override;      // stores the Cycles ball in the preview cache
+};
 // N9: material-level preview rendered by Cycles on res/preview/Shaderball.c4d.
-// Iteration 0 is the flat swatch (instant), iteration 1 the shader ball render.
+// Iteration 0 is the flat swatch (instant), 1 a quick low-resolution ball, 2 the full ball.
+// Full renders wait until every pending quick pass is done, so all thumbnails appear first.
 class ShaderBallPreview : public maxon::Component<ShaderBallPreview, maxon::nodes::PreviewImageProviderInterface>
 {
 	MAXON_COMPONENT(NORMAL);
 public:
+	~ShaderBallPreview();
 	MAXON_METHOD maxon::Result<void> Initialize(maxon::DataDictionaryObjectRef request, maxon::Int numThreads);
 	MAXON_METHOD maxon::Result<void> ComputeIteration(const maxon::JobRef parentThread);
 	MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> TakeOutput();
@@ -45,6 +68,31 @@ private:
 	maxon::nodes::SamplesFloat32Ref _pixels;
 	maxon::Int _stage = 0;
 	maxon::Bool _final = false;
+	maxon::Bool _quickPending = false; // counted in the global quick-pass queue
+	QuickBall _quick;
+	// The Cycles render runs on the plugin's own serial queue; ComputeIteration only polls,
+	// so preview scheduler slots stay free for node/Attribute Manager previews (SDK advice).
+	maxon::StrongRef<ShaderBallTask> _task;
+	maxon::Float64 _start = 0; // ms, Initialize time (debounce / quick-pass grace)
+	maxon::Bool _flip = false; // Node Editor requests flip; the ball is already top-down
+	maxon::Bool _progressive = true; // false: Material Manager wants the final image only
+	maxon::UInt _stamp = 0;          // graph modification stamp (cache freshness)
+	maxon::Float64 _setupMs = 0;     // CPU-ball setup time (diagnostics)
+	void FlipRows();
+	void FinishQuick();
+};
+// N7 for the Node Editor/AM: Cinema configures node previews with NODE_ASSET_ID only and
+// supplies SUBJECT at Initialize. This provider builds the CPU texture program then and
+// forwards to ViewportTextureProvider (or the flat swatch when the node is unsupported).
+class NodeTexturePreview : public maxon::Component<NodeTexturePreview, maxon::nodes::PreviewImageProviderInterface>
+{
+	MAXON_COMPONENT(NORMAL);
+public:
+	MAXON_METHOD maxon::Result<void> Initialize(maxon::DataDictionaryObjectRef request, maxon::Int numThreads);
+	MAXON_METHOD maxon::Result<void> ComputeIteration(const maxon::JobRef parentThread);
+	MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput> TakeOutput();
+private:
+	maxon::nodes::PreviewImageProviderRef _inner;
 };
 class MaterialViewport : public maxon::Component<MaterialViewport, maxon::nodes::MaterialExchangeInterface>
 {

@@ -527,8 +527,10 @@ int main(int argc, char** argv) {
         p::WriteU32LE(job.total_samples,frame,56+name.size());
       }
       if(job.incremental) {
-        p::WriteU64LE(job.applied_epoch,frame,60+name.size());
-        p::WriteU64LE(job.applied_scene,frame,68+name.size());
+        // Follows the optional progressive block; fixed 60/68 overran a non-progressive frame.
+        const size_t base=48+name.size()+(job.progressive?12:0);
+        p::WriteU64LE(job.applied_epoch,frame,base);
+        p::WriteU64LE(job.applied_scene,frame,base+8);
       }
       send(pipe,p::MessageType::FrameReady,session_id,start_request,frame);
       trace_timing(final?"frame_final":"frame_progress",revision,job.samples.load());

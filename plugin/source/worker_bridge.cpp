@@ -215,9 +215,12 @@ bool BallFrame(void* p,const float* pixels,unsigned width,unsigned height){
 void BallError(void* p,unsigned code,const char* text,unsigned size){auto& o=*static_cast<BallOutput*>(p);if(code==9||o.failed)return;o.failed=true;o.error=Utf8Text(text,size);}
 void BallProgress(void*,unsigned,unsigned){}
 bool BallApplied(void*,unsigned long long epoch,unsigned long long scene,unsigned long long revision){return epoch==1&&scene==1&&revision==1;}
+// Without a diagnostic sink the client rejects the worker's diagnostic packets as a
+// protocol error (result=4); forward them to Feedback like the Final route does.
+void BallDiagnostic(void*,const unsigned char* bytes,unsigned size){FeedbackWorkerDiagnostic(bytes,size,"Cyclex material preview");}
 maxon::Spinlock g_ballLock;
 }
-Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*cancelled)(void*),void* owner,maxon::BaseArray<Float32>& rgba,String& error){
+Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*cancelled)(void*),void* owner,maxon::BaseArray<Float32>& rgba,String& error,Int32 maxSamples){
  iferr_scope_handler{error=String(err.ToString());return false;};
  // Main thread: the material clone and scene are owned here and freed there too.
  BaseDocument* doc=nullptr;OcioConverter* ocio=nullptr;void* capture=nullptr;
@@ -267,7 +270,7 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
     for(BaseVideoPost* vp=rd?rd->GetFirstVideoPost():nullptr;vp;vp=vp->GetNext())
      if(vp->GetType()==kCinecyclesRendererId){ReadRenderSettings(vp->GetDataInstanceRef(),false,0,settings);break;}
     // Preview budget: few adaptive samples, no time limit; the scene keeps its denoiser.
-    settings.values[render::Samples]=Float32(Min(settings.f(render::Samples),width*height<=128*128?32.0f:64.0f));
+    settings.values[render::Samples]=Float32(Min(settings.f(render::Samples),maxSamples>0?Float32(maxSamples):(width*height<=128*128?32.0f:64.0f)));
     settings.values[render::TimeLimit]=0;
     if(lux::Integer(*doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){ocio=OcioConverter::Init(doc) iferr_return;}
     if(!doc->ExecutePasses(nullptr,true,true,true,BUILDFLAGS::EXTERNALRENDERER)){error="Cannot evaluate the shader ball scene."_s;return false;}
@@ -281,15 +284,367 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
  }
  BallOutput output;output.cancelled=cancelled;output.owner=owner;output.rgba=&rgba;
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
- options.width=job.width;options.height=job.height;options.revision=1;options.progressive=false;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
+ // Same frame layout as the Final route (progressive): the last published frame is the result.
+ options.width=job.width;options.height=job.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
  options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;options.timeout_ms=60000;
- options.cancelled=BallCancelled;options.frame=BallFrame;options.progress=BallProgress;options.applied=BallApplied;options.error=BallError;options.context=&output;
+ options.cancelled=BallCancelled;options.frame=BallFrame;options.progress=BallProgress;options.applied=BallApplied;options.error=BallError;options.diagnostic=BallDiagnostic;options.context=&output;
  const client::Result result=client::Run(options);
  if(result!=client::Result::Ok||output.failed||!output.frame){
   if(!(cancelled&&cancelled(owner)))error=output.error.IsPopulated()?output.error:String("Material preview worker failed, result=")+String::IntToString(Int32(result));
   return false;
  }
  return true;
+}
+namespace {
+// ---- N11 persistent shader ball session ---------------------------------------------
+// Mailbox shared with preview providers; the session state below is touched only by the
+// session job (client::Run callbacks run on that thread).
+struct BallMailbox
+{
+ maxon::Spinlock lock;
+ maxon::BaseArray<maxon::StrongRef<MaterialBallTask>> tasks;
+ Int running=0;          // live sessions (persistent workers), at most kBallWorkers
+ Int heavyRunning=0;     // sessions busy with a known-heavy material
+ maxon::JobQueueRef queue;
+ UInt owner=0;
+ maxon::AtomicBool shutdown;
+};
+BallMailbox g_balls;
+struct BallSession
+{
+ maxon::StrongRef<MaterialBallTask> current;
+ Bytes payload;            // what the worker receives for the current task
+ Bytes full;               // last complete capture: base of the next material-only delta
+ UInt64 serial=0;          // render revision (always increasing)
+ UInt64 scene=0;           // scene revision of the worker model (epoch stays 1)
+ Bool loaded=false;        // a full LoadScene was sent in this worker process
+ Float64 idleSince=0,captureMs=0,taskStart=0;
+ Bool currentFull=false;   // current task was sent as a full LoadScene
+ // Main-thread resources: the shader ball document stays loaded for the whole session;
+ // per task only its material is swapped. The capture is freed before the next one.
+ BaseDocument* doc=nullptr;BaseMaterial* material=nullptr;BaseMaterial* placeholder=nullptr;
+ OcioConverter* ocio=nullptr;void* capture=nullptr;
+ render::Settings settings;
+ Int rendered=0,deltas=0;
+};
+void FreeBallCapture(BallSession& s)
+{
+ if(!s.capture) return;
+ void* capture=s.capture;s.capture=nullptr;
+ iferr(auto cleanup=maxon::JobRef::Create([capture]()->maxon::Result<void>{FreeFinalSceneCapture(capture);return maxon::OK;})){}
+ else cleanup.Enqueue(maxon::JobQueueRef::GetMainThreadQueue());
+}
+void FreeBallResources(BallSession& s)
+{
+ FreeBallCapture(s);
+ if(!s.doc && !s.ocio) return;
+ BaseDocument* doc=s.doc;OcioConverter* ocio=s.ocio;
+ s.doc=nullptr;s.ocio=nullptr;s.material=nullptr;s.placeholder=nullptr;
+ iferr(auto cleanup=maxon::JobRef::Create([doc,ocio]()->maxon::Result<void>{auto* c=ocio;DeleteObj(c);BaseDocument* d=doc;BaseDocument::Free(d);return maxon::OK;})){}
+ else cleanup.Enqueue(maxon::JobQueueRef::GetMainThreadQueue());
+}
+void FinishBall(maxon::StrongRef<MaterialBallTask>& task,Bool ok)
+{
+ if(!task) return;
+ if(task->inHeavyLane){task->inHeavyLane=false;maxon::ScopedLock lock(g_balls.lock);--g_balls.heavyRunning;}
+ task->ok=ok && task->rgba.GetCount()==Int(task->width)*task->height*4;
+ task->Completed();
+ task->done.Set(true);task=nullptr;
+}
+maxon::StrongRef<MaterialBallTask> PopBall()
+{
+ maxon::ScopedLock lock(g_balls.lock);
+ for(Int i=g_balls.tasks.GetCount()-1;i>=0;--i)
+  if(g_balls.tasks[i]->cancelled.Load() || g_balls.shutdown.Load())
+  {g_balls.tasks[i]->done.Set(true);g_balls.tasks.Erase(i) iferr_ignore("bounded erase");}
+ // FIFO with a heavy lane: materials whose last render was slow (learned, no graph walk)
+ // never hold back light ones. While light work is queued, at most one session renders a
+ // heavy ball; with only heavy work left, every session may take one.
+ Int light=-1,heavy=-1;
+ for(Int i=0;i<g_balls.tasks.GetCount() && (light<0 || heavy<0);++i)
+ {
+  if(g_balls.tasks[i]->heavy){if(heavy<0) heavy=i;}
+  else if(light<0) light=i;
+ }
+ Int pick=-1;
+ if(light<0) pick=heavy;
+ else if(heavy>=0 && heavy<light && g_balls.heavyRunning==0) pick=heavy;
+ else pick=light;
+ if(pick<0) return maxon::StrongRef<MaterialBallTask>();
+ maxon::StrongRef<MaterialBallTask> task=g_balls.tasks[pick];
+ g_balls.tasks.Erase(pick) iferr_ignore("bounded pop");
+ if(task->heavy){task->inHeavyLane=true;++g_balls.heavyRunning;}
+ return task;
+}
+UInt32 BallR32(const UChar* p){return UInt32(p[0])|UInt32(p[1])<<8|UInt32(p[2])<<16|UInt32(p[3])<<24;}
+UInt64 BallR64(const UChar* p){return UInt64(BallR32(p))|UInt64(BallR32(p+4))<<32;}
+void BallW32(UChar* p,UInt32 v){for(Int i=0;i<4;++i)p[i]=UChar(v>>(i*8));}
+void BallW64(UChar* p,UInt64 v){for(Int i=0;i<8;++i)p[i]=UChar(v>>(i*8));}
+struct BallField {UInt32 kindField=0;UInt64 id=0;Int offset=0;UInt32 size=0;};
+// Lists the operations of a complete transaction (header 64 bytes, 16-byte op headers).
+Bool BallFields(const Bytes& t,maxon::BaseArray<BallField>& out)
+{
+ iferr_scope_handler{return false;};
+ out.Reset();
+ if(t.GetCount()<64) return false;
+ const UChar* p=t.GetFirst();const UInt32 count=BallR32(p+56);Int cursor=64;
+ for(UInt32 i=0;i<count;++i)
+ {
+  if(cursor+16>t.GetCount()) return false;
+  BallField f;f.kindField=BallR32(p+cursor);f.size=BallR32(p+cursor+4);f.id=BallR64(p+cursor+8);f.offset=cursor+16;
+  if(f.offset+Int(f.size)>t.GetCount()) return false;
+  out.Append(f) iferr_return;cursor=f.offset+f.size;
+ }
+ return true;
+}
+// Material-only update: fields that are new or changed since the previous complete
+// capture, plus field-0 tombstones for entities that disappeared (the old material).
+// Geometry, lights and camera are identical between balls, so they are not resent.
+Bool BallDelta(BallSession& s,const Bytes& next,Bytes& out)
+{
+ iferr_scope_handler{return false;};
+ maxon::BaseArray<BallField> before,after;
+ if(!BallFields(s.full,before) || !BallFields(next,after)) return false;
+ const auto same=[](const BallField& a,const BallField& b){return a.kindField==b.kindField&&a.id==b.id;};
+ out.Reset();
+ out.Resize(64) iferr_return;
+ CopyMem(next.GetFirst(),out.GetFirst(),64);
+ UInt32 count=0;
+ const auto append=[&](UInt32 kindField,UInt64 id,const UChar* value,UInt32 size)->maxon::Result<void>
+ {
+  iferr_scope;
+  const Int at=out.GetCount();
+  out.Resize(at+16+size) iferr_return;
+  BallW32(out.GetFirst()+at,kindField);BallW32(out.GetFirst()+at+4,size);BallW64(out.GetFirst()+at+8,id);
+  if(size) CopyMem(value,out.GetFirst()+at+16,size);
+  ++count;return maxon::OK;
+ };
+ for(const auto& a:after)
+ {
+  const BallField* b=nullptr;
+  for(const auto& c:before) if(same(a,c)){b=&c;break;}
+  if(b && b->size==a.size && (a.size==0 || memcmp(s.full.GetFirst()+b->offset,next.GetFirst()+a.offset,a.size)==0)) continue;
+  append(a.kindField,a.id,next.GetFirst()+a.offset,a.size) iferr_return;
+ }
+ for(const auto& b:before)
+ {
+  if((b.kindField>>16)!=0 || b.size!=4 || BallR32(s.full.GetFirst()+b.offset)==0) continue; // active words only
+  Bool present=false;
+  for(const auto& a:after) if(same(a,b)){present=true;break;}
+  if(present) continue;
+  const UChar zero[4]={0,0,0,0};
+  append(b.kindField,b.id,zero,4) iferr_return;
+ }
+ UChar* h=out.GetFirst();
+ BallW32(h+28,0);              // flags: incremental update
+ BallW64(h+32,1);              // epoch of this worker process
+ BallW64(h+40,s.scene);        // base = current worker model
+ BallW64(h+48,count?s.scene+1:s.scene);
+ BallW32(h+56,count);BallW32(h+60,0);
+ return true;
+}
+// Main-thread capture of res/preview/Shaderball.c4d with this task material.
+Bool CaptureBall(BallSession& s,MaterialBallTask& task)
+{
+ const Float64 started=GeGetMilliSeconds();
+ FreeBallCapture(s);
+ render::Job job;job.route=render::PictureViewer;
+ job.fullWidth=job.width=unsigned(task.width);job.fullHeight=job.height=unsigned(task.height);
+ Bytes capture;Bool pending=true,swapped=false;String error;
+ const Float64 deadline=GeGetMilliSeconds()+30000;
+ while(pending){
+  if(task.cancelled.Load()||g_balls.shutdown.Load()||GeGetMilliSeconds()>deadline) return false;
+  const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
+   iferr_scope;
+   if(!s.doc){
+    Filename file=GeGetPluginResourcePath();file+=Filename("preview"_s);file+=Filename("Shaderball.c4d"_s);
+    maxon::String loadError;
+    s.doc=LoadDocument(file,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr,&loadError);
+    if(!s.doc){error=String("Cannot load ")+file.GetString()+String(": ")+String(loadError);return false;}
+    for(auto* m=s.doc->GetFirstMaterial();m;m=m->GetNext())if(m->GetName()=="Cyclex Preview"_s){s.placeholder=m;break;}
+    if(!s.placeholder){error="Shaderball.c4d has no Cyclex Preview material."_s;return false;}
+    s.material=s.placeholder;
+    RenderData* rd=s.doc->GetActiveRenderData();
+    for(BaseVideoPost* vp=rd?rd->GetFirstVideoPost():nullptr;vp;vp=vp->GetNext())
+     if(vp->GetType()==kCinecyclesRendererId){ReadRenderSettings(vp->GetDataInstanceRef(),false,0,s.settings);break;}
+    s.settings.values[render::TimeLimit]=0;
+    if(lux::Integer(*s.doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){s.ocio=OcioConverter::Init(s.doc) iferr_return;}
+   }
+   if(!swapped){
+    BaseMaterial* material=task.CloneMaterial();
+    if(!material){error="Material is no longer available."_s;return false;}
+    s.doc->InsertMaterial(material);
+    for(BaseObject* o=s.doc->GetFirstObject();o;){
+     for(BaseTag* t=o->GetFirstTag();t;t=t->GetNext())
+      if(t->IsInstanceOf(Ttexture)&&static_cast<TextureTag*>(t)->GetMaterial()==s.material)static_cast<TextureTag*>(t)->SetMaterial(material);
+     if(o->GetDown())o=o->GetDown();else{while(o&&!o->GetNext())o=o->GetUp();if(o)o=o->GetNext();}
+    }
+    if(s.material!=s.placeholder){s.material->Remove();BaseMaterial::Free(s.material);}
+    s.material=material;swapped=true;
+    RenderData* rd=s.doc->GetActiveRenderData();
+    if(rd){rd->SetParameter(ConstDescIDLevel(RDATA_XRES),GeData(Float(task.width)),DESCFLAGS_SET::NONE);rd->SetParameter(ConstDescIDLevel(RDATA_YRES),GeData(Float(task.height)),DESCFLAGS_SET::NONE);}
+    if(!s.doc->ExecutePasses(nullptr,true,true,true,BUILDFLAGS::EXTERNALRENDERER)){error="Cannot evaluate the shader ball scene."_s;return false;}
+   }
+   render::Settings settings=s.settings;
+   // Thumbnails: 16 samples plus the scene denoiser; larger previews 32.
+   settings.values[render::Samples]=Float32(Min(settings.f(render::Samples),task.width*task.height<=128*128?16.0f:32.0f));
+   return CaptureFinalScene(s.doc,settings,job,capture,error,s.ocio,s.capture,pending);
+  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(30));
+  Bool ok=false;
+  iferr(ok=result){error="Material preview could not run on the main thread."_s;ok=false;}
+  if(!ok){if(error.IsPopulated())FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball capture failed: ")+error);return false;}
+  if(pending)GeSleep(5);
+ }
+ s.captureMs+=GeGetMilliSeconds()-started;
+ if(capture.GetCount()<64) return false;
+ ++s.serial;
+ if(s.loaded)
+ {
+  if(!BallDelta(s,capture,s.payload)) return false;
+  BallW64(s.payload.GetFirst(),s.serial);
+  s.scene=BallR64(s.payload.GetFirst()+48);++s.deltas;
+ }
+ else
+ {
+  // First ball of this worker process: complete LoadScene, epoch 1, scene == render.
+  iferr(s.payload.CopyFrom(capture)) return false;
+  s.scene=s.serial;
+  BallW64(s.payload.GetFirst(),s.serial);BallW64(s.payload.GetFirst()+32,1);
+  BallW64(s.payload.GetFirst()+40,0);BallW64(s.payload.GetFirst()+48,s.scene);
+ }
+ iferr(s.full.CopyFrom(capture)) return false;
+ return true;
+}
+bool SessionCancelled(void*){return g_balls.shutdown.Load();}
+bool SessionChanged(void* p){auto& s=*static_cast<BallSession*>(p);return g_balls.shutdown.Load()||(s.current&&s.current->cancelled.Load());}
+bool SessionNext(void* p,client::Options& o)
+{
+ auto& s=*static_cast<BallSession*>(p);
+ FinishBall(s.current,false); // superseded/cancelled revision never published a result
+ for(;;)
+ {
+  if(g_balls.shutdown.Load()) return false;
+  if(!MaterialBallsMayRender()) return false; // CPU round first; the session loop polls again
+  maxon::StrongRef<MaterialBallTask> task=PopBall();
+  if(!task) return false;
+  s.taskStart=GeGetMilliSeconds();
+  if(!CaptureBall(s,*task)){FinishBall(task,false);continue;}
+  const Bool full=!s.loaded;
+  s.loaded=true;s.current=task;s.currentFull=full;
+  o.payload=s.payload.GetFirst();o.payload_size=unsigned(s.payload.GetCount());
+  o.width=unsigned(task->width);o.height=unsigned(task->height);o.revision=s.serial;
+  o.incremental=true;o.message_type=full?delta::kLoad:delta::kUpdate;
+  return true;
+ }
+}
+bool SessionFrame(void* p,const float* pixels,unsigned width,unsigned height,unsigned long long revision)
+{
+ iferr_scope_handler{return false;};
+ auto& s=*static_cast<BallSession*>(p);
+ if(!pixels||!s.current||revision!=s.serial||Int32(width)!=s.current->width||Int32(height)!=s.current->height) return true;
+ s.current->rgba.Resize(Int(width)*height*4) iferr_return;
+ CopyMem(pixels,s.current->rgba.GetFirst(),Int(width)*height*4*sizeof(Float32));
+ return true;
+}
+bool SessionEndRevision(void* p)
+{
+ auto& s=*static_cast<BallSession*>(p);
+ // The first ball of a worker includes scene load and device warm-up: not a material cost.
+ if(s.current){++s.rendered;s.current->renderMs=s.currentFull?0:GeGetMilliSeconds()-s.taskStart;FinishBall(s.current,true);}
+ s.idleSince=GeGetMilliSeconds();
+ return true;
+}
+bool SessionFinished(void* p)
+{
+ auto& s=*static_cast<BallSession*>(p);
+ if(g_balls.shutdown.Load()) return true;
+ if(s.current) return false;
+ maxon::ScopedLock lock(g_balls.lock);
+ return g_balls.tasks.IsEmpty() && GeGetMilliSeconds()-s.idleSince>30000;
+}
+bool SessionApplied(void* p,unsigned long long epoch,unsigned long long scene,unsigned long long revision)
+{auto& s=*static_cast<BallSession*>(p);return epoch==1&&scene==s.scene&&revision==s.serial;}
+void SessionError(void* p,unsigned code,const char* text,unsigned size)
+{
+ auto& s=*static_cast<BallSession*>(p);
+ if(code==9) return;
+ FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball worker: ")+Utf8Text(text,size));
+ FinishBall(s.current,false);
+}
+void SessionProgress(void*,unsigned,unsigned,unsigned long long){}
+void RunBallSession()
+{
+ Int failures=0;
+ for(;;)
+ {
+  BallSession s;s.idleSince=GeGetMilliSeconds();
+  client::PathChar directory[16000]{},executable[16384]{};
+  Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
+#if defined(_WIN32)
+  workerFound=workerFound&&swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)>=0;
+#else
+  workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
+#endif
+  client::Options options{};
+  options.executable=executable;options.resources=directory;options.context=&s;
+  // Let the instant CPU round go first (150 ms quiet); never blocks for long.
+  while(workerFound && !g_balls.shutdown.Load() && !MaterialBallsMayRender()) GeSleep(20);
+  if(!workerFound)
+   FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,"Shader ball: worker folder is not configured."_s);
+  else if(SessionNext(&s,options))
+  {
+   const Float64 started=GeGetMilliSeconds();
+   options.progressive=true;options.final_scene=true;options.timeout_ms=60000;
+   options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;
+   options.cancelled=SessionCancelled;options.changed=SessionChanged;options.next=SessionNext;
+   options.revision_frame=SessionFrame;options.end_revision=SessionEndRevision;options.finished=SessionFinished;
+   options.applied=SessionApplied;options.error=SessionError;options.diagnostic=BallDiagnostic;
+   options.revision_progress=SessionProgress;
+   const client::Result result=client::Run(options);
+   FeedbackDeferred(FeedbackLevel::Info,"preview.material.session"_s,String("Shader ball session ended: balls=")+String::IntToString(s.rendered)+
+    String(" seconds=")+String::FloatToString((GeGetMilliSeconds()-started)/1000.0)+String(" deltas=")+String::IntToString(s.deltas)+String(" capture_ms=")+String::IntToString(Int64(s.captureMs))+String(" result=")+String::IntToString(Int32(result)));
+   failures=(result==client::Result::Ok||s.rendered)?0:failures+1;
+  }
+  FinishBall(s.current,false);
+  FreeBallResources(s);
+  maxon::ScopedLock lock(g_balls.lock);
+  const Bool broken=g_balls.shutdown.Load() || !workerFound || failures>=3;
+  if(broken || g_balls.tasks.IsEmpty())
+  {
+   // The last session standing drops what nobody can render any more.
+   if(broken && g_balls.running<=1){for(auto& t:g_balls.tasks) t->done.Set(true);g_balls.tasks.Reset();}
+   --g_balls.running;return;
+  }
+ }
+}
+}
+maxon::Result<void> SubmitMaterialBall(const maxon::StrongRef<MaterialBallTask>& task)
+{
+ iferr_scope;
+ maxon::ScopedLock lock(g_balls.lock);
+ if(g_balls.shutdown.Load()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Plugin is shutting down."_s);
+ g_balls.tasks.Append(task) iferr_return;
+ // Up to three warm workers share the queue: a 90 px ball barely loads the GPU, so the
+ // per-ball overhead (sync, denoise, IPC) overlaps. One more worker per waiting backlog.
+ constexpr Int kBallWorkers=3;
+ if(g_balls.running>=kBallWorkers || (g_balls.running>0 && g_balls.tasks.GetCount()<=g_balls.running)) return maxon::OK;
+ if(!g_balls.queue)
+ {
+  UInt owner=0;
+  const auto queue=maxon::JobQueueRef::Create(maxon::JOBQUEUETYPE::LOWPRIORITY,kBallWorkers,maxon::JOBQUEUEMODE::DEFAULT,"Cyclex shader balls",&owner) iferr_return;
+  g_balls.queue=queue;g_balls.owner=owner;
+ }
+ auto job=maxon::JobRef::Create([]()->maxon::Result<void>{RunBallSession();return maxon::OK;}) iferr_return;
+ ++g_balls.running;
+ job.Enqueue(g_balls.queue.GetPointer());
+ return maxon::OK;
+}
+void ShutdownMaterialBallSession()
+{
+ g_balls.shutdown.Set(true);
+ maxon::JobQueueRef queue;UInt owner=0;
+ {maxon::ScopedLock lock(g_balls.lock);queue=g_balls.queue;owner=g_balls.owner;g_balls.queue=nullptr;}
+ if(queue) queue.CancelAndWait(owner);
 }
 Bool IsFinalRenderActive(){return InterlockedCompareExchange(&g_finalRenderActive,0,0)!=0;}
 RENDERRESULT RenderWithWorker(BaseVideoPost* node,VideoPostStruct* vps){return RenderFinalInternal(node,vps,nullptr);}

@@ -48,6 +48,7 @@ void
 cinema::PluginEnd()
 {
 	cinecycles::ShutdownPreview();
+	cinecycles::ShutdownMaterialBalls();
 	cinecycles::ShutdownViewportDiagnostics();
 	cinecycles::FeedbackShutdown();
 }
@@ -59,6 +60,7 @@ cinema::PluginMessage(cinema::Int32 id, void *)
 	if (id == C4DPL_ENDACTIVITY || id == C4DPL_SHUTDOWNTHREADS)
 	{
 		cinecycles::ShutdownPreview();
+		cinecycles::ShutdownMaterialBalls();
 		cinecycles::ShutdownViewportDiagnostics();
 		cinecycles::FeedbackShutdown();
 		return true;

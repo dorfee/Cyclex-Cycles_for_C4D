@@ -149,7 +149,10 @@ Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604** и локальным Blender 
 | Инстансы / большие клоны | Cycles Object с общим Geometry, Blender evaluated instances | Текущий mesh path создаёт отдельные Mesh/Object на entity. Polygon caches обходятся; отдельный Instance/Multi-Instance registry с общей geometry не реализован. Специальный адаптер инстанс-света не доказывает поддержку mesh-инстансов | G1: общий prototype registry/instances; P3 переиспользует его для частиц |
 | Scatter объектов | Blender Geometry Nodes: Distribute Points → Instance on Points, seed/density/selection/rotation/scale | Своего scatter-генератора нет. Чтение polygon cache генератора не равно сохранению instancing и памяти | G1/P3 → G2: использовать evaluated Cloner/Matrix/Multi-Instance/Custom Objects C4D, до своего генератора |
 | Туман / дым / огонь | Principled Volume, Volume Scatter/Absorption, VolumeInfo и volume geometry/grids | Material graph соединяет только Surface; volume closure, grid transport и VDB export не подключены. Наличие Volume Bounce в настройках этого не меняет | V1: volume внутри замкнутой mesh; V2: VDB/grids и анимация, готовые загрузчики |
-| Специальные эффекты | Toon, Holdout shader, Ray Portal BSDF | Toon source-only подключён; Holdout/Ray Portal узлов нет. Object holdout существует отдельно в тегах/descriptor | M8 после основных задач. Ray Portal BSDF не путать с light portal |
+| Специальные эффекты | Toon, Holdout shader, Ray Portal BSDF | Toon source-only подключён; Holdout/Ray Portal узлов нет. Object holdout существует отдельно в тегах/descriptor | M8 после основных задач, затем M9 (Glossy/Refraction/Sheen/Holdout/Ray Portal). Ray Portal BSDF не путать с light portal |
+| Управляющие узлы Advanced Graph | Light Path, Geometry, Math/Vector Math, Fresnel/Layer Weight, Object Info | Используются только внутри worker для света; пользовательских узлов нет | M10 после M6 |
+| Программируемые шейдеры | OSL (только CPU) | Зарезервирован ID CC_FUTURE_OSL, конвейера нет | M11: отдельная сборка Cycles с OSL/LLVM в worker |
+| Displacement / subdivision / motion blur | Displacement True/Both, adaptive subdivision, motion steps | Bump через Material Output (N6, source-only) | G3, R8 |
 
 ### Порядок и границы
 
@@ -185,6 +188,18 @@ Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604** и локальным Blender 
   конвейерами, даже если готовые Cycles узлы уже найдены. Bump displacement через
   Material Output подготовлен (N6, MaterialNodes=2); true/both требуют subdivision
   и displacement_method в настройках материала — следующий этап.
+
+### Сверка с исследовательской заметкой 2026-11-09
+
+Заметка «newCycles Plugin for Cinema 4D» (Obsidian) сверена с текущим объёмом.
+Добавлены M9–M11, R7, G3, R8; остальное уже покрыто M6–M8, L1/L2, T1, R6, G1, H1/H2, V1/V2.
+Сознательно не принято из заметки:
+- Cycles как DLL с C-API внутри процесса Cinema — выбран отдельный worker + IPC/shared
+  memory (изоляция Boost/OIIO/LLVM и падений), прямой проброс указателей невозможен.
+- Видимость лучей через Light Path + Transparent в конце графа — используются флаги
+  visibility ccl::Object из Object Tag: без лишних closures и Transparent Bounces.
+- Собственный ObjectData «Cycles Light» — используются native/RS lights + Cyclex Light Tag
+  (Override), чтобы сцены оставались штатными и конвертируемыми.
 
 ### Основания сверки
 
@@ -345,6 +360,26 @@ Local development signing и публичная Developer ID/notarization — о
 Основания: Maxon SDK2026.3 page_requirements/manual_quickstart_osx и SDK2027
 page_requirements; pinned Cycles CMake/device sources/.gitmodules; Apple
 Notarizing macOS software before distribution. Их наличие не является Mac PASS.
+
+## Гипотеза parsertest: описание сцены + дифф
+
+Ветка `parsertest`, эксперимент с go/no-go, не замена IncrementalScene заранее.
+Идея взята из статического разбора U-Render (заметки — `local/research/urender/`,
+сторонний код не копируется): между C4D и delta-транспортом стоит SDK-независимое
+описание сцены — таблицы Mesh (prototype, content hash), Instance (mesh id + матрица +
+binding), Material, Light, Camera, Settings со стабильными ID и хэшем содержимого.
+Delta = дифф двух описаний, а не набор ручных stamps на entity.
+
+Ожидаемая польза: один upload geometry на prototype и matrix-only изменения (часть G1),
+сверка с worker по манифесту (id, hash) после reconnect/epoch без полного resend,
+отдельные политики live-обновления Off/After Edit/On по категориям, проверяемое
+равенство incremental и full capture.
+
+Границы: это не второй translator (Hydra H0) — описание заполняет существующий
+общий reader/Exporter; IPC, epoch/revision/ACK и mailbox не меняются; plugin без
+нового std. Порядок: SP0 анализ → SP1 описание + дифф за флагом → SP2 Mesh/Instance →
+SP3 манифест → SP4 политики. Если SP1 не даёт выигрыша по D2 или усложняет
+IncrementalScene, гипотеза закрывается без слияния.
 
 ## Остальные границы
 

@@ -50,8 +50,31 @@ cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,con
 void FreeFinalSceneCapture(void*);
 // N9 material preview. Job thread; takes ownership of the material clone. Renders
 // res/preview/Shaderball.c4d with it into scene-linear RGBA (associated alpha).
+// N11: one persistent preview worker for all shader balls. Tasks are rendered one after
+// another as full LoadScene revisions; OptiX/process stay warm until 30 s idle.
+struct MaterialBallTask
+{
+	virtual ~MaterialBallTask() = default;
+	// Main thread: returns a clone owned by the session (nullptr = material gone).
+	virtual cinema::BaseMaterial* CloneMaterial() = 0;
+	// Session thread, after rgba/ok are final and before done is set (cache, refresh).
+	virtual void Completed() {}
+	maxon::AtomicBool cancelled, done;
+	cinema::Bool ok = false;
+	cinema::Int32 width = 0, height = 0;
+	cinema::Bool heavy = false;     // last render of this material was slow (learned, no graph walk)
+	cinema::Bool inHeavyLane = false; // session bookkeeping
+	cinema::Float64 renderMs = 0;   // measured by the session: capture + render
+	maxon::BaseArray<cinema::Float32> rgba; // top-down RGBA, scene linear
+};
+maxon::Result<void> SubmitMaterialBall(const maxon::StrongRef<MaterialBallTask>& task);
+void ShutdownMaterialBallSession();
+// Soft yield owned by the preview providers: false while CPU-ball requests are still
+// arriving (150 ms quiet), so the instant round stays ahead of Cycles. Never blocks.
+cinema::Bool MaterialBallsMayRender();
 cinema::Bool RenderMaterialBall(cinema::BaseMaterial* material,cinema::Int32 width,cinema::Int32 height,
-	cinema::Bool (*cancelled)(void*),void* owner,maxon::BaseArray<cinema::Float32>& rgba,cinema::String& error);
+	cinema::Bool (*cancelled)(void*),void* owner,maxon::BaseArray<cinema::Float32>& rgba,cinema::String& error,
+	cinema::Int32 maxSamples=0); // 0: 32/64 by size; >0: quick pass cap
 cinema::RENDERRESULT
 RenderWithWorker(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps);
 }

@@ -86,4 +86,5 @@ RegisterMaterialCommands();
 cinema::Bool RegisterViewportDiagnostics();
 cinema::Bool RegisterViewportProbe();
 void ShutdownViewportDiagnostics();
+void ShutdownMaterialBalls(); // cancels queued/running shader ball renders
 }
