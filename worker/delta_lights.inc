@@ -8,7 +8,7 @@ static float LightFloat(const d::Model& m,d::U64 id,unsigned offset,float fallba
 static std::string LightPath(const d::Model& m,d::U64 id,unsigned field)
 {const auto *v=m.Get(d::Light,id,field);return v?std::string(reinterpret_cast<const char*>(v->data())):std::string();}
 static ccl::ustring LightColorspace(const d::Model& m,d::U64 id)
-{const unsigned c=LightWord(m,id,16,0);return c==1?ccl::u_colorspace_srgb:c==2?ccl::u_colorspace_scene_linear:ccl::u_colorspace_auto;}
+{const unsigned c=LightWord(m,id,16,0);return c==1?ccl::u_colorspace_scene_linear_srgb:c==2?ccl::u_colorspace_scene_linear:ccl::u_colorspace_auto;}
 static ccl::Transform LightTransform(const d::Model& model,d::U64 id,unsigned type)
 {
  const auto p=Vec(Data(model,d::Light,id,1));

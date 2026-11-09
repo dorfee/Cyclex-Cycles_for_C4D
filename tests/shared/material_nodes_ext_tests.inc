@@ -53,7 +53,7 @@ static void MaterialNodesLevel2Contract()
  Require(m::ValidGraph(alone.data(),unsigned(alone.size())) && m::DisplacementRoot(alone.data())==2,"Displacement root rejected");
  auto driven=Graph({m::Principled,m::Displacement,m::NoiseTexture},{{3,0,2,1}});
  Require(m::ValidGraph(driven.data(),unsigned(driven.size())),"Noise Fac -> Displacement Height rejected");
- auto disp=NodePacket(driven);Require(m::RequiredNodesLevel(disp.data(),unsigned(disp.size()))==2,"Displacement does not require level 2");
+ auto disp=NodePacket(driven);Require(m::RequiredNodesLevel(disp.data(),unsigned(disp.size()))==3,"Displacement does not require level 3");
  auto two_roots=Graph({m::Principled,m::Displacement,m::Displacement},{});
  Require(!m::ValidGraph(two_roots.data(),unsigned(two_roots.size())),"two Displacement roots accepted");
  auto consumed=Graph({m::Principled,m::Displacement},{{2,0,1,10}});
@@ -66,6 +66,19 @@ static void MaterialNodesLevel2Contract()
  d::W32(word+16,7);Require(!m::ValidParameter(m::GradientTexture,2,word,20,generation),"unknown gradient type accepted");
  unsigned char height[20]{};d::W64(height,generation);d::W32(height+8,m::Scalar);d::WF(height+16,-.25f);
  Require(m::ValidParameter(m::Displacement,3,height,20,generation),"negative displacement scale rejected");
+ // G3 method word: 0 Bump, 1 True, 2 Both.
+ d::W32(word+16,2);Require(m::ValidParameter(m::Displacement,4,word,20,generation),"Both displacement method rejected");
+ d::W32(word+16,3);Require(!m::ValidParameter(m::Displacement,4,word,20,generation),"unknown displacement method accepted");
+ Require(m::InputType(m::Displacement,4)==m::Invalid,"displacement method became a linkable input");
+ // M10 Math: native NodeMathType words 0..40, clamp word, scalar Value output, level 4.
+ d::W32(word+16,40);Require(m::ValidParameter(m::ScalarMath,4,word,20,generation),"floored modulo math type rejected");
+ d::W32(word+16,41);Require(!m::ValidParameter(m::ScalarMath,4,word,20,generation),"unknown math type accepted");
+ d::W32(word+16,2);Require(!m::ValidParameter(m::ScalarMath,5,word,20,generation),"clamp word above 1 accepted");
+ Require(m::OutputType(m::ScalarMath,0)==m::Scalar && m::OutputType(m::ScalarMath,1)==m::Invalid,"Math output type changed");
+ Require(m::NodesLevel(m::ScalarMath)==4 && m::InputType(m::ScalarMath,1)==m::Scalar && m::InputType(m::ScalarMath,4)==m::Invalid,"Math sockets/level changed");
+ d::W32(word+16,29);Require(m::ValidParameter(m::VectorMath,5,word,20,generation),"vector math round rejected");
+ d::W32(word+16,30);Require(!m::ValidParameter(m::VectorMath,5,word,20,generation),"unknown vector math type accepted");
+ Require(m::OutputType(m::VectorMath,0)==m::Vector3 && m::OutputType(m::VectorMath,1)==m::Scalar && m::InputType(m::VectorMath,1)==m::Vector3 && m::InputType(m::VectorMath,4)==m::Scalar && m::InputType(m::VectorMath,5)==m::Invalid && m::NodesLevel(m::VectorMath)==4,"Vector Math sockets/outputs/level changed");
 }
 static void MaterialNodesContract()
 {

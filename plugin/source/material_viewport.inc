@@ -30,6 +30,78 @@ static Sample Blend(const Sample& a,const Sample& b,Float t)
 	return Sample(Float32(a.x+(b.x-a.x)*t),Float32(a.y+(b.y-a.y)*t),
 		Float32(a.z+(b.z-a.z)*t),Float32(a.w+(b.w-a.w)*t));
 }
+// M10: CPU port of pinned Cycles svm_math (kernel/svm/math_util.h, util/math_base.h).
+// Word = native NodeMathType order. Previews/viewport only; IPR uses ccl::MathNode.
+static Float CyclesMath(UInt32 type,Float a,Float b,Float c)
+{
+	const auto safeDivide=[](Float x,Float y)->Float{return y!=0?x/y:0;};
+	const auto fract=[](Float x)->Float{return x-Floor(x);};
+	const auto smoothMin=[](Float x,Float y,Float k)->Float{if(k!=0){const Float h=Max(k-Abs(x-y),0.0)/k;return Min(x,y)-h*h*h*k*(1.0/6.0);}return Min(x,y);};
+	const auto sign=[](Float x)->Float{return x==0?0:(x<0?-1:1);};
+	switch(type)
+	{
+		case 0:return a+b; case 1:return a-b; case 2:return a*b; case 3:return safeDivide(a,b);
+		case 4:return Sin(a); case 5:return Cos(a); case 6:return Tan(a);
+		case 7:return ASin(Max(-1.0,Min(1.0,a))); case 8:return ACos(Max(-1.0,Min(1.0,a))); case 9:return ATan(a);
+		case 10:{if(a<0 && b!=Float(Int(b)))return 0;if(b==0)return 1;if(a==0)return 0;return Pow(a,b);}
+		case 11:return (a<=0 || b<=0)?0:safeDivide(Ln(a),Ln(b));
+		case 12:return Min(a,b); case 13:return Max(a,b); case 14:return Floor(a+.5);
+		case 15:return a<b?1:0; case 16:return a>b?1:0;
+		case 17:return b!=0?std::fmod(a,b):0; case 18:return Abs(a);
+		case 19:return (a==0 && b==0)?0:std::atan2(a,b);
+		case 20:return Floor(a); case 21:return Ceil(a); case 22:return a-Floor(a);
+		case 23:return a>0?Sqrt(a):0; case 24:return a>0?1/Sqrt(a):0; case 25:return sign(a); case 26:return Exp(a);
+		case 27:return a*(PI/180); case 28:return a*(180/PI);
+		case 29:return std::sinh(a); case 30:return std::cosh(a); case 31:return std::tanh(a);
+		case 32:return a>=0?Floor(a):Ceil(a);
+		case 33:return Floor(safeDivide(a,b))*b;
+		case 34:{const Float range=b-c;return range!=0?a-range*Floor((a-c)/range):c;}
+		case 35:return (a==b || Abs(a-b)<=Max(c,Float(std::numeric_limits<float>::epsilon())))?1:0;
+		case 36:return a*b+c;
+		case 37:return b!=0?Abs(fract((a-b)/(b*2))*b*2-b):0;
+		case 38:return smoothMin(a,b,c); case 39:return -smoothMin(-a,-b,c);
+		case 40:return b!=0?a-Floor(a/b)*b:0;
+		default:return 0;
+	}
+}
+// M10: CPU port of pinned Cycles svm_vector_math (NodeVectorMathType order).
+static void CyclesVectorMath(UInt32 type,const Vector& a,const Vector& b,const Vector& c,Float scale,Vector& vector,Float& value)
+{
+	const auto per=[](const Vector& x,const Vector& y,Float(*f)(Float,Float))->Vector{return Vector(f(x.x,y.x),f(x.y,y.y),f(x.z,y.z));};
+	const auto each=[](const Vector& x,Float(*f)(Float))->Vector{return Vector(f(x.x),f(x.y),f(x.z));};
+	const auto safeNormalize=[](const Vector& x)->Vector{const Float l=x.GetLength();return l!=0?x/l:Vector(0);};
+	const auto floorV=[](const Vector& x)->Vector{return Vector(Floor(x.x),Floor(x.y),Floor(x.z));};
+	vector=Vector(0);value=0;
+	switch(type)
+	{
+		case 0:vector=a+b;break; case 1:vector=a-b;break; case 2:vector=Vector(a.x*b.x,a.y*b.y,a.z*b.z);break;
+		case 3:vector=per(a,b,[](Float x,Float y)->Float{return y!=0?x/y:0;});break;
+		case 4:vector=Cross(a,b);break;
+		case 5:{const Float l2=Dot(b,b);vector=l2!=0?b*(Dot(a,b)/l2):Vector(0);break;}
+		case 6:{const Vector n=safeNormalize(b);vector=a-2*n*Dot(a,n);break;}
+		case 7:value=Dot(a,b);break; case 8:value=(a-b).GetLength();break; case 9:value=a.GetLength();break;
+		case 10:vector=a*scale;break; case 11:vector=safeNormalize(a);break;
+		case 12:vector=Vector(b.x!=0?Floor(a.x/b.x)*b.x:0,b.y!=0?Floor(a.y/b.y)*b.y:0,b.z!=0?Floor(a.z/b.z)*b.z:0);break;
+		case 13:vector=floorV(a);break;
+		case 14:vector=each(a,[](Float x)->Float{return Ceil(x);});break;
+		case 15:vector=per(a,b,[](Float x,Float y)->Float{return y!=0?std::fmod(x,y):0;});break;
+		case 16:vector=a-floorV(a);break;
+		case 17:vector=each(a,[](Float x)->Float{return Abs(x);});break;
+		case 18:vector=per(a,b,[](Float x,Float y)->Float{return Min(x,y);});break;
+		case 19:vector=per(a,b,[](Float x,Float y)->Float{return Max(x,y);});break;
+		case 20:{const Vector range=b-c,v=a-c;vector=Vector(range.x!=0?v.x-Floor(v.x/range.x)*range.x:0,range.y!=0?v.y-Floor(v.y/range.y)*range.y:0,range.z!=0?v.z-Floor(v.z/range.z)*range.z:0)+c;break;}
+		case 21:vector=each(a,[](Float x)->Float{return Sin(x);});break;
+		case 22:vector=each(a,[](Float x)->Float{return Cos(x);});break;
+		case 23:vector=each(a,[](Float x)->Float{return Tan(x);});break;
+		case 24:{const Vector n=safeNormalize(b);const Float d=Dot(n,a),k=1-scale*scale*(1-d*d);vector=k<0?Vector(0):a*scale-(scale*d+Sqrt(k))*n;break;}
+		case 25:vector=Dot(c,b)<0?a:-a;break;
+		case 26:vector=Vector(a.x*b.x,a.y*b.y,a.z*b.z)+c;break;
+		case 27:vector=per(a,b,[](Float x,Float y)->Float{if(x<0 && y!=Float(Int(y)))return 0;if(y==0)return 1;if(x==0)return 0;return Pow(x,y);});break;
+		case 28:vector=each(a,[](Float x)->Float{return x==0?0:(x<0?-1:1);});break;
+		case 29:vector=each(a,[](Float x)->Float{return Floor(x+.5);});break;
+		default:break;
+	}
+}
 static Bool Enabled()
 {
 	Char value[8]{};
@@ -757,6 +829,19 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 		return q::Sample(a.x*b.x+c.x,a.y*b.y+c.y,a.z*b.z+c.z,a.w);
 	}
 	if(n.type==m::MixColor) return q::Blend(Input(p,id,2,u,v,depth,cache),Input(p,id,3,u,v,depth,cache),q::Unit(q::Grey(Input(p,id,1,u,v,depth,cache))));
+	if(n.type==m::VectorMath)
+	{
+		const auto sv=[&](UInt32 s)->Vector{const auto x=Input(p,id,s,u,v,depth,cache);return Vector(x.x,x.y,x.z);};
+		Vector vec;Float val=0;
+		q::CyclesVectorMath(UInt32(n.values[5].x),sv(1),sv(2),sv(3),q::Grey(Input(p,id,4,u,v,depth,cache)),vec,val);
+		return q::Pixel(output==1?Vector(val):vec);
+	}
+	if(n.type==m::ScalarMath)
+	{
+		Float r=q::CyclesMath(UInt32(n.values[4].x),q::Grey(Input(p,id,1,u,v,depth,cache)),q::Grey(Input(p,id,2,u,v,depth,cache)),q::Grey(Input(p,id,3,u,v,depth,cache)));
+		if(n.values[5].x!=0) r=q::Unit(r);
+		return q::Pixel(Vector(r));
+	}
 	if(n.type==m::Color || n.type==m::Value) return q::Pixel(n.values[1]);
 	return q::Pixel(p.fallback);
 }
@@ -874,7 +959,7 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	const UInt32 type=GraphCapture::NodeType(asset);
 	const Bool supported=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
 		type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
-		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture;
+		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture || type==m::ScalarMath || type==m::VectorMath;
 	if(!supported)
 	{
 		// Closures keep the swatch by design; only report assets we do not recognise at all.

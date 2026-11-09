@@ -80,9 +80,13 @@ static void configure_image_working_space() {
   ap1->setMatrix(m);
   acescg->setTransform(ap1, OCIO::COLORSPACE_DIR_TO_REFERENCE);
   config->addColorSpace(acescg);
-  // No default_byte/default_float roles: Cycles' ready Auto path then uses
-  // file metadata/bit depth for builtin sRGB vs linear. No arbitrary profiles
+  // Auto without a file colorspace hint: 8-bit -> sRGB, float -> linear. Cycles
+  // (since d161ffe7) maps the "sRGB" space to scene_linear_srgb (stored as sRGB,
+  // decoded by the kernel); its own no-role fallback, u_colorspace_srgb, would
+  // encode already sRGB-encoded bytes a second time. No arbitrary profiles
   // are advertised without an explicit conversion into the working space.
+  config->setRole("default_byte", srgb->getName());
+  config->setRole("default_float", linear->getName());
   OCIO::SetCurrentConfig(config);
   const char *inherited = std::getenv("OCIO");
   if (inherited && *inherited) std::cerr << "Cyclex: worker images use Linear Rec.709; inherited OCIO profile is overridden in this worker process. Supported image spaces: sRGB, Linear sRGB, ACEScg, Non-Color.\n";
@@ -666,7 +670,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=2 CurveDesc=1";
+          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=4 CurveDesc=1";
 #if defined(__APPLE__)
           // ROADMAP B2.4/B2.5: named capabilities, announced only when Cycles reports them.
           if(!ccl::Device::available_devices(ccl::DEVICE_MASK_METAL).empty()) {info+=" ";info+=cinecycles::backend::kMetalToken;}

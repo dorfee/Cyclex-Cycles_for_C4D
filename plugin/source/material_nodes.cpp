@@ -588,7 +588,7 @@ MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
         const UInt32 type=GraphCapture::NodeType(asset);
         const Bool texture=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
             type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
-            type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture;
+            type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture || type==m::ScalarMath || type==m::VectorMath;
         Bool ball=asset==kMaterialOutput || IsCinecyclesSurface(asset);
         for(const Char* id:{"org.cinecycles.node.glass","org.cinecycles.node.metallic","org.cinecycles.node.toon",
             "org.cinecycles.node.translucent","org.cinecycles.node.transparent","org.cinecycles.node.mix_shader"})

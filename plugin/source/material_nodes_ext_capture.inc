@@ -16,8 +16,19 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::NoiseTexture){const char *p[]={"vector","scale","detail","roughness","lacunarity","distortion","normalize"};return p[socket-1];}
  if(type==m::VoronoiTexture){const char *p[]={"vector","scale","detail","roughness","lacunarity","randomness"};return p[socket-1];}
  if(type==m::GradientTexture){const char *p[]={"vector","gradient_type"};return p[socket-1];}
+ if(type==m::ScalarMath){const char *p[]={"value1","value2","value3","operation","clamp"};return p[socket-1];}
+ if(type==m::VectorMath){const char *p[]={"vector1","vector2","vector3","scale","operation"};return p[socket-1];}
  return "factor";
 }
+// Pinned Cycles NodeMathType order; the wire word is the native enum value.
+static constexpr const char *kMathOperations[]={"add","subtract","multiply","divide","sine","cosine","tangent","arcsine","arccosine",
+ "arctangent","power","logarithm","minimum","maximum","round","less_than","greater_than","modulo","absolute","arctan2","floor","ceil",
+ "fraction","sqrt","inverse_sqrt","sign","exponent","radians","degrees","sinh","cosh","tanh","trunc","snap","wrap","compare",
+ "multiply_add","pingpong","smooth_min","smooth_max","floored_modulo"};
+// Pinned Cycles NodeVectorMathType order.
+static constexpr const char *kVectorMathOperations[]={"add","subtract","multiply","divide","cross_product","project","reflect",
+ "dot_product","distance","length","scale","normalize","snap","floor","ceil","modulo","fraction","absolute","minimum","maximum",
+ "wrap","sine","cosine","tangent","refract","faceforward","multiply_add","power","sign","round"};
 static Bool SameWireVector(const Vector& a,const Vector& b)
 {
  return Float32(a.x)==Float32(b.x) && Float32(a.y)==Float32(b.y) && Float32(a.z)==Float32(b.z);
@@ -35,6 +46,8 @@ static Float ExtraDefault(UInt32 type,UInt32 socket)
   case m::Toon:return socket==2?.5:0; // size .5, smooth 0
   case m::NoiseTexture:return socket==2?5:(socket==3?2:(socket==4?.5:(socket==5?2:0)));
   case m::VoronoiTexture:return socket==2?5:(socket==4?.5:(socket==5?2:(socket==6?1:0)));
+  case m::ScalarMath:return .5; // Blender Math defaults 0.5 for all three values
+  case m::VectorMath:return socket==4?1:0; // Scale 1
   default:return 0;
  }
 }
@@ -97,6 +110,9 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
    UInt32 value=type==m::PrincipledExtended?1:0;
    if(port.IsValid()) {
     if(type==m::NoiseTexture){const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
+    else if(type==m::ScalarMath&&socket==5){const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
+    else if(type==m::ScalarMath){value=ImageOption(node,name,kMathOperations,41,&result.inputRejected) iferr_return;}
+    else if(type==m::VectorMath){value=ImageOption(node,name,kVectorMathOperations,30,&result.inputRejected) iferr_return;}
     else if(type==m::PrincipledExtended){const char *choices[]={"burley","random_walk","random_walk_skin","random_walk_legacy"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
     else if(type==m::Toon){const char *choices[]={"diffuse","glossy"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
     else if(type==m::GradientTexture){const char *choices[]={"linear","quadratic","easing","diagonal","spherical","quadratic_sphere","radial"};value=ImageOption(node,name,choices,7,&result.inputRejected) iferr_return;}

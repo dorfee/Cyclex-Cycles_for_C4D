@@ -451,7 +451,7 @@ static void LightDescContract()
  Require(candidate.Validate(error),"disabled sky on a Spot rejected");
  d::W32(sky.data()+8,l::Enabled|l::SunDisc);candidate.fields[{10,d::Light,l::kSky}]=std::make_shared<const d::Bytes>(sky);
  Require(!candidate.Validate(error) && error=="Light sky requires an extended Dome light","enabled sky on a Spot accepted");
- auto bad=sky;d::WF(bad.data()+36,0);Require(!l::ValidSky(bad.data(),unsigned(bad.size())),"zero sun direction accepted");
+ auto badSky=sky;d::WF(badSky.data()+36,0);Require(!l::ValidSky(badSky.data(),unsigned(badSky.size())),"zero sun direction accepted");
 }
 
 #include "material_nodes_ext_tests.inc"

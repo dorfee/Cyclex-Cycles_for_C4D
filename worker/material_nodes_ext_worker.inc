@@ -13,6 +13,8 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::ColorRamp:return graph.create_node<ccl::RGBRampNode>();
   case d::material::GradientTexture:return graph.create_node<ccl::GradientTextureNode>();
   case d::material::Displacement:return graph.create_node<ccl::DisplacementNode>(); // Object space, Bump method (Shader default)
+  case d::material::ScalarMath:return graph.create_node<ccl::MathNode>();
+  case d::material::VectorMath:return graph.create_node<ccl::VectorMathNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -29,12 +31,23 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::ColorRamp:return node->type==ccl::RGBRampNode::get_node_type();
   case d::material::GradientTexture:return node->type==ccl::GradientTextureNode::get_node_type();
   case d::material::Displacement:return node->type==ccl::DisplacementNode::get_node_type();
+  case d::material::ScalarMath:return node->type==ccl::MathNode::get_node_type();
+  case d::material::VectorMath:return node->type==ccl::VectorMathNode::get_node_type();
   default:return false;
  }
 }
 // Wire order follows the Blender UI (Linear..Radial), not the Cycles enum order.
 static constexpr ccl::NodeGradientType kGradientTypes[]={ccl::NODE_BLEND_LINEAR,ccl::NODE_BLEND_QUADRATIC,ccl::NODE_BLEND_EASING,
  ccl::NODE_BLEND_DIAGONAL,ccl::NODE_BLEND_SPHERICAL,ccl::NODE_BLEND_QUADRATIC_SPHERE,ccl::NODE_BLEND_RADIAL};
+// Displacement method is a ccl::Shader property, not a DisplacementNode socket. The
+// canonical (editable) node keeps the authored word here; submitted clones do not need it.
+static std::unordered_map<const ccl::ShaderNode*,unsigned>& DisplacementMethods(){static std::unordered_map<const ccl::ShaderNode*,unsigned> m;return m;}
+static ccl::DisplacementMethod DisplacementMethodOf(const ccl::ShaderNode *node)
+{
+ const auto found=DisplacementMethods().find(node);
+ const unsigned v=found==DisplacementMethods().end()?0u:found->second;
+ return v==1?ccl::DISPLACE_TRUE:(v==2?ccl::DISPLACE_BOTH:ccl::DISPLACE_BUMP);
+}
 static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,unsigned value)
 {
  if(type==d::material::PrincipledExtended&&socket==23) {
@@ -46,6 +59,9 @@ static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,uns
  if(type==d::material::NoiseTexture){static_cast<ccl::NoiseTextureNode*>(node)->set_use_normalize(value!=0);return;}
  if(type==d::material::ColorRamp){static_cast<ccl::RGBRampNode*>(node)->set_interpolate(value!=0);return;}
  if(type==d::material::GradientTexture){static_cast<ccl::GradientTextureNode*>(node)->set_gradient_type(kGradientTypes[value]);return;}
+ if(type==d::material::Displacement&&socket==4){DisplacementMethods()[node]=value;return;}
+ if(type==d::material::ScalarMath){auto *math=static_cast<ccl::MathNode*>(node);if(socket==4)math->set_math_type(ccl::NodeMathType(value));else math->set_use_clamp(value!=0);return;}
+ if(type==d::material::VectorMath){static_cast<ccl::VectorMathNode*>(node)->set_math_type(ccl::NodeVectorMathType(value));return;}
  throw std::runtime_error("Unknown MaterialNodes word parameter");
 }
 static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket)
@@ -61,6 +77,9 @@ static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket
  if(type==d::material::NoiseTexture)return static_cast<ccl::NoiseTextureNode*>(node)->get_use_normalize()?1:0;
  if(type==d::material::ColorRamp)return static_cast<ccl::RGBRampNode*>(node)->get_interpolate()?1:0;
  if(type==d::material::GradientTexture){const auto value=static_cast<ccl::GradientTextureNode*>(node)->get_gradient_type();for(unsigned i=0;i<7;++i)if(kGradientTypes[i]==value)return i;throw std::runtime_error("Unexpected native gradient type");}
+ if(type==d::material::Displacement&&socket==4){const auto found=DisplacementMethods().find(node);return found==DisplacementMethods().end()?0u:found->second;}
+ if(type==d::material::ScalarMath){const auto *math=static_cast<ccl::MathNode*>(node);return socket==4?unsigned(math->get_math_type()):(math->get_use_clamp()?1u:0u);}
+ if(type==d::material::VectorMath)return unsigned(static_cast<ccl::VectorMathNode*>(node)->get_math_type());
  throw std::runtime_error("Unknown MaterialNodes word parameter");
 }
 static void SetRampTable(ccl::ShaderNode *node,const unsigned char *p)

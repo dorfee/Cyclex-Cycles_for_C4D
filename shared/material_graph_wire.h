@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
 inline unsigned Field(unsigned node, unsigned socket)
@@ -134,6 +134,8 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
  if(type==NoiseTexture || type==VoronoiTexture)return output==0?Scalar:(output==1?Color3:Invalid);
  if(type==GradientTexture)return output==0?Color3:(output==1?Scalar:Invalid);
  if(type==Displacement)return output==0?Vector3:Invalid;
+ if(type==ScalarMath)return output==0?Scalar:Invalid;
+ if(type==VectorMath)return output==0?Vector3:(output==1?Scalar:Invalid);
  if(IsNewNode(type))return output==0?Closure:Invalid;
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
 	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
@@ -156,6 +158,8 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==VoronoiTexture)return output==1?"Color":"Distance";
  if(type==GradientTexture)return output==1?"Fac":"Color";
  if(type==Displacement)return "Displacement";
+ if(type==ScalarMath)return "Value";
+ if(type==VectorMath)return output==1?"Value":"Vector";
  if(IsNewNode(type))return "BSDF";
 	if (type == ImageTexture) return output == 1 ? "Alpha" : "Color";
 	if (type == MixColor) return "Color";

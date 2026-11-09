@@ -76,6 +76,7 @@ struct ObjectHandle
 	d::U64 uvLayout = 0;
 	std::vector<d::U64> shaderGenerations;
 	std::vector<ImageVariant *> imageVariants; // Stable own map entries, not render-graph pointers.
+	bool displaced = false; // G3: Cycles wrote true displacement into positions/corner normals.
 };
 struct LampHandle
 {
@@ -341,7 +342,7 @@ struct DeltaScene
 		const unsigned surface = d::R32(p + 12);
 		graph.connect(nodes.at(surface)->output(d::material::OutputName(d::material::TypeOf(p, surface))),
 				graph.output()->input("Surface"));
-		// MaterialNodes=2: the validated single Displacement root (Bump method).
+		// MaterialNodes=3: the validated single Displacement root; Shader method Bump/True/Both.
 		if (const unsigned displacement = d::material::DisplacementRoot(p))
 			graph.connect(nodes.at(displacement)->output("Displacement"), graph.output()->input("Displacement"));
 	}
@@ -356,7 +357,7 @@ struct DeltaScene
 			else
 			{
 				const unsigned v = d::R32(p);
-				if (socket == 2) image->set_colorspace(v == 0 ? ccl::u_colorspace_auto : (v == 1 ? ccl::u_colorspace_srgb : (v == 2 ? ccl::u_colorspace_data : (v == 4 ? ccl::ustring("ACEScg") : ccl::u_colorspace_scene_linear))));
+				if (socket == 2) image->set_colorspace(v == 0 ? ccl::u_colorspace_auto : (v == 1 ? ccl::u_colorspace_scene_linear_srgb : (v == 2 ? ccl::u_colorspace_data : (v == 4 ? ccl::ustring("ACEScg") : ccl::u_colorspace_scene_linear))));
 				else if (socket == 3)
 				{
 					const ccl::InterpolationType types[] = { ccl::INTERPOLATION_CLOSEST, ccl::INTERPOLATION_LINEAR, ccl::INTERPOLATION_CUBIC, ccl::INTERPOLATION_SMART };
@@ -415,7 +416,7 @@ struct DeltaScene
 			{
 				const auto cs = image->get_colorspace();
 				if (cs == ccl::u_colorspace_auto) value = 0;
-				else if (cs == ccl::u_colorspace_srgb) value = 1;
+				else if (cs == ccl::u_colorspace_scene_linear_srgb) value = 1;
 				else if (cs == ccl::u_colorspace_data) value = 2;
 				else if (cs == ccl::u_colorspace_scene_linear) value = 3;
 				else if (cs == ccl::ustring("ACEScg")) value = 4;
@@ -630,10 +631,21 @@ struct DeltaScene
 		}
 		if (!h.shader) h.shader = scene.create_node<ccl::Shader>();
 		h.shader->set_graph(std::move(submitted));
+		h.shader->set_displacement_method(MaterialDisplacementMethod(h));
 		h.shader->tag_update(&scene);
 		h.submittedHash = hash;
 		++h.generation;
 		++materialUpdates;
+	}
+	// G3: Bump/True/Both from the single Displacement root; True/Both displace mesh
+	// vertices (Cycles re-tessellates nothing here: density comes from the source mesh).
+	template<class Handle> static ccl::DisplacementMethod MaterialDisplacementMethod(const Handle& h)
+	{
+		if (h.structure.empty()) return ccl::DISPLACE_BUMP;
+		const unsigned root = d::material::DisplacementRoot(h.structure.data());
+		if (!root || root == ~0u) return ccl::DISPLACE_BUMP;
+		const auto found = h.nodes.find(root);
+		return found == h.nodes.end() ? ccl::DISPLACE_BUMP : DisplacementMethodOf(found->second);
 	}
 	static BindingUvTransform UvTransform(const ObjectHandle& object, unsigned slot)
 	{
@@ -911,7 +923,7 @@ struct DeltaScene
         if(!flags)variant.diagnosticDetail.clear();
         variant.diagnosticActive = flags != 0 || projectedNormalOmitted; variant.diagnosticFlags = flags; variant.diagnosticUv = missingName;
 		if (!variant.shader) variant.shader = scene.create_node<ccl::Shader>();
-		variant.shader->set_graph(std::move(graph)); variant.shader->tag_update(&scene);
+		variant.shader->set_graph(std::move(graph)); variant.shader->set_displacement_method(MaterialDisplacementMethod(material)); variant.shader->tag_update(&scene);
 		variant.generation = material.generation; variant.metadataHash=metadataHash; variant.uvTransform = uvTransform; variant.uvLayout = object.uvLayout; variant.uv = uv; variant.flags = tagFlags;
 		return variant.shader;
 	}
@@ -1226,6 +1238,7 @@ struct DeltaScene
 			else
 				++it;
 		}
+		const d::U64 materialUpdatesBefore = materialUpdates, meshUploadsBefore = meshUploads;
 		for (const auto& [key, value] : model.fields)
 			if (key.field == 0 && d::R32(value->data()))
 				if (key.kind == d::Material)
@@ -1256,6 +1269,19 @@ struct DeltaScene
 			}
 			else
 				++it;
+		// G3: Cycles applies true displacement in place (Mesh positions and corner
+		// normals). After any material or mesh edit, re-upload affected meshes from the
+		// accepted model so the next displacement starts from authored geometry and
+		// never accumulates; a mesh that lost True/Both is restored once.
+		if (materialUpdates != materialUpdatesBefore || meshUploads != meshUploadsBefore)
+			for (auto& [id, h] : objects)
+			{
+				if (!h.mesh || !model.Get(d::Mesh, id, 1)) continue;
+				const bool displacing = h.mesh->has_true_displacement();
+				if (!displacing && !h.displaced) continue;
+				Mesh(scene, model, nullptr, id, true);
+				h.displaced = displacing;
+			}
 		if (Changed(previous, model, d::Camera, 1, 1))
 			scene.camera->set_matrix(Tfm(Data(model, d::Camera, 1, 1)));
 		if (Changed(previous, model, d::Camera, 1, 2))
@@ -1397,8 +1423,10 @@ struct DeltaScene
 					return fail("unexpected default UV", id);
 			}
 			if (h.uvNames != expectedUvNames || h.uvLayout != expectedLayout || h.id != id) return fail("UV name registry/layout", id);
+			// G3: true displacement legitimately moves native positions/corner normals.
+			const bool displacedNative = h.displaced || h.mesh->has_true_displacement();
 			for (unsigned i = 0; i < points; ++i)
-				if (!vectorNear(h.mesh->get_position()[i], p + 16 + i * 12))
+				if (!displacedNative && !vectorNear(h.mesh->get_position()[i], p + 16 + i * 12))
 					return fail("vertex", id);
 			for (unsigned i = 0; i < faces * 3; ++i)
 				if (h.mesh->get_triangles()[i] != int(d::R32(p + indices + i * 4)))
@@ -1454,7 +1482,7 @@ struct DeltaScene
 					if (!attr)
 						return fail("corner attribute missing", id);
 					for (unsigned j = 0; j < 3; ++j)
-						if (!vectorNear(attr->data<ccl::packed_normal>()[i * 3 + j].decode(), s + 12 + j * 12, 0.0002f))
+						if (!displacedNative && !vectorNear(attr->data<ccl::packed_normal>()[i * 3 + j].decode(), s + 12 + j * 12, 0.0002f))
 							return fail("corner normal", id);
 				}
 			}

@@ -71,6 +71,8 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.voronoi"))return delta::material::VoronoiTexture;
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
   if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
+  if(asset==maxon::Id("org.cinecycles.node.math"))return delta::material::ScalarMath;
+  if(asset==maxon::Id("org.cinecycles.node.vector_math"))return delta::material::VectorMath;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -515,6 +517,8 @@ struct GraphCapture
    entries[index].building=false;
   }
   UInt32 out=0;
+  if(type==delta::material::ScalarMath)return Spec{id,0}; // single Value output ("result")
+  if(type==delta::material::VectorMath)return Spec{id,outputId==maxon::Id("value")?1u:0u}; // "vector" | "value"
   if(type==delta::material::NoiseTexture || type==delta::material::VoronoiTexture || type==delta::material::ColorRamp ||
      type==delta::material::GradientTexture) {
    // Wire output order: Noise/Voronoi Fac,Color; Ramp Color,Alpha; Gradient Color,Fac.
@@ -660,7 +664,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
    return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
   surface=from.id;
-  // N6: Displacement height -> native Displacement node (Bump method), only when connected.
+  // N6/G3: Displacement height -> native Displacement node (Bump/True/Both), only when connected.
   const auto heightPort=end.GetInputs().FindChild(maxon::Id("displacement")) iferr_return;
   maxon::GraphNode heightWire;
   if (heightPort.IsValid()) { heightWire=ImageSource(heightPort,&result.inputRejected) iferr_return; }
@@ -673,6 +677,10 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
    capture.Scalar(displacement,1,0) iferr_return;
    capture.Scalar(displacement,2,mid) iferr_return;
    capture.Scalar(displacement,3,scale) iferr_return;
+   // G3: Shader displacement method; a node created before the port existed reads Bump.
+   const maxon::InternedId method=OptionalValue<maxon::InternedId>(end,"displacement_method",maxon::InternedId(),false,&result.inputRejected) iferr_return;
+   const UInt32 methodWord=method==maxon::Id("true")?1u:(method==maxon::Id("both")?2u:0u);
+   capture.Word(displacement,4,methodWord) iferr_return;
    capture.Input(end,"displacement",displacement,1,m::Scalar,2,capture.global) iferr_return;
    if (result.pendingImages) return true;
   }

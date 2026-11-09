@@ -3,10 +3,11 @@
 // adapters only; no new closure, noise kernel or renderer implementation.
 constexpr unsigned kNodesExtension = 1, kRampSamples = 256, kRampBytes = kRampSamples * 16;
 inline bool IsPrincipled(unsigned type) { return type == Principled || type == PrincipledExtended; }
-inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= Displacement; }
-// MaterialNodes=2 adds Gradient Texture and the Bump displacement root. A worker
+inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= VectorMath; }
+// MaterialNodes=2 adds Gradient Texture; =3 the Displacement root with its method
+// word (Bump/True/Both); =4 Math and Vector Math. A worker
 // reports its highest level; a level-1 worker never receives level-2 node types.
-inline unsigned NodesLevel(unsigned type) { return type==GradientTexture || type==Displacement ? 2u : (IsNewNode(type) ? 1u : 0u); }
+inline unsigned NodesLevel(unsigned type) { return type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
 inline unsigned NodesCapability(const char *p, unsigned n)
 {
  const char token[] = "MaterialNodes=";
@@ -30,7 +31,9 @@ inline unsigned NewParameterCount(unsigned type)
   case VoronoiTexture:return 6;
   case ColorRamp:return 3;
   case GradientTexture:return 2; // vector, gradient type
-  case Displacement:return 3;    // height, midlevel, scale (object space, Bump method)
+  case Displacement:return 4;    // height, midlevel, scale (object space), method word 0 Bump / 1 True / 2 Both
+  case ScalarMath:return 5;      // Value1..3, math type word (pinned Cycles NodeMathType order), clamp word
+  case VectorMath:return 5;      // Vector1..3, Scale, math type word (pinned Cycles NodeVectorMathType order)
   default:return 0;
  }
 }
@@ -55,7 +58,9 @@ inline unsigned NewParameterType(unsigned type,unsigned socket)
  if(type==NoiseTexture)return socket==1?Vector3:(socket==7?Word:Scalar);
  if(type==VoronoiTexture)return socket==1?Vector3:Scalar;
  if(type==GradientTexture)return socket==1?Vector3:Word;
- if(type==Displacement)return Scalar;
+ if(type==Displacement)return socket==4?Word:Scalar;
+ if(type==ScalarMath)return socket>=4?Word:Scalar;
+ if(type==VectorMath)return socket<=3?Vector3:(socket==4?Scalar:Word);
  return Invalid;
 }
 inline const char *NewParameterName(unsigned type,unsigned socket)
@@ -76,7 +81,9 @@ inline const char *NewParameterName(unsigned type,unsigned socket)
  if(type==VoronoiTexture){const char *names[]={"Vector","Scale","Detail","Roughness","Lacunarity","Randomness"};return names[socket-1];}
  if(type==ColorRamp){const char *names[]={"Fac","Ramp","Interpolate"};return names[socket-1];}
  if(type==GradientTexture){const char *names[]={"Vector","gradient_type"};return names[socket-1];}
- if(type==Displacement){const char *names[]={"Height","Midlevel","Scale"};return names[socket-1];}
+ if(type==Displacement){const char *names[]={"Height","Midlevel","Scale","displacement_method"};return names[socket-1];}
+ if(type==ScalarMath){const char *names[]={"Value1","Value2","Value3","math_type","use_clamp"};return names[socket-1];}
+ if(type==VectorMath){const char *names[]={"Vector1","Vector2","Vector3","Scale","math_type"};return names[socket-1];}
  return nullptr;
 }
 inline bool NewColorParameter(unsigned type,unsigned socket)
@@ -95,7 +102,7 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   return true;
  }
  const auto kind=NewParameterType(type,socket);
- if(kind==Word){const unsigned v=R32(p+kValueHeader);return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:1u));}
+ if(kind==Word){const unsigned v=R32(p+kValueHeader);return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:(type==Displacement?2u:(type==ScalarMath&&socket==4?40u:(type==VectorMath?29u:1u)))));}
  for(unsigned i=kValueHeader;i<n;i+=4) {
   const float v=RF(p+i);if(!Finite(v))return false;
   if(kind==Color3){if(v < -1e9f || v>1e9f)return false;continue;}
@@ -113,7 +120,7 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   else if(type==Glass && (socket==3||socket==6)){if(v<.001f || v>100)return false;}
   else if((type==Glass&&socket==5)||(type==Metallic&&socket==8)){if(v<0 || v>1e6f)return false;}
   else if(type==Metallic&&socket==9){if(v<1 || v>100)return false;}
-  else if(type==Displacement){if(v < -1e6f || v>1e6f)return false;}
+  else if(type==Displacement || type==ScalarMath || type==VectorMath){if(v < -1e9f || v>1e9f)return false;}
   else if(type==NoiseTexture || type==VoronoiTexture) {
    if(v<0 || v>1e6f)return false;
    if(socket==3&&v>15)return false;
