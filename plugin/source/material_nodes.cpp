@@ -680,7 +680,8 @@ struct BallCacheEntry
 	UInt stamp=0;
 	maxon::nodes::SamplesFloat32Ref pixels; // top-down, unflipped
 	Float64 refreshedAt=0;
-	Bool heavy=false; // last Cycles ball took >400 ms (textures): queued in the heavy lane
+	Bool heavy=false;   // heavy lane: last ball >400 ms, or converter hint (>=16 MB of textures)
+	Bool learned=false; // heavy comes from a measured render
 	maxon::StrongRef<ShaderBallTask> pending;
 };
 static maxon::Spinlock g_ballCacheLock;
@@ -691,25 +692,39 @@ static BallCacheEntry* FindBallEntry(const maxon::nodes::NodesGraphModelRef& gra
 	if(!g_ballCache){if(!create) return nullptr;g_ballCache=NewObj(maxon::BaseArray<BallCacheEntry>) iferr_return;}
 	for(auto& e:*g_ballCache) if(e.size==size && e.graph==graph) return &e;
 	if(!create) return nullptr;
-	if(g_ballCache->GetCount()>=256) {g_ballCache->Erase(0) iferr_return;} // oldest first
+	// Capacity well above a scene's material count (256 caused endless re-render churn with
+	// 263 materials): evict the oldest finished entry, never one that is still pending.
+	if(g_ballCache->GetCount()>=4096)
+	{
+		Int victim=0;
+		while(victim<g_ballCache->GetCount() && (*g_ballCache)[victim].pending && !(*g_ballCache)[victim].pending->done.Load()) ++victim;
+		if(victim<g_ballCache->GetCount()) {g_ballCache->Erase(victim) iferr_return;}
+	}
 	auto& e=g_ballCache->Append() iferr_return;
 	e.graph=graph;e.size=size;
 	return &e;
 }
 // Fresh cached Cycles ball, or nullptr. Right after a refresh the stamp may have moved
 // (Update), so the newest image is accepted for a short grace period: no refresh loop.
+// Newest finished ball of this material at this size, whatever its stamp (fallback only).
+static maxon::nodes::SamplesFloat32Ref LatestBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size)
+{
+	maxon::ScopedLock lock(g_ballCacheLock);
+	BallCacheEntry* e=FindBallEntry(graph,size,false);
+	return e?e->pixels:maxon::nodes::SamplesFloat32Ref();
+}
 static maxon::nodes::SamplesFloat32Ref CachedBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,UInt stamp)
 {
 	maxon::ScopedLock lock(g_ballCacheLock);
 	BallCacheEntry* e=FindBallEntry(graph,size,false);
 	if(!e || !e->pixels) return maxon::nodes::SamplesFloat32Ref();
-	if(e->stamp==stamp) return e->pixels;
+	if(e->stamp>=stamp) return e->pixels; // same or newer state
 	if(GeGetMilliSeconds()-e->refreshedAt<3000){e->stamp=stamp;return e->pixels;} // adopt the post-refresh stamp
 	return maxon::nodes::SamplesFloat32Ref();
 }
 // Background submit: one live task per graph/size/stamp; nothing when already cached.
 static maxon::AtomicInt64 g_ballPrefetched,g_ballAdopted,g_ballOwn;
-static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,UInt stamp,Bool refresh)
+static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,UInt stamp,Bool refresh,Bool hintHeavy=false,Bool urgent=false)
 {
 	iferr_scope_handler {return false;};
 	maxon::StrongRef<ShaderBallTask> task;
@@ -717,14 +732,15 @@ static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,c
 		maxon::ScopedLock lock(g_ballCacheLock);
 		BallCacheEntry* e=FindBallEntry(graph,size,true);
 		if(!e) return false;
-		if(e->pixels && e->stamp==stamp) return false;
+		if(e->pixels && e->stamp>=stamp) return false;
 		if(e->pending && !e->pending->done.Load() && !e->pending->cancelled.Load())
 		{
-			if(e->pending->stamp==stamp) return false;
+			if(e->pending->stamp>=stamp) return false; // same or newer state already queued (stamps only grow)
 			e->pending->cancelled.Set(true); // superseded by a newer edit
 		}
 		task=NewObj(ShaderBallTask) iferr_return;
-		task->graph=graph;task->width=Int32(size.x);task->height=Int32(size.y);task->stamp=stamp;task->refresh=refresh;task->heavy=e->heavy;
+		task->graph=graph;task->width=Int32(size.x);task->height=Int32(size.y);task->stamp=stamp;task->refresh=refresh;if(hintHeavy && !e->learned) e->heavy=true;
+		task->heavy=e->heavy;task->urgent=urgent;
 		e->pending=task;
 	}
 	SubmitMaterialBall(maxon::StrongRef<MaterialBallTask>(task)) iferr_return;
@@ -735,7 +751,7 @@ static maxon::StrongRef<ShaderBallTask> PendingBall(const maxon::nodes::NodesGra
 {
 	maxon::ScopedLock lock(g_ballCacheLock);
 	BallCacheEntry* e=FindBallEntry(graph,size,false);
-	if(e && e->pending && e->pending->stamp==stamp && !e->pending->done.Load() && !e->pending->cancelled.Load()) return e->pending;
+	if(e && e->pending && e->pending->stamp>=stamp && !e->pending->done.Load() && !e->pending->cancelled.Load()) return e->pending;
 	return maxon::StrongRef<ShaderBallTask>();
 }
 // Prefetch: Cinema runs only a few preview providers at a time, which left the warm
@@ -759,7 +775,7 @@ static void PrefetchDocumentBalls(const maxon::IntVector2d& size)
 			NodeMaterial* nm=static_cast<NodeMaterial*>(m);
 			if(!nm->HasSpace(kSpace)) continue;
 			iferr(maxon::nodes::NodesGraphModelRef graph=nm->GetGraph(kSpace)) {continue;}
-			else if(graph!=nullptr && SubmitBackgroundBall(graph,size,graph.GetModificationStamp(),false)) ++queued;
+			else if(graph!=nullptr && SubmitBackgroundBall(graph,size,graph.GetModificationStamp(),false,m->GetDataInstanceRef().GetInt32(kCyclexBallCostId,-1)>=16)) ++queued;
 		}
 		if(queued) FeedbackDeferred(FeedbackLevel::Info,"preview.material.prefetch"_s,String("Shader balls queued for the document: ")+String::IntToString(queued)+
 			String(" size=")+String::IntToString(size.x)+String(" total_prefetched=")+String::IntToString(g_ballPrefetched.SwapAdd(queued)+queued)+
@@ -780,7 +796,7 @@ void ShaderBallTask::Completed()
 		BallCacheEntry* e=FindBallEntry(graph,maxon::IntVector2d(width,height),true);
 		if(!e) return;
 		e->pixels=pixels;e->stamp=stamp;
-		if(renderMs>0) e->heavy=renderMs>400; // learned cost: slow materials use the heavy lane next time
+		if(renderMs>0){e->heavy=renderMs>400;e->learned=true;} // measured cost beats the converter hint
 		if(refresh) e->refreshedAt=GeGetMilliSeconds();
 	}
 	if(!refresh) return;
@@ -799,6 +815,13 @@ static void ShutdownBallQueue()
 	maxon::ScopedLock lock(g_ballCacheLock);
 	DeleteObj(g_ballCache);
 }
+// Temporary diagnostics for empty Node Editor balls (Material Output): one line per event.
+static void BallDiag(const String& what,Bool graph,const maxon::IntVector2d& size,Bool progressive)
+{
+	FeedbackDeferred(FeedbackLevel::Info,"preview.ball.diag"_s,what+String(" graph=")+String::IntToString(graph?1:0)+
+		String(" size=")+String::IntToString(size.x)+String("x")+String::IntToString(size.y)+String(" progressive=")+String::IntToString(progressive?1:0));
+}
+static void BallDiag(const Char* what,Bool graph,const maxon::IntVector2d& size,Bool progressive){BallDiag(String(what),graph,size,progressive);}
 ShaderBallPreview::~ShaderBallPreview(){FinishQuick();} // tasks are shared (cache/prefetch): never cancelled here
 static maxon::AtomicInt64 g_ballQuickLastMs; // last CPU-ball activity (request or finish)
 // CPU-ball timing, reported every 25 balls (microseconds accumulated).
@@ -839,6 +862,12 @@ ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int
 	const maxon::GraphNode subject=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode());
 	iferr(_color=SwatchColor(subject)) {}
 	_graph=maxon::Cast<maxon::nodes::NodesGraphModelRef>(subject.GetGraph());
+	{
+		// Diagnostic: what Cinema hands the ball provider (Material Output vs Surface).
+		String what=String("init subject=")+(subject.IsValid()?String("valid kind=")+String::IntToString(Int64(subject.GetKind()))+String(" path=")+String(subject.GetPath().ToString()):String("invalid"));
+		what+=String(" asset=")+String(request.Get(maxon::Id("NODE_ASSET_ID"),maxon::Id()).ToString());
+		BallDiag(what,_graph!=nullptr,_size,request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::PROGRESSIONTHRESHOLD,Int(1))!=0);
+	}
 	_stage=0;_final=false;_start=GeGetMilliSeconds();
 	_flip=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::FLIPVERTICALLY,false);
 	_progressive=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::PROGRESSIONTHRESHOLD,Int(1))!=0;
@@ -853,7 +882,7 @@ ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int
 			_pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
 			_pixels->CopyFrom(*cached) iferr_return;
 			FlipRows();
-			_stage=2;_final=true;
+			_stage=2;_final=true;BallDiag("cache hit",true,_size,_progressive);
 			return maxon::OK;
 		}
 		// Material Manager miss: queue the whole document so all warm workers stay busy.
@@ -906,7 +935,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 	if(_stage!=1) return maxon::OK;
 	// Every call below is a short poll (<=5 ms): the scheduler slot is handed back at once.
 	if(parent.IsCancelled()) return maxon::OK; // the shared task keeps running for the cache
-	if(_graph==nullptr){_stage=2;_final=true;return maxon::OK;}
+	if(_graph==nullptr){BallDiag("empty: no graph from SUBJECT",false,_size,_progressive);_stage=2;_final=true;return maxon::OK;}
 	if(!_task)
 	{
 		// Adopt the prefetched/queued task for this exact state; otherwise queue one. Only the
@@ -914,7 +943,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		_task=PendingBall(_graph,_size,_stamp);
 		if(_task){g_ballAdopted.SwapIncrement();return maxon::OK;}
 		if(_progressive && GeGetMilliSeconds()-_start<150){GeSleep(5);return maxon::OK;}
-		if(SubmitBackgroundBall(_graph,_size,_stamp,false)) g_ballOwn.SwapIncrement();
+		if(SubmitBackgroundBall(_graph,_size,_stamp,false,false,_progressive)) g_ballOwn.SwapIncrement();
 		_task=PendingBall(_graph,_size,_stamp);
 		if(!_task)
 		{
@@ -931,10 +960,28 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		return maxon::OK;
 	}
 	if(!_task->done.Load()){GeSleep(5);return maxon::OK;}
-	_stage=2;_final=true;
 	const Bool ok=_task->ok;
 	maxon::StrongRef<ShaderBallTask> task=_task;_task=nullptr;
-	if(!ok) return maxon::OK;
+	if(!ok)
+	{
+		// A shared task can be superseded by a sibling request with a newer stamp (e.g.
+		// Material Output vs. Surface in the Node Editor). Never end with an empty preview:
+		// show the newest ball of this material, else queue again (bounded retries).
+		const auto latest=LatestBall(_graph,_size);
+		if(latest && latest->GetCount()==_size.x*_size.y)
+		{
+			_pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
+			_pixels->CopyFrom(*latest) iferr_return;
+			FlipRows();
+			_stage=2;_final=true;
+			return maxon::OK;
+		}
+		if(++_retries<=3) return maxon::OK; // stage stays 1: the next poll re-adopts or re-queues
+		BallDiag("empty after retries (task never ok, no cached ball)",_graph!=nullptr,_size,_progressive);
+		_stage=2;_final=true;
+		return maxon::OK;
+	}
+	_stage=2;_final=true;
 	auto pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
 	pixels->Resize(_size.x*_size.y) iferr_return;
 	// Worker rows are top-down, as written to the Picture Viewer; alpha is ignored (opaque scene).
@@ -943,6 +990,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		(*pixels)[i]=maxon::nodes::SampleFloat32(rgba[i*4],rgba[i*4+1],rgba[i*4+2],1);
 	_pixels=pixels;
 	FlipRows();
+	BallDiag("delivered Cycles ball",true,_size,_progressive);
 	FeedbackResolved("preview.material"_s,FeedbackContext());
 	return maxon::OK;
 }

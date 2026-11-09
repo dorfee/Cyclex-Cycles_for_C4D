@@ -45,3 +45,6 @@ inline constexpr cinema::Int32 kCyclexTranslucentMaterialCommandId=1987654366;
 inline constexpr cinema::Int32 kCyclexAddUvContextCommandId=1987654367;
 // Opens the project's donation page in the default browser.
 inline constexpr cinema::Int32 kCyclexSupportCommandId=1987654368;
+// Material container key written by the Scene Converter: total texture file size in MB
+// (shader-ball queue hint; -1/absent = unknown). Development ID like the others here.
+inline constexpr cinema::Int32 kCyclexBallCostId=1987654369;

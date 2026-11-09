@@ -475,11 +475,65 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::Data
 	return maxon::OK;
 }
 
+// Decoded-image cache shared by every node preview and viewport texture request.
+// Node Editor previews (Image, Color Adjust, Normal Map...) each requested the same 4K
+// file again, decoding it in full per node and per redraw. Entries are the reduced
+// (<=1024 px) linear copies; key = URL + colour space + file time; LRU within 256 MB.
+namespace decodecache
+{
+struct Entry {String key;maxon::IntVector2d size;maxon::nodes::SamplesFloat32Ref pixels;Int64 used=0;};
+static maxon::Spinlock lock;
+static maxon::BaseArray<Entry>* entries=nullptr; // intentionally never destroyed (process lifetime)
+static Int64 tick=0;
+static String Key(const ViewportDecodedImage& image)
+{
+	String key=String(image.url.ToString())+String("|")+String::UIntToString(image.colorspace);
+	if(image.url.GetScheme()==maxon::URLSCHEME_FILESYSTEM)
+	{
+		iferr(const auto modified=image.url.IoGetTime(maxon::IOTIMEMODE::MODIFIED)) {}
+		else key+=String("|")+String::IntToString(Int64(modified.GetUnixTimestamp()));
+	}
+	return key;
+}
+static Bool Find(const String& key,ViewportDecodedImage& image)
+{
+	maxon::ScopedLock guard(lock);
+	if(!entries) return false;
+	for(auto& e:*entries) if(e.key==key && e.pixels)
+	{
+		e.used=++tick;image.size=e.size;image.pixels=e.pixels;image.loaded=true;return true;
+	}
+	return false;
+}
+static void Store(const String& key,const ViewportDecodedImage& image)
+{
+	iferr_scope_handler {return;};
+	if(!image.loaded || !image.pixels) return;
+	maxon::ScopedLock guard(lock);
+	if(!entries) {entries=NewObj(maxon::BaseArray<Entry>) iferr_return;}
+	for(const auto& e:*entries) if(e.key==key) return;
+	const auto bytes=[](const Entry& e){return e.size.x*e.size.y*Int(sizeof(maxon::nodes::SampleFloat32));};
+	Int total=image.size.x*image.size.y*Int(sizeof(maxon::nodes::SampleFloat32));
+	for(const auto& e:*entries) total+=bytes(e);
+	while(total>(Int(256)<<20) && !entries->IsEmpty())
+	{
+		Int oldest=0;
+		for(Int i=1;i<entries->GetCount();++i) if((*entries)[i].used<(*entries)[oldest].used) oldest=i;
+		total-=bytes((*entries)[oldest]);
+		entries->Erase(oldest) iferr_return;
+	}
+	auto& e=entries->Append() iferr_return;
+	e.key=key;e.size=image.size;e.pixels=image.pixels;e.used=++tick;
+}
+}
 maxon::Result<void> ViewportTextureProvider::Decode(ViewportDecodedImage& image,const maxon::JobRef& parent)
 {
 	iferr_scope_handler {viewportdiag43::Error(_diagnosticId,"Decode",err,_diagnosticContext); image.pixels=nullptr;image.loaded=false;return maxon::OK; };
 	if(parent.IsCancelled()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Cancelled,_diagnosticId,"Decode entry"_s,_diagnosticContext);return maxon::OK;}
 	if(image.url.IsEmpty()) {if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,"Empty image URL"_s,_diagnosticContext);return maxon::OK;}
+	const String cacheKey=decodecache::Key(image);
+	if(decodecache::Find(cacheKey,image)) return maxon::OK;
+	finally {decodecache::Store(cacheKey,image);}; // only a complete decode is stored
 	// Follow the public UrlFileCache contract: native files are already directly
 	// accessible. Avoid a redundant temp copy (and a stale copy after replacement).
 	// Keep the pin alive through decoding for asset/preset/other virtual URLs.

@@ -378,7 +378,9 @@ Delta = дифф двух описаний, а не набор ручных stam
 Границы: это не второй translator (Hydra H0) — описание заполняет существующий
 общий reader/Exporter; IPC, epoch/revision/ACK и mailbox не меняются; plugin без
 нового std. Порядок: SP0 анализ → SP1 описание + дифф за флагом → SP2 Mesh/Instance →
-SP3 манифест → SP4 политики. Если SP1 не даёт выигрыша по D2 или усложняет
+SP3 манифест → SP4 политики. Отдельно VP1: IPR прямо во вьюпорте C4D, как у U-Render
+(ViewportRenderThread/Swapchain/Presenter, HUD, Start/Pause) — сначала разбор SP0 Q5 и
+дизайн на публичном SDK, затем решение о реализации; RenderView остаётся. Если SP1 не даёт выигрыша по D2 или усложняет
 IncrementalScene, гипотеза закрывается без слияния.
 
 ## Остальные границы

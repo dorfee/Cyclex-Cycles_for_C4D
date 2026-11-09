@@ -78,6 +78,7 @@ private:
 	maxon::Bool _progressive = true; // false: Material Manager wants the final image only
 	maxon::UInt _stamp = 0;          // graph modification stamp (cache freshness)
 	maxon::Float64 _setupMs = 0;     // CPU-ball setup time (diagnostics)
+	maxon::Int _retries = 0;         // re-queues after a superseded shared task
 	void FlipRows();
 	void FinishQuick();
 };

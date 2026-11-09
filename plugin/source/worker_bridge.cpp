@@ -320,6 +320,7 @@ struct BallSession
  Bool loaded=false;        // a full LoadScene was sent in this worker process
  Float64 idleSince=0,captureMs=0,taskStart=0;
  Bool currentFull=false;   // current task was sent as a full LoadScene
+ Bool left=false;          // idle extra session already removed itself from running
  // Main-thread resources: the shader ball document stays loaded for the whole session;
  // per task only its material is swapped. The capture is freed before the next one.
  BaseDocument* doc=nullptr;BaseMaterial* material=nullptr;BaseMaterial* placeholder=nullptr;
@@ -361,6 +362,14 @@ maxon::StrongRef<MaterialBallTask> PopBall()
  // never hold back light ones. While light work is queued, at most one session renders a
  // heavy ball; with only heavy work left, every session may take one.
  Int light=-1,heavy=-1;
+ for(Int i=0;i<g_balls.tasks.GetCount();++i) if(g_balls.tasks[i]->urgent){light=i;break;} // interactive first
+ if(light>=0)
+ {
+  maxon::StrongRef<MaterialBallTask> task=g_balls.tasks[light];
+  g_balls.tasks.Erase(light) iferr_ignore("bounded pop");
+  if(task->heavy){task->inHeavyLane=true;++g_balls.heavyRunning;}
+  return task;
+ }
  for(Int i=0;i<g_balls.tasks.GetCount() && (light<0 || heavy<0);++i)
  {
   if(g_balls.tasks[i]->heavy){if(heavy<0) heavy=i;}
@@ -488,6 +497,8 @@ Bool CaptureBall(BallSession& s,MaterialBallTask& task)
    render::Settings settings=s.settings;
    // Thumbnails: 16 samples plus the scene denoiser; larger previews 32.
    settings.values[render::Samples]=Float32(Min(settings.f(render::Samples),task.width*task.height<=128*128?16.0f:32.0f));
+   // A 90-512 px ball never needs full-resolution maps: Cycles downsizes on load (VRAM, upload).
+   settings.values[render::TextureLimit]=256;
    return CaptureFinalScene(s.doc,settings,job,capture,error,s.ocio,s.capture,pending);
   },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(30));
   Bool ok=false;
@@ -525,6 +536,7 @@ bool SessionNext(void* p,client::Options& o)
  {
   if(g_balls.shutdown.Load()) return false;
   if(!MaterialBallsMayRender()) return false; // CPU round first; the session loop polls again
+  if(s.rendered>=150) return false;          // recycle: SessionFinished ends this worker
   maxon::StrongRef<MaterialBallTask> task=PopBall();
   if(!task) return false;
   s.taskStart=GeGetMilliSeconds();
@@ -559,8 +571,16 @@ bool SessionFinished(void* p)
  auto& s=*static_cast<BallSession*>(p);
  if(g_balls.shutdown.Load()) return true;
  if(s.current) return false;
+ // Recycle the worker every 150 balls: caps any device-memory growth (VRAM OOM seen
+ // with three workers); the session loop restarts a fresh one while work remains.
+ if(s.rendered>=150) return true;
  maxon::ScopedLock lock(g_balls.lock);
- return g_balls.tasks.IsEmpty() && GeGetMilliSeconds()-s.idleSince>30000;
+ if(!g_balls.tasks.IsEmpty()) return false;
+ const Float64 idle=GeGetMilliSeconds()-s.idleSince;
+ // Extra workers leave after 30 s idle and leave the count at once (under the lock), so
+ // exactly one stays warm for 5 min: the next request skips process + OptiX start-up.
+ if(g_balls.running>1 && idle>30000){--g_balls.running;s.left=true;return true;}
+ return g_balls.running<=1 && idle>300000;
 }
 bool SessionApplied(void* p,unsigned long long epoch,unsigned long long scene,unsigned long long revision)
 {auto& s=*static_cast<BallSession*>(p);return epoch==1&&scene==s.scene&&revision==s.serial;}
@@ -613,8 +633,10 @@ void RunBallSession()
   {
    // The last session standing drops what nobody can render any more.
    if(broken && g_balls.running<=1){for(auto& t:g_balls.tasks) t->done.Set(true);g_balls.tasks.Reset();}
-   --g_balls.running;return;
+   if(!s.left) --g_balls.running; // an idle extra session already left the count
+   return;
   }
+  if(s.left) ++g_balls.running; // work arrived meanwhile: this session rejoins
  }
 }
 }
@@ -623,7 +645,8 @@ maxon::Result<void> SubmitMaterialBall(const maxon::StrongRef<MaterialBallTask>&
  iferr_scope;
  maxon::ScopedLock lock(g_balls.lock);
  if(g_balls.shutdown.Load()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Plugin is shutting down."_s);
- g_balls.tasks.Append(task) iferr_return;
+ if(task->urgent){g_balls.tasks.Insert(0,task) iferr_return;} // interactive (Node Editor) first
+ else {g_balls.tasks.Append(task) iferr_return;}
  // Up to three warm workers share the queue: a 90 px ball barely loads the GPU, so the
  // per-ball overhead (sync, denoise, IPC) overlaps. One more worker per waiting backlog.
  constexpr Int kBallWorkers=3;

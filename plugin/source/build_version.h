@@ -1,3 +1,3 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#define CINECYCLES_BUILD_ID "local-20261109-193718-344"
+#define CINECYCLES_BUILD_ID "local-20261109-212246-615"

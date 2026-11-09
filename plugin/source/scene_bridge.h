@@ -65,6 +65,7 @@ struct MaterialBallTask
 	cinema::Bool heavy = false;     // last render of this material was slow (learned, no graph walk)
 	cinema::Bool inHeavyLane = false; // session bookkeeping
 	cinema::Float64 renderMs = 0;   // measured by the session: capture + render
+	cinema::Bool urgent = false;    // interactive request (Node Editor): front of the queue
 	maxon::BaseArray<cinema::Float32> rgba; // top-down RGBA, scene linear
 };
 maxon::Result<void> SubmitMaterialBall(const maxon::StrongRef<MaterialBallTask>& task);

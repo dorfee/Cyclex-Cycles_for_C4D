@@ -438,6 +438,17 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
   plan.prepared=BaseMaterial::Alloc(Mmaterial);
   if (!plan.prepared) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
   Fill(plan.prepared,plan,options.standard) iferr_return;
+  {
+   // Shader-ball queue hint: total texture file size (MB) of this material. Read later
+   // from the material container by the preview prefetch, so no graph walk is needed.
+   Int64 bytes=0;
+   for(const auto& image:plan.sourceImages)
+   {
+    iferr(const auto stream=image.url.OpenInputStream()) {continue;}
+    else {iferr(const Int64 n=stream.GetStreamLength()) {} else {bytes+=Max(Int64(0),n);}}
+   }
+   plan.prepared->GetDataInstanceRef().SetInt32(kCyclexBallCostId,Int32(Min(bytes>>20,Int64(LIMIT<Int32>::MAX))));
+  }
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
   plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
@@ -491,6 +502,8 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
     if (!doc->AddUndo(UNDOTYPE::CHANGE,plan.source)) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
     ++undoCount;changed=true;
     Fill(plan.source,plan,options.standard) iferr_return;
+    // Same shader-ball queue hint as the copies (computed on the preflight card); in Undo.
+    if(plan.prepared) plan.source->GetDataInstanceRef().SetInt32(kCyclexBallCostId,plan.prepared->GetDataInstanceRef().GetInt32(kCyclexBallCostId,-1));
     plan.sourceEdited=true;
     plan.source->Message(MSG_UPDATE);
     plan.source->Update(false,true);
