@@ -640,6 +640,41 @@ MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
 	return maxon::OK;
 }
 
+// Surface source that should preview as a flat square: the node feeding Material Output
+// Surface when it is a texture/colour node (not a shader). Subject may be the Material
+// Output node or the graph root (Material Manager). Invalid node = keep the ball.
+static maxon::Result<maxon::GraphNode> SquareSurfaceSource(const maxon::GraphNode& subject)
+{
+	iferr_scope;
+	if(!subject.IsValid()) return maxon::GraphNode();
+	maxon::GraphNode output=subject;
+	if(output.GetKind()!=maxon::NODE_KIND::NODE) { output=subject.GetAncestor(maxon::NODE_KIND::NODE) iferr_return; }
+	if(!output.IsValid()) return maxon::GraphNode();
+	auto asset=output.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+	if(asset.Get<0>().IsEmpty())
+	{
+		// Graph root: the material's single Material Output, if any.
+		maxon::GraphNode found;
+		const auto graph=maxon::Cast<maxon::nodes::NodesGraphModelRef>(output.GetGraph());
+		if(graph==nullptr) return maxon::GraphNode();
+		maxon::GraphModelHelper::FindNodesByAssetId(graph,kMaterialOutput,true,[&](const maxon::GraphNode& node)->Bool{found=node;return false;}) iferr_return;
+		if(!found.IsValid()) return maxon::GraphNode();
+		output=found;
+	}
+	else if(asset.Get<0>()!=kMaterialOutput) return maxon::GraphNode();
+	const auto input=output.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+	if(!input.IsValid()) return maxon::GraphNode();
+	const auto port=ImageSource(input,nullptr) iferr_return;
+	if(!port.IsValid()) return maxon::GraphNode();
+	const auto node=port.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+	if(!node.IsValid()) return maxon::GraphNode();
+	const auto source=node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+	namespace m=delta::material;
+	const UInt32 type=GraphCapture::NodeType(source.Get<0>());
+	const Bool texture=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp || type==m::MixColor ||
+		type==m::ColorAdjust || type==m::MaskMultiply || type==m::NoiseTexture || type==m::VoronoiTexture;
+	return texture?node:maxon::GraphNode();
+}
 // N9: which preview subjects render the shader ball (whole material) instead of a swatch.
 maxon::Result<Bool> ShaderBallSubject(const maxon::GraphNode& subject)
 {
@@ -878,12 +913,31 @@ static Bool BallsMayRender()
 	return !kCpuBalls || GeGetMilliSeconds()-Float64(g_ballQuickLastMs.Load())>150;
 }
 MAXON_METHOD maxon::Result<void>
-ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int)
+ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int numThreads)
 {
 	iferr_scope_handler { _size=maxon::IntVector2d(64,64);_stage=2;_final=true;return maxon::OK; };
 	_size=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::TEXTURESIZE,maxon::IntVector2d(128,128));
 	_size.x=Max(Int(16),Min(Int(512),_size.x));_size.y=Max(Int(16),Min(Int(512),_size.y));
 	const maxon::GraphNode subject=request.Get(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,maxon::GraphNode());
+	_square=nullptr;
+	{
+		// Material Output (or the material itself) whose Surface is fed by a texture/colour
+		// node: show that node's flat texture preview, a square, not a shader ball.
+		maxon::GraphNode source;
+		iferr(source=SquareSurfaceSource(subject)) {source=maxon::GraphNode();}
+		if(source.IsValid())
+		{
+			Bool texture=false;
+			iferr(texture=ConfigureNodeTexturePreview(request,source)) {texture=false;}
+			if(texture)
+			{
+				request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::SUBJECT,source) iferr_return;
+				_square=ViewportTextureProvider::GetClass().Create() iferr_return;
+				_square.Initialize(request,numThreads) iferr_return;
+				return maxon::OK;
+			}
+		}
+	}
 	iferr(_color=SwatchColor(subject)) {}
 	_graph=maxon::Cast<maxon::nodes::NodesGraphModelRef>(subject.GetGraph());
 	{
@@ -926,6 +980,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball preview failed, previous image kept: ")+String(err.ToString()));
 		_stage=2;_final=true;return maxon::OK;
 	};
+	if(_square) return _square.ComputeIteration(parent);
 	if(_stage==0 && !kCpuBalls) _stage=1; // GPU only: no instant CPU stage
 	if(_stage==0)
 	{
@@ -1034,6 +1089,7 @@ MAXON_METHOD maxon::Result<maxon::nodes::PreviewImageProviderOutput>
 ShaderBallPreview::TakeOutput()
 {
 	iferr_scope;
+	if(_square) return _square.TakeOutput();
 	maxon::nodes::PreviewImageProviderOutput output;
 	output._iterationCount=2;output._currentIterationIndex=Max(Int(0),Min(Int(1),_stage-1));output._isFinal=_final;
 	if(_pixels)
