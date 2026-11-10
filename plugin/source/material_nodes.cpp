@@ -528,10 +528,8 @@ MaterialNodeSpace::CreateGraph(const maxon::nodes::NodesGraphModelRef& graph)
 }
 // Native description finalization sets only new Ramp instances, never saved graph values.
 // Maxon example.nodes nodespace_impl.cpp uses the same hook for variadic defaults.
-MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
+static maxon::Result<void> SeedRampKnots(const maxon::nodes::MutableRoot& root)
 {
- objectId=maxon::Id("org.cinecycles.node.color_ramp");
- return maxon::nodes::DescriptionFinalizers::EntryType([](const maxon::nodes::MutableRoot& root)->maxon::Result<void> {
   iferr_scope;
   const auto bundle=root.GetInputs().FindPort(maxon::Id("gradient")) iferr_return;
   maxon::InternedId linear;
@@ -544,7 +542,16 @@ MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
    knot.FindPort(maxon::Id("interpolation")).SetPortValue(linear) iferr_return;
   }
   return maxon::OK;
- });
+}
+MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
+{
+ objectId=maxon::Id("org.cinecycles.node.color_ramp");
+ return maxon::nodes::DescriptionFinalizers::EntryType(&SeedRampKnots);
+}
+MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
+{
+ objectId=maxon::Id("org.cinecycles.node.ramp");
+ return maxon::nodes::DescriptionFinalizers::EntryType(&SeedRampKnots);
 }
 #include "material_gradient_preview.inc"
 // N7: texture/color node previews use the viewport CPU evaluator (material_viewport.inc).

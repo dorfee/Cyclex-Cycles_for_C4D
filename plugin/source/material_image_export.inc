@@ -70,6 +70,9 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.noise"))return delta::material::NoiseTexture;
   if(asset==maxon::Id("org.cinecycles.node.voronoi"))return delta::material::VoronoiTexture;
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
+  // Ramp (Gradient + Color Ramp in one node, like Redshift Ramp) is captured by VisitRamp
+  // as a small Cycles chain; for preview/texture classification it behaves as a ramp.
+  if(asset==maxon::Id("org.cinecycles.node.ramp"))return delta::material::ColorRamp;
   if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
   return 0;
  }
@@ -325,6 +328,7 @@ struct GraphCapture
   iferr_scope;
   if (result.pendingImages) return Spec{};
   const auto asset = Asset(node) iferr_return;
+  if (asset == maxon::Id("org.cinecycles.node.ramp")) return VisitRamp(node, outputId, inherited, role);
   UInt32 type = NodeType(asset);
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
   if (type == delta::material::ImageTexture)
