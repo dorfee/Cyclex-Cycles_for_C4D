@@ -18,6 +18,8 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::GradientTexture){const char *p[]={"vector","gradient_type"};return p[socket-1];}
  if(type==m::ScalarMath){const char *p[]={"value1","value2","value3","operation","clamp"};return p[socket-1];}
  if(type==m::VectorMath){const char *p[]={"vector1","vector2","vector3","scale","operation"};return p[socket-1];}
+ if(type==m::Fresnel)return socket==1?"ior":"normal";
+ if(type==m::LayerWeight)return socket==1?"blend":"normal";
  return "factor";
 }
 // Pinned Cycles NodeMathType order; the wire word is the native enum value.
@@ -48,6 +50,8 @@ static Float ExtraDefault(UInt32 type,UInt32 socket)
   case m::VoronoiTexture:return socket==2?5:(socket==4?.5:(socket==5?2:(socket==6?1:0)));
   case m::ScalarMath:return .5; // Blender Math defaults 0.5 for all three values
   case m::VectorMath:return socket==4?1:0; // Scale 1
+  case m::Fresnel:return socket==1?1.5:0;
+  case m::LayerWeight:return socket==1?.5:0;
   default:return 0;
  }
 }

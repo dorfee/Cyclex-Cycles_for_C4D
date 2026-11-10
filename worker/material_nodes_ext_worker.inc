@@ -15,6 +15,11 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::Displacement:return graph.create_node<ccl::DisplacementNode>(); // Object space, Bump method (Shader default)
   case d::material::ScalarMath:return graph.create_node<ccl::MathNode>();
   case d::material::VectorMath:return graph.create_node<ccl::VectorMathNode>();
+  case d::material::Fresnel:return graph.create_node<ccl::FresnelNode>();
+  case d::material::LayerWeight:return graph.create_node<ccl::LayerWeightNode>();
+  case d::material::LightPath:return graph.create_node<ccl::LightPathNode>();
+  case d::material::GeometryInfo:return graph.create_node<ccl::GeometryNode>();
+  case d::material::ObjectInfo:return graph.create_node<ccl::ObjectInfoNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -33,6 +38,11 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::Displacement:return node->type==ccl::DisplacementNode::get_node_type();
   case d::material::ScalarMath:return node->type==ccl::MathNode::get_node_type();
   case d::material::VectorMath:return node->type==ccl::VectorMathNode::get_node_type();
+  case d::material::Fresnel:return node->type==ccl::FresnelNode::get_node_type();
+  case d::material::LayerWeight:return node->type==ccl::LayerWeightNode::get_node_type();
+  case d::material::LightPath:return node->type==ccl::LightPathNode::get_node_type();
+  case d::material::GeometryInfo:return node->type==ccl::GeometryNode::get_node_type();
+  case d::material::ObjectInfo:return node->type==ccl::ObjectInfoNode::get_node_type();
   default:return false;
  }
 }

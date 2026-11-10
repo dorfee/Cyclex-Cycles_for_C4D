@@ -79,6 +79,13 @@ static void MaterialNodesLevel2Contract()
  d::W32(word+16,29);Require(m::ValidParameter(m::VectorMath,5,word,20,generation),"vector math round rejected");
  d::W32(word+16,30);Require(!m::ValidParameter(m::VectorMath,5,word,20,generation),"unknown vector math type accepted");
  Require(m::OutputType(m::VectorMath,0)==m::Vector3 && m::OutputType(m::VectorMath,1)==m::Scalar && m::InputType(m::VectorMath,1)==m::Vector3 && m::InputType(m::VectorMath,4)==m::Scalar && m::InputType(m::VectorMath,5)==m::Invalid && m::NodesLevel(m::VectorMath)==4,"Vector Math sockets/outputs/level changed");
+ // M10 utilities: native output order/names, outputs-only nodes, level 5.
+ Require(m::NodesLevel(m::Fresnel)==5 && m::NodesLevel(m::ObjectInfo)==5 && m::ParameterCount(m::LightPath)==0,"utility level/params changed");
+ Require(m::OutputType(m::LightPath,14)==m::Scalar && m::OutputType(m::LightPath,15)==m::Invalid && std::string(m::OutputName(m::LightPath,14))=="Portal Depth","Light Path outputs changed");
+ Require(m::OutputType(m::GeometryInfo,5)==m::Vector3 && m::OutputType(m::GeometryInfo,6)==m::Scalar && m::OutputType(m::GeometryInfo,7)==m::Invalid,"Geometry outputs changed");
+ Require(m::OutputType(m::ObjectInfo,1)==m::Color3 && std::string(m::OutputName(m::ObjectInfo,5))=="Random" && std::string(m::OutputName(m::LayerWeight,1))=="Facing","Object Info/Layer Weight outputs changed");
+ unsigned char ior[20]{};d::W64(ior,generation);d::W32(ior+8,m::Scalar);d::WF(ior+16,1.45f);
+ Require(m::ValidParameter(m::Fresnel,1,ior,20,generation) && m::InputType(m::Fresnel,2)==m::Vector3,"Fresnel IOR/Normal rejected");
 }
 static void MaterialNodesContract()
 {

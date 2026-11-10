@@ -73,6 +73,11 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
   if(asset==maxon::Id("org.cinecycles.node.math"))return delta::material::ScalarMath;
   if(asset==maxon::Id("org.cinecycles.node.vector_math"))return delta::material::VectorMath;
+  if(asset==maxon::Id("org.cinecycles.node.fresnel"))return delta::material::Fresnel;
+  if(asset==maxon::Id("org.cinecycles.node.layer_weight"))return delta::material::LayerWeight;
+  if(asset==maxon::Id("org.cinecycles.node.light_path"))return delta::material::LightPath;
+  if(asset==maxon::Id("org.cinecycles.node.geometry"))return delta::material::GeometryInfo;
+  if(asset==maxon::Id("org.cinecycles.node.object_info"))return delta::material::ObjectInfo;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -519,6 +524,19 @@ struct GraphCapture
   UInt32 out=0;
   if(type==delta::material::ScalarMath)return Spec{id,0}; // single Value output ("result")
   if(type==delta::material::VectorMath)return Spec{id,outputId==maxon::Id("value")?1u:0u}; // "vector" | "value"
+  if(type>=delta::material::Fresnel && type<=delta::material::ObjectInfo)
+  {
+   // M10 utility outputs in the wire order of material_graph_wire.h OutputName.
+   static const char *const fresnel[]={"factor"},*const layer[]={"fresnel","facing"},
+    *const path[]={"is_camera_ray","is_shadow_ray","is_diffuse_ray","is_glossy_ray","is_singular_ray","is_reflection_ray","is_transmission_ray",
+     "is_volume_scatter_ray","ray_length","ray_depth","diffuse_depth","glossy_depth","transparent_depth","transmission_depth","portal_depth"},
+    *const geometry[]={"position","normal","tangent","true_normal","incoming","parametric","backfacing"},
+    *const object[]={"location","color","alpha","object_index","material_index","random"};
+   const char *const *names=type==delta::material::Fresnel?fresnel:(type==delta::material::LayerWeight?layer:(type==delta::material::LightPath?path:(type==delta::material::GeometryInfo?geometry:object)));
+   const UInt32 count=type==delta::material::Fresnel?1:(type==delta::material::LayerWeight?2:(type==delta::material::LightPath?15:(type==delta::material::GeometryInfo?7:6)));
+   for(UInt32 i=0;i<count;++i) if(outputId==maxon::Id(names[i])) return Spec{id,i};
+   return RejectMaterialInput(&result.inputRejected,"Unsupported utility node output."_s);
+  }
   if(type==delta::material::NoiseTexture || type==delta::material::VoronoiTexture || type==delta::material::ColorRamp ||
      type==delta::material::GradientTexture) {
    // Wire output order: Noise/Voronoi Fac,Color; Ramp Color,Alpha; Gradient Color,Fac.
