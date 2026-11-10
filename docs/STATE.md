@@ -4,6 +4,13 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## AOV filename fallback — 2026-11-10, source fix, без новой сборки
+
+- Пользователь на собранной версии наблюдает `Funny_aov_1.0001` вместо имени из поля. Это подтверждённый пользователем runtime-дефект предыдущей правки; исправление ниже не прошло render-приёмку.
+- Read-only MCP 2027: Funny.c4d, Multi-Pass и Layer Name as Suffix включены, User Defined Layer Name отсутствует, native Multi-Pass list пуст. Установленная DLL SHA-256 совпадает с Plugin local-20261110-233641-287. Сцена не менялась, рендер не запускался.
+- Source: имя из AOV назначается непосредственно render-layer через `MultipassBitmap::SetName`, а не только Zmultipass-настройке. Флаги suffix/usernames выставляются на effective render snapshot в AllocateBuffers; документ не переписывается. SDK-основание: [MultipassBitmap](https://developers.maxon.net/docs/cpp/2027_0_0/classcinema_1_1_multipass_bitmap.html).
+- Новая сборка, установка, коммит и тесты не выполнялись. Реальные suffix/channel names остаются неподтверждёнными после исправления.
+
 ## AOV names review — 2026-11-10, Plugin Release собран
 
 - Automatic native AOV synchronization replaces the Update button; names/checkboxes are stored, old Output and Claude layouts remain readable. Correct owner preset and parameter Undo records are used. Details: render-settings reference.

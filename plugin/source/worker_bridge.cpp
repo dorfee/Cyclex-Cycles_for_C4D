@@ -235,7 +235,13 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
   for(UInt i=0;i<aov::kCount;++i){
    if(!(wanted&(UInt64(1)<<i)))continue;
    VPBuffer* layer=cinemaMultiPass&&aovLayers[i]!=NOTOK?vps->render->GetBuffer(VPBUFFER_AOV,aovLayers[i]):nullptr;
-   if(layer){output.aovLayer[i]=layer;output.layerMask|=UInt64(1)<<i;}
+   if(layer){
+    // Naming a Zmultipass node does not name an explicitly allocated AOV bitmap.
+    // SDK: VPBuffer and MultipassBitmap represent the same internal render object.
+    // SetName supplies the actual layer name used by native PV/save output.
+    reinterpret_cast<MultipassBitmap*>(layer)->SetName(save_here::PassName(node->GetDataInstanceRef(),i));
+    output.aovLayer[i]=layer;output.layerMask|=UInt64(1)<<i;
+   }
    else{if(missing.IsPopulated())missing+=String(", ");missing+=save_here::PassLabel(i);}
   }
   if(wanted&&!cinemaMultiPass){Fail(output,"render.aov_layers"_s,"Cinema Multi-Pass is off. Enable it in Render Settings > Multi-Pass, then configure Save > Multi-Pass Image."_s);return RENDERRESULT::FAILED;}

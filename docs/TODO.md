@@ -535,3 +535,5 @@ Plugin Release local-20261110-223900-087 собран; установка/тес
 R6 name-fields acceptance: automatic create/rename/enable/disable without Update button; saved/reopened names; old Output/Format/Depth and Claude Name/Enabled layouts; owner preset vs active preset; Undo/Redo; actual separate-file suffixes and multilayer channel names. Host/render runs require separate authorization.
 
 R6 review build: Plugin local-20261110-233641-287 compiled successfully. Installation and host/render acceptance remain pending; worker was not rebuilt.
+
+R6 filename fallback: пользователь подтвердил дефект предыдущей сборки — Funny_aov_1.0001. Source-fix назначает имя самому MultipassBitmap и ставит native naming flags в effective render. При отдельном разрешении проверить отдельные файлы/многослойный EXR, пустой native list, сохранённую сцену без нового редактирования полей, Unicode и повторный кадр. До новой сборки/рендера не считать исправленным runtime.

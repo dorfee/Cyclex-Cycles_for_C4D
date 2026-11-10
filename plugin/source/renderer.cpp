@@ -238,6 +238,14 @@ public:
       // Use the effective render settings (takes/queue), never the active document RenderData.
       if(!node||!render->GetRenderData().GetBool(RDATA_MULTIPASS_ENABLE))return;
       const cinema::UInt64 mask=cinecycles::save_here::MultiPassMask(node->GetDataInstanceRef());
+      // The render snapshot can predate UI synchronization (loaded scenes, queue, takes).
+      // Configure native naming on the effective render, without modifying the document.
+      if(mask) {
+        cinema::BaseContainer output=render->GetRenderData();
+        output.SetBool(RDATA_MULTIPASS_SUFFIX,true);
+        output.SetBool(RDATA_MULTIPASS_USERNAMES,true);
+        render->SetRenderData(output);
+      }
       for(cinema::UInt i=0;i<cinecycles::aov::kCount;++i)if(mask&(cinema::UInt64(1)<<i)) {
         const cinema::Int32 subid=cinecycles::save_here::BufferId(i);
         if(render->AllocateBuffer(VPBUFFER_AOV,subid,32,true))_aovLayers[i]=subid;
