@@ -193,8 +193,11 @@ maxon::Result<void> PopulateBsdf(const maxon::nodes::NodesGraphModelRef& graph, 
 	const auto bsdf = graph.AddChild(name, templ) iferr_return;
 	const auto outputTempl = maxon::nodes::NodesLib::LoadTemplate(repository, kMaterialOutput) iferr_return;
 	const auto output = graph.AddChild(maxon::Id("material_output"), outputTempl) iferr_return;
-	const auto from = bsdf.GetOutputs().FindChild(maxon::Id("shader")) iferr_return;
-	const auto to = output.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+	// Volume shaders (output "volume") feed Material Output Volume; BSDFs feed Surface.
+	auto from = bsdf.GetOutputs().FindChild(maxon::Id("shader")) iferr_return;
+	const Bool volume = !from.IsValid();
+	if (volume) { from = bsdf.GetOutputs().FindChild(maxon::Id("volume")) iferr_return; }
+	const auto to = output.GetInputs().FindChild(maxon::Id(volume ? "volume" : "surface")) iferr_return;
 	if (!from.IsValid() || !to.IsValid())
 		return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Cyclex BSDF/Material Output ports are missing."_s);
 	from.Connect(to) iferr_return;
@@ -1318,6 +1321,18 @@ RegisterMaterialCommands()
 			"Cyclex Translucent"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Create Cyclex material: Translucent BSDF -> Material Output"_s,
 			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.translucent", "Cyclex Translucent")) &&
+		RegisterCommandPlugin(kCyclexVolumeMaterialCommandId,
+			"Cyclex Volume (Principled)"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Principled Volume -> Material Output Volume (fog/smoke inside a closed mesh)"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.principled_volume", "Cyclex Volume")) &&
+		RegisterCommandPlugin(kCyclexVolumeScatterMaterialCommandId,
+			"Cyclex Volume Scatter"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Volume Scatter -> Material Output Volume"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.volume_scatter", "Cyclex Volume Scatter")) &&
+		RegisterCommandPlugin(kCyclexVolumeAbsorptionMaterialCommandId,
+			"Cyclex Volume Absorption"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Volume Absorption -> Material Output Volume (tinted glass-like medium)"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.volume_absorption", "Cyclex Volume Absorption")) &&
 		RegisterCommandPlugin(kCyclexAddUvContextCommandId,
 			"Cyclex: Add UV Context"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Connect a new UV Context to every selected Cyclex node with a free UV Context input"_s,

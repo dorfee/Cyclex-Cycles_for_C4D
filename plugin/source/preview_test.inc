@@ -2969,6 +2969,9 @@ public:
         MenuAddString(kAddMaterial,"Cyclex Material"_s);
         MenuAddCommand(kCyclexToonMaterialCommandId);MenuAddCommand(kCyclexGlassMaterialCommandId);
         MenuAddCommand(kCyclexMetallicMaterialCommandId);MenuAddCommand(kCyclexTranslucentMaterialCommandId);
+        MenuAddSeparator();
+        MenuAddCommand(kCyclexVolumeMaterialCommandId);MenuAddCommand(kCyclexVolumeScatterMaterialCommandId);
+        MenuAddCommand(kCyclexVolumeAbsorptionMaterialCommandId);
         MenuSubEnd();
         MenuFinished();
 

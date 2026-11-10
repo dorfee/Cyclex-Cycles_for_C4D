@@ -624,6 +624,20 @@ struct GraphCapture
    MarkRole(link.from,link.output,inputRole,visited);
   }
  }
+ // V1: a closure tree made only of volume shaders (Principled Volume / Scatter /
+ // Absorption, possibly via Mix/Add Shader). Cycles ignores it in Surface.
+ Bool VolumeOnly(UInt32 id, UInt32 depth = 0) const
+ {
+  namespace m=delta::material;
+  if (!id || id>UInt32(nodes.GetCount()) || depth>m::kMaxNodes) return false;
+  const UInt32 type=nodes[id-1].type;
+  if (type==m::PrincipledVolume || type==m::VolumeScatter || type==m::VolumeAbsorption) return true;
+  if (type!=m::MixClosure && type!=m::AddClosure) return false;
+  Bool any=false;
+  for (const auto& link:links) if (link.target==id && m::InputType(type,link.socket)==m::Closure)
+  { if (!VolumeOnly(link.from,depth+1)) return false; any=true; }
+  return any;
+ }
  maxon::Result<void> Finish(UInt32 surface, UInt32 displacement = 0, UInt32 volume = 0)
  {
   iferr_scope;
@@ -695,6 +709,18 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
    if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
     return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
    surface=from.id;
+   if (!volumeWire.IsValid() && capture.VolumeOnly(surface))
+   {
+    // Volume shader wired into Surface: route it to Volume (Cycles would drop it)
+    // and give the mesh a transparent boundary, as for a Volume-only material.
+    const UInt32 routed=capture.AddNode(delta::material::VolumeOutput) iferr_return;
+    capture.LinkTo(from.id,from.type,routed,1) iferr_return;
+    volume=routed;
+    surface=capture.AddNode(delta::material::Transparent) iferr_return;
+    capture.VectorValue(surface,1,Vector(1),delta::material::Color3) iferr_return;
+    FeedbackDeferred(FeedbackLevel::Info,"material.volume_routed"_s,
+     String("A volume shader is connected to Material Output Surface; it is rendered as Volume. Connect it to the Volume input to make this explicit."));
+   }
   }
   else
   {

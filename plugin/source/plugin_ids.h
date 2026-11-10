@@ -48,3 +48,7 @@ inline constexpr cinema::Int32 kCyclexSupportCommandId=1987654368;
 // Material container key written by the Scene Converter: total texture file size in MB
 // (shader-ball queue hint; -1/absent = unknown). Development ID like the others here.
 inline constexpr cinema::Int32 kCyclexBallCostId=1987654369;
+// V1 volume presets (RenderView Material menu, Material Manager Create).
+inline constexpr cinema::Int32 kCyclexVolumeMaterialCommandId=1987654370;
+inline constexpr cinema::Int32 kCyclexVolumeScatterMaterialCommandId=1987654371;
+inline constexpr cinema::Int32 kCyclexVolumeAbsorptionMaterialCommandId=1987654372;
