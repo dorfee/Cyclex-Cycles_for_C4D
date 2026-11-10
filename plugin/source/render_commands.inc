@@ -134,17 +134,22 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   {presentation::DisplayEnabled,DTYPE_BOOL,"Display / output transform stage",0,0,1},
   {presentation::ConfigSource,DTYPE_LONG,"OCIO config",0,0,1},
   {presentation::ConfigFile,DTYPE_FILENAME,"Custom OCIO config file",0,0,0},
+  {presentation::ConfigFileName,DTYPE_STRING,"Config file",0,0,0},
+  {presentation::ConfigBrowse,DTYPE_BUTTON,"",0,0,0},
   {presentation::DisplayName,DTYPE_STRING,"Display name (empty = document)",0,0,0},
   {presentation::ViewName,DTYPE_STRING,"View name (empty = document)",0,0,0}};
  for(const ColorRow& row:rows){
   BaseContainer p=GetCustomDataTypeDefault(row.type);p.SetString(DESC_NAME,String(row.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
   if(row.type==DTYPE_BOOL)p.SetBool(DESC_DEFAULT,row.initial!=0);
+  if(row.id==presentation::ConfigFile){p.SetBool(DESC_HIDE,true);}
+  if(row.id==presentation::ConfigFileName){p.SetBool(DESC_EDITABLE,false);}
+  if(row.id==presentation::ConfigBrowse){p.SetString(DESC_NAME,"Browse..."_s);}
   if(row.id==presentation::ConfigSource){
    BaseContainer cycle;cycle.SetString(0,"Document (Project Settings)"_s);cycle.SetString(1,"Cinema 4D / Redshift (ACES)"_s);
    cycle.SetString(2,"Cycles / Blender (Standard, AgX, Filmic)"_s);cycle.SetString(3,"Custom file..."_s);
    p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,1);
   }
-  if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,.05);}
+  if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,row.id==presentation::Gamma?.01:.05);if(row.id==presentation::Gamma){p.SetFloat(DESC_MINSLIDER,.5);p.SetFloat(DESC_MAXSLIDER,1.5);}}
   if(!desc->SetParameter(RenderDescId(row.id,row.type),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;
  }
  {

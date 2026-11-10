@@ -449,6 +449,7 @@ private:
     AutoAlloc<BaseBitmap> _off,_on;
     Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false,_tab=false;
     Int32 _action=0; // command sent on click; 0 = this area's own id
+    Bool _shiftClick=false;
     // Prototype SVG icons pre-rendered at 2x per tone (res/icons/transport/<glyph>_<tone>.png).
     // Two slots: Play/Pause share one button. Loaded on the main thread in SetGlyph.
     enum Tone { Muted, Text, Ink, Accent, Off, ToneCount };
@@ -512,6 +513,7 @@ private:
         DrawSetPen(color);DrawRectangle(2,0,x1-2,y1);DrawRectangle(0,2,x1,y1-2);DrawRectangle(1,1,x1-1,y1-1);
     }
 public:
+    Bool ShiftClick() const { return _shiftClick; }
     void Label(const String& text){_label=text;}
     void Tab(Bool value){_tab=value;}
     void SetGlyph(Glyph glyph){_glyph=glyph;LoadGlyphIcons(glyph);}
@@ -544,12 +546,12 @@ public:
             } else DrawGlyph(ink); // vector fallback if res/icons/transport is missing
             return;
         }
-        if(_tab) { // Attribute Manager tab: flat, theme colours, active = edit-field background + normal text.
+        if(_tab) { // Cinema-style selected tab: muted blue face, clear light label.
             DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-            if(_selected){DrawSetPen(COLOR_BGEDIT);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);}
-            DrawSetTextCol(_selected?COLOR_TEXT:COLOR_TEXT_DISABLED,_selected?COLOR_BGEDIT:COLOR_BG);
+            const Vector tabBlue(.24,.36,.58);
+            if(_selected){DrawSetPen(tabBlue);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);}
+            DrawSetTextCol(_selected?Vector(.89,.906,.918):Vector(.635,.675,.706),_selected?tabBlue:Vector(.098,.11,.122));
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
-            if(_selected){DrawSetPen(COLOR_TEXT);DrawRectangle(0,GetHeight()-2,GetWidth()-1,GetHeight()-1);}
             return;
         }
         // Toggle labels (Final, Denoise, Log): off = panel background + muted text, no frame;
@@ -571,6 +573,7 @@ public:
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
         if(!_enabled)return true;
+        _shiftClick=(message.GetInt32(BFM_INPUT_QUALIFIER)&QSHIFT)!=0;
         BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,_action?_action:GetId());SendParentMessage(action);return true;
     }
 };
@@ -3106,16 +3109,6 @@ public:
         // Color / Output (the shared Look) and what the file will contain.
         GroupBegin(140,BFH_SCALEFIT|BFV_TOP,1,0,String(),0);
         attributePanel(0,kAttrColor,presentation::Group);
-        AddSeparatorH(0,BFH_SCALEFIT);
-        GroupBegin(149,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);
-        AddStaticText(157,BFH_LEFT,0,0,"Processing chain"_s,0);
-        AddMultiLineEditText(kColorSummary,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
-        GroupEnd();
-        AddSeparatorH(0,BFH_SCALEFIT);
-        GroupBegin(184,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);GroupSpace(0,2);
-        AddStaticText(185,BFH_LEFT,0,0,"Written to file (Save Here)"_s,0);
-        AddMultiLineEditText(kFileResult,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
-        GroupEnd();
         GroupEnd(); // Color / Output
 
         // AOV: the node's AOV tab.
@@ -3278,9 +3271,15 @@ public:
         if(id==kToggleSidebar)return SetRightPanelVisible(!_wantedPanelVisible);
         if(id==kChipColor || id==kChipAov || id==kChipReferences || id==kChipRender) {
             const Int i=id==kChipColor?0:id==kChipAov?1:id==kChipReferences?2:3;
-            Int shown=0;for(Bool on:_chipOn)shown+=on?1:0;
-            if(_chipOn[i] && shown==1)return true; // one section always stays visible
-            _chipOn[i]=!_chipOn[i];SyncChips();
+            const Bool shift=id==kChipColor?_chipColor.ShiftClick():id==kChipAov?_chipAov.ShiftClick():id==kChipReferences?_chipReferences.ShiftClick():_chipRender.ShiftClick();
+            if(shift) {
+                Int shown=0;for(Bool on:_chipOn)shown+=on?1:0;
+                if(_chipOn[i] && shown==1)return true; // keep one section visible
+                _chipOn[i]=!_chipOn[i];
+            } else {
+                for(Int n=0;n<4;++n)_chipOn[n]=n==i;
+            }
+            SyncChips();
             _panelLayoutPending=true; // layout is changed on the timer, never inside the click
             SetTimer(20);SpecialEventAdd(kCinecyclesPreviewEventId);return true;
         }

@@ -1,4 +1,11 @@
-# Текущее состояние — 2026-11-08
+# Текущее состояние — 2026-11-11
+
+## IPR panel polish — 2026-11-11, source only
+
+- Build 20261111-001652-757-plugin failed before linking: missing Cinema namespace qualifiers for file-selection/Undo enums, enum IDs passed where tab drawing requires Vector, and ShiftClick() was private. These source errors have now been corrected; no rebuild or tests have run.
+
+- IPR inspector footer cards for Processing chain and Save Here removed. Tab clicks now select one section; Shift-click retains multi-section toggling and selected tabs use a Cinema-like blue fill. OCIO custom path remains stored in the existing filename field while the UI shows only its basename and a Browse button. Gamma drag range is 0.5–1.5 with the existing typed range 0.1–4 and arrow step .01. These source edits have not been built or tested.
+
 
 Только факты реализации/поставки и наблюдения с указанием источника. Задачи и
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,

@@ -37,6 +37,7 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 
 | ID | Действие | Критерий |
 |---|---|---|
+| UI-11 | Принять IPR inspector polish (source only) | Single-select tabs on normal click, Shift multi-toggle, Cinema-blue selected tab, no two footer cards, OCIO basename with Browse and preserved full path, calmer gamma control; first plugin build failed on compile errors, source repair prepared without rebuild |
 | I2 | Принять RGBA/alpha, этап1 | Восемь сценариев ниже + Save > Alpha Channel ON сам даёт прозрачный фон (Film Transparent, Feedback render.alpha_source) в IPR/PV/файле/Team; Float32 до кодирования, нет checker/ошибок ассоциации |
 | I1 | Принять два IPR и PV profiles | Пять сценариев ниже; lifecycle/CM/Undo, без stale frame и второго worker |
 | M9 | Принять исправление чёрного Base Color при отсоединении Gradient Texture (source only) | В живом IPR: заданный цвет → Gradient Color/Fac → отсоединение последней текстуры возвращает заданный цвет без Reload/restart; повторное подключение и Undo/Redo; два объекта с общим материалом, второй материал остаётся прежним; переход при оставшейся texture-ветви; scalar-only правка без лишней замены shader. Сборка и runtime-проверка правки не запускались. Причина/наблюдение: [materials-viewport](issues/materials-viewport.md) |

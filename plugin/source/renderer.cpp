@@ -113,7 +113,8 @@ public:
         if(parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::SaturationEnabled,true);
         if(cinecycles::save_here::IsParameter(parameter))return cinecycles::save_here::Enabling(bc,parameter);
         if(parameter==cinecycles::presentation::ConfigSource)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true);
-        if(parameter==cinecycles::presentation::ConfigFile)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&cinecycles::presentation::SourceOf(bc)==3;
+        if(parameter==cinecycles::presentation::ConfigFile)return false; // Keep the full path stored; display its basename below.
+        if(parameter==cinecycles::presentation::ConfigFileName||parameter==cinecycles::presentation::ConfigBrowse)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&cinecycles::presentation::SourceOf(bc)==3;
         const auto* doc=node->GetDocument();
         const cinema::Bool ocio=cinecycles::presentation::Read(&bc).config.IsPopulated() ||
           (doc && doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO);
@@ -163,6 +164,16 @@ public:
         if(id==cinecycles::kRenderPvButton)return cinecycles::RequestPictureViewer(node->GetDocument());
         if(id==cinecycles::kAdvancedButton){cinema::CallCommand(kCinecyclesAdvancedCommandId);return true;}
         if(id==cinecycles::kTeamButton)return cinecycles::RequestTeamRender(node->GetDocument());
+        if(id==cinecycles::presentation::ConfigBrowse) {
+          auto* post=static_cast<cinema::BaseVideoPost*>(node);auto* doc=post->GetDocument();if(!doc)return true;
+          cinema::Filename file=post->GetDataInstanceRef().GetFilename(cinecycles::presentation::ConfigFile);
+          if(!file.FileSelect(cinema::FILESELECTTYPE::ANYTHING,cinema::FILESELECT::LOAD,"Select OCIO config"_s))return true;
+          if(post->GetDocument()!=doc||cinema::GetActiveDocument()!=doc)return true;
+          if(!doc->StartUndo())return false;
+          if(!doc->AddUndo(cinema::UNDOTYPE::CHANGE,post)){doc->EndUndo();return false;}
+          post->GetDataInstanceRef().SetFilename(cinecycles::presentation::ConfigFile,file);
+          post->SetDirty(cinema::DIRTYFLAGS::DATA);doc->EndUndo();cinema::EventAdd();return true;
+        }
       }
       if(type==MSG_DESCRIPTION_POSTSETPARAMETER && node) {
         static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef().SetInt32(cinecycles::kSettingsSchemaId,1);
@@ -180,6 +191,11 @@ public:
     cinema::Bool GetDParameter(const cinema::GeListNode* node,const cinema::DescID& id,cinema::GeData& value,cinema::DESCFLAGS_GET& flags) const override
     {
       const auto* p=static_cast<const cinema::BaseVideoPost*>(node);
+      if(p && id[0].id==cinecycles::presentation::ConfigFileName){
+        const cinema::Filename file=p->GetDataInstanceRef().GetFilename(cinecycles::presentation::ConfigFile);
+        value=cinema::GeData(file.IsPopulated()?file.GetFileString():cinema::String("No file selected"));
+        flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
+      }
       if(p && id[0].id==cinecycles::presentation::Info){
         value.SetString(cinecycles::presentation::SettingsSummary(cinecycles::presentation::Read(p->GetDataInstance())));
         flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;

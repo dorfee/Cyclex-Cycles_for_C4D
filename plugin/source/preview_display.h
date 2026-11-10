@@ -17,7 +17,7 @@ constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3
  ViewName=3904, ConfigFile=3905, Exposure=3906, Gamma=3907, Saturation=3908, Info=3909, CorrectionsEnabled=3910,
  ConfigSource=3911, // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
  // Per-stage switches inside the Corrections block (each ANDed with CorrectionsEnabled).
- ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914;
+ ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914, ConfigFileName=3915, ConfigBrowse=3916;
 struct Options {
  Bool display=true, tone=true, corrections=true;
  String displayName, viewName;
