@@ -25,6 +25,10 @@ struct Output {
  const OcioConverter* ocio=nullptr;Bool basicNonlinear=false;maxon::StrongRef<presentation::Snapshot> viewSnapshot;client::Handle preparationWait;
  save_here::Job saver;
  render::Job request;maxon::BaseArray<Float32> line,alphaLine;
+ // Cinema Multi-Pass layers of Cyclex AOVs (nullptr = not shown) and the passes they cover.
+ VPBuffer* aovLayer[aov::kCount]{};UInt64 layerMask=0;Bool aovReceived=false;maxon::BaseArray<Float32> aovLine;
+ // Z interpretation selected in the AOV tab.
+ Int32 zMode=save_here::DepthAuto;Float zNear=0,zFar=10000;Bool zInvert=false;
  ULONGLONG started=GetTickCount64(),firstFrame=0;unsigned samples=0,total=0;
  FeedbackContext context;Bool failed=false;String error;void* capture=nullptr;
 };
@@ -58,11 +62,44 @@ Bool ValidateAlphaBuffers(Output& o) {
   return Fail(o,"render.alpha_buffer"_s,"Missing or incompatible Float32 alpha buffer for Combined. Alpha was not silently discarded."_s);
  return true;
 }
-// Z-depth AOV plane (frame format 3): kept for Save Here, worker metres, top-down.
-bool WriteDepth(void* p,const float* plane,unsigned width,unsigned height){
+// AOV planes (format 3) go directly to native Cinema AOV buffers. No private AOV file writer.
+bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
  iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
- if(!plane||width!=o.request.width||height!=o.request.height||!o.saver.zdepth)return false;
- o.saver.rawDepth.Resize(Int(width)*height) iferr_return;CopyMem(plane,o.saver.rawDepth.GetFirst(),Int(width)*height*sizeof(Float32));return true;
+ const UInt64 mask=o.request.passes;
+ if(!planes||!mask||width!=o.request.width||height!=o.request.height)return false;
+ const Int count=Int(width)*height;
+ Int offset=0;
+ for(UInt i=0;i<aov::kCount;++i){
+  if(!(mask&(UInt64(1)<<i)))continue;
+  const Int channels=Int(aov::catalog[i].channels);
+  if(VPBuffer* layer=o.aovLayer[i]){
+   const Int32 cpp=layer->GetCpp();
+   if(cpp<1||cpp>4)return false;
+   o.aovLine.Resize(Int(width)*cpp) iferr_return;
+   const Float32 scale=i==1?100.0f:1.0f; // Position: metres -> scene cm (Cinema units)
+   // Z: Depth Mode of the AOV tab (Auto normalises to this frame's nearest..farthest surface).
+   Float nearCm=o.zNear,farCm=o.zFar;
+   if(i==0&&o.zMode==save_here::DepthAuto&&!save_here::ZRange(planes+offset,count,nearCm,farCm)){nearCm=0;farCm=1;}
+   for(UInt y=0;y<height;++y){
+    for(UInt x=0;x<width;++x){
+     const float* source=planes+offset+(Int(y)*width+x)*channels;
+     const Float32 z=i==0?save_here::ZValue(source[0],o.zMode,nearCm,farCm,o.zInvert):0.0f;
+     for(Int32 c=0;c<cpp;++c){
+      Float32 value;
+      if(i==0)value=c<3?z:1.0f;                       // Z shown as grey
+      else if(c<channels)value=source[c]*scale;
+      else if(channels==1&&c<3)value=source[0]*scale; // single-channel data shown as grey
+      else value=c==3?1.0f:0.0f;
+      o.aovLine[Int(x)*cpp+c]=value;
+     }
+    }
+    if(!layer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.aovLine.GetFirst(),32,false))return false;
+   }
+  }
+  offset+=count*channels;
+ }
+ o.aovReceived=true;
+ return true;
 }
 bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
  iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
@@ -119,7 +156,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   if(effective.GetBool(RDATA_ALPHACHANNEL))
    files=effective.GetBool(RDATA_STRAIGHTALPHA)?String(". Cinema Save writes straight alpha."):String(". Cinema Save writes premultiplied alpha.");
   else if(source==HostAlpha::SaveHere)
-   files=String(". Cinema Save > Alpha Channel is off (its file has no alpha); Cyclex Save Here writes its own RGBA.");
+   files=String(". Cinema Save > Alpha Channel is off (its file has no alpha); Cyclex Save Here (first Cyclex tab) writes its own RGBA.");
   else files=String(". Save > Alpha Channel is off: Cinema Save files get no alpha.");
   FeedbackDeferred(FeedbackLevel::Info,"render.alpha_source"_s,String("Transparent background: ")+String(HostAlphaName(source))+files,output.context);
  }
@@ -142,6 +179,10 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   iferr_scope;
   if(Cancelled(&output))return false;
   if(!output.saver.enabled) { save_here::Prepare(output.saver,node,vps,effective.GetBool(RDATA_RENDERREGION)) iferr_return; }
+  // Only the native Cinema layers requested for this render need worker planes.
+  output.request.passes=output.layerMask;
+  if(!render::Valid(output.request))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"The selected AOV passes exceed the final frame transport limit at this resolution; turn some passes off."_s);
   if(!output.viewSnapshot && presentation::HasSettings(node->GetDataInstanceRef())) {
    output.viewSnapshot=presentation::Make(vps->doc,presentation::Read(node->GetDataInstance())) iferr_return;
   }
@@ -154,7 +195,8 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
     String(" | PV profiles: rendering=linear default, view/display=Cyclex Look"),output.context);}
   return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending);
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
- iferr(captured=result){return Fail(output,"render.capture_context"_s,"Final capture timed out/cancelled or could not run on the main thread. No worker was started."_s);}
+ // Preparation errors (Save Here / AOV settings, colour setup) carry their own text: show it, not a generic timeout.
+ iferr(captured=result){return Fail(output,"render.capture_context"_s,String("Final render preparation failed; no worker was started: ")+String(err.ToString()));}
  if(!captured)return Fail(output,"render.capture"_s,output.error.IsPopulated()?output.error:"Final capture cancelled."_s);
  if(pending){
   if(output.error!=lastPending){FeedbackDeferred(FeedbackLevel::Info,"render.capture_wait"_s,output.error,output.context);lastPending=output.error;}
@@ -167,7 +209,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
 }
 #include "team_render_client.inc"
 }
-static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){
+static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team,const Int32* aovLayers=nullptr){
  iferr_scope_handler{return RENDERRESULT::OUTOFMEMORY;};
  if(!node||!vps||!vps->doc||!vps->render)return RENDERRESULT::FAILED;
  if(InterlockedCompareExchange(&g_finalRenderActive,1,0)){FeedbackDeferred(FeedbackLevel::Error,"render.busy"_s,"Another final render is active in this Cinema process. No second worker was launched."_s);return RENDERRESULT::FAILED;}
@@ -182,6 +224,26 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  if(team&&vps->net_server){output.buffer=TeamFrameBuffer(team,false);output.alpha=TeamFrameBuffer(team,true);}
  output.context.document=vps->doc->GetDocumentName().GetString();output.context.epoch=1;
  if(!ValidateAlphaBuffers(output))return RENDERRESULT::FAILED;
+ if(!team&&!vps->net&&aovLayers) {
+  // Resolve the native AOV buffers allocated by the renderer. No Post Effects dependency.
+  const UInt64 wanted=save_here::MultiPassMask(node->GetDataInstanceRef());
+  {const auto& b=node->GetDataInstanceRef();const Int32 mode=b.GetInt32(save_here::AovDepthMode,save_here::DepthAuto);
+   output.zMode=mode==save_here::DepthNormalized||mode==save_here::DepthDistance?mode:save_here::DepthAuto;
+   output.zNear=b.GetFloat(save_here::AovDepthNear,0);output.zFar=b.GetFloat(save_here::AovDepthFar,10000);output.zInvert=b.GetBool(save_here::AovDepthInvert,false);}
+  const Bool cinemaMultiPass=vps->render->GetRenderData().GetBool(RDATA_MULTIPASS_ENABLE);
+  String missing;
+  for(UInt i=0;i<aov::kCount;++i){
+   if(!(wanted&(UInt64(1)<<i)))continue;
+   VPBuffer* layer=cinemaMultiPass&&aovLayers[i]!=NOTOK?vps->render->GetBuffer(VPBUFFER_AOV,aovLayers[i]):nullptr;
+   if(layer){output.aovLayer[i]=layer;output.layerMask|=UInt64(1)<<i;}
+   else{if(missing.IsPopulated())missing+=String(", ");missing+=save_here::PassLabel(i);}
+  }
+  if(wanted&&!cinemaMultiPass){Fail(output,"render.aov_layers"_s,"Cinema Multi-Pass is off. Enable it in Render Settings > Multi-Pass, then configure Save > Multi-Pass Image."_s);return RENDERRESULT::FAILED;}
+  if(missing.IsPopulated()){Fail(output,"render.aov_layers"_s,String("Cannot allocate native Cinema AOV buffers: ")+missing);return RENDERRESULT::FAILED;}
+  if((wanted&1)&&output.zMode==save_here::DepthNormalized&&!(output.zFar>output.zNear)){
+   Fail(output,"render.aov_depth"_s,"AOV Z: Maximum Depth must be greater than Minimum Depth."_s);return RENDERRESULT::FAILED;
+  }
+ }
  // The native buffer receives associated RGB, never the checker/preview composite.
  // Keep Cinema's Save -> Straight Alpha conversion in the host pipeline.
  FeedbackDeferred(FeedbackLevel::Info,"render.alpha_contract"_s,
@@ -201,10 +263,11 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
- options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.saver.enabled&&output.saver.zdepth){options.required_features|=render::kDepthFeature;options.depth=WriteDepth;}options.timeout_ms=120000;
+ options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.request.passes){options.required_features|=render::kDepthFeature;options.depth=WritePasses;options.passes=output.request.passes;}options.timeout_ms=120000;
  options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;
  const client::Result result=client::Run(options);
  FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);
+ if(result==client::Result::Ok&&!output.failed&&output.layerMask&&!output.aovReceived){Fail(output,"render.aov_missing"_s,"Worker completed without the requested AOV planes."_s);return RENDERRESULT::FAILED;}
  if(result==client::Result::Ok&&!output.failed){iferr(save_here::Write(output.saver,Int32(output.request.width),Int32(output.request.height),vps->thread)){Fail(output,"save_here.error"_s,String(err.ToString()));return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;}auto* bitmap=reinterpret_cast<MultipassBitmap*>(output.buffer);bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(Float(1)));bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData("Cycles complete"_s));return RENDERRESULT::OK;}
  if(output.failed)return RENDERRESULT::FAILED;
  if(result==client::Result::Cancelled)return RENDERRESULT::USERBREAK;
@@ -708,7 +771,7 @@ void ShutdownMaterialBallSession()
  if(queue) queue.CancelAndWait(owner);
 }
 Bool IsFinalRenderActive(){return InterlockedCompareExchange(&g_finalRenderActive,0,0)!=0;}
-RENDERRESULT RenderWithWorker(BaseVideoPost* node,VideoPostStruct* vps){return RenderFinalInternal(node,vps,nullptr);}
+RENDERRESULT RenderWithWorker(BaseVideoPost* node,VideoPostStruct* vps,const Int32* aovLayers){return RenderFinalInternal(node,vps,nullptr,aovLayers);}
 RENDERRESULT RenderTeamWithWorker(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team){if(vps&&vps->net_server&&!team){FeedbackDeferred(FeedbackLevel::Error,"net.lifecycle"_s,"Missing Team Render server frame context; no local substitution was made."_s);return RENDERRESULT::FAILED;}return RenderFinalInternal(node,vps,team);}
 
 }

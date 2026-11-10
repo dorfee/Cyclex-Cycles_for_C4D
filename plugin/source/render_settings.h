@@ -29,7 +29,7 @@ inline Bool IprOnly(render::Field f){
   f==render::Denoise||f==render::DenoiseStart||f==render::DenoiseInputs;
 }
 inline BaseVideoPost* FindRenderSettings(BaseDocument* doc){RenderData* rd=doc?doc->GetActiveRenderData():nullptr;for(auto* p=rd?rd->GetFirstVideoPost():nullptr;p;p=p->GetNext())if(p->GetType()==kCinecyclesRendererId)return p;return nullptr;}
-inline void InitRenderSettings(BaseContainer& bc){presentation::Write(bc,presentation::Defaults());bc.SetInt32(kSettingsSchemaId,1);bc.SetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault));bc.SetInt32(CC_PREVIEW_SCALE,50);bc.SetInt32(kInteractiveEdgeId,192);bc.SetInt32(kInteractiveSamplesId,4);bc.SetInt32(kInputResolutionId,0);bc.SetInt32(kIprCameraId,0);bc.SetBool(kIprUseFinalId,false);for(unsigned profile=0;profile<2;++profile)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,profile!=0);const Float value=f==render::Samples?(profile?1024:4096):d.initial;if(d.type==render::F)bc.SetFloat(id,value);else if(d.type==render::B)bc.SetBool(id,value!=0);else bc.SetInt32(id,Int32(value));}}
+inline void InitRenderSettings(BaseContainer& bc){presentation::Write(bc,presentation::Defaults());save_here::Init(bc);bc.SetInt32(kSettingsSchemaId,1);bc.SetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault));bc.SetInt32(CC_PREVIEW_SCALE,50);bc.SetInt32(kInteractiveEdgeId,192);bc.SetInt32(kInteractiveSamplesId,4);bc.SetInt32(kInputResolutionId,0);bc.SetInt32(kIprCameraId,0);bc.SetBool(kIprUseFinalId,false);for(unsigned profile=0;profile<2;++profile)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,profile!=0);const Float value=f==render::Samples?(profile?1024:4096):d.initial;if(d.type==render::F)bc.SetFloat(id,value);else if(d.type==render::B)bc.SetBool(id,value!=0);else bc.SetInt32(id,Int32(value));}}
 // Missing new fields use the pinned core's former effective values, never old disabled placeholders.
 // effective=true: what the worker renders (shared profile + IPR-only fields, or all
 // Final values when kIprUseFinalId is set). effective=false: the stored profile as-is,
@@ -45,7 +45,7 @@ inline Bool ReadRenderSettings(const BaseContainer& bc,Bool ipr,Int32 frame,rend
  return render::Valid(out);
 }
 // Host alpha request, as with Cinema's Standard/Redshift renderers: Save > Alpha Channel
-// (or an enabled Cyclex Save Here with Alpha) makes the camera-visible background
+// (or Cyclex Save Here enabled with Alpha) makes the camera-visible background
 // transparent (Cycles Film Transparent). World lighting stays; Transparent Glass and
 // the explicit Film > Transparent Background setting are unchanged. Returns the reason.
 enum class HostAlpha {None,Setting,SaveAlphaChannel,SaveHere};
@@ -54,8 +54,8 @@ inline HostAlpha ApplyHostAlpha(const BaseContainer* renderData,const BaseVideoP
  HostAlpha reason=HostAlpha::None;
  if(renderData && renderData->GetBool(RDATA_ALPHACHANNEL))reason=HostAlpha::SaveAlphaChannel;
  for(const BaseVideoPost* vp=firstPost;vp && reason==HostAlpha::None;vp=vp->GetNext())
-  if(vp->GetType()==kCyclexSaveHereId && !vp->GetBit(BIT_VPDISABLED) &&
-     vp->GetDataInstanceRef().GetBool(save_here::Save,true) && vp->GetDataInstanceRef().GetBool(save_here::Alpha,true))
+  if(vp->GetType()==kCinecyclesRendererId && !vp->GetBit(BIT_VPDISABLED) &&
+     vp->GetDataInstanceRef().GetBool(save_here::Save,false) && vp->GetDataInstanceRef().GetBool(save_here::Alpha,true))
    reason=HostAlpha::SaveHere;
  if(reason!=HostAlpha::None)s.values[render::Transparent]=1;
  return reason;
@@ -66,7 +66,7 @@ inline HostAlpha ApplyHostAlpha(BaseDocument* doc,render::Settings& s){
 }
 inline const char* HostAlphaName(HostAlpha a){
  return a==HostAlpha::Setting?"Film > Transparent Background":a==HostAlpha::SaveAlphaChannel?"Save > Alpha Channel":
-  a==HostAlpha::SaveHere?"Cyclex Save Here > Alpha":"none (opaque background, alpha = 1)";
+  a==HostAlpha::SaveHere?"Cyclex > Save Here > Alpha":"none (opaque background, alpha = 1)";
 }
 // Sample count the IPR actually renders. Controls show/edit the stored IPR value;
 // with "Final quality" (kIprUseFinalId) the Final sample count is used instead.

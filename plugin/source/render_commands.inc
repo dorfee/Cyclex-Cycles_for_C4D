@@ -33,6 +33,9 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  if(!desc->LoadDescription("vpcinecycles"_s)){
   FeedbackDeferred(FeedbackLevel::Error,"render.description"_s,"Could not load vpcinecycles resource; verify installed res/description and string resources."_s);return false;
  }
+
+ // First tab: Save Here (its group is declared first in vpcinecycles.res, which fixes the tab order).
+ if(!save_here::BuildDescription(desc))return false;
  const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,presentation::Group,kTabPerformance,kTabSystem};
  const char* tabNames[]={"Sampling","Light Paths","Denoising","Film / Alpha","Color / Output","Performance","System"};
  const auto addGroup=[&](Int32 id,const String& name,const DescID& parent,Bool opened)->Bool {
@@ -116,14 +119,33 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(!desc->SetParameter(RenderDescId(qualityIds[i],DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
  }
  // Shared document presentation, not a second set of worker/profile settings.
- const Int32 ids[]={presentation::CorrectionsEnabled,presentation::DisplayEnabled,presentation::ToneEnabled,presentation::ConfigFile,presentation::DisplayName,presentation::ViewName,presentation::Exposure,presentation::Gamma,presentation::Saturation};
- const Int32 types[]={DTYPE_BOOL,DTYPE_BOOL,DTYPE_BOOL,DTYPE_FILENAME,DTYPE_STRING,DTYPE_STRING,DTYPE_REAL,DTYPE_REAL,DTYPE_REAL};
- const char* names[]={"Color Corrections","Display / output transform","Tone Mapping / OCIO view","OCIO config (empty = document)","Display name (empty = document)","View name (empty = document)","Exposure EV (before view)","Gamma (before view)","Saturation (before view)"};
- for(Int32 i=0;i<9;++i){
-  BaseContainer p=GetCustomDataTypeDefault(types[i]);p.SetString(DESC_NAME,String(names[i]));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
-  if(i<3)p.SetBool(DESC_DEFAULT,true);
-  if(i>=6){p.SetFloat(DESC_MIN,i==6?-20:i==7?.1:0);p.SetFloat(DESC_MAX,i==6?20:i==7?4:2);p.SetFloat(DESC_DEFAULT,i==6?0:1);p.SetFloat(DESC_STEP,.05);}
-  if(!desc->SetParameter(RenderDescId(ids[i],types[i]),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;
+ // Stage order = processing order: Scene Linear -> Corrections (Exposure, Gamma,
+ // Saturation, each with its own switch) -> Tone Mapping (view) -> Display transform.
+ struct ColorRow {Int32 id,type;const char* name;Float minimum,maximum,initial;};
+ const ColorRow rows[]={
+  {presentation::CorrectionsEnabled,DTYPE_BOOL,"Color Corrections (all stages below)",0,0,1},
+  {presentation::ExposureEnabled,DTYPE_BOOL,"Exposure stage",0,0,1},
+  {presentation::Exposure,DTYPE_REAL,"Exposure EV (before view)",-20,20,0},
+  {presentation::GammaEnabled,DTYPE_BOOL,"Gamma stage",0,0,1},
+  {presentation::Gamma,DTYPE_REAL,"Gamma (before view)",.1,4,1},
+  {presentation::SaturationEnabled,DTYPE_BOOL,"Saturation stage",0,0,1},
+  {presentation::Saturation,DTYPE_REAL,"Saturation (before view)",0,2,1},
+  {presentation::ToneEnabled,DTYPE_BOOL,"Tone Mapping / OCIO view stage",0,0,1},
+  {presentation::DisplayEnabled,DTYPE_BOOL,"Display / output transform stage",0,0,1},
+  {presentation::ConfigSource,DTYPE_LONG,"OCIO config",0,0,1},
+  {presentation::ConfigFile,DTYPE_FILENAME,"Custom OCIO config file",0,0,0},
+  {presentation::DisplayName,DTYPE_STRING,"Display name (empty = document)",0,0,0},
+  {presentation::ViewName,DTYPE_STRING,"View name (empty = document)",0,0,0}};
+ for(const ColorRow& row:rows){
+  BaseContainer p=GetCustomDataTypeDefault(row.type);p.SetString(DESC_NAME,String(row.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+  if(row.type==DTYPE_BOOL)p.SetBool(DESC_DEFAULT,row.initial!=0);
+  if(row.id==presentation::ConfigSource){
+   BaseContainer cycle;cycle.SetString(0,"Document (Project Settings)"_s);cycle.SetString(1,"Cinema 4D / Redshift (ACES)"_s);
+   cycle.SetString(2,"Cycles / Blender (Standard, AgX, Filmic)"_s);cycle.SetString(3,"Custom file..."_s);
+   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,1);
+  }
+  if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,.05);}
+  if(!desc->SetParameter(RenderDescId(row.id,row.type),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;
  }
  {
   BaseContainer p=GetCustomDataTypeDefault(DTYPE_STRING);p.SetString(DESC_NAME,"Processing"_s);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);

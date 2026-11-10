@@ -96,23 +96,52 @@ Document-only Look flag3910 CorrectionsEnabled defaults true when missing; exist
 and uses neutral adjustment. Native PV and RenderView share the same associated/
 straight helper; output view is applied once by the respective public SDK path.
 
-## Cyclex Save Here — compiled/uninstalled, implemented/unverified
+## Cyclex Save Here — перенесён в Render Settings Cyclex (source 2026-11-10, не собрано)
 
-Отдельный VideoPost development ID1987654362, ресурс vpcyclexsavehere, регистрация
-в renderer.cpp через save_here.inc. Existing IDs/wire/MaterialDesc не меняются.
-Effect хранит собственные settings в render document; не меняет Cinema Save.
+Save Here больше не отдельный VideoPost (ID 1987654362 и ресурс vpcyclexsavehere
+удалены; сохранённые сцены со старым эффектом не мигрируются — новый плагин).
+Это первая вкладка «Save Here» самого узла Cyclex (CC_TAB_SAVEHERE 4007, группа
+первой в vpcinecycles.res), значения лежат в контейнере узла, ID 5000–5299.
+Подкатегории (группы): File / Alpha / Color stages / Processing. AOV вынесен в отдельную вкладку (CC_TAB_AOV 4008, вторая после Save Here), см. ниже.
+Default Save = OFF (путь не задан). Prepare читает сам узел рендерера.
+Путь как в Cinema (source 2026-11-10): относительно файла проекта; папка создаётся
+(GeFCreateDirRec); `ren/$prj` → `ren/0001.exr`; литерное имя `shot` → `shot_0001.exr`;
+номер кадра 4 цифры; расширение по Format. Компрессия EXR (Zips/ZIP/PIZ/DWAB…) в
+публичном SDK не найдена (нет ключа для BaseBitmap::Save) — не реализована.
 Renderer preflight делает owned Look snapshot на main/no-draw; frame callback
 копирует raw associated Float32 RGBA. Файл кодируется после успешного worker Run,
 а не при progressive updates и не из Draw. Нет зависимости от открытого IPR.
 
 | IDs | Содержание |
 |---|---|
-| 1000–1005 | Save, File, PNG/EXR, depth, embedded Alpha, Straight |
-| 1006 | Separate Alpha; grayscale Float32, тот же encoder depth |
-| 1007 / 1013 | Dithering / RenderView Post Effects: [X], не подключены |
-| 1010–1012 | Маски общих Corrections / Tone / Display; не включают выключенный общий этап |
-| 1014 / 1015 | Explicit Overwrite (default OFF) / readonly processing chain |
-| 1016 | Output Color (source prepared, не собрано): 0 Auto = EXR → Scene Linear, PNG → Display; 1 Display; 2 Scene Linear |
+| 5000–5005 | Save, File, PNG/EXR, depth, embedded Alpha, Straight |
+| 5006 | Separate Alpha; grayscale Float32, тот же encoder depth |
+| 5007 / 5015 | Dithering / RenderView Post Effects: [X], не подключены |
+| 5008 | Color of the file: 0 Match RenderView (общий Look как есть, по умолчанию); 1 Scene Linear (raw: без grade/view/display); 2 Custom (Look + маски 5010–5014). Auto удалён. `Effective()` — единственный расчёт для Prepare/Chain/`Describe()` («WRITES: …») |
+| 5009 / 5016 | Explicit Overwrite (default OFF) / readonly processing chain |
+| 5010–5014 | Маски стадий Exposure / Gamma / Saturation / Tone / Display; активны только в режиме Custom, И-ятся с общей стадией вкладки Color |
+| 5300 + 4×index + {0,1,2} | Вкладка AOV (source 2026-11-10, не собрано, не проверено в Cinema): на каждый подключённый пасс каталога (21 шт., `aov::Connected()`) группа со строками Output cycle (0 Off, 1 native Multi-Pass; legacy 2/3 читаются как 1); {1 Format, 2 Depth} зарезервированы и скрыты, формат/глубину задаёт Cinema Save |
+| 6000 + index | Группа пасса во вкладке AOV |
+| 5000–5599 | Диапазон параметров Save Here / AOV; Mode; прежние Base Filename/Overwrite скрыты; «Z options» — Depth Mode: Normalized auto (min..max кадра, по умолчанию; диапазон меняется по кадрам) / Normalized (Min/Max) / Distance (см, только EXR), Invert; применяется и к файлу, и к слою Multi-Pass |
+| — | Не подключённые пассы (ID, cryptomatte, motion, shader AOV, light groups, shadow catcher, mist, bake, guiding, internal): строки `[X] not connected`, свернуты в группу «Not connected yet», только чтение. Удалены: пассовые чекбоксы 5100+, AovBits 5208, AovFormat 5214, AovIgnoreMultiPass 5215 (Ignore Cinema Multi-Pass больше нет) |
+
+**AOV → Cinema Multi-Pass** (Plugin Release local-20261110-233641-287; runtime не принят):
+- 21 подключённый пасс, `VPBUFFER_AOV`, sub-ID=index+1, Float32. Post Effects и отдельный AOV writer не используются.
+- У каждого пасса галочка и сохраняемое имя. Правка Mode/галочки/имени автоматически синхронизирует родной список Multi-Pass. Кнопка Update удалена, ID 5214 зарезервирован.
+- Синхронизация находит RenderData-владельца, включая вложенные presets, и добавляет изменения в существующий Undo-блок параметра. При непустой маске включает Multi-Pass, Layer Name as Suffix и User Defined Layer Name; выключенные пассы/Mode Disabled отключают записи. Пустое имя использует короткое имя по умолчанию.
+- Cinema Save > Multi-Pass Image владеет путём, форматом, глубиной, Multi-Layer File и включением записи на диск. Эти параметры синхронизация не меняет, кроме двух флагов имён. Save Here остаётся опциональным beauty writer.
+- Чтение совместимо с прежними Output/Format/Depth и Name/Enabled; актуальные поля +2 bool и +3 string описаны ниже. Старые слоты сохраняются.
+- AOV не проходят Look/display transform; Z/Position переводятся в см. Для data-pass используйте EXR32; реальные suffix/channel names, CM, Undo/Redo и сохранение/загрузка требуют отдельной host/render-приёмки. Team Render Multi-Pass не поддержан; IPR Combined.
+
+Стадии Color (вкладка Color / Output): Corrections (общий) → Exposure → Gamma →
+Saturation → Tone Mapping (view) → Display, у каждой своя галочка (presentation IDs
+3912–3914 для Exposure/Gamma/Saturation enabled; отсутствуют = ON). Значение выключенной
+стадии сохраняется. Вкладка Color: меню «OCIO config» (presentation 3911: Document /
+Cinema 4D·Redshift ACES / Cycles·Blender / Custom file; путь файла активен только для
+Custom; Document сбрасывает путь при чтении). Display/View пока строки.
+RenderView (source 2026-11-10): секции Look / References / Render — filter chips
+(мультипереключатели, минимум одна включена), Look показывает карточку «Written to
+file» (`Describe`) и совпадает ли файл с превью.
 
 Source prepared 2026-11-03 (не собрано): **Scene Linear** — общие Corrections без view/
 display; для OCIO-документа целевое пространство — OCIO rendering profile документа
@@ -122,7 +151,6 @@ Tone/Display в этом режиме неактивны. **EXR всегда ass
 конвенция EXR/Nuke; Straight неактивен и не применяется. Профиль, который encoder
 не смог встроить, больше не валит запись: файл пишется без него, Feedback
 `save_here.profile` сообщает пространство пикселей.
-| 2000 / 2100+ | AOV catalog group / disabled requested passes |
 
 PNG8/16, EXR16/32 используют BaseBitmap::Save/SAVEBIT через SDK, RGBf и floating
 coverage до encoder. AddChannel(internal,straight) задаёт association; depth guard
@@ -148,3 +176,10 @@ Tone ON при Display OFF вызывают адресный отказ, есл�
 shared/aov.h отражает pinned pass.cpp (включая internal/debug и light group family),
 но ExportAvailable=false для всех. Нет новых worker caps, pass requests, buffers
 или EXR layers. Это начало R6, не поддержка экспорта. Приёмка только в TODO.
+
+### AOV name fields and automatic sync — 2026-11-10, source
+
+The native AOV UI has an enabled checkbox and a stored layer-name field for each pass.
+Mode, checkbox and name edits synchronize native Multi-Pass entries immediately; the manual Update button (5214) is retired. Sync finds the owning RenderData (including child presets), not the active preset, and joins the host parameter Undo block. It enables Multi-Pass, Layer Name as Suffix and User Defined Layer Name when at least one AOV is requested; it does not enable disk saving or change paths/format. Mode Disabled and unchecked passes disable matching AOV entries; empty names use short defaults.
+Per-pass IDs: base=5300+4*catalogIndex; +2 explicit bool (0/1), +3 name string. Old +2 depth 8/16/32 is treated as unset: fallback reads old +0 Output 0..3 or Claude's +1 checkbox and +0 name string. Editing the new fields preserves the old slots; initial defaults only apply to newly created settings. This section supersedes the manual-button and Output-cycle descriptions above.
+Cinema Save owns actual filenames and multilayer packaging. Name persistence, real file suffixes, Undo/Redo, old scenes and multiple presets require separately authorized host/render acceptance.

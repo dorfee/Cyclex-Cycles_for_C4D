@@ -121,3 +121,13 @@ existing Cyclex tags and RS source tags are retained. Unsupported fields/skips
 are addressed in Log. Analyze opens the bounded Report, reads and preflights
 detached allocations only; document writes remain within one explicit Undo.
 Source/diff only; native layout, keyboard, DPI, Undo and cloning are unverified.
+
+## AOV native output ownership — 2026-11-10
+
+Cinema Description owns controls and Undo; Cyclex AOV selects passes and Z interpretation.
+Cinema Save > Multi-Pass Image owns destination, format, depth and layer packaging.
+Update Cinema Multi-Pass synchronizes native AOV entries; it does not start rendering or enable disk saving.
+Missing buffers produce addressed Feedback before the worker starts. Legacy File/Both selections read as enabled native AOVs; retired output fields stay stored and hidden.
+Source/diff inspection only; host interaction and rendering require separate permission.
+
+AOV names follow the native field/checkbox pattern. Changes synchronize the owning Cinema Multi-Pass list within the parameter Undo block; no manual Update action remains. Cinema Save retains output path/format and decides disk saving. Read compatibility covers the two previous per-pass layouts. Build-only verification does not establish host behavior.

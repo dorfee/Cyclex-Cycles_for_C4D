@@ -74,6 +74,7 @@ constexpr Int32 kChannelMode=2050,kBlackWhite=2051;
 constexpr Int32 kViewBody=120,kRightPanel=121,kCorrections=2054,kPause=2055,kHistogram=2061;
 constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
+constexpr Int32 kChipLook=2090,kChipReference=2091,kChipRender=2092,kFileResult=2093; // inspector filter chips, "what is written" card
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -1153,7 +1154,8 @@ class PreviewDialog final : public GeDialog
  UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
- SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
+ SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton,_chipLook,_chipReference,_chipRender;
+ Bool _chipOn[3]={true,false,false}; // inspector sections shown (Look, References, Render); toggled independently
  Bool _denoise=false; // Mirrors render::Denoise of the active Cyclex settings (toolbar toggle).
  Float _imageSplit=.5; // Reference wipe position, 0..1 of the image width.
  Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA
@@ -1595,29 +1597,35 @@ class PreviewDialog final : public GeDialog
         SetInt32(kConfigSource,!config.IsPopulated()?0:config==presentation::CinemaConfig()?1:config==presentation::BlenderConfig()?2:3);
         Enable(kConfigSource,_viewOptions.display);
     }
-    // Final output: the Cyclex Save Here effect of the active Render Settings.
-    BaseVideoPost* FindSaveHere(BaseDocument* doc) {
-        RenderData* rd=doc?doc->GetActiveRenderData():nullptr;
-        for(BaseVideoPost* vp=rd?rd->GetFirstVideoPost():nullptr;vp;vp=vp->GetNext())if(vp->GetType()==kCyclexSaveHereId)return vp;
-        return nullptr;
-    }
+    // Final output: Save Here is the first tab of the active Cyclex Render Settings.
+    BaseVideoPost* FindSaveHere(BaseDocument* doc) {return FindRenderSettings(doc);}
     void UpdateSaveHere() {
         auto* doc=GetActiveDocument();BaseVideoPost* vp=FindSaveHere(doc);
         String text;
-        if(!vp)text="Save Here is not in the active Render Settings."_s;
-        else if(vp->GetBit(BIT_VPDISABLED) || !vp->GetDataInstanceRef().GetBool(save_here::Save,true))text="Save Here is added but disabled."_s;
+        if(!vp)text="Cyclex is not the active renderer; Save Here is in its Render Settings."_s;
+        else if(!vp->GetDataInstanceRef().GetBool(save_here::Save,false))text="Save Here is off (Render Settings > Cyclex > Save Here)."_s;
         else {const Filename file=vp->GetDataInstanceRef().GetFilename(save_here::File);
-            text=String("Save Here: ")+(file.IsPopulated()?file.GetString():String("no path (set it in Render Settings)"));}
-        SetString(kSaveHereInfo,text);Enable(kAddSaveHere,doc && !vp);
+            text=String("Save Here: ")+(file.IsPopulated()?file.GetString():String("no path (set it in Render Settings > Cyclex > Save Here)"));}
+        SetString(kSaveHereInfo,text);Enable(kAddSaveHere,vp!=nullptr);
+        // What the file contains vs. what this view shows (same Look = identical picture).
+        if(!vp)SetString(kFileResult,"Cyclex is not the active renderer."_s);
+        else {
+            const auto& b=vp->GetDataInstanceRef();
+            const Int32 mode=save_here::OutputMode(b);
+            const Bool same=mode==save_here::OutputMatch;
+            SetString(kFileResult,(b.GetBool(save_here::Save,false)?String():String("Save Here is off. If enabled, the file would be: "))+
+                save_here::FileDescription(b)+String(same?"\nIdentical to this view.":mode==save_here::OutputLinear?"\nDiffers from this view: raw Scene Linear.":"\nDiffers from this view: Custom stage switches."));
+        }
     }
     Bool AddSaveHere() {
-        auto* doc=GetActiveDocument();RenderData* rd=doc?doc->GetActiveRenderData():nullptr;
-        if(!rd || FindSaveHere(doc)){UpdateSaveHere();return true;}
-        BaseVideoPost* vp=BaseVideoPost::Alloc(kCyclexSaveHereId);
-        if(!vp){SetStatus("Cyclex Save Here is unavailable."_s);return false;}
-        if(!doc->StartUndo()){BaseVideoPost::Free(vp);SetStatus("Cannot start Undo; Save Here was not added."_s);return false;}
-        rd->InsertVideoPostLast(vp);doc->AddUndo(UNDOTYPE::NEWOBJ,vp);doc->EndUndo();EventAdd();
-        UpdateSaveHere();SetStatus("Added Cyclex Save Here to the active Render Settings; set the path there."_s);
+        // Turns Save Here on in the Cyclex Render Settings (Undo-able).
+        auto* doc=GetActiveDocument();BaseVideoPost* vp=FindSaveHere(doc);
+        if(!doc||!vp){UpdateSaveHere();return true;}
+        if(!doc->StartUndo()){SetStatus("Cannot start Undo; Save Here was not changed."_s);return false;}
+        doc->AddUndo(UNDOTYPE::CHANGE,vp);
+        vp->GetDataInstanceRef().SetBool(save_here::Save,true);
+        doc->EndUndo();EventAdd();
+        UpdateSaveHere();SetStatus("Save Here enabled; set the path in Render Settings > Cyclex > Save Here."_s);
         return true;
     }
     // Add Object / Light / Camera tag: the existing tag commands (selected objects, one Undo).
@@ -1666,9 +1674,19 @@ class PreviewDialog final : public GeDialog
         // Input handler returns before the native layout tree is touched.
         SetTimer(20);SpecialEventAdd(kCinecyclesPreviewEventId);return true;
     }
+    void SyncChips() {
+        SquareViewButton* chips[3]={&_chipLook,&_chipReference,&_chipRender};
+        for(Int i=0;i<3;++i)ToolState(*chips[i],true,_chipOn[i]);
+    }
     void ApplyPendingPanelLayout() {
         if(!_panelLayoutPending || !GeIsMainThreadAndNoDrawThread())return;
         _panelLayoutPending=false;
+        {   // Filter chips: each pressed chip shows its section; at least one stays on.
+            static constexpr Int32 sections[3]={140,141,142};
+            Bool changed=false;
+            for(Int i=0;i<3;++i)if(HideElement(sections[i],!_chipOn[i]))changed=true;
+            if(changed)LayoutChanged(kRightPanel);
+        }
         if(_panelLayoutInitialized && _rightPanelVisible==_wantedPanelVisible)return;
         PreviewUiPhase(PreviewRoute::RenderViewTest, "sidebar.apply.enter", kToggleSidebar);
         if(!HideElement(kRightPanel,!_wantedPanelVisible))return;
@@ -3010,10 +3028,16 @@ public:
         AddUserArea(kImage,BFH_SCALEFIT|BFV_SCALEFIT,640,360);AttachUserArea(_area,kImage);
         GroupBegin(kRightPanel,BFH_RIGHT|BFV_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,0,4,0);GroupSpace(0,6);
         AddUserArea(kHistogram,BFH_SCALEFIT,330,96);AttachUserArea(_histogram,kHistogram);
-        TabGroupBegin(139,BFH_SCALEFIT|BFV_SCALEFIT,TAB_TABS);
-
-        GroupBegin(140,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Look"_s,0);
+        // Filter chips (toggle buttons) instead of tabs: each chip shows or hides its section.
+        GroupBegin(139,BFH_SCALEFIT,3,1,String(),0);GroupSpace(4,0);GroupBorderSpace(0,2,0,2);
+        _chipLook.Label("Look"_s);AddUserArea(kChipLook,BFH_LEFT|BFV_CENTER,56,28);AttachUserArea(_chipLook,kChipLook);
+        _chipReference.Label("References"_s);AddUserArea(kChipReference,BFH_LEFT|BFV_CENTER,88,28);AttachUserArea(_chipReference,kChipReference);
+        _chipRender.Label("Render"_s);AddUserArea(kChipRender,BFH_LEFT|BFV_CENTER,68,28);AttachUserArea(_chipRender,kChipRender);
+        GroupEnd();
         ScrollGroupBegin(143,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
+        GroupBegin(135,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);
+
+        GroupBegin(140,BFH_SCALEFIT,1,0,String(),0);
         GroupBegin(131,BFH_SCALEFIT,1,0,String(),0);
         // Preview: viewer-only inspection (Greyscale) and the IPR material override (Clay).
         rows(177);
@@ -3043,12 +3067,16 @@ public:
         AddStaticText(157,BFH_LEFT,0,0,"Processing chain"_s,0);
         AddMultiLineEditText(kColorSummary,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
         GroupEnd();
-        GroupEnd();GroupEnd();GroupEnd(); // 131, scroll, Look
+        AddSeparatorH(0,BFH_SCALEFIT);
+        GroupBegin(184,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);GroupSpace(0,2);
+        AddStaticText(185,BFH_LEFT,0,0,"Written to file (Save Here)"_s,0);
+        AddMultiLineEditText(kFileResult,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
+        GroupEnd();
+        GroupEnd();GroupEnd(); // 131, Look
 
         // References: a still image (file or a snapshot of the current render) shown over,
         // under or beside the render (wipe). Viewer-only: never sent to the worker or PV.
-        GroupBegin(141,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"References"_s,0);
-        ScrollGroupBegin(144,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
+        GroupBegin(141,BFH_SCALEFIT,1,0,String(),0);
         rows(148);
         label(158,"Reference"_s);AddCheckbox(kImageEnabled,BFH_SCALEFIT,0,0,"Show reference"_s);
         label(159,"Source"_s);AddStaticText(kImageName,BFH_SCALEFIT,0,0,"No image"_s,0);
@@ -3067,10 +3095,9 @@ public:
         label(164,"Alpha"_s);AddCheckbox(kUseAlpha,BFH_SCALEFIT,0,0,"Use render alpha"_s);
         GroupEnd();
         AddStaticText(181,BFH_SCALEFIT,0,0,"Snapshot keeps the current frame for A/B comparison."_s,0);
-        GroupEnd();GroupEnd(); // scroll, References
+        GroupEnd(); // References
 
-        GroupBegin(142,BFH_SCALEFIT|BFV_SCALEFIT,1,0,"Render"_s,0);
-        ScrollGroupBegin(145,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
+        GroupBegin(142,BFH_SCALEFIT,1,0,String(),0);
         GroupBegin(130,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);GroupBorderSpace(0,6,0,0);
         // Shared profile (light paths, film, denoise inputs, performance, output).
         GroupBegin(173,BFH_SCALEFIT,2,1,String(),0);GroupBorderSpace(6,0,6,0);GroupSpace(6,0);
@@ -3092,11 +3119,11 @@ public:
         label(166,"Live IPR"_s);AddCheckbox(kLive,BFH_SCALEFIT,0,0,"Follow scene edits"_s);
         GroupEnd();
         GroupEnd();
-        // Final output file: Cyclex Save Here effect in the active Render Settings.
+        // Final output file: Save Here tab of the Cyclex Render Settings.
         GroupBegin(182,BFH_SCALEFIT,1,0,"Output (Final)"_s,0);
         GroupBorder(UInt32(BORDER_GROUP_IN|BORDER_WITH_TITLE));GroupBorderSpace(6,4,6,6);GroupSpace(0,4);
         AddStaticText(kSaveHereInfo,BFH_SCALEFIT,0,0,String(),0);
-        AddButton(kAddSaveHere,BFH_LEFT,0,0,"Add Save Here"_s);
+        AddButton(kAddSaveHere,BFH_LEFT,0,0,"Enable Save Here"_s);
         GroupEnd();
         rows(175);
         label(104,"Worker folder"_s);
@@ -3109,9 +3136,9 @@ public:
         AddStaticText(kCameraSource,BFH_SCALEFIT,0,0,String(),0);AddStaticText(kSync,BFH_SCALEFIT,0,0,String(),0);
         AddButton(kValidate,BFH_LEFT,0,0,"Validate scene state"_s);
         GroupEnd();
-        GroupEnd();GroupEnd();GroupEnd(); // 130, scroll, Render
+        GroupEnd();GroupEnd(); // 130, Render
 
-        GroupEnd(); // tabs
+        GroupEnd();GroupEnd(); // 135 (sections), scroll
         GroupEnd(); // right panel
         GroupEnd(); // body
 
@@ -3145,6 +3172,7 @@ public:
 		SetBool(kClay,_clay);
         SyncRenderControls(GetActiveDocument());
         SetRightPanelVisible(_rightPanelVisible);
+        SyncChips();_panelLayoutPending=true;SetTimer(20); // apply the chip sections after the first layout
         UpdateFeedbackButton();
 
 		client::PathChar directory[16000]{};
@@ -3187,6 +3215,14 @@ public:
         if(id==kChannelMode){Int32 item=0;GetInt32(kChannelMode,item);SelectChannel(ChannelOfMenu(item));return PresentationCommand(kChannel);}
         if(id==kBlackWhite){Bool value=false;GetBool(kBlackWhite,value);SetBlackWhite(value);return PresentationCommand(kChannel);}
         if(id==kToggleSidebar)return SetRightPanelVisible(!_wantedPanelVisible);
+        if(id==kChipLook || id==kChipReference || id==kChipRender) {
+            const Int i=id==kChipLook?0:id==kChipReference?1:2;
+            Int shown=0;for(Bool on:_chipOn)shown+=on?1:0;
+            if(_chipOn[i] && shown==1)return true; // one section always stays visible
+            _chipOn[i]=!_chipOn[i];SyncChips();
+            _panelLayoutPending=true; // layout is changed on the timer, never inside the click
+            SetTimer(20);SpecialEventAdd(kCinecyclesPreviewEventId);return true;
+        }
         if(id==kFit || id==kOriginal) {
                         _area.zoomMode=id==kFit?0:2;_area.zoom=1;_area.panX=_area.panY=0;ZoomChoices();_area.Redraw();return true;
         }

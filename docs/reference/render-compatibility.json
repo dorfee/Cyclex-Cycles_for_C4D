@@ -113,8 +113,9 @@
     },
     {
       "feature": "user_multipass",
+      "notes": "source 2026-11-10, не собрано, не принято в Cinema: implemented in source for local Picture Viewer (Post Effect layers, нужен Post Effects в списке Cinema Multi-Pass); Team Render not implemented (refuses, Issue::MultiPass); not built/accepted",
       "status": {
-        "picture_viewer": "not_implemented",
+        "picture_viewer": "implemented_unverified",
         "team_animation": "not_implemented",
         "team_single_frame": "not_implemented",
         "advanced_native_launch": "not_implemented"

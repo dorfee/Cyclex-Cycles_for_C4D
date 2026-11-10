@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "scene_delta_wire.h"
+#include "aov.h"
 // Explicit field encoding. No SDK, STL, host pointers or raw structure dumps.
 namespace cinecycles::render {
 constexpr unsigned kSettingsFeature=1u<<27, kFinalFeature=1u<<28, kWindowFeature=1u<<29;
 constexpr unsigned kAuxFeature=1u<<30,kDenoiseMessage=20,kDenoiseMagic=0x314e4443;
-// Final frame carries a Z-depth plane after RGBA (frame format 3, 20 bytes per pixel).
+// Final frame carries AOV planes after RGBA (frame format 3): one plane per bit of Job::passes,
+// in aov catalog order, aov::catalog[i].channels floats per pixel, top-down.
+// Bytes per pixel = 16 + 4*aov::Channels(Job::passes). (Historic name: the first pass was Z-depth.)
 constexpr unsigned kDepthFeature=1u<<16;
+// Upper bound for one mapped final frame (RGBA + all planes).
+constexpr unsigned long long kMaxFrameBytes=4ull<<30;
 constexpr unsigned kSettingsField=2, kJobField=3, kVersion=1;
 static_assert(sizeof(float)==4&&sizeof(unsigned)==4&&sizeof(delta::U64)==8,"Render wire requires 32-bit floats/words and 64-bit IDs");
 enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, Count };
@@ -74,9 +79,12 @@ inline bool Valid(const Settings& s){for(unsigned i=0;i<Count;++i){const float v
 inline bool Encode(const Settings& s,unsigned char* p,unsigned n){if(!p||n!=kBytes||!Valid(s))return false;delta::W32(p,kVersion);delta::W32(p+4,kBytes);delta::W32(p+8,Count);for(unsigned i=0;i<Count;++i){if(definitions[i].type==F)delta::WF(p+12+4*i,s.values[i]);else delta::W32(p+12+4*i,unsigned(s.values[i]));}return true;}
 inline bool Decode(const unsigned char* p,unsigned n,Settings& s){if(!p||n!=kBytes||delta::R32(p)!=kVersion||delta::R32(p+4)!=kBytes||delta::R32(p+8)!=Count)return false;for(unsigned i=0;i<Count;++i)s.values[i]=definitions[i].type==F?delta::RF(p+12+4*i):float(delta::R32(p+12+4*i));return Valid(s);}
 enum Route : unsigned { Ipr=0, PictureViewer=1, TeamAnimation=2, TeamSingleFrame=3 };
-struct Job {unsigned route=Ipr,frame=0,fullWidth=0,fullHeight=0,x=0,y=0,width=0,height=0;};
-constexpr unsigned kJobBytes=40;
-inline bool Valid(const Job& j){return j.route<=TeamSingleFrame&&j.fullWidth&&j.fullHeight&&j.fullWidth<=1000000&&j.fullHeight<=1000000&&j.width&&j.height&&j.x<=j.fullWidth&&j.y<=j.fullHeight&&j.width<=j.fullWidth-j.x&&j.height<=j.fullHeight-j.y&&delta::U64(j.width)*j.height<=16777216;}
-inline bool Encode(const Job& j,unsigned char* p,unsigned n){if(!p||n!=kJobBytes||!Valid(j))return false;const unsigned words[10]={kVersion,kJobBytes,j.route,j.frame,j.fullWidth,j.fullHeight,j.x,j.y,j.width,j.height};for(unsigned i=0;i<10;++i)delta::W32(p+4*i,words[i]);return true;}
-inline bool Decode(const unsigned char* p,unsigned n,Job& j){if(!p||n!=kJobBytes||delta::R32(p)!=kVersion||delta::R32(p+4)!=kJobBytes)return false;j={delta::R32(p+8),delta::R32(p+12),delta::R32(p+16),delta::R32(p+20),delta::R32(p+24),delta::R32(p+28),delta::R32(p+32),delta::R32(p+36)};return Valid(j);}
+// passes: AOV bit mask over aov::catalog (connected passes only; local Picture Viewer route only).
+struct Job {unsigned route=Ipr,frame=0,fullWidth=0,fullHeight=0,x=0,y=0,width=0,height=0;delta::U64 passes=0;};
+constexpr unsigned kJobBytes=48;
+inline delta::U64 FrameBytes(const Job& j){return delta::U64(j.width)*j.height*(16ull+4ull*aov::Channels(j.passes));}
+inline bool Valid(const Job& j){return j.route<=TeamSingleFrame&&j.fullWidth&&j.fullHeight&&j.fullWidth<=1000000&&j.fullHeight<=1000000&&j.width&&j.height&&j.x<=j.fullWidth&&j.y<=j.fullHeight&&j.width<=j.fullWidth-j.x&&j.height<=j.fullHeight-j.y&&delta::U64(j.width)*j.height<=16777216&&
+ (j.passes&~aov::ConnectedMask())==0&&(j.passes==0||j.route==PictureViewer)&&FrameBytes(j)<=kMaxFrameBytes;}
+inline bool Encode(const Job& j,unsigned char* p,unsigned n){if(!p||n!=kJobBytes||!Valid(j))return false;const unsigned words[12]={kVersion,kJobBytes,j.route,j.frame,j.fullWidth,j.fullHeight,j.x,j.y,j.width,j.height,unsigned(j.passes&0xffffffffu),unsigned(j.passes>>32)};for(unsigned i=0;i<12;++i)delta::W32(p+4*i,words[i]);return true;}
+inline bool Decode(const unsigned char* p,unsigned n,Job& j){if(!p||n!=kJobBytes||delta::R32(p)!=kVersion||delta::R32(p+4)!=kJobBytes)return false;j={delta::R32(p+8),delta::R32(p+12),delta::R32(p+16),delta::R32(p+20),delta::R32(p+24),delta::R32(p+28),delta::R32(p+32),delta::R32(p+36),delta::U64(delta::R32(p+40))|(delta::U64(delta::R32(p+44))<<32)};return Valid(j);}
 } // namespace cinecycles::render

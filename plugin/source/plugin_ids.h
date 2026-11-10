@@ -34,7 +34,6 @@ inline constexpr cinema::Int32 kCinecyclesRenderViewTestCommandId=1987654360;
 inline constexpr cinema::Int32 kCinecyclesParticleMaterialCommandId=1987654361;
 
 // Development VideoPost ID; replace with issued ID before public distribution.
-inline constexpr cinema::Int32 kCyclexSaveHereId=1987654362;
 
 // Development material preset commands (BSDF -> Material Output); local IDs.
 inline constexpr cinema::Int32 kCyclexToonMaterialCommandId=1987654363;

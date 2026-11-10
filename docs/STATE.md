@@ -4,6 +4,28 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## AOV names review — 2026-11-10, Plugin Release собран
+
+- Automatic native AOV synchronization replaces the Update button; names/checkboxes are stored, old Output and Claude layouts remain readable. Correct owner preset and parameter Undo records are used. Details: render-settings reference.
+- По команде пользователя собран Plugin Release `local-20261110-233641-287`, SDK 2026.3, 4 jobs, exit 0, receipt complete=true. Пакет `build/manual/20261110-233641-287-plugin`; DLL SHA-256 `6B556C192A299D60D0941C57057B60FF4D621B3D62087356EC52DF42206F42C1`. В логе SDK style warnings и прежние C4702 light_source.h. Worker не пересобирался; установка, тесты и рендер не запускались. Пользователь разрешил включить в коммит все текущие изменения win.
+
+## Нативный AOV Save/Multi-Pass — 2026-11-10, Plugin собран, без установки/runtime
+
+- Подготовлен переход с Post Effect buffers и собственного AOV writer на `VPBUFFER_AOV`, стабильные sub-ID и именованные Cinema Multi-Pass entries. File/Both читаются как native enabled; дублирующие настройки файлов скрыты. Контракт — [render-settings](reference/render-settings.md).
+- Read-only диагностика MCP Cinema 2027: сохранение Multi-Pass включено, список Multi-Pass пуст; выбраны Z/Normal/Emission. Рендер не запускался, документ не менялся.
+- По команде пользователя собран Plugin Release (4 jobs), SDK 2026.3: `local-20261110-223900-087`, штатный `tools/manual_build.ps1 -Target Plugin -Jobs 4`, exit 0, receipt complete=true. Пакет: `build/manual/20261110-223900-087-plugin`, логи: `build/logs/manual/20261110-223900-087-plugin`. DLL SHA-256: `A76FE81088AC4C1091DB84B7EBF777606647C50EEABB63D1371A425C4E5E9025`. Worker не пересобирался. Есть SDK style warnings, C4456 (локальная pass), C4702 (light_source.h). Установка и тесты не выполнялись; AOV/sub-ID, имена, CM и запись слоёв ещё требуют host-приёмки. Ниже прежний source-снимок AOV superseded этим пунктом.
+
+## Save Here в Render Settings, стадии Color — 2026-11-10, source, без сборки
+
+- Save Here перенесён из отдельного VideoPost в первую вкладку «Save Here» узла Cyclex
+  (подгруппы File / Alpha / Color stages / AOV / Processing); ID 5000+, старый эффект и
+  ресурс vpcyclexsavehere удалены, миграции сохранённых сцен нет. RenderView «Output
+  (Final)» теперь только включает Save Here в активных Render Settings.
+- Color: у Exposure / Gamma / Saturation отдельные галочки стадий (presentation 3912–3914)
+  рядом с Corrections / Tone / Display; те же стадии маскируются в Save Here.
+- AOV: 21 подключённый пасс каталога, Output per pass (Off / Multi-Pass / File / Multi-Pass + File); непривязанные — `[X] not connected`, свёрнуты. Source 2026-11-10, не собрано, не проверено в Cinema: Multi-Pass пишет Post Effect слои (нужен «Post Effects» в списке Cinema Multi-Pass), только Cycles-пассы, Team Render отказывает; File пишет после финального рендера. IPR по-прежнему только Combined.
+- Не собиралось и не запускалось; контракт — [render-settings](reference/render-settings.md).
+
 ## Слияние dev/merge в win — 2026-11-10
 
 - В рабочем дереве win объединены win 1d73833 и dev/merge b074cb5.
@@ -408,8 +430,28 @@ E:/VIBECODE/Cyclex-converter. Публикация только локально
   линия 1 px, Wipe %). Причина «не работает»: по умолчанию было Under под непрозрачным
   рендером, а канал RGB показывал только рендер — теперь RGB тоже показывает композит.
 - Render: кнопка Render Settings… вверху; IPR only без дублей тулбара; блок Output (Final):
-  состояние Cyclex Save Here и кнопка Add Save Here (вставка в активные Render Settings,
-  Undo). Автодобавление при выборе Cyclex и в конвертере — не сделано.
+  состояние Save Here (вкладка Cyclex Render Settings) и кнопка Enable Save Here
+  (включает Save в активных Render Settings, Undo).
+- Source 2026-11-10 (не собрано, не запускалось): инспектор RenderView — filter chips
+  вместо вкладок (Look / References / Render, мультивыбор, общий скролл), карточка
+  «Written to file»; Save Here: Color of the file Match / Scene Linear / Custom; меню OCIO
+  config в Render Settings. Пресеты (Asset Browser) и общий Look-редактор Display/View
+  комбо в Render Settings — не сделаны (фаза 2).
+- Source 2026-11-10 (не собрано): AOV — отдельная вкладка Cyclex Render Settings по
+  раскладке Redshift (Mode, Base Filename `$prj_AOV`, Depth, группа Passes, опции Z),
+  независима от Save Here (Job.beauty / Job.zdepth). Файл `<base>_Z.0001.exr|.png` по формату пасса (Format/Depth в опциях Z), всегда
+  с расширением в имени. Не сделаны: диалог AOV Manager, Multi-Part EXR, Auto-Crop, Compression/Storage
+  (нет ключей в публичном SDK), Batch Only (нет подтверждённого признака batch), остальные пассы.
+- Source 2026-11-10 (не собрано): **Cyclex IPR** (preview_legacy.inc, `cinecycles_legacy`) заменён
+  копией кода RenderView — стенд для пробы нативного UX. В копии: кнопки-переключатели
+  (мультивыбор) Color / Output, AOV, References, Render; Greyscale и Clay render всегда видны над
+  ними; Color / Output и AOV = `DescriptionCustomGui` на узле Cyclex Render Settings, у каждой
+  скрыты остальные вкладки узла (`ModifyDescription` + DESC_HIDE), ПКМ-сброс/Undo/слайдеры как
+  в Attribute Manager; ширина панели меняется перетаскиванием разделителя
+  (BFV_GRIDGROUP_ALLOW_WEIGHTS, веса в BFM_WEIGHTS_CHANGED); самописные гаджеты
+  Exposure/Gamma/Saturation/Display/Config удалены из копии. Обновление превью — по
+  EVMSG_CHANGE + Tick. Старый код IPR — в git. Исходный «Cyclex RenderView (Test)» не менялся
+  (там пока чипы). Проверка в Cinema: лишний tab bar, ПКМ-сброс, Undo, обновление превью — ждёт запуска.
 - Слои AOV в меню каналов не добавлены: IPR передаёт только Combined (R6).
 - Источник света с выключенным объектом не светит при Override (scene_incremental,
   scene_export).
@@ -682,7 +724,7 @@ legacy); вытеснение подготовки кадра новым Look о
 публикуется и во время drag), вытеснение full-кадра interactive-кадром — как раньше;
 scratch подготовки ужимается после большого кадра; гистограмма досчитывает
 пропущенный по частоте последний кадр через Timer; Save Here: Straight активен и при
-Separate Alpha, сцены без параметра Output Color сохраняют Display (не Scene Linear);
+Separate Alpha, [историческая заметка: режим Output Color/Auto заменён на Color of the file Match/Scene Linear/Custom, source 2026-11-10];
 выделенный в Material Manager материал — recovery sweep 2 с без лимита, остальные
 30 с; диагностика `material.values` удалена; текст `render.alpha_source` различает
 Cinema Save и Save Here. Оставлено осознанно: Alpha Channel/Save Here Alpha делают
@@ -709,8 +751,9 @@ Cinema Save и Save Here. Оставлено осознанно: Alpha Channel/S
   Cycles Film Transparent (раньше файл получал alpha=1); IPR/Final/Team server+client;
   Feedback `render.alpha_source`. Associated RGB + Float32 alpha без изменений,
   I2-gate (Straight ON/OFF в host) открыт. [Контракт](reference/ipr.md#rgba-и-граница-сохранения).
-- **R5 Save Here.** Output Color 1016 (Auto: EXR → Scene Linear в OCIO rendering
-  space, напр. ACEScg; PNG → Display), EXR всегда premultiplied, невстраиваемый
+- **R5 Save Here.** Color of the file 5008 (source 2026-11-10: Match RenderView /
+  Scene Linear в OCIO rendering space, напр. ACEScg / Custom; прежний Auto удалён,
+  см. reference/render-settings.md), EXR всегда premultiplied, невстраиваемый
   профиль → предупреждение. Gamut Cycles→ACEScg — допущение (M2).
 - **D1 расписание материалов.** Журнал подтвердил полную ре-трансляцию каждого
   материала каждые ~2 с. Теперь здоровые — раз в 30 с и не больше одной за проход;

@@ -160,8 +160,12 @@ struct Job {
   std::atomic<bool> final_written{false};
   std::thread thread;
   Bytes pixels;
-  cinecycles::worker::PassBuffer pass,net_albedo,net_normal,zdepth;
-  bool collect_aux=false,want_depth=false,collect_depth=false; // want_depth: negotiated kDepthFeature (Final)
+  cinecycles::worker::PassBuffer pass,net_albedo,net_normal;
+  // AOV planes (frame format 3): one buffer per bit of aov_mask, in aov catalog order.
+  std::vector<std::unique_ptr<cinecycles::worker::PassBuffer>> aov_buffers;
+  std::vector<unsigned> aov_index;
+  std::uint64_t aov_mask=0,aov_created=0;
+  bool collect_aux=false,want_depth=false,collect_depth=false; // want_depth: negotiated kDepthFeature (Final AOV planes)
   std::atomic<std::uint64_t> generation{0};
   std::atomic<unsigned> samples{0};
   bool progressive = false;
@@ -225,6 +229,19 @@ void send_error(cinecycles::worker::os::Channel& pipe, std::uint64_t session, st
   send(pipe, p::MessageType::Error, session, request, bytes);
 }
 
+// aov catalog index -> Cycles pass type (connected passes only; PASS_NONE = not available).
+inline ccl::PassType AovPassType(unsigned index) {
+  switch(index){
+    case 0:return ccl::PASS_DEPTH;case 1:return ccl::PASS_POSITION;case 2:return ccl::PASS_NORMAL;case 3:return ccl::PASS_ROUGHNESS;case 4:return ccl::PASS_UV;
+    case 5:return ccl::PASS_DIFFUSE_COLOR;case 6:return ccl::PASS_DIFFUSE_DIRECT;case 7:return ccl::PASS_DIFFUSE_INDIRECT;
+    case 8:return ccl::PASS_GLOSSY_COLOR;case 9:return ccl::PASS_GLOSSY_DIRECT;case 10:return ccl::PASS_GLOSSY_INDIRECT;
+    case 11:return ccl::PASS_TRANSMISSION_COLOR;case 12:return ccl::PASS_TRANSMISSION_DIRECT;case 13:return ccl::PASS_TRANSMISSION_INDIRECT;
+    case 14:return ccl::PASS_EMISSION;case 15:return ccl::PASS_BACKGROUND;case 16:return ccl::PASS_AO;
+    case 25:return ccl::PASS_VOLUME_DIRECT;case 26:return ccl::PASS_VOLUME_INDIRECT;
+    case 27:return ccl::PASS_DENOISING_ALBEDO;case 28:return ccl::PASS_DENOISING_NORMAL;
+    default:return ccl::PASS_NONE;
+  }
+}
 // Reuse Cycles OutputDriver update_render_tile and the attributed CCSycles PassBuffer.
 class FrameOutput final : public ccl::OutputDriver {
   Job& job;
@@ -247,11 +264,14 @@ class FrameOutput final : public ccl::OutputDriver {
       }
     }
     if(job.collect_depth){
-      std::vector<float> z(size_t(w)*h),flipped(z.size());
-      if(!tile.get_pass_pixels("cyclex_depth",1,z.data())){if(final){job.fail("Z-depth pass unavailable");return false;}}
-      else{
-        for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*w,z.data()+size_t(h-1-row)*w,size_t(w)*sizeof(float));
-        if(!job.zdepth.Update(x,y,w,h,flipped)){job.fail("Z-depth pass tile bounds");return false;}
+      for(size_t k=0;k<job.aov_index.size();++k){
+        const unsigned index=job.aov_index[k],channels=cinecycles::aov::catalog[index].channels;
+        std::vector<float> plane(size_t(w)*h*channels),flipped(plane.size());
+        const std::string name=std::string("cx_")+cinecycles::aov::catalog[index].name;
+        if(!tile.get_pass_pixels(name,int(channels),plane.data())){if(final){job.fail((std::string("AOV pass unavailable: ")+name).c_str());return false;}continue;}
+        const size_t stride=size_t(w)*channels;
+        for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*stride,plane.data()+size_t(h-1-row)*stride,stride*sizeof(float));
+        if(!job.aov_buffers[k]->Update(x,y,w,h,flipped)){job.fail("AOV pass tile bounds");return false;}
       }
     }
     if(!job.pass.Update(x,y,w,h,top)){job.fail("Pass buffer tile update failed");return false;}
@@ -293,8 +313,16 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     const auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
     job.collect_aux=request.route==cinecycles::render::TeamSingleFrame&&settings.b(cinecycles::render::Denoise);
     if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
-    job.collect_depth=job.want_depth && !job.collect_aux; // Z-depth AOV: local Final only (frame format 3)
-    if(job.collect_depth && !job.zdepth.Reset(width,height,1))throw std::bad_alloc();
+    // AOV planes: local Final only (frame format 3); the mask comes from the render job.
+    job.aov_mask=job.want_depth && !job.collect_aux ? request.passes : 0;
+    job.collect_depth=job.aov_mask!=0;
+    if(job.aov_mask & ~cinecycles::aov::ConnectedMask())throw std::runtime_error("Requested AOV pass is not connected");
+    job.aov_index.clear();job.aov_buffers.clear();
+    for(unsigned i=0;i<cinecycles::aov::kCount;++i)if(job.aov_mask&(1ull<<i)){
+      auto buffer=std::make_unique<cinecycles::worker::PassBuffer>();
+      if(!buffer->Reset(width,height,int(cinecycles::aov::catalog[i].channels)))throw std::bad_alloc();
+      job.aov_index.push_back(i);job.aov_buffers.push_back(std::move(buffer));
+    }
     ccl::DeviceInfo denoise_device=devices.front();
 #if defined(__APPLE__)
     // As Blender: OIDN on the render device when it supports it (Metal), else on the CPU.
@@ -409,7 +437,18 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       auto* a=session.scene->create_node<ccl::Pass>();a->set_name(ccl::ustring("net_albedo"));a->set_type(ccl::PASS_DENOISING_ALBEDO);a->set_mode(ccl::PassMode::NOISY);
       auto* n=session.scene->create_node<ccl::Pass>();n->set_name(ccl::ustring("net_normal"));n->set_type(ccl::PASS_DENOISING_NORMAL);n->set_mode(ccl::PassMode::NOISY);
     }
-    if(job.collect_depth && created){auto* z=session.scene->create_node<ccl::Pass>();z->set_name(ccl::ustring("cyclex_depth"));z->set_type(ccl::PASS_DEPTH);}
+    if(created)job.aov_created=0;
+    if(job.aov_mask!=job.aov_created){
+      // Cycles passes are created with the session; a reused session cannot change its pass set.
+      if(!created)throw std::runtime_error("AOV pass set changed on a reused session");
+      for(unsigned index:job.aov_index){
+        const ccl::PassType type=AovPassType(index);
+        if(type==ccl::PASS_NONE)throw std::runtime_error("AOV pass has no Cycles type");
+        auto* aov=session.scene->create_node<ccl::Pass>();
+        aov->set_name(ccl::ustring(std::string("cx_")+cinecycles::aov::catalog[index].name));aov->set_type(type);
+      }
+      job.aov_created=job.aov_mask;
+    }
     session.set_output_driver(ccl::make_unique<FrameOutput>(job, width, height));
     ccl::BufferParams buffer;
     buffer.width=buffer.window_width=width;buffer.height=buffer.window_height=height;
@@ -523,7 +562,7 @@ int main(int argc, char** argv) {
         std::memcpy(job.pixels.data(),snapshot.pixels.data(),job.pixels.size());
       }
       if(job.collect_aux){auto a=job.net_albedo.Snapshot(),n=job.net_normal.Snapshot();const size_t bytes=a.pixels.size()*sizeof(float),rgba=job.pixels.size();job.pixels.resize(rgba+bytes*2);std::memcpy(job.pixels.data()+rgba,a.pixels.data(),bytes);std::memcpy(job.pixels.data()+rgba+bytes,n.pixels.data(),bytes);}
-      if(job.collect_depth){auto z=job.zdepth.Snapshot();const size_t bytes=z.pixels.size()*sizeof(float),rgba=job.pixels.size();job.pixels.resize(rgba+bytes);std::memcpy(job.pixels.data()+rgba,z.pixels.data(),bytes);}
+      if(job.collect_depth)for(auto& buffer:job.aov_buffers){auto plane=buffer->Snapshot();const size_t bytes=plane.pixels.size()*sizeof(float),rgba=job.pixels.size();job.pixels.resize(rgba+bytes);std::memcpy(job.pixels.data()+rgba,plane.pixels.data(),bytes);}
       ++frame_sequence;
       trace_bytes("frame",job.pixels);
       void* view=mapping.create(pipe,frame_sequence,job.pixels.size());

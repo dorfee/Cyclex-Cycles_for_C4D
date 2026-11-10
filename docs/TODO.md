@@ -58,8 +58,8 @@ Save Here Output Color/EXR premultiplied, расписание материал�
 |---|---|---|
 | I3 P2 | Принять подготовленные native tabs, этап2 (source only) | Вкладки и Cyclex без Prototype, только подключённые controls, прежние значения старых сцен |
 | I4 P2 | Принять общий Look/corrections toggle, этап3 (source only) | Одни настройки/processor документа, Linear/sRGB/OCIO, одно преобразование и неизменная alpha |
-| R5 P2 | Принять Save Here, этап4 (установлено) | PNG8/16, EXR16/32, Separate Alpha; Output Color Auto/Display/Scene Linear (OCIO rendering space), EXR всегда premultiplied, профиль без отказа; открыто: alpha association gate, post layers/dithering/format options/NET/Region, gamut Cycles→ACEScg (M2) |
-| R6 P2 | Подключить AOV после базового Saver | Catalog pinned Cycles/dependencies подготовлен, export=false для всех; нужны pass requests/capabilities/transport/EXR layers, linear color/technical values/opt-in denoise; RenderView: включённые слои в меню каналов (Beauty RGBA/RGB/Alpha + Light/Data/Denoising) |
+| R5 P2 | Принять Save Here, этап4 (установлено) | PNG8/16, EXR16/32, Separate Alpha; Color of the file Match RenderView/Scene Linear (OCIO rendering space)/Custom (source 2026-11-10, не собрано в установленное), EXR всегда premultiplied, профиль без отказа; открыто: alpha association gate, post layers/dithering/format options/NET/Region, gamut Cycles→ACEScg (M2) |
+| R6 P2 | Подключить AOV после базового Saver | Source 2026-11-10, не собрано, не проверено в Cinema: 21 подключённый пасс (aov::Connected), Output per pass нативный Cinema AOV (`VPBUFFER_AOV`, стабильный sub-ID), Cinema Save владеет файлами; прежние File/Both читаются как native enabled; wire format 3 с маской passes, User Multi-Pass только для локального Picture Viewer. Осталось: приёмка в Cinema; не подключены ID, cryptomatte, motion, shader AOV, light groups, shadow catcher, mist; Team Render Multi-Pass; Multi-Part EXR/compression; RenderView: слои AOV в меню каналов |
 | I6 P2 | HTML inspector спайк — **закрыт** | Мост 3–5 мс, но DPI/вёрстка неприемлемы (наблюдение пользователя); HTML удалён, выбран нативный UI |
 | I7 P2 | RenderView v2 нативно и Post-FX пины | **Этап1 установлен** (раскладка v2, гистограмма, ParallelFor+preemption, Add). Принять: DPI/второй монитор/dock, Look→frame p95 <100 мс на 1920², все прежние controls работают. **Этап2**: Look-цепочка ROADMAP 3б в Render Settings, DescriptionCustomGui/SplineData, колёса, 3D LUT, пин «в файл» на стадию, файл = RenderView для запиненных, view transform один раз |
 | I9 P1 | Принять RenderView v4 | Меню-бар Cyclex/Add/Material; Spot/Sun/теги; ⧉ вставляется в Photoshop/Paint; Final/Denoise toggle; Blender config: AgX/Filmic/False Color видимо меняют кадр; References: Over/Under/Wipe, Snapshot A/B, работают в RGB; Add Save Here + Undo; выключенный Dome при Override не светит |
@@ -211,9 +211,7 @@ Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guid
    внутри куба, Surface не подключён → прозрачная граница; Volume Scatter + Absorption
    через Add Shader; Emission/Blackbody (Temperature 1500–6000 K) светятся; Volume Bounces
    в настройках влияют; объём в шарике Material Manager.
-8. Z-Depth (Render Settings → Cyclex Save Here → AOV): галочка Z-Depth; режим Distance —
-   файл <имя>.<кадр>_zdepth.exr, значения в см сцены, фон 0; Normalized — Near/Far/Invert,
-   файл в формате beauty, фон = 1 (или 0 с Invert); IPR/Team не затронуты.
+8. AOV per pass: Cyclex AOV Mode Enabled, Output Off/Multi-Pass, автосинхронизация; путь/формат/глубина/многослойный файл в Cinema Save. Legacy File/Both читаются как native enabled. Z Distance/Normalized/Auto; native buffers вместо Post Effects и private writer. Source only; приёмка R6 ниже и контракт render-settings.
 
 MCP (по команде, Cinema открыта):
 - Mix Color белый: `%TEMP%\q9.py` — значения factor/base/layer и связи mix_color;
@@ -529,3 +527,11 @@ existing Cyclex preserved, multiple/animated tags skipped, unsupported sections
 reported. Renderer Current/Copy+activate, Output/Save/frame/VP data, inherited
 profiles/Takes, active profile Undo/Redo and cancellation/rollback; Analyze makes
 no changes. CPU/worker/render запусков этой правкой не разрешено.
+
+### R6: приёмка перехода на нативный Save/Multi-Pass (source 2026-11-10)
+
+Plugin Release local-20261110-223900-087 собран; установка/тесты не выполнялись. По отдельному разрешению: установить; Z/Normal/Emission и все 21 AOV без Post Effects; автосинхронизация/Undo/Off/Mode Disabled; старые File/Both; PV layers и реальные имена/значения EXR32 Multi-Layer ON/OFF; Save выключен; effective Take/Queue; отмена и ошибки отсутствующего буфера; data passes без display transform. API AOV/sub-ID/имен пока не подтверждён runtime. Предыдущие сценарии private AOV File writer заменены этим контрактом.
+
+R6 name-fields acceptance: automatic create/rename/enable/disable without Update button; saved/reopened names; old Output/Format/Depth and Claude Name/Enabled layouts; owner preset vs active preset; Undo/Redo; actual separate-file suffixes and multilayer channel names. Host/render runs require separate authorization.
+
+R6 review build: Plugin local-20261110-233641-287 compiled successfully. Installation and host/render acceptance remain pending; worker was not rebuilt.

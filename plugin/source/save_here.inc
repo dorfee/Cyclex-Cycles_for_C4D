@@ -10,19 +10,6 @@
 #include "feedback.h"
 namespace cinecycles::save_here {
 namespace {
-String Chain(const BaseContainer& b,const BaseContainer* common) {
- const auto look=presentation::Read(common);
- const Bool linear=OutputMode(b)==OutputLinear;
- const String color=linear?String("Scene Linear: OCIO rendering space (e.g. ACEScg) or Linear Rec.709, no view"):
-  (look.display&&look.tone&&b.GetBool(Display,true)&&b.GetBool(Tone,true)?String("Common View"):String("Tonemap OFF"))+String(" -> ")+
-  (look.display&&b.GetBool(Display,true)?String("Common Display"):String("Linear"));
- return String("Scene Linear -> ")+(look.corrections&&b.GetBool(Corrections,true)?String("Common Corrections"):String("Corrections OFF"))+
-  String(" -> ")+color+String(" -> ")+
-  (b.GetBool(Alpha,true)?(StraightFor(b)?String("Straight RGBA"):
-   (b.GetInt32(Format,FILTER_PNG)==FILTER_EXR?String("Associated RGBA (EXR convention)"):String("Associated RGBA"))):String("RGB"))+
-  String(" -> ")+(b.GetInt32(Format,FILTER_PNG)==FILTER_PNG?String("PNG "):String("EXR "))+String::IntToString(b.GetInt32(Depth,16))+
-  String(" | no checker; no RenderView layers; AOV: Z-Depth only")+(b.GetBool(AovBase,false)?(b.GetInt32(AovDepthMode,DepthDistance)==DepthNormalized?String(" (normalized, _zdepth)"):String(" (distance cm, _zdepth.exr)")):String(" (off)"));
-}
 #if defined(_WIN32)
 maxon::Result<void> NativePath(const Filename& file,wchar_t (&out)[32768]) {
  iferr_scope;maxon::Utf16CharBuffer text;file.GetString().GetUtf16(text) iferr_return;
@@ -78,196 +65,357 @@ maxon::Result<Filename> Canonical(const Filename& file,const Filename& base) {
  return Filename(text);
 }
 #endif
-class Effect final:public VideoPostData {
- INSTANCEOF(Effect,VideoPostData)
-public:
- static NodeData* Alloc(){return NewObjClear(Effect);}
- Bool Init(GeListNode* node,Bool clone) override {
-  if(!node)return false;if(clone)return true;
-  auto& b=static_cast<BaseVideoPost*>(node)->GetDataInstanceRef();
-  b.SetBool(Save,true);b.SetInt32(Format,FILTER_PNG);b.SetInt32(Depth,16);
-  for(Int32 id:{Alpha,Straight,Corrections,Tone,Display})b.SetBool(id,true);
-  b.SetInt32(Output,OutputAuto);
-  b.SetInt32(AovDepthMode,DepthDistance);b.SetFloat(AovDepthNear,0);b.SetFloat(AovDepthFar,10000);b.SetBool(AovDepthInvert,false);
-  return true;
- }
- Bool GetDDescription(const GeListNode* node,Description* desc,DESCFLAGS_DESC& flags) const override {
-  if(!node||!desc||!desc->LoadDescription(node->GetType()))return false;
-  if(auto* file=desc->GetParameterI(DescID::Create(DescLevel(File)),nullptr)){file->SetBool(FILENAME_TOKENPOPUP,true);file->SetBool(FILENAME_SAVE,true);}
-  for(unsigned i=0;i<aov::kCount;++i){auto item=GetCustomDataTypeDefault(DTYPE_BOOL);
-   item.SetString(DESC_NAME,i==0?String("Z-Depth (separate file)"):String("[X] ")+String(aov::catalog[i].name)+String(" — ")+String(aov::catalog[i].requirement));
-   item.SetBool(DESC_ANIMATE,false);
-   if(!desc->SetParameter(DescID::Create(DescLevel(AovBase+Int32(i),DTYPE_BOOL,0)),item,DescID::Create(DescLevel(AovGroup))))return false;}
-  {
-   // Z-depth options right after the catalog checkbox group (dynamic, no .res IDs).
-   auto mode=GetCustomDataTypeDefault(DTYPE_LONG);mode.SetString(DESC_NAME,String("Z-Depth Mode"));mode.SetBool(DESC_ANIMATE,false);
-   BaseContainer cycle;cycle.SetString(DepthDistance,String("Distance (scene cm, EXR32, background 0)"));cycle.SetString(DepthNormalized,String("Normalized 0..1 (Near/Far, beauty format, background 1)"));
-   mode.SetContainer(DESC_CYCLE,cycle);
-   if(!desc->SetParameter(DescID::Create(DescLevel(AovDepthMode,DTYPE_LONG,0)),mode,DescID::Create(DescLevel(AovGroup))))return false;
-   for(Int32 id:{AovDepthNear,AovDepthFar}){auto range=GetCustomDataTypeDefault(DTYPE_REAL);range.SetString(DESC_NAME,String(id==AovDepthNear?"Z-Depth Near":"Z-Depth Far"));
-    range.SetInt32(DESC_UNIT,DESC_UNIT_METER);range.SetFloat(DESC_MIN,0);range.SetBool(DESC_ANIMATE,false);
-    if(!desc->SetParameter(DescID::Create(DescLevel(id,DTYPE_REAL,0)),range,DescID::Create(DescLevel(AovGroup))))return false;}
-   auto invert=GetCustomDataTypeDefault(DTYPE_BOOL);invert.SetString(DESC_NAME,String("Z-Depth Invert (near = white)"));invert.SetBool(DESC_ANIMATE,false);
-   if(!desc->SetParameter(DescID::Create(DescLevel(AovDepthInvert,DTYPE_BOOL,0)),invert,DescID::Create(DescLevel(AovGroup))))return false;
-  }
-  flags|=DESCFLAGS_DESC::LOADED;return SUPER::GetDDescription(node,desc,flags);
- }
- Bool GetDParameter(const GeListNode* node,const DescID& id,GeData& data,DESCFLAGS_GET& flags) const override {
-  if(node&&id[0].id==Output&&!static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef().GetDataPointer(Output))
-  {data=GeData(Int32(OutputDisplay));flags|=DESCFLAGS_GET::PARAM_GET;return true;} // pre-Output scenes: what OutputMode uses
-  if(node&&id[0].id==Summary){const auto* effect=static_cast<const BaseVideoPost*>(node);const auto* renderer=FindRenderSettings(const_cast<BaseDocument*>(effect->GetDocument()));data=GeData(Chain(effect->GetDataInstanceRef(),renderer?renderer->GetDataInstance():nullptr));flags|=DESCFLAGS_GET::PARAM_GET;return true;}
-  return SUPER::GetDParameter(node,id,data,flags);
- }
- Bool GetDEnabling(const GeListNode* node,const DescID& id,const GeData&,DESCFLAGS_ENABLE,const BaseContainer*) const override {
-  if(!node)return false;const Int32 key=id[0].id;
-  if(key==Summary||key==Dither||key==PostEffects||(key>AovBase&&key<AovBase+Int32(aov::kCount)))return false;
-  const auto& b=static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef();
-  if(key==Save)return true;
-  if(!b.GetBool(Save,true))return false;
-  // Straight also shapes the RGB file when only Separate Alpha is written.
-  if(key==Straight)return (b.GetBool(Alpha,true)||b.GetBool(Separate,false))&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
-  if(key==Tone||key==Display)return OutputMode(b)==OutputDisplay;
-  if(key==AovDepthMode)return b.GetBool(AovBase,false);
-  if(key==AovDepthNear||key==AovDepthFar||key==AovDepthInvert)return b.GetBool(AovBase,false)&&b.GetInt32(AovDepthMode,DepthDistance)==DepthNormalized;
-  return true;
- }
- Bool RenderEngineCheck(const BaseVideoPost*,Int32 renderer) const override{return renderer==kCinecyclesRendererId;}
- VIDEOPOSTINFO GetRenderInfo(BaseVideoPost*) override{return VIDEOPOSTINFO::NONE;}
-};
 }
-Bool Register(){return RegisterVideoPostPlugin(kCyclexSaveHereId,String("Cyclex Save Here"),0,Effect::Alloc,String("vpcyclexsavehere"),0,0);}
+// ---- Description (first Render Settings tab "Save Here") -------------------------------
+namespace {
+Bool AddGroup(Description* desc,Int32 id,const char* name,Int32 parent,Bool opened) {
+ BaseContainer group=GetCustomDataTypeDefault(DTYPE_GROUP);group.SetString(DESC_NAME,String(name));
+ group.SetInt32(DESC_DEFAULT,opened?1:0);group.SetInt32(DESC_COLUMNS,1);
+ return desc->SetParameter(DescID::Create(DescLevel(id,DTYPE_GROUP,0)),group,parent?DescID::Create(DescLevel(parent,DTYPE_GROUP,0)):ConstDescIDLevel(0));
+}
+Bool AddRow(Description* desc,Int32 group,Int32 id,Int32 type,const String& name,const BaseContainer* cycle=nullptr) {
+ BaseContainer p=GetCustomDataTypeDefault(type);p.SetString(DESC_NAME,name);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+ if(cycle){p.SetContainer(DESC_CYCLE,*cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);}
+ return desc->SetParameter(DescID::Create(DescLevel(id,type,0)),p,DescID::Create(DescLevel(group,DTYPE_GROUP,0)));
+}
+}
+// Native AOV selection. Cinema Save owns all file/encoder settings.
+Bool BuildAov(Description* desc) {
+ const Int32 tab=CC_TAB_AOV;
+ if(!AddGroup(desc,tab,"AOV",0,true))return false;
+ if(!AddGroup(desc,GroupAovMain,"Output",tab,true))return false;
+ {
+  BaseContainer mode;mode.SetString(AovEnabled,String("Enabled"));mode.SetString(AovDisabled,String("Disabled"));
+  if(!AddRow(desc,GroupAovMain,AovMode,DTYPE_LONG,String("Mode"),&mode))return false;
+  if(!AddRow(desc,GroupAovMain,AovSummary,DTYPE_STRING,String("Result")))return false;
+ }
+ // Connected passes: one compact row each = [on] [Multi-Pass layer name, default = short label].
+ {
+  const Int32 group=GroupPassBase;
+  BaseContainer g=GetCustomDataTypeDefault(DTYPE_GROUP);g.SetString(DESC_NAME,String("Passes (tick = send to Multi-Pass, name = layer name)"));g.SetInt32(DESC_DEFAULT,1);g.SetInt32(DESC_COLUMNS,2);
+  if(!desc->SetParameter(DescID::Create(DescLevel(group,DTYPE_GROUP,0)),g,DescID::Create(DescLevel(tab,DTYPE_GROUP,0))))return false;
+  for(UInt i=0;i<aov::kCount;++i) {
+   if(!aov::Connected(unsigned(i)))continue;
+   if(!AddRow(desc,group,PassEnabledId(i),DTYPE_BOOL,PassLabel(i)))return false;
+   if(!AddRow(desc,group,PassNameId(i),DTYPE_STRING,String("")))return false;
+  }
+ }
+ // Interpretation of the native Z layer.
+ if(!AddGroup(desc,GroupAovZ,"Z options",tab,false))return false;
+ {
+  BaseContainer cycle;cycle.SetString(DepthAuto,String("Normalized, auto range (this frame's nearest..farthest; changes per frame)"));
+  cycle.SetString(DepthNormalized,String("Normalized 0..1 (Minimum/Maximum Depth, background 1)"));
+  cycle.SetString(DepthDistance,String("Distance (scene cm, background 0; for compositing, needs OpenEXR)"));
+  if(!AddRow(desc,GroupAovZ,AovDepthMode,DTYPE_LONG,String("Depth Mode"),&cycle))return false;
+  for(Int32 id:{AovDepthNear,AovDepthFar}){
+   BaseContainer range=GetCustomDataTypeDefault(DTYPE_REAL);range.SetString(DESC_NAME,String(id==AovDepthNear?"Minimum Depth":"Maximum Depth"));
+   range.SetInt32(DESC_UNIT,DESC_UNIT_METER);range.SetFloat(DESC_MIN,0);range.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+   if(!desc->SetParameter(DescID::Create(DescLevel(id,DTYPE_REAL,0)),range,DescID::Create(DescLevel(GroupAovZ,DTYPE_GROUP,0))))return false;
+  }
+  if(!AddRow(desc,GroupAovZ,AovDepthInvert,DTYPE_BOOL,String("Invert (near = white)")))return false;
+ }
+ // Not connected yet (need extra scene export): readonly list.
+ if(!AddGroup(desc,GroupAov,"Not connected yet",tab,false))return false;
+ for(UInt i=0;i<aov::kCount;++i) {
+  if(aov::Connected(unsigned(i)))continue;
+  BaseContainer p=GetCustomDataTypeDefault(DTYPE_STATICTEXT);
+  p.SetString(DESC_NAME,String("[X] ")+String(aov::catalog[i].name)+String(" — ")+String(aov::catalog[i].requirement));
+  if(!desc->SetParameter(DescID::Create(DescLevel(AovNotConnected+Int32(i),DTYPE_STATICTEXT,0)),p,DescID::Create(DescLevel(GroupAov,DTYPE_GROUP,0))))return false;
+ }
+ return true;
+}
+Bool BuildDescription(Description* desc) {
+ if(!desc)return false;
+ if(!AddGroup(desc,CC_TAB_SAVEHERE,"Save Here",0,true))return false;
+ const Int32 tab=CC_TAB_SAVEHERE;
+ // Filter 1: file
+ if(!AddGroup(desc,GroupFile,"File",tab,true))return false;
+ if(!AddRow(desc,GroupFile,Save,DTYPE_BOOL,String("Save Here (write a file after the final render)")))return false;
+ {
+  BaseContainer file=GetCustomDataTypeDefault(DTYPE_FILENAME);file.SetString(DESC_NAME,String("File: ren/$prj -> ren/0001.exr (relative to project, folder created)"));
+  file.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);file.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_FILENAME);
+  file.SetBool(FILENAME_TOKENPOPUP,true);file.SetBool(FILENAME_SAVE,true);
+  if(!desc->SetParameter(DescID::Create(DescLevel(File,DTYPE_FILENAME,0)),file,DescID::Create(DescLevel(GroupFile,DTYPE_GROUP,0))))return false;
+ }
+ {
+  BaseContainer cycle;cycle.SetString(FILTER_PNG,String("PNG"));cycle.SetString(FILTER_EXR,String("OpenEXR"));
+  if(!AddRow(desc,GroupFile,Format,DTYPE_LONG,String("Format"),&cycle))return false;
+  BaseContainer bits;bits.SetString(8,String("8 Bit/Channel"));bits.SetString(16,String("16 Bit/Channel"));bits.SetString(32,String("32 Bit Float/Channel"));
+  if(!AddRow(desc,GroupFile,Depth,DTYPE_LONG,String("Depth (PNG 8/16, EXR 16/32)"),&bits))return false;
+ }
+ if(!AddRow(desc,GroupFile,Overwrite,DTYPE_BOOL,String("Overwrite Existing Files")))return false;
+ // Filter 2: alpha
+ if(!AddGroup(desc,GroupAlpha,"Alpha",tab,true))return false;
+ if(!AddRow(desc,GroupAlpha,Alpha,DTYPE_BOOL,String("Alpha Channel (embedded RGBA)")))return false;
+ if(!AddRow(desc,GroupAlpha,Straight,DTYPE_BOOL,String("Straight Alpha (PNG; EXR is associated)")))return false;
+ if(!AddRow(desc,GroupAlpha,Separate,DTYPE_BOOL,String("Separate Alpha (extra _alpha file)")))return false;
+ // Filter 3: colour. Each stage has its own switch; a stage runs only when the common
+ // Color / Output tab stage is on as well.
+ if(!AddGroup(desc,GroupColor,"Color stages",tab,true))return false;
+ {
+  BaseContainer cycle;cycle.SetString(OutputMatch,String("Match RenderView (the shared Look)"));
+  cycle.SetString(OutputLinear,String("Scene Linear (raw: no grade, no view)"));cycle.SetString(OutputCustom,String("Custom (Look with its own stage switches)"));
+  if(!AddRow(desc,GroupColor,Output,DTYPE_LONG,String("Color of the file"),&cycle))return false;
+ }
+ if(!AddRow(desc,GroupColor,StageExposure,DTYPE_BOOL,String("Exposure stage (Custom)")))return false;
+ if(!AddRow(desc,GroupColor,StageGamma,DTYPE_BOOL,String("Gamma stage (Custom)")))return false;
+ if(!AddRow(desc,GroupColor,StageSaturation,DTYPE_BOOL,String("Saturation stage (Custom)")))return false;
+ if(!AddRow(desc,GroupColor,StageTone,DTYPE_BOOL,String("Tone Mapping / view stage (Custom)")))return false;
+ if(!AddRow(desc,GroupColor,StageDisplay,DTYPE_BOOL,String("Display transform stage (Custom)")))return false;
+ if(!AddRow(desc,GroupColor,Dither,DTYPE_BOOL,String("[X] Dithering (not connected)")))return false;
+ if(!AddRow(desc,GroupColor,PostEffects,DTYPE_BOOL,String("[X] RenderView Post Effects (not connected)")))return false;
+ // Filter 4: processing chain (AOVs have their own tab)
+ if(!AddGroup(desc,GroupInfo,"Processing",tab,true))return false;
+ if(!AddRow(desc,GroupInfo,Summary,DTYPE_STRING,String("Chain")))return false;
+ return BuildAov(desc);
+}
+String FileDescription(const BaseContainer& b) {
+ const auto o=Effective(b);
+ const Bool grade=o.corrections&&(o.exposureOn||o.gammaOn||o.saturationOn);
+ const Bool exr=b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
+ if(!o.display)
+  return String(grade?"Scene Linear + grade":"Scene Linear")+(exr?String(""):String(" (PNG will look dark; EXR is the usual choice)"));
+ if(!o.tone)return String(grade?"Display-referred, unmapped (no tone mapping) + grade":"Display-referred, unmapped (no tone mapping)")+(exr?String(" (not for compositing)"):String(""));
+ return String("Tonemapped display-referred (")+(o.viewName.IsPopulated()?o.viewName:String("document view"))+String(")")+(grade?String(" + grade"):String(""))+(exr?String(" (not for compositing)"):String(""));
+}
+String Chain(const BaseContainer& b) {
+ const auto o=Effective(b);
+ const Bool linear=OutputMode(b)==OutputLinear;
+ const Bool exposure=o.corrections&&o.exposureOn,gamma=o.corrections&&o.gammaOn,saturation=o.corrections&&o.saturationOn,
+  display=o.display,tone=o.tone;
+ String corrections;
+ if(exposure)corrections+=String("Exposure");
+ if(gamma){if(corrections.IsPopulated())corrections+=String(", ");corrections+=String("Gamma");}
+ if(saturation){if(corrections.IsPopulated())corrections+=String(", ");corrections+=String("Saturation");}
+ const String color=linear?String("Scene Linear: OCIO rendering space (e.g. ACEScg) or Linear Rec.709, no view"):
+  (tone?String("View (tone mapping)"):String("Tonemap OFF"))+String(" -> ")+(display?String("Display"):String("Linear"));
+ const Bool exr=b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
+ return String("WRITES: ")+FileDescription(b)+String(" | Scene Linear -> ")+(corrections.IsPopulated()?String("Corrections (")+corrections+String(")"):String("Corrections OFF"))+
+  String(" -> ")+color+String(" -> ")+
+  (b.GetBool(Alpha,true)?(StraightFor(b)?String("Straight RGBA"):(exr?String("Associated RGBA (EXR convention)"):String("Associated RGBA"))):String("RGB"))+
+  String(" -> ")+(exr?String("EXR "):String("PNG "))+String::IntToString(b.GetInt32(Depth,16))+
+  String(" | no checker; no RenderView layers; AOV: see the AOV tab");
+}
+String AovChain(const BaseContainer& b,Bool cinemaMultiPass) {
+ if(!AovActive(b))return String("AOV is Disabled.");
+ const UInt64 mask=MultiPassMask(b);
+ if(!mask)return String("AOV is Enabled, but every pass is Off.");
+ String names;
+ for(UInt i=0;i<aov::kCount;++i)if(mask&(UInt64(1)<<i)){if(names.IsPopulated())names+=String(", ");names+=PassName(b,i);}
+ return String("Cinema AOV: ")+names+(cinemaMultiPass?
+  String(" | Names and enabled passes sync automatically. File settings: Cinema Save > Multi-Pass Image."):
+  String(" | Cinema Multi-Pass is OFF. Enable it in Render Settings > Multi-Pass. File settings: Save > Multi-Pass Image."));
+}
+Bool Default(const BaseContainer& b,Int32 id,GeData& out) {
+ const Int32 pass=PassOf(id);
+ if(pass>=0){ // always normalized: stale values of another type never reach the UI
+  const Int32 slot=(id-AovPassBase)%4;
+  if(slot==3)out=GeData(PassName(b,UInt(pass)));else if(slot==2)out=GeData(PassEnabled(b,UInt(pass)));else return false;
+  return true;
+ }
+ if(b.GetDataPointer(id))return false;
+ if(id==File){out=GeData(Filename());return true;}
+ if(id==Format){out=GeData(Int32(FILTER_PNG));return true;}
+ if(id==Depth){out=GeData(Int32(16));return true;}
+ if(id==Output||id==AovCompression||id==AovStorage){out=GeData(Int32(0));return true;}
+ if(id==AovDepthMode){out=GeData(Int32(DepthAuto));return true;}
+ if(id==AovMode){out=GeData(AovDisabled);return true;}
+ if(id==AovFile){out=GeData(Filename(String("$prj_AOV")));return true;}
+ if(id==AovOverwrite||id==AovMultiPart||id==AovAutoCrop){out=GeData(false);return true;}
+ if(id==AovDepthNear){out=GeData(Float(0));return true;}
+ if(id==AovDepthFar){out=GeData(Float(10000));return true;}
+ if(id==Alpha||id==Straight||(id>=StageExposure&&id<=StageDisplay)){out=GeData(true);return true;}
+ if(id==Save||id==Separate||id==Dither||id==Overwrite||id==PostEffects||id==AovDepthInvert){out=GeData(false);return true;}
+ return false;
+}
+Bool Enabling(const BaseContainer& b,Int32 key) {
+ if(key==Summary||key==AovSummary||key==Dither||key==PostEffects||key==AovMultiPart||key==AovAutoCrop||key==AovCompression||key==AovStorage)return false;
+ // AOV tab: independent of Save Here, gated by its own Mode.
+ if(key==AovMode)return true;
+ const Bool aovOn=AovActive(b);
+ if(key==AovFile||key==AovOverwrite)return false; // retired custom AOV file settings
+ {const Int32 pass=PassOf(key);if(pass>=0)return aovOn;}
+ const Bool zOn=aovOn&&PassOutput(b,0)!=PassOff;
+ if(key==AovDepthMode)return zOn;
+ if(key==AovDepthNear||key==AovDepthFar)return zOn&&b.GetInt32(AovDepthMode,DepthAuto)==DepthNormalized;
+ if(key==AovDepthInvert)return zOn&&b.GetInt32(AovDepthMode,DepthAuto)!=DepthDistance;
+ if(key==Save)return true;
+ if(!b.GetBool(Save,false))return false;
+ // Straight also shapes the RGB file when only Separate Alpha is written.
+ if(key==Straight)return (b.GetBool(Alpha,true)||b.GetBool(Separate,false))&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
+ if(key>=StageExposure&&key<=StageDisplay&&OutputMode(b)!=OutputCustom)return false;
+ if(key==StageTone)return b.GetBool(StageDisplay,true);
+ return true;
+}
+Bool SyncMultiPass(BaseVideoPost* renderer) {
+ BaseDocument* doc=renderer?renderer->GetDocument():nullptr;
+ if(!doc)return true; // detached descriptions/clones have no native output list
+ // Find this node's owner, including child RenderData; active RenderData can be another preset.
+ RenderData* owner=nullptr;
+ for(RenderData* rd=doc->GetFirstRenderData();rd&&!owner;) {
+  for(BaseVideoPost* vp=rd->GetFirstVideoPost();vp;vp=vp->GetNext())if(vp==renderer){owner=rd;break;}
+  if(rd->GetDown())rd=rd->GetDown();
+  else{while(rd&&!rd->GetNext())rd=rd->GetUp();if(rd)rd=rd->GetNext();}
+ }
+ if(!owner)return true;
+ const auto& settings=renderer->GetDataInstanceRef();
+ const UInt64 mask=MultiPassMask(settings);
+ MultipassObject* existing[aov::kCount]{};
+ MultipassObject* pending[aov::kCount]{};
+ finally {for(auto* mp:pending)if(mp){BaseList2D* owned=mp;BaseList2D::Free(owned);}};
+ for(MultipassObject* mp=owner->GetFirstMultipass();mp;mp=mp->GetNext()) {
+  const auto& b=mp->GetDataInstanceRef();
+  if(b.GetInt32(MULTIPASSOBJECT_TYPE)!=VPBUFFER_AOV)continue;
+  const Int32 index=b.GetInt32(MULTIPASSOBJECT_AOVBUFFER)-1;
+  if(index>=0&&index<Int32(aov::kCount)&&aov::Connected(unsigned(index)))existing[index]=mp;
+ }
+ for(UInt i=0;i<aov::kCount;++i)if((mask&(UInt64(1)<<i))&&!existing[i]) {
+  pending[i]=static_cast<MultipassObject*>(MultipassObject::Alloc(Zmultipass));
+  if(!pending[i])return false;
+  auto& b=pending[i]->GetDataInstanceRef();
+  b.SetInt32(MULTIPASSOBJECT_TYPE,VPBUFFER_AOV);b.SetInt32(MULTIPASSOBJECT_AOVBUFFER,BufferId(i));
+  pending[i]->SetName(PassName(settings,i));
+ }
+ // MSG_DESCRIPTION_POSTSETPARAMETER runs inside Cinema's parameter Undo block.
+ // Add native list/flag changes there; do not start a second nested Undo block.
+ auto& output=owner->GetDataInstanceRef();
+ if(mask&&(!output.GetBool(RDATA_MULTIPASS_ENABLE)||!output.GetBool(RDATA_MULTIPASS_SUFFIX)||!output.GetBool(RDATA_MULTIPASS_USERNAMES))) {
+  doc->AddUndo(UNDOTYPE::CHANGE,owner);
+  output.SetBool(RDATA_MULTIPASS_ENABLE,true);output.SetBool(RDATA_MULTIPASS_SUFFIX,true);output.SetBool(RDATA_MULTIPASS_USERNAMES,true);
+ }
+ for(UInt i=0;i<aov::kCount;++i) {
+  if(pending[i]){auto* mp=pending[i];owner->InsertMultipass(mp,nullptr);doc->AddUndo(UNDOTYPE::NEWOBJ,mp);pending[i]=nullptr;}
+ }
+ // Update all matching entries (also handles duplicates created by earlier manual setup).
+ for(MultipassObject* mp=owner->GetFirstMultipass();mp;mp=mp->GetNext()) {
+  const auto& b=mp->GetDataInstanceRef();
+  if(b.GetInt32(MULTIPASSOBJECT_TYPE)!=VPBUFFER_AOV)continue;
+  const Int32 index=b.GetInt32(MULTIPASSOBJECT_AOVBUFFER)-1;
+  if(index<0||index>=Int32(aov::kCount)||!aov::Connected(unsigned(index)))continue;
+  const Bool enabled=(mask&(UInt64(1)<<UInt(index)))!=0;
+  const String name=PassName(settings,UInt(index));
+  if(mp->GetName()==name&&mp->GetBit(BIT_VPDISABLED)==!enabled)continue;
+  doc->AddUndo(UNDOTYPE::CHANGE,mp);
+  mp->SetName(name);if(enabled)mp->DelBit(BIT_VPDISABLED);else mp->SetBit(BIT_VPDISABLED);
+ }
+ owner->Message(MSG_UPDATE);EventAdd();return true;
+}
 maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vps,Bool region) {
  iferr_scope;
- auto* rd=vps->doc->GetActiveRenderData();BaseVideoPost* effect=nullptr;
- for(auto* vp=rd?rd->GetFirstVideoPost():nullptr;vp;vp=vp->GetNext())
-  if(vp->GetType()==kCyclexSaveHereId&&!vp->GetBit(BIT_VPDISABLED)&&vp->GetDataInstanceRef().GetBool(Save,true)) {
-   if(effect)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Only one enabled Save Here per render is supported."));effect=vp;}
- if(!effect)return maxon::OK;
- const auto& b=effect->GetDataInstanceRef();
- if(vps->net||region)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here currently requires a local full frame; disable the effect for Region/Team Render."));
- if(b.GetBool(Dither)||b.GetBool(PostEffects))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Dithering and RenderView Post Effects are not connected yet."));
- for(unsigned i=1;i<aov::kCount;++i)if(b.GetBool(AovBase+Int32(i)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("AOV export is not connected: ")+String(aov::catalog[i].name));
- out.format=b.GetInt32(Format,FILTER_PNG);out.depth=b.GetInt32(Depth,16);
- if(!((out.format==FILTER_PNG&&(out.depth==8||out.depth==16))||(out.format==FILTER_EXR&&(out.depth==16||out.depth==32))))
-  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Select PNG8/16 or EXR16/32 explicitly."));
- out.separate=b.GetBool(Separate,false);out.alpha=b.GetBool(Alpha,true);out.straight=StraightFor(b);out.overwrite=b.GetBool(Overwrite,false);
- const Filename authored=b.GetFilename(File);
- if(!authored.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here File is empty."));
+ // Optional legacy beauty writer. AOV saving is exclusively owned by Cinema.
+ const auto& b=renderer->GetDataInstanceRef();
+ Bool beauty=b.GetBool(Save,false);
+ // Save Here switched on without a File is a missing setting, not a reason to stop the render
+ // (Multi-Pass layers and AOV files still work): report it and write no Save Here file.
+ if(beauty&&!b.GetFilename(File).IsPopulated()){
+  FeedbackContext context;context.document=vps->doc->GetDocumentName().GetString();
+  FeedbackDeferred(FeedbackLevel::Warning,String("save_here.no_file"),String("Save Here is on but File is empty: no Save Here file is written; the render continues. Set File (e.g. ren/$prj) or turn Save Here off."),context);
+  beauty=false;
+ }
+ if(!beauty)return maxon::OK;
+ auto* rd=vps->doc->GetActiveRenderData();
+ if(vps->net||region)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here currently requires a local full frame; turn it off for Region/Team Render."));
+ if(beauty&&(b.GetBool(Dither)||b.GetBool(PostEffects)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Dithering and RenderView Post Effects are not connected yet."));
  const BaseContainer effective=vps->render->GetRenderData();
  const Int32 frame=vps->time.GetFrame(vps->fps);
  const RenderPathData data(vps->doc,rd,&effective,vps->doc->GetTakeData()?vps->doc->GetTakeData()->GetCurrentTake():nullptr,frame);
- Filename target=FilenameConvertTokens(authored,&data);
- // Always append the actual evaluated frame; no sequence overwrite on a static name.
- target.SetSuffix(String());target.SetFile(target.GetFileString()+String(".")+String::IntToString(frame)+(out.format==FILTER_PNG?String(".png"):String(".exr")));
- if(!target.GetDirectory().IsPopulated())target.SetDirectory(vps->doc->GetDocumentPath());
- out.file=Canonical(target,vps->doc->GetDocumentPath()) iferr_return;
- if(!GeFExist(out.file.GetDirectory(),true))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output directory does not exist; create it explicitly."));
- if(GeFExist(out.file)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output exists; enable Overwrite Existing Files explicitly."));
- if(out.separate) {
-  out.alphaFile=out.file;out.alphaFile.SetSuffix(String());out.alphaFile.SetFile(out.alphaFile.GetFileString()+(out.format==FILTER_PNG?String("_alpha.png"):String("_alpha.exr")));
-  if(GeFExist(out.alphaFile)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Separate alpha file exists; enable Overwrite explicitly."));
- }
- out.zdepth=b.GetBool(AovBase,false);
- if(out.zdepth) {
-  out.zMode=b.GetInt32(AovDepthMode,DepthDistance)==DepthNormalized?DepthNormalized:DepthDistance;
-  out.zNear=b.GetFloat(AovDepthNear,0);out.zFar=b.GetFloat(AovDepthFar,10000);out.zInvert=b.GetBool(AovDepthInvert,false);
-  if(out.zMode==DepthNormalized&&!(out.zFar>out.zNear))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Z-Depth Far must be greater than Near."));
-  const Bool exr=out.zMode==DepthDistance||out.format==FILTER_EXR;
-  out.zFile=out.file;out.zFile.SetSuffix(String());out.zFile.SetFile(out.zFile.GetFileString()+(exr?String("_zdepth.exr"):String("_zdepth.png")));
-  if(GeFExist(out.zFile)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Z-Depth file exists; enable Overwrite explicitly."));
- }
- if(effective.GetBool(RDATA_SAVEIMAGE)) {
-  const auto native=effective.GetFilename(RDATA_PATH);
-  if(!native.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Native Save has no explicit path; cannot exclude an output collision."));
-  const auto nativePath=Canonical(FilenameConvertTokens(native,&data),vps->doc->GetDocumentPath()) iferr_return;
-  // Conservative until native filename-numbering parity is accepted: separate directories.
-  if(nativePath.GetDirectory().GetString().ToLower()==out.file.GetDirectory().GetString().ToLower())
-   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Use different directories for Cinema Save and Save Here to exclude filename/alpha collisions."));
- }
- auto options=presentation::Read(renderer->GetDataInstance());
- options.corrections=options.corrections&&b.GetBool(Corrections,true);
- if(OutputMode(b)==OutputLinear) {
-  out.look=presentation::MakeSceneLinear(vps->doc,options) iferr_return;
- } else {
-  options.tone=options.tone&&b.GetBool(Tone,true);options.display=options.display&&b.GetBool(Display,true);
-  if(options.tone&&!options.display)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("A view without its display encoding is not separable with this adapter. Disable Tone Mapping for linear output."));
-  out.look=presentation::Make(vps->doc,options) iferr_return;
+ String digits=String::IntToString(frame);
+ while(digits.GetLength()<4)digits=String("0")+digits;
+ if(beauty) {
+  out.format=b.GetInt32(Format,FILTER_PNG);out.depth=b.GetInt32(Depth,16);
+  if(!((out.format==FILTER_PNG&&(out.depth==8||out.depth==16))||(out.format==FILTER_EXR&&(out.depth==16||out.depth==32))))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Select PNG8/16 or EXR16/32 explicitly."));
+  out.separate=b.GetBool(Separate,false);out.alpha=b.GetBool(Alpha,true);out.straight=StraightFor(b);out.overwrite=b.GetBool(Overwrite,false);
+  const Filename authored=b.GetFilename(File);
+  if(!authored.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here: File is empty."));
+  // Cinema rule: folders are relative to the document and created when missing ("ren/$prj"
+  // writes into <project>/ren/). The file name is the frame number, 4 digits (0001), with the
+  // format extension. A literal name before the tokens ("beauty/shot") gives "shot_0001.exr";
+  // a token-only name ("$prj") gives "0001.exr".
+  const Filename converted=FilenameConvertTokens(authored,&data);
+  const String rawName=authored.GetFileString();
+  Int32 tokenAt=-1;
+  const Bool tokenName=!rawName.IsPopulated()||(rawName.FindFirst(String("$"),&tokenAt)&&tokenAt==0);
+  const String prefix=tokenName?String():converted.GetFileString()+String("_");
+  Filename folder=converted.GetDirectory();
+  if(!folder.IsPopulated())folder=vps->doc->GetDocumentPath();
+  Filename target=folder;
+  target.SetFile(prefix+digits+(out.format==FILTER_PNG?String(".png"):String(".exr")));
+  out.file=Canonical(target,vps->doc->GetDocumentPath()) iferr_return;
+  if(!GeFExist(out.file.GetDirectory(),true)&&!GeFCreateDirRec(out.file.GetDirectory()))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here: cannot create output folder: ")+out.file.GetDirectory().GetString());
+  if(GeFExist(out.file)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output exists; enable Overwrite Existing Files explicitly."));
+  if(out.separate) {
+   out.alphaFile=out.file;out.alphaFile.SetSuffix(String());out.alphaFile.SetFile(out.alphaFile.GetFileString()+(out.format==FILTER_PNG?String("_alpha.png"):String("_alpha.exr")));
+   if(GeFExist(out.alphaFile)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Separate alpha file exists; enable Overwrite explicitly."));
+  }
+  if(effective.GetBool(RDATA_SAVEIMAGE)) {
+   const auto native=effective.GetFilename(RDATA_PATH);
+   if(!native.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Native Save has no explicit path; cannot exclude an output collision."));
+   const auto nativePath=Canonical(FilenameConvertTokens(native,&data),vps->doc->GetDocumentPath()) iferr_return;
+   // Conservative until native filename-numbering parity is accepted: separate directories.
+   if(nativePath.GetDirectory().GetString().ToLower()==out.file.GetDirectory().GetString().ToLower())
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Use different directories for Cinema Save and Save Here to exclude filename/alpha collisions."));
+  }
+  const auto options=Effective(b);
+  if(OutputMode(b)==OutputLinear) {
+   out.look=presentation::MakeSceneLinear(vps->doc,options) iferr_return;
+  } else {
+   out.look=presentation::Make(vps->doc,options) iferr_return;
+  }
+  out.beauty=true;
+  FeedbackContext context;context.document=vps->doc->GetDocumentName().GetString();
+  FeedbackDeferred(FeedbackLevel::Info,String("save_here.processing"),Chain(b)+
+   String(" | resolved view=")+out.look->viewLabel+String(" display=")+out.look->displayLabel+String(" file=")+out.file.GetString(),context);
  }
  out.enabled=true;
- FeedbackContext context;context.document=vps->doc->GetDocumentName().GetString();
- FeedbackDeferred(FeedbackLevel::Info,String("save_here.processing"),Chain(b,renderer->GetDataInstance())+
-  String(" | resolved view=")+out.look->viewLabel+String(" display=")+out.look->displayLabel+String(" file=")+out.file.GetString(),context);
  return maxon::OK;
 }
 maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
  iferr_scope;if(!job.enabled)return maxon::OK;
- if(!job.look||job.raw.GetCount()!=Int(w)*h*4)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("No complete owned RGBA frame for Save Here."));
- maxon::BaseArray<Vector32> input,converted;input.Resize(w) iferr_return;converted.Resize(w) iferr_return;
- for(Int32 y=0;y<h;++y) {
-  if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
-  for(Int32 x=0;x<w;++x)input[x]=presentation::PrepareStraight(*job.look,job.raw.GetFirst()+(Int(y)*w+x)*4);
-  if(job.look->identity){for(Int32 x=0;x<w;++x)converted[x]=input[x];}
-  else job.look->converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(input.GetFirst()),maxon::PixelFormats::RGB::F32()),
-   maxon::ImageMutableBuffer(reinterpret_cast<maxon::Pix*>(converted.GetFirst()),maxon::PixelFormats::RGB::F32()),w) iferr_return;
-  for(Int32 x=0;x<w;++x){auto* p=job.raw.GetFirst()+(Int(y)*w+x)*4;for(Int32 c=0;c<3;++c)p[c]=converted[x][c]*p[3];}
- }
- static volatile LONG sequence=0;
- Filename temporary=job.file;temporary.SetSuffix(String());temporary.SetFile(temporary.GetFileString()+String("_cyclex_part_")+String::UIntToString(UInt64(GetCurrentProcessId()))+String("_")+String::IntToString(Int32(InterlockedIncrement(&sequence)))+(job.format==FILTER_PNG?String(".png"):String(".exr")));
- if(GeFExist(temporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary output already exists."));
- Filename alphaTemporary=temporary;alphaTemporary.SetSuffix(String());alphaTemporary.SetFile(alphaTemporary.GetFileString()+(job.format==FILTER_PNG?String("_alpha.png"):String("_alpha.exr")));
- if(job.separate&&GeFExist(alphaTemporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary alpha already exists."));
- Bool ownAlpha=false;
- finally {if(GeFExist(temporary))GeFKill(temporary);if(ownAlpha&&GeFExist(alphaTemporary))GeFKill(alphaTemporary);};
- Bool profileAttached=false;
- image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),job.look->viewProfile,thread,&profileAttached) iferr_return;
- if(job.look->viewProfile&&!profileAttached)
-  FeedbackDeferred(FeedbackLevel::Warning,String("save_here.profile"),String("The encoder did not accept the output color profile (")+job.look->displayLabel+
-   String("); pixels are written in that space without an embedded profile: ")+job.file.GetString());
- if(job.separate){ownAlpha=true;image_output::SaveAlpha(job.raw.GetFirst(),w,h,alphaTemporary,job.format,job.depth,thread) iferr_return;}
- if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
-#if defined(_WIN32)
- wchar_t from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;
- if(!MoveFileExW(from,to,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
-  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot publish output file; the prior destination was retained."));
- if(job.separate) {
-  NativePath(alphaTemporary,from) iferr_return;NativePath(job.alphaFile,to) iferr_return;
-  if(!MoveFileExW(from,to,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
-   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
- }
-#else
- // Atomic rename; without Overwrite an existing destination is kept (RENAME_EXCL).
- char from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;
- if(renamex_np(from,to,job.overwrite?0:RENAME_EXCL)!=0)
-  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot publish output file; the prior destination was retained."));
- if(job.separate) {
-  NativePath(alphaTemporary,from) iferr_return;NativePath(job.alphaFile,to) iferr_return;
-  if(renamex_np(from,to,job.overwrite?0:RENAME_EXCL)!=0)
-   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
- }
-#endif
- if(job.zdepth) {
-  // Z-depth AOV: Cycles camera z (worker metres, first sample, background 0).
-  if(job.rawDepth.GetCount()!=Int(w)*h)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("No complete Z-depth plane from the worker."));
-  maxon::BaseArray<Float32> plane;plane.Resize(Int(w)*h) iferr_return;
-  const Float range=job.zFar-job.zNear;
-  for(Int i=0;i<plane.GetCount();++i) {
-   const Float metres=job.rawDepth[i];
-   if(job.zMode==DepthDistance){plane[i]=Float32(metres*100.0);continue;} // scene cm (C4D units)
-   Float n=metres>0?(metres*100.0-job.zNear)/range:1.0; // background = far
-   n=n<0?0:(n>1?1:n);plane[i]=Float32(job.zInvert?1-n:n);
+ if(job.beauty) {
+  if(!job.look||job.raw.GetCount()!=Int(w)*h*4)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("No complete owned RGBA frame for Save Here."));
+  maxon::BaseArray<Vector32> input,converted;input.Resize(w) iferr_return;converted.Resize(w) iferr_return;
+  for(Int32 y=0;y<h;++y) {
+   if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
+   for(Int32 x=0;x<w;++x)input[x]=presentation::PrepareStraight(*job.look,job.raw.GetFirst()+(Int(y)*w+x)*4);
+   if(job.look->identity){for(Int32 x=0;x<w;++x)converted[x]=input[x];}
+   else job.look->converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(input.GetFirst()),maxon::PixelFormats::RGB::F32()),
+    maxon::ImageMutableBuffer(reinterpret_cast<maxon::Pix*>(converted.GetFirst()),maxon::PixelFormats::RGB::F32()),w) iferr_return;
+   for(Int32 x=0;x<w;++x){auto* p=job.raw.GetFirst()+(Int(y)*w+x)*4;for(Int32 c=0;c<3;++c)p[c]=converted[x][c]*p[3];}
   }
-  const Bool exr=job.zMode==DepthDistance||job.format==FILTER_EXR;
-  Filename zTemporary=job.zFile;zTemporary.SetSuffix(String());zTemporary.SetFile(zTemporary.GetFileString()+String("_cyclex_part")+(exr?String(".exr"):String(".png")));
-  finally {if(GeFExist(zTemporary))GeFKill(zTemporary);};
-  image_output::SaveGray(plane.GetFirst(),w,h,zTemporary,exr?FILTER_EXR:FILTER_PNG,exr?32:(job.depth==8?8:16),thread) iferr_return;
+  static volatile LONG sequence=0;
+  Filename temporary=job.file;temporary.SetSuffix(String());temporary.SetFile(temporary.GetFileString()+String("_cyclex_part_")+String::UIntToString(UInt64(GetCurrentProcessId()))+String("_")+String::IntToString(Int32(InterlockedIncrement(&sequence)))+(job.format==FILTER_PNG?String(".png"):String(".exr")));
+  if(GeFExist(temporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary output already exists."));
+  Filename alphaTemporary=temporary;alphaTemporary.SetSuffix(String());alphaTemporary.SetFile(alphaTemporary.GetFileString()+(job.format==FILTER_PNG?String("_alpha.png"):String("_alpha.exr")));
+  if(job.separate&&GeFExist(alphaTemporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary alpha already exists."));
+  Bool ownAlpha=false;
+  finally {if(GeFExist(temporary))GeFKill(temporary);if(ownAlpha&&GeFExist(alphaTemporary))GeFKill(alphaTemporary);};
+  Bool profileAttached=false;
+  image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),job.look->viewProfile,thread,&profileAttached) iferr_return;
+  if(job.look->viewProfile&&!profileAttached)
+   FeedbackDeferred(FeedbackLevel::Warning,String("save_here.profile"),String("The encoder did not accept the output color profile (")+job.look->displayLabel+
+    String("); pixels are written in that space without an embedded profile: ")+job.file.GetString());
+  if(job.separate){ownAlpha=true;image_output::SaveAlpha(job.raw.GetFirst(),w,h,alphaTemporary,job.format,job.depth,thread) iferr_return;}
+  if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
 #if defined(_WIN32)
-  wchar_t zFrom[32768]{},zTo[32768]{};NativePath(zTemporary,zFrom) iferr_return;NativePath(job.zFile,zTo) iferr_return;
-  if(!MoveFileExW(zFrom,zTo,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
-   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but the Z-Depth file could not be published."));
+  wchar_t from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;
+  if(!MoveFileExW(from,to,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot publish output file; the prior destination was retained."));
+  if(job.separate) {
+   NativePath(alphaTemporary,from) iferr_return;NativePath(job.alphaFile,to) iferr_return;
+   if(!MoveFileExW(from,to,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
+  }
 #else
-  char zFrom[32768]{},zTo[32768]{};NativePath(zTemporary,zFrom) iferr_return;NativePath(job.zFile,zTo) iferr_return;
-  if(renamex_np(zFrom,zTo,job.overwrite?0:RENAME_EXCL)!=0)
-   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but the Z-Depth file could not be published."));
+  // Atomic rename; without Overwrite an existing destination is kept (RENAME_EXCL).
+  char from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;
+  if(renamex_np(from,to,job.overwrite?0:RENAME_EXCL)!=0)
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot publish output file; the prior destination was retained."));
+  if(job.separate) {
+   NativePath(alphaTemporary,from) iferr_return;NativePath(job.alphaFile,to) iferr_return;
+   if(renamex_np(from,to,job.overwrite?0:RENAME_EXCL)!=0)
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
+  }
 #endif
  }
  return maxon::OK;

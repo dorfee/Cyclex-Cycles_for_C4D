@@ -28,6 +28,8 @@
 #include "c4d.h"
 #include "c4d_videopostdata.h"
 #include "c4d_tools.h"
+#include "drendersettings.h"
+#include "zmultipass.h"
 #include "plugin_ids.h"
 #include "scene_bridge.h"
 #include "render_settings.h"
@@ -49,6 +51,8 @@ class CinecyclesRenderer final : public cinema::VideoPostData
 
 public:
     cinecycles::TeamFrame* _teamFrame=nullptr;
+    // Native Cinema AOV sub-IDs allocated for this render; NOTOK = not requested.
+    cinema::Int32 _aovLayers[cinecycles::aov::kCount];
     void Free(cinema::GeListNode* node) override {cinecycles::EndTeamFrame(_teamFrame);SUPER::Free(node);}
     cinema::Bool NetFrameInit(cinema::BaseVideoPost* node,cinema::BaseDocument* doc,cinema::RenderJob* job,cinema::Int32,const cinema::NetRenderData* data,cinema::MultipassBitmap* bitmap,cinema::BaseThread* thread,cinema::Int32& depth) override{return cinecycles::BeginTeamFrame(_teamFrame,node,doc,job,data,bitmap,thread,depth);}
     void NetFrameFree(cinema::BaseVideoPost*) override{cinecycles::EndTeamFrame(_teamFrame);}
@@ -103,7 +107,13 @@ public:
 		const cinema::Int32 parameter = id[0].id;
         if(parameter==cinecycles::kUnsupportedText || parameter==cinecycles::presentation::Info || parameter==cinecycles::kOptixUnavailableId)return false;
         const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
-        if(parameter==cinecycles::presentation::Exposure || parameter==cinecycles::presentation::Gamma || parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
+        if(parameter==cinecycles::presentation::ExposureEnabled || parameter==cinecycles::presentation::GammaEnabled || parameter==cinecycles::presentation::SaturationEnabled)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
+        if(parameter==cinecycles::presentation::Exposure)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::ExposureEnabled,true);
+        if(parameter==cinecycles::presentation::Gamma)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::GammaEnabled,true);
+        if(parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::SaturationEnabled,true);
+        if(cinecycles::save_here::IsParameter(parameter))return cinecycles::save_here::Enabling(bc,parameter);
+        if(parameter==cinecycles::presentation::ConfigSource)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true);
+        if(parameter==cinecycles::presentation::ConfigFile)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&cinecycles::presentation::SourceOf(bc)==3;
         const auto* doc=node->GetDocument();
         const cinema::Bool ocio=cinecycles::presentation::Read(&bc).config.IsPopulated() ||
           (doc && doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO);
@@ -154,7 +164,17 @@ public:
         if(id==cinecycles::kAdvancedButton){cinema::CallCommand(kCinecyclesAdvancedCommandId);return true;}
         if(id==cinecycles::kTeamButton)return cinecycles::RequestTeamRender(node->GetDocument());
       }
-      if(type==MSG_DESCRIPTION_POSTSETPARAMETER && node)static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef().SetInt32(cinecycles::kSettingsSchemaId,1);
+      if(type==MSG_DESCRIPTION_POSTSETPARAMETER && node) {
+        static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef().SetInt32(cinecycles::kSettingsSchemaId,1);
+        // Native parameter editing already owns the Undo block for this synchronization.
+        if(const auto* post=static_cast<const cinema::DescriptionPostSetValue*>(data);post&&post->descid) {
+          const cinema::Int32 changed=(*post->descid)[0].id;
+          const cinema::Int32 pass=cinecycles::save_here::PassOf(changed);
+          if(changed==cinecycles::save_here::AovMode||(pass>=0&&(changed==cinecycles::save_here::PassNameId(cinema::UInt(pass))||changed==cinecycles::save_here::PassEnabledId(cinema::UInt(pass)))))
+            if(!cinecycles::save_here::SyncMultiPass(static_cast<cinema::BaseVideoPost*>(node)))
+              cinecycles::FeedbackDeferred(cinecycles::FeedbackLevel::Error,"render.aov_sync"_s,"Cannot allocate native AOV entries. Change the AOV setting again to retry."_s);
+        }
+      }
       return SUPER::Message(node,type,data);
     }
     cinema::Bool GetDParameter(const cinema::GeListNode* node,const cinema::DescID& id,cinema::GeData& value,cinema::DESCFLAGS_GET& flags) const override
@@ -164,9 +184,20 @@ public:
         value.SetString(cinecycles::presentation::SettingsSummary(cinecycles::presentation::Read(p->GetDataInstance())));
         flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
       }
-      if(p && !p->GetDataInstanceRef().GetDataPointer(id[0].id) && id[0].id>=cinecycles::presentation::DisplayEnabled && id[0].id<=cinecycles::presentation::CorrectionsEnabled) {
+      if(p && cinecycles::save_here::IsParameter(id[0].id)){
+        if(id[0].id==cinecycles::save_here::AovSummary){const auto* doc=p->GetDocument();const auto* rd=doc?const_cast<cinema::BaseDocument*>(doc)->GetActiveRenderData():nullptr;
+          value=cinema::GeData(cinecycles::save_here::AovChain(p->GetDataInstanceRef(),rd&&rd->GetDataInstanceRef().GetBool(RDATA_MULTIPASS_ENABLE)));flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
+        if(id[0].id==cinecycles::save_here::Summary){const auto* renderer=p;value=cinema::GeData(cinecycles::save_here::Chain(renderer->GetDataInstanceRef()));flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
+        if(cinecycles::save_here::Default(p->GetDataInstanceRef(),id[0].id,value)){flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
+      }
+      if(p && id[0].id==cinecycles::presentation::ConfigSource && !p->GetDataInstanceRef().GetDataPointer(id[0].id)){
+        value=cinema::GeData(cinecycles::presentation::SourceOf(p->GetDataInstanceRef()));flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
+      }
+      if(p && !p->GetDataInstanceRef().GetDataPointer(id[0].id) && ((id[0].id>=cinecycles::presentation::DisplayEnabled && id[0].id<=cinecycles::presentation::CorrectionsEnabled) ||
+        (id[0].id>=cinecycles::presentation::ExposureEnabled && id[0].id<=cinecycles::presentation::SaturationEnabled))) {
         const auto parameter=id[0].id;
-        value=parameter==cinecycles::presentation::DisplayEnabled||parameter==cinecycles::presentation::ToneEnabled||parameter==cinecycles::presentation::CorrectionsEnabled?cinema::GeData(true):
+        value=parameter==cinecycles::presentation::DisplayEnabled||parameter==cinecycles::presentation::ToneEnabled||parameter==cinecycles::presentation::CorrectionsEnabled||
+          (parameter>=cinecycles::presentation::ExposureEnabled&&parameter<=cinecycles::presentation::SaturationEnabled)?cinema::GeData(true):
           parameter==cinecycles::presentation::ConfigFile?cinema::GeData(cinema::Filename()):
           parameter==cinecycles::presentation::DisplayName||parameter==cinecycles::presentation::ViewName?cinema::GeData(cinema::String()):
           cinema::GeData(cinema::Float(parameter==cinecycles::presentation::Exposure?0:1));
@@ -198,8 +229,20 @@ public:
 	}
 
     cinema::VIDEOPOSTINFO GetRenderInfo(cinema::BaseVideoPost*) override{return cinema::VIDEOPOSTINFO::NETFRAME;}
-    void AllocateBuffers(cinema::BaseVideoPost*,cinema::Render* render,cinema::BaseDocument*) override
-    {if(render)render->AllocateBuffer(VPBUFFER_ALPHA,0,32,false);}
+    void AllocateBuffers(cinema::BaseVideoPost* node,cinema::Render* render,cinema::BaseDocument*) override
+    {
+      for(auto& id:_aovLayers)id=NOTOK;
+      if(!render)return;
+      render->AllocateBuffer(VPBUFFER_ALPHA,0,32,false);
+      // Native AOV buffers enter Cinema Save/Multi-Pass directly, without a Post Effects pass.
+      // Use the effective render settings (takes/queue), never the active document RenderData.
+      if(!node||!render->GetRenderData().GetBool(RDATA_MULTIPASS_ENABLE))return;
+      const cinema::UInt64 mask=cinecycles::save_here::MultiPassMask(node->GetDataInstanceRef());
+      for(cinema::UInt i=0;i<cinecycles::aov::kCount;++i)if(mask&(cinema::UInt64(1)<<i)) {
+        const cinema::Int32 subid=cinecycles::save_here::BufferId(i);
+        if(render->AllocateBuffer(VPBUFFER_AOV,subid,32,true))_aovLayers[i]=subid;
+      }
+    }
 	cinema::RENDERRESULT Execute(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps) override
 	{
 		if (!vps)
@@ -224,7 +267,7 @@ public:
 		}
 
 		// SDK objects remain local to this synchronous render callback.
-		const cinema::RENDERRESULT result = cinecycles::IsTeamSingleFrame(vps)?cinecycles::RenderTeamWithWorker(node,vps,_teamFrame):cinecycles::RenderWithWorker(node,vps);
+		const cinema::RENDERRESULT result = cinecycles::IsTeamSingleFrame(vps)?cinecycles::RenderTeamWithWorker(node,vps,_teamFrame):cinecycles::RenderWithWorker(node,vps,_aovLayers);
 		if (vps->error && result != cinema::RENDERRESULT::OK)
 			*vps->error = result;
 		return result;
@@ -238,7 +281,7 @@ cinema::Bool RegisterCinecyclesRenderer(); // Called from main.cpp.
 cinema::Bool
 RegisterCinecyclesRenderer()
 {
-	return cinecycles::save_here::Register() && cinema::RegisterVideoPostPlugin(kCinecyclesRendererId,
+	return cinema::RegisterVideoPostPlugin(kCinecyclesRendererId,
 																				 "Cyclex"_s,
 																				 PLUGINFLAG_VIDEOPOST_ISRENDERER | PLUGINFLAG_VIDEOPOST_ISRENDERER_NET,
 																				 CinecyclesRenderer::Alloc,

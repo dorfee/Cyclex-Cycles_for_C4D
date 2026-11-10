@@ -78,5 +78,5 @@ cinema::Bool RenderMaterialBall(cinema::BaseMaterial* material,cinema::Int32 wid
 	cinema::Bool (*cancelled)(void*),void* owner,maxon::BaseArray<cinema::Float32>& rgba,cinema::String& error,
 	cinema::Int32 maxSamples=0); // 0: 32/64 by size; >0: quick pass cap
 cinema::RENDERRESULT
-RenderWithWorker(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps);
+RenderWithWorker(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps, const cinema::Int32* aovLayers);
 }

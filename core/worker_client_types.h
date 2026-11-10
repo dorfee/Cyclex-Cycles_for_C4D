@@ -26,7 +26,8 @@ using WaitChanges = void (*)(void *, unsigned);
 using Identity = void (*)(void *, const PathChar *, const char *, unsigned, unsigned);
 using Error = void (*)(void *, unsigned, const char *, unsigned);
 using AuxFrame=bool (*)(void*,const float*,const float*,unsigned,unsigned);
-// Z-depth plane (format 3, kDepthFeature): one float per pixel, top-down, worker units.
+// AOV planes (format 3, kDepthFeature): the planes of Options::passes in aov catalog order,
+// aov::catalog[i].channels floats per pixel each, top-down, worker units. Pointer = first plane.
 using DepthFrame=bool (*)(void*,const float*,unsigned,unsigned);
 using EndRevision=bool (*)(void*);
 using Finished=bool (*)(void*);
@@ -58,6 +59,7 @@ struct Options
 	bool final_scene=false;
 	AuxFrame auxiliary=nullptr;
 	DepthFrame depth=nullptr;
+	unsigned long long passes=0; // AOV mask sent in render::Job; defines the format-3 frame size
 	EndRevision end_revision=nullptr;
 	Finished finished=nullptr;
 	Applied applied = nullptr;

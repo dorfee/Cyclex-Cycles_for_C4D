@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Stable IPR and experimental RenderView are deliberately separate backends.
-// Legacy code is restored from installed local-20261102-171814-090's source.
+// "Cyclex IPR" (preview_legacy.inc, namespace cinecycles_legacy) is, since 2026-11-10, a copy of the
+// RenderView code used as a trial bed for the native Attribute Manager panel (tabs + DescriptionCustomGui).
+// The former IPR source is kept in git history (installed local-20261102-171814-090 lineage).
 #include "../../core/worker_client.h"
 #include "maxon/utilities/undef_win_macros.h"
 #include "preview_routes.h"

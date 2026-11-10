@@ -15,14 +15,17 @@ namespace presentation {
 using namespace cinema;
 constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3903,
  ViewName=3904, ConfigFile=3905, Exposure=3906, Gamma=3907, Saturation=3908, Info=3909, CorrectionsEnabled=3910,
- ConfigSource=3911; // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
+ ConfigSource=3911, // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
+ // Per-stage switches inside the Corrections block (each ANDed with CorrectionsEnabled).
+ ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914;
 struct Options {
  Bool display=true, tone=true, corrections=true;
  String displayName, viewName;
  Filename config;
  Float exposure=0, gamma=1, saturation=1;
+ Bool exposureOn=true, gammaOn=true, saturationOn=true;
  Bool operator==(const Options& b) const {
-  return display==b.display && tone==b.tone && corrections==b.corrections && displayName==b.displayName && viewName==b.viewName &&
+  return exposureOn==b.exposureOn && gammaOn==b.gammaOn && saturationOn==b.saturationOn && display==b.display && tone==b.tone && corrections==b.corrections && displayName==b.displayName && viewName==b.viewName &&
    config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation;
  }
 };
@@ -64,6 +67,12 @@ inline UInt64 DocumentStamp(BaseDocument* doc) {
  for(const auto* name:{&render,&display,&view})stamp=(stamp*1099511628211ull)^UInt64(name->GetHashCode());
  return stamp^UInt64(doc->GetOcioConfigPath().GetString().GetHashCode());
 }
+// Config source shown in the Render Settings menu (same values as ConfigSource).
+inline Int32 SourceOf(const BaseContainer& bc) {
+ const Int32 source=bc.GetInt32(ConfigSource,-1);
+ if(source>=0)return source;
+ return bc.GetFilename(ConfigFile).IsPopulated()?3:1;
+}
 inline Options Read(const BaseContainer* bc) {
  Options o; if(!bc)return Defaults(); // no Cyclex settings yet: same defaults as new Render Settings
  o.display=bc->GetBool(DisplayEnabled,true);o.tone=bc->GetBool(ToneEnabled,true);o.corrections=bc->GetBool(CorrectionsEnabled,true);
@@ -74,14 +83,17 @@ inline Options Read(const BaseContainer* bc) {
  const Int32 source=bc->GetInt32(ConfigSource,-1);
  if(source==1)o.config=CinemaConfig();
  else if(source==2)o.config=BlenderConfig();
+ else if(source==0)o.config=Filename(); // Document: a leftover custom path must not apply
  else if(source<0 && !o.config.IsPopulated())o.config=Defaults().config;
- o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);return o;
+ o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);
+ o.exposureOn=bc->GetBool(ExposureEnabled,true);o.gammaOn=bc->GetBool(GammaEnabled,true);o.saturationOn=bc->GetBool(SaturationEnabled,true);return o;
 }
 inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
  bc.SetString(DisplayName,o.displayName);bc.SetString(ViewName,o.viewName);bc.SetFilename(ConfigFile,o.config);
  bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==CinemaConfig()?1:o.config==BlenderConfig()?2:3);
  bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
+ bc.SetBool(ExposureEnabled,o.exposureOn);bc.SetBool(GammaEnabled,o.gammaOn);bc.SetBool(SaturationEnabled,o.saturationOn);
 }
 inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
  iferr_scope;
@@ -161,16 +173,24 @@ struct Snapshot {
  String summary,displayLabel,viewLabel;
  Bool ocio=false;
 };
+// Which of Exposure / Gamma / Saturation are active, e.g. "Corrections (Exposure, Saturation)".
+inline String CorrectionsText(const Options& o) {
+ if(!o.corrections)return String("Corrections OFF");
+ String list;
+ const auto add=[&](Bool on,const char* name){if(on){if(list.IsPopulated())list+=String(", ");list+=String(name);}};
+ add(o.exposureOn,"Exposure");add(o.gammaOn,"Gamma");add(o.saturationOn,"Saturation");
+ return list.IsEmpty()?String("Corrections (no active stage)"):String("Corrections (")+list+String(")");
+}
 inline void UpdateAdjustments(Snapshot& s,const Options& o) {
- s.gain=o.corrections?Pow(2.0,o.exposure):1;
- s.gamma=o.corrections?o.gamma:1;s.saturation=o.corrections?o.saturation:1;
+ s.gain=o.corrections&&o.exposureOn?Pow(2.0,o.exposure):1;
+ s.gamma=o.corrections&&o.gammaOn?o.gamma:1;s.saturation=o.corrections&&o.saturationOn?o.saturation:1;
  s.summary=String(o.display?"SDR preview | Scene Linear -> ":"Linear preview (screen clamped) | Scene Linear -> ")+
-  (o.corrections?String("Corrections"):String("Corrections OFF"))+String(" -> ")+
+  CorrectionsText(o)+String(" -> ")+
   (o.display && o.tone && s.ocio?s.viewLabel:String("Tonemap OFF"))+String(" -> ")+
   (o.display?s.displayLabel:String("Linear"));
 }
 inline String SettingsSummary(const Options& o) {
- return String("Scene Linear -> ")+(o.corrections?String("Corrections ON"):String("Corrections OFF"))+
+ return String("Scene Linear -> ")+CorrectionsText(o)+
   String(" -> ")+(o.display&&o.tone?String("OCIO view (when available)"):String("Tonemap OFF"))+
   String(" -> ")+(o.display?(o.displayName.IsPopulated()?o.displayName:String("sRGB / document display")):String("Linear"))+
   String(" | RGBA; alpha unchanged. Image layers: preview PNG only.");
