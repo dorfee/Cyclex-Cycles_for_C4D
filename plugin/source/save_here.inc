@@ -21,7 +21,7 @@ String Chain(const BaseContainer& b,const BaseContainer* common) {
   (b.GetBool(Alpha,true)?(StraightFor(b)?String("Straight RGBA"):
    (b.GetInt32(Format,FILTER_PNG)==FILTER_EXR?String("Associated RGBA (EXR convention)"):String("Associated RGBA"))):String("RGB"))+
   String(" -> ")+(b.GetInt32(Format,FILTER_PNG)==FILTER_PNG?String("PNG "):String("EXR "))+String::IntToString(b.GetInt32(Depth,16))+
-  String(" | no checker; no RenderView layers; AOV export unavailable");
+  String(" | no checker; no RenderView layers; AOV: Z-Depth only")+(b.GetBool(AovBase,false)?(b.GetInt32(AovDepthMode,DepthDistance)==DepthNormalized?String(" (normalized, _zdepth)"):String(" (distance cm, _zdepth.exr)")):String(" (off)"));
 }
 #if defined(_WIN32)
 maxon::Result<void> NativePath(const Filename& file,wchar_t (&out)[32768]) {
@@ -88,15 +88,28 @@ public:
   b.SetBool(Save,true);b.SetInt32(Format,FILTER_PNG);b.SetInt32(Depth,16);
   for(Int32 id:{Alpha,Straight,Corrections,Tone,Display})b.SetBool(id,true);
   b.SetInt32(Output,OutputAuto);
+  b.SetInt32(AovDepthMode,DepthDistance);b.SetFloat(AovDepthNear,0);b.SetFloat(AovDepthFar,10000);b.SetBool(AovDepthInvert,false);
   return true;
  }
  Bool GetDDescription(const GeListNode* node,Description* desc,DESCFLAGS_DESC& flags) const override {
   if(!node||!desc||!desc->LoadDescription(node->GetType()))return false;
   if(auto* file=desc->GetParameterI(DescID::Create(DescLevel(File)),nullptr)){file->SetBool(FILENAME_TOKENPOPUP,true);file->SetBool(FILENAME_SAVE,true);}
   for(unsigned i=0;i<aov::kCount;++i){auto item=GetCustomDataTypeDefault(DTYPE_BOOL);
-   item.SetString(DESC_NAME,String("[X] ")+String(aov::catalog[i].name)+String(" — ")+String(aov::catalog[i].requirement));
+   item.SetString(DESC_NAME,i==0?String("Z-Depth (separate file)"):String("[X] ")+String(aov::catalog[i].name)+String(" — ")+String(aov::catalog[i].requirement));
    item.SetBool(DESC_ANIMATE,false);
    if(!desc->SetParameter(DescID::Create(DescLevel(AovBase+Int32(i),DTYPE_BOOL,0)),item,DescID::Create(DescLevel(AovGroup))))return false;}
+  {
+   // Z-depth options right after the catalog checkbox group (dynamic, no .res IDs).
+   auto mode=GetCustomDataTypeDefault(DTYPE_LONG);mode.SetString(DESC_NAME,String("Z-Depth Mode"));mode.SetBool(DESC_ANIMATE,false);
+   BaseContainer cycle;cycle.SetString(DepthDistance,String("Distance (scene cm, EXR32, background 0)"));cycle.SetString(DepthNormalized,String("Normalized 0..1 (Near/Far, beauty format, background 1)"));
+   mode.SetContainer(DESC_CYCLE,cycle);
+   if(!desc->SetParameter(DescID::Create(DescLevel(AovDepthMode,DTYPE_LONG,0)),mode,DescID::Create(DescLevel(AovGroup))))return false;
+   for(Int32 id:{AovDepthNear,AovDepthFar}){auto range=GetCustomDataTypeDefault(DTYPE_REAL);range.SetString(DESC_NAME,String(id==AovDepthNear?"Z-Depth Near":"Z-Depth Far"));
+    range.SetInt32(DESC_UNIT,DESC_UNIT_METER);range.SetFloat(DESC_MIN,0);range.SetBool(DESC_ANIMATE,false);
+    if(!desc->SetParameter(DescID::Create(DescLevel(id,DTYPE_REAL,0)),range,DescID::Create(DescLevel(AovGroup))))return false;}
+   auto invert=GetCustomDataTypeDefault(DTYPE_BOOL);invert.SetString(DESC_NAME,String("Z-Depth Invert (near = white)"));invert.SetBool(DESC_ANIMATE,false);
+   if(!desc->SetParameter(DescID::Create(DescLevel(AovDepthInvert,DTYPE_BOOL,0)),invert,DescID::Create(DescLevel(AovGroup))))return false;
+  }
   flags|=DESCFLAGS_DESC::LOADED;return SUPER::GetDDescription(node,desc,flags);
  }
  Bool GetDParameter(const GeListNode* node,const DescID& id,GeData& data,DESCFLAGS_GET& flags) const override {
@@ -107,13 +120,15 @@ public:
  }
  Bool GetDEnabling(const GeListNode* node,const DescID& id,const GeData&,DESCFLAGS_ENABLE,const BaseContainer*) const override {
   if(!node)return false;const Int32 key=id[0].id;
-  if(key==Summary||key==Dither||key==PostEffects||(key>=AovBase&&key<AovBase+Int32(aov::kCount)))return false;
+  if(key==Summary||key==Dither||key==PostEffects||(key>AovBase&&key<AovBase+Int32(aov::kCount)))return false;
   const auto& b=static_cast<const BaseVideoPost*>(node)->GetDataInstanceRef();
   if(key==Save)return true;
   if(!b.GetBool(Save,true))return false;
   // Straight also shapes the RGB file when only Separate Alpha is written.
   if(key==Straight)return (b.GetBool(Alpha,true)||b.GetBool(Separate,false))&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
   if(key==Tone||key==Display)return OutputMode(b)==OutputDisplay;
+  if(key==AovDepthMode)return b.GetBool(AovBase,false);
+  if(key==AovDepthNear||key==AovDepthFar||key==AovDepthInvert)return b.GetBool(AovBase,false)&&b.GetInt32(AovDepthMode,DepthDistance)==DepthNormalized;
   return true;
  }
  Bool RenderEngineCheck(const BaseVideoPost*,Int32 renderer) const override{return renderer==kCinecyclesRendererId;}
@@ -131,7 +146,7 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
  const auto& b=effect->GetDataInstanceRef();
  if(vps->net||region)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here currently requires a local full frame; disable the effect for Region/Team Render."));
  if(b.GetBool(Dither)||b.GetBool(PostEffects))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Dithering and RenderView Post Effects are not connected yet."));
- for(unsigned i=0;i<aov::kCount;++i)if(b.GetBool(AovBase+Int32(i)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("AOV export is not connected: ")+String(aov::catalog[i].name));
+ for(unsigned i=1;i<aov::kCount;++i)if(b.GetBool(AovBase+Int32(i)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("AOV export is not connected: ")+String(aov::catalog[i].name));
  out.format=b.GetInt32(Format,FILTER_PNG);out.depth=b.GetInt32(Depth,16);
  if(!((out.format==FILTER_PNG&&(out.depth==8||out.depth==16))||(out.format==FILTER_EXR&&(out.depth==16||out.depth==32))))
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Select PNG8/16 or EXR16/32 explicitly."));
@@ -151,6 +166,15 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
  if(out.separate) {
   out.alphaFile=out.file;out.alphaFile.SetSuffix(String());out.alphaFile.SetFile(out.alphaFile.GetFileString()+(out.format==FILTER_PNG?String("_alpha.png"):String("_alpha.exr")));
   if(GeFExist(out.alphaFile)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Separate alpha file exists; enable Overwrite explicitly."));
+ }
+ out.zdepth=b.GetBool(AovBase,false);
+ if(out.zdepth) {
+  out.zMode=b.GetInt32(AovDepthMode,DepthDistance)==DepthNormalized?DepthNormalized:DepthDistance;
+  out.zNear=b.GetFloat(AovDepthNear,0);out.zFar=b.GetFloat(AovDepthFar,10000);out.zInvert=b.GetBool(AovDepthInvert,false);
+  if(out.zMode==DepthNormalized&&!(out.zFar>out.zNear))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Z-Depth Far must be greater than Near."));
+  const Bool exr=out.zMode==DepthDistance||out.format==FILTER_EXR;
+  out.zFile=out.file;out.zFile.SetSuffix(String());out.zFile.SetFile(out.zFile.GetFileString()+(exr?String("_zdepth.exr"):String("_zdepth.png")));
+  if(GeFExist(out.zFile)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Z-Depth file exists; enable Overwrite explicitly."));
  }
  if(effective.GetBool(RDATA_SAVEIMAGE)) {
   const auto native=effective.GetFilename(RDATA_PATH);
@@ -221,6 +245,31 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
  }
 #endif
+ if(job.zdepth) {
+  // Z-depth AOV: Cycles camera z (worker metres, first sample, background 0).
+  if(job.rawDepth.GetCount()!=Int(w)*h)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("No complete Z-depth plane from the worker."));
+  maxon::BaseArray<Float32> plane;plane.Resize(Int(w)*h) iferr_return;
+  const Float range=job.zFar-job.zNear;
+  for(Int i=0;i<plane.GetCount();++i) {
+   const Float metres=job.rawDepth[i];
+   if(job.zMode==DepthDistance){plane[i]=Float32(metres*100.0);continue;} // scene cm (C4D units)
+   Float n=metres>0?(metres*100.0-job.zNear)/range:1.0; // background = far
+   n=n<0?0:(n>1?1:n);plane[i]=Float32(job.zInvert?1-n:n);
+  }
+  const Bool exr=job.zMode==DepthDistance||job.format==FILTER_EXR;
+  Filename zTemporary=job.zFile;zTemporary.SetSuffix(String());zTemporary.SetFile(zTemporary.GetFileString()+String("_cyclex_part")+(exr?String(".exr"):String(".png")));
+  finally {if(GeFExist(zTemporary))GeFKill(zTemporary);};
+  image_output::SaveGray(plane.GetFirst(),w,h,zTemporary,exr?FILTER_EXR:FILTER_PNG,exr?32:(job.depth==8?8:16),thread) iferr_return;
+#if defined(_WIN32)
+  wchar_t zFrom[32768]{},zTo[32768]{};NativePath(zTemporary,zFrom) iferr_return;NativePath(job.zFile,zTo) iferr_return;
+  if(!MoveFileExW(zFrom,zTo,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but the Z-Depth file could not be published."));
+#else
+  char zFrom[32768]{},zTo[32768]{};NativePath(zTemporary,zFrom) iferr_return;NativePath(job.zFile,zTo) iferr_return;
+  if(renamex_np(zFrom,zTo,job.overwrite?0:RENAME_EXCL)!=0)
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but the Z-Depth file could not be published."));
+#endif
+ }
  return maxon::OK;
 }
 }

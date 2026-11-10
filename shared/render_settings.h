@@ -5,6 +5,8 @@
 namespace cinecycles::render {
 constexpr unsigned kSettingsFeature=1u<<27, kFinalFeature=1u<<28, kWindowFeature=1u<<29;
 constexpr unsigned kAuxFeature=1u<<30,kDenoiseMessage=20,kDenoiseMagic=0x314e4443;
+// Final frame carries a Z-depth plane after RGBA (frame format 3, 20 bytes per pixel).
+constexpr unsigned kDepthFeature=1u<<16;
 constexpr unsigned kSettingsField=2, kJobField=3, kVersion=1;
 static_assert(sizeof(float)==4&&sizeof(unsigned)==4&&sizeof(delta::U64)==8,"Render wire requires 32-bit floats/words and 64-bit IDs");
 enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, Count };

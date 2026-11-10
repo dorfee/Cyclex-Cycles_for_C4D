@@ -58,6 +58,12 @@ Bool ValidateAlphaBuffers(Output& o) {
   return Fail(o,"render.alpha_buffer"_s,"Missing or incompatible Float32 alpha buffer for Combined. Alpha was not silently discarded."_s);
  return true;
 }
+// Z-depth AOV plane (frame format 3): kept for Save Here, worker metres, top-down.
+bool WriteDepth(void* p,const float* plane,unsigned width,unsigned height){
+ iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
+ if(!plane||width!=o.request.width||height!=o.request.height||!o.saver.zdepth)return false;
+ o.saver.rawDepth.Resize(Int(width)*height) iferr_return;CopyMem(plane,o.saver.rawDepth.GetFirst(),Int(width)*height*sizeof(Float32));return true;
+}
 bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
  iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
  if(!pixels||width!=o.request.width||height!=o.request.height)return false;
@@ -195,7 +201,7 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
- options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;options.timeout_ms=120000;
+ options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.saver.enabled&&output.saver.zdepth){options.required_features|=render::kDepthFeature;options.depth=WriteDepth;}options.timeout_ms=120000;
  options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;
  const client::Result result=client::Run(options);
  FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);

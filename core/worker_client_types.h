@@ -26,6 +26,8 @@ using WaitChanges = void (*)(void *, unsigned);
 using Identity = void (*)(void *, const PathChar *, const char *, unsigned, unsigned);
 using Error = void (*)(void *, unsigned, const char *, unsigned);
 using AuxFrame=bool (*)(void*,const float*,const float*,unsigned,unsigned);
+// Z-depth plane (format 3, kDepthFeature): one float per pixel, top-down, worker units.
+using DepthFrame=bool (*)(void*,const float*,unsigned,unsigned);
 using EndRevision=bool (*)(void*);
 using Finished=bool (*)(void*);
 using Diagnostic = void (*)(void *, const unsigned char *, unsigned);
@@ -55,6 +57,7 @@ struct Options
 	unsigned required_features=0;
 	bool final_scene=false;
 	AuxFrame auxiliary=nullptr;
+	DepthFrame depth=nullptr;
 	EndRevision end_revision=nullptr;
 	Finished finished=nullptr;
 	Applied applied = nullptr;

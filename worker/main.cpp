@@ -160,8 +160,8 @@ struct Job {
   std::atomic<bool> final_written{false};
   std::thread thread;
   Bytes pixels;
-  cinecycles::worker::PassBuffer pass,net_albedo,net_normal;
-  bool collect_aux=false;
+  cinecycles::worker::PassBuffer pass,net_albedo,net_normal,zdepth;
+  bool collect_aux=false,want_depth=false,collect_depth=false; // want_depth: negotiated kDepthFeature (Final)
   std::atomic<std::uint64_t> generation{0};
   std::atomic<unsigned> samples{0};
   bool progressive = false;
@@ -246,6 +246,14 @@ class FrameOutput final : public ccl::OutputDriver {
         if(!(channel?job.net_normal:job.net_albedo).Update(x,y,w,h,flipped)){job.fail("Internal denoise pass tile bounds");return false;}
       }
     }
+    if(job.collect_depth){
+      std::vector<float> z(size_t(w)*h),flipped(z.size());
+      if(!tile.get_pass_pixels("cyclex_depth",1,z.data())){if(final){job.fail("Z-depth pass unavailable");return false;}}
+      else{
+        for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*w,z.data()+size_t(h-1-row)*w,size_t(w)*sizeof(float));
+        if(!job.zdepth.Update(x,y,w,h,flipped)){job.fail("Z-depth pass tile bounds");return false;}
+      }
+    }
     if(!job.pass.Update(x,y,w,h,top)){job.fail("Pass buffer tile update failed");return false;}
     if(!job.progressive){auto image=job.pass.Snapshot();job.pixels.resize(image.pixels.size()*sizeof(float));std::memcpy(job.pixels.data(),image.pixels.data(),job.pixels.size());}
     // OutputDriver has now published a rendered pass. Small interactive jobs
@@ -285,6 +293,8 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     const auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
     job.collect_aux=request.route==cinecycles::render::TeamSingleFrame&&settings.b(cinecycles::render::Denoise);
     if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
+    job.collect_depth=job.want_depth && !job.collect_aux; // Z-depth AOV: local Final only (frame format 3)
+    if(job.collect_depth && !job.zdepth.Reset(width,height,1))throw std::bad_alloc();
     ccl::DeviceInfo denoise_device=devices.front();
 #if defined(__APPLE__)
     // As Blender: OIDN on the render device when it supports it (Metal), else on the CPU.
@@ -399,6 +409,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       auto* a=session.scene->create_node<ccl::Pass>();a->set_name(ccl::ustring("net_albedo"));a->set_type(ccl::PASS_DENOISING_ALBEDO);a->set_mode(ccl::PassMode::NOISY);
       auto* n=session.scene->create_node<ccl::Pass>();n->set_name(ccl::ustring("net_normal"));n->set_type(ccl::PASS_DENOISING_NORMAL);n->set_mode(ccl::PassMode::NOISY);
     }
+    if(job.collect_depth && created){auto* z=session.scene->create_node<ccl::Pass>();z->set_name(ccl::ustring("cyclex_depth"));z->set_type(ccl::PASS_DEPTH);}
     session.set_output_driver(ccl::make_unique<FrameOutput>(job, width, height));
     ccl::BufferParams buffer;
     buffer.width=buffer.window_width=width;buffer.height=buffer.window_height=height;
@@ -512,6 +523,7 @@ int main(int argc, char** argv) {
         std::memcpy(job.pixels.data(),snapshot.pixels.data(),job.pixels.size());
       }
       if(job.collect_aux){auto a=job.net_albedo.Snapshot(),n=job.net_normal.Snapshot();const size_t bytes=a.pixels.size()*sizeof(float),rgba=job.pixels.size();job.pixels.resize(rgba+bytes*2);std::memcpy(job.pixels.data()+rgba,a.pixels.data(),bytes);std::memcpy(job.pixels.data()+rgba+bytes,n.pixels.data(),bytes);}
+      if(job.collect_depth){auto z=job.zdepth.Snapshot();const size_t bytes=z.pixels.size()*sizeof(float),rgba=job.pixels.size();job.pixels.resize(rgba+bytes);std::memcpy(job.pixels.data()+rgba,z.pixels.data(),bytes);}
       ++frame_sequence;
       trace_bytes("frame",job.pixels);
       void* view=mapping.create(pipe,frame_sequence,job.pixels.size());
@@ -521,7 +533,7 @@ int main(int argc, char** argv) {
       Bytes frame(48+name.size()+(job.progressive?12:0)+(job.incremental?16:0));
       p::WriteU64LE(revision,frame,0); p::WriteU64LE(frame_sequence,frame,8);
       p::WriteU32LE(width,frame,16); p::WriteU32LE(height,frame,20);
-      p::WriteU32LE(width*16,frame,24); p::WriteU32LE(job.collect_aux?2:1,frame,28);
+      p::WriteU32LE(width*16,frame,24); p::WriteU32LE(job.collect_aux?2:(job.collect_depth?3:1),frame,28);
       p::WriteU64LE(job.pixels.size(),frame,32); p::WriteU32LE(1,frame,40);
       p::WriteU32LE(static_cast<std::uint32_t>(name.size()),frame,44);
       std::memcpy(frame.data()+48,name.data(),name.size());
@@ -658,7 +670,8 @@ int main(int argc, char** argv) {
         if (!p::EncodeHandshake({1,1,device_features | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
         if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0) | (material_images?d::material::kImageFeature:0) | (material_graph?d::material::kContextFeature | d::material::kChannelFeature | d::material::kLayerFeature | ((handshake.payload.features&d::material::kPbrFeature)?d::material::kPbrFeature:0):0),ack,4);
         if(incremental) p::WriteU32LE(p::ReadU32LE(ack,4)|d::kFeature|(uv_attributes?d::kFeatureUv:0)|(material_graph?d::material::kFeature|d::material::kContextFeature|d::material::kChannelFeature|d::material::kLayerFeature|(handshake.payload.features&d::material::kPbrFeature):0)|(object_properties?d::kFeatureObjectProperties:0)|(material_bindings?d::binding::kFeature:0)|(material_images?d::material::kImageFeature:0),ack,4);
-        p::WriteU32LE(p::ReadU32LE(ack,4)|(handshake.payload.features&(cinecycles::render::kSettingsFeature|cinecycles::render::kFinalFeature|cinecycles::render::kWindowFeature|cinecycles::render::kAuxFeature)),ack,4);
+        p::WriteU32LE(p::ReadU32LE(ack,4)|(handshake.payload.features&(cinecycles::render::kSettingsFeature|cinecycles::render::kFinalFeature|cinecycles::render::kWindowFeature|cinecycles::render::kAuxFeature|(final_model?cinecycles::render::kDepthFeature:0u))),ack,4);
+        job.want_depth=final_model && (handshake.payload.features&cinecycles::render::kDepthFeature)!=0;
         if (incremental && (handshake.payload.features & d::kFeatureParticle))
             p::WriteU32LE(p::ReadU32LE(ack,4) | d::kFeatureParticle, ack,4);
         const bool report_identity=(handshake.payload.features&cinecycles::identity::kFeature)!=0;

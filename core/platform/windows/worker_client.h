@@ -398,15 +398,15 @@ Run(const Options& initial)
 	auto ControlReply = [&](unsigned bytes) -> bool
 	{
 		if(!pause_control || !preview_control::Valid(response,bytes))return false;
-		const auto epoch=Get64(response),sequence=Get64(response+8);
+		const auto epoch=Get64(response),reply_sequence=Get64(response+8);
 		if(epoch!=control_epoch)return true; // Retired epoch cannot alter current UI.
-		if(sequence>control_sequence)return false;
-		if(sequence<control_sequence)return true; // A newer click supersedes this ACK.
+		if(reply_sequence>control_sequence)return false;
+		if(reply_sequence<control_sequence)return true; // A newer click supersedes this ACK.
 		const bool paused=Get32(response+16)!=0;
 		if(paused!=control_wanted)return false;
-		if(sequence!=control_acked)
+		if(reply_sequence!=control_acked)
 		{
-			control_acked=sequence;control_effective=paused;
+			control_acked=reply_sequence;control_effective=paused;
 			o.pause_applied(o.context,control_request);
 		}
 		return true;
@@ -575,11 +575,13 @@ Run(const Options& initial)
 				return header[6] == 10 ? Result::WorkerFailed : Result::ProtocolFailed;
 			}
 			const bool aux_frame=size>=40&&Get32(response+28)==2;
-            const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * (aux_frame?40:16);
+			const bool depth_frame = size >= 40 && Get32(response + 28) == 3;
+            const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * (aux_frame ? 40 : (depth_frame ? 20 : 16));
             if(aux_frame&&(!(agreed&render::kAuxFeature)||!o.auxiliary))return Result::ProtocolFailed;
+			if (depth_frame && (!(agreed & render::kDepthFeature) || !o.depth)) return Result::ProtocolFailed;
 			if (size < 54 || Get64(response) != o.revision || Get64(response + 8) != previous_sequence + 1 ||
 					Get32(response + 16) != o.width || Get32(response + 20) != o.height ||
-					Get32(response + 24) != o.width * 16 || Get32(response + 28) != (aux_frame?2u:1u) ||
+					Get32(response + 24) != o.width * 16 || Get32(response + 28) != (aux_frame ? 2u : (depth_frame ? 3u : 1u)) ||
 					Get64(response + 32) != expected || Get32(response + 40) != 1)
 				return Result::ProtocolFailed;
 			const unsigned name_size = Get32(response + 44);
@@ -628,6 +630,7 @@ Run(const Options& initial)
 						: o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
                 bool aux_copied=true;
                 if(aux_frame&&o.auxiliary){const auto* rgba=static_cast<const float*>(pixels);const auto count=static_cast<unsigned long long>(o.width)*o.height;aux_copied=o.auxiliary(o.context,rgba+count*4,rgba+count*7,o.width,o.height);}
+				if (depth_frame && o.depth) {const auto *rgba = static_cast<const float *>(pixels);const auto count = static_cast<unsigned long long>(o.width) * o.height;aux_copied = o.depth(o.context, rgba + count * 4, o.width, o.height);}
                 UnmapViewOfFile(pixels);
                 if(!aux_copied)return Result::FrameFailed;
 				if (!copied)

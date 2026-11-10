@@ -47,6 +47,24 @@ inline maxon::Result<void> Save(const Float32* rgba,Int32 w,Int32 h,const Filena
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cinema image encoder failed."_s);
  return maxon::OK;
 }
+// One float per pixel (e.g. Z-depth), finite values of any range; EXR32 keeps them exact.
+inline maxon::Result<void> SaveGray(const Float32* plane,Int32 w,Int32 h,const Filename& file,Int32 format,Int32 depth,BaseThread* thread) {
+ iferr_scope;
+ if(!plane||w<1||h<1)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Missing single-channel image."_s);
+ MultipassBitmap* bitmap=MultipassBitmap::Alloc(w,h,COLORMODE::GRAYf);
+ if(!bitmap)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+ finally {MultipassBitmap::Free(bitmap);};
+ maxon::BaseArray<Float32> line;line.Resize(w) iferr_return;
+ for(Int32 y=0;y<h;++y){
+  if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
+  for(Int32 x=0;x<w;++x){const Float32 v=plane[Int(y)*w+x];line[x]=(v>=-3.0e38f&&v<=3.0e38f)?v:0.0f;}
+  if(!bitmap->SetPixelCnt(0,y,w,reinterpret_cast<UChar*>(line.GetFirst()),4,COLORMODE::GRAYf,PIXELCNT::NONE))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot transfer Float32 single-channel image."_s);
+ }
+ SAVEBIT bits=SAVEBIT::GREYSCALE;if(depth==16)bits|=SAVEBIT::USE16BITCHANNELS;if(depth==32)bits|=SAVEBIT::USE32BITCHANNELS;
+ if(bitmap->Save(file,format,nullptr,bits)!=IMAGERESULT::OK)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Single-channel encoder failed."_s);
+ return maxon::OK;
+}
 inline maxon::Result<void> SaveAlpha(const Float32* rgba,Int32 w,Int32 h,const Filename& file,Int32 format,Int32 depth,BaseThread* thread) {
  iferr_scope;
  if(!rgba||w<1||h<1)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Missing alpha image."_s);
