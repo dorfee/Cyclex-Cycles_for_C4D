@@ -70,6 +70,9 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.noise"))return delta::material::NoiseTexture;
   if(asset==maxon::Id("org.cinecycles.node.voronoi"))return delta::material::VoronoiTexture;
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
+  // Ramp (Gradient + Color Ramp in one node, like Redshift Ramp) is captured by VisitRamp
+  // as a small Cycles chain; for preview/texture classification it behaves as a ramp.
+  if(asset==maxon::Id("org.cinecycles.node.ramp"))return delta::material::ColorRamp;
   if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
   if(asset==maxon::Id("org.cinecycles.node.math"))return delta::material::ScalarMath;
   if(asset==maxon::Id("org.cinecycles.node.vector_math"))return delta::material::VectorMath;
@@ -335,6 +338,7 @@ struct GraphCapture
   iferr_scope;
   if (result.pendingImages) return Spec{};
   const auto asset = Asset(node) iferr_return;
+  if (asset == maxon::Id("org.cinecycles.node.ramp")) return VisitRamp(node, outputId, inherited, role);
   UInt32 type = NodeType(asset);
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
   if (type == delta::material::ImageTexture)
@@ -691,6 +695,49 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
  const auto asset=capture.Asset(end) iferr_return;
  capture.global=capture.EffectiveContext(end,maxon::GraphNode()) iferr_return;
  UInt32 surface=0,displacement=0,volume=0;
+ // Material Output Surface (and Solo) accept a colour/value as well as a shader: like
+ // Blender, a colour wired straight to the surface renders as Emission strength 1, so
+ // an Image Texture shows its pixels unlit.
+ const auto SurfaceFrom=[&](const GraphCapture::Spec& from)->maxon::Result<UInt32>
+ {
+  iferr_scope;
+  namespace m=delta::material;
+  const UInt32 type=from.id?m::OutputType(capture.nodes[from.id-1].type,from.type):UInt32(m::Invalid);
+  if (type==m::Closure) return from.id;
+  if (type!=m::Color3 && type!=m::Scalar)
+   return RejectMaterialInput(&result.inputRejected,"Connect a Cyclex shader, colour or value output to Material Output."_s);
+  const UInt32 emission=capture.AddNode(m::Emission) iferr_return;
+  capture.VectorValue(emission,1,Vector(0),m::Color3) iferr_return;
+  capture.Scalar(emission,2,1.0) iferr_return;
+  capture.LinkTo(from.id,from.type,emission,1) iferr_return;
+  return emission;
+ };
+ // Node Editor Solo: render only the soloed node, as if it were wired to Surface.
+ maxon::NodePath soloPath;
+ owner->GetSoloNodePath(kSpace,soloPath) iferr_return;
+ if (!soloPath.IsEmpty())
+ {
+  const maxon::GraphNode solo=graph.GetNode(soloPath);
+  if (solo.IsValid() && !(solo.GetPath()==end.GetPath()))
+  {
+   const auto soloAsset=capture.Asset(solo) iferr_return;
+   if (soloAsset!=kMaterialOutput)
+   {
+    GraphCapture::Spec from;
+    if (IsCinecyclesSurface(soloAsset)) { from=capture.VisitNode(solo,maxon::Id("shader"),capture.global,1) iferr_return; }
+    else
+    {
+     maxon::GraphNode port;
+     solo.GetOutputs().GetChildren([&](const maxon::GraphNode& child)->maxon::Result<Bool>{port=child;return false;},maxon::NODE_KIND::OUTPORT) iferr_return;
+     if (!port.IsValid()) return RejectMaterialInput(&result.inputRejected,"The soloed node has no output to render."_s);
+     from=capture.Visit(port,capture.global,1) iferr_return;
+    }
+    if (result.pendingImages) return true;
+    surface=SurfaceFrom(from) iferr_return;
+    capture.Finish(surface,0) iferr_return; return true;
+   }
+  }
+ }
  if (asset==kMaterialOutput)
  {
   const auto input=end.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
@@ -706,9 +753,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   {
    const auto from=capture.Visit(wire,capture.global,1) iferr_return;
    if (result.pendingImages) return true;
-   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
-    return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
-   surface=from.id;
+   surface=SurfaceFrom(from) iferr_return;
    if (!volumeWire.IsValid() && capture.VolumeOnly(surface))
    {
     // Volume shader wired into Surface: route it to Volume (Cycles would drop it)

@@ -226,6 +226,16 @@ bool BallApplied(void*,unsigned long long epoch,unsigned long long scene,unsigne
 void BallDiagnostic(void*,const unsigned char* bytes,unsigned size){FeedbackWorkerDiagnostic(bytes,size,"Cyclex material preview");}
 maxon::Spinlock g_ballLock;
 }
+// res/preview/Shaderball.c4d keeps the render device it was saved with (OptiX on
+// Windows). On macOS that device does not exist, so the preview uses Metal; Windows
+// keeps the document's value unchanged.
+static void BallDevice(Bytes& bytes){
+#if defined(__APPLE__)
+ if(bytes.GetCount()>=24 && delta::R32(bytes.GetFirst()+20)==backend::kOptix)delta::W32(bytes.GetFirst()+20,backend::kMetal);
+#else
+ (void)bytes;
+#endif
+}
 Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*cancelled)(void*),void* owner,maxon::BaseArray<Float32>& rgba,String& error,Int32 maxSamples){
  iferr_scope_handler{error=String(err.ToString());return false;};
  // Main thread: the material clone and scene are owned here and freed there too.
@@ -288,6 +298,7 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
   if(!ok){if(error.IsEmpty())error="Material preview capture failed."_s;return false;}
   if(pending)GeSleep(20);
  }
+ BallDevice(payload);
  BallOutput output;output.cancelled=cancelled;output.owner=owner;output.rgba=&rgba;
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  // Same frame layout as the Final route (progressive): the last published frame is the result.
@@ -327,6 +338,7 @@ struct BallSession
  Float64 idleSince=0,captureMs=0,taskStart=0;
  Bool currentFull=false;   // current task was sent as a full LoadScene
  Bool left=false;          // idle extra session already removed itself from running
+ Bool cancelEnd=false;     // ended by a cancelled/superseded revision (code 9), not a failure
  // Main-thread resources: the shader ball document stays loaded for the whole session;
  // per task only its material is swapped. The capture is freed before the next one.
  BaseDocument* doc=nullptr;BaseMaterial* material=nullptr;BaseMaterial* placeholder=nullptr;
@@ -357,6 +369,22 @@ void FinishBall(maxon::StrongRef<MaterialBallTask>& task,Bool ok)
  task->ok=ok && task->rgba.GetCount()==Int(task->width)*task->height*4;
  task->Completed();
  task->done.Set(true);task=nullptr;
+}
+// A worker error ends the session, but the ball that hit it is not lost: it goes back to
+// the front of the queue and the next session (fresh worker, full scene load) renders it.
+// Before this, every ball in flight when a delta was rejected ("Stale or unknown material
+// socket delta") stayed empty until the user chose Render Material by hand.
+void RetryBall(maxon::StrongRef<MaterialBallTask>& task)
+{
+ if(!task) return;
+ if(task->cancelled.Load() || task->retries>=2 || g_balls.shutdown.Load()){FinishBall(task,false);return;}
+ if(task->inHeavyLane){task->inHeavyLane=false;maxon::ScopedLock lock(g_balls.lock);--g_balls.heavyRunning;}
+ ++task->retries;task->rgba.Reset();
+ {
+  maxon::ScopedLock lock(g_balls.lock);
+  iferr(g_balls.tasks.Insert(0,task)){task->done.Set(true);}
+ }
+ task=nullptr;
 }
 maxon::StrongRef<MaterialBallTask> PopBall()
 {
@@ -514,6 +542,7 @@ Bool CaptureBall(BallSession& s,MaterialBallTask& task)
  }
  s.captureMs+=GeGetMilliSeconds()-started;
  if(capture.GetCount()<64) return false;
+ BallDevice(capture);
  ++s.serial;
  if(s.loaded)
  {
@@ -593,9 +622,10 @@ bool SessionApplied(void* p,unsigned long long epoch,unsigned long long scene,un
 void SessionError(void* p,unsigned code,const char* text,unsigned size)
 {
  auto& s=*static_cast<BallSession*>(p);
- if(code==9) return;
- FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball worker: ")+Utf8Text(text,size));
- FinishBall(s.current,false);
+ if(code==9){s.cancelEnd=true;return;}
+ FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Shader ball worker: ")+Utf8Text(text,size)+
+  String(s.current?" (ball re-queued for a fresh worker)":""));
+ RetryBall(s.current);
 }
 void SessionProgress(void*,unsigned,unsigned,unsigned long long){}
 void RunBallSession()
@@ -629,7 +659,9 @@ void RunBallSession()
    const client::Result result=client::Run(options);
    FeedbackDeferred(FeedbackLevel::Info,"preview.material.session"_s,String("Shader ball session ended: balls=")+String::IntToString(s.rendered)+
     String(" seconds=")+String::FloatToString((GeGetMilliSeconds()-started)/1000.0)+String(" deltas=")+String::IntToString(s.deltas)+String(" capture_ms=")+String::IntToString(Int64(s.captureMs))+String(" result=")+String::IntToString(Int32(result)));
-   failures=(result==client::Result::Ok||s.rendered)?0:failures+1;
+   // A session that only ended on a cancelled revision is not broken; counting it made
+   // three quick cancels drop the whole queue (balls missing until Render Material).
+   failures=(result==client::Result::Ok||s.rendered||s.cancelEnd)?0:failures+1;
   }
   FinishBall(s.current,false);
   FreeBallResources(s);

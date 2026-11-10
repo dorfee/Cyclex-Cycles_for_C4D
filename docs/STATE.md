@@ -4,6 +4,31 @@
 приёмка — [TODO](TODO.md), будущие этапы — [ROADMAP](ROADMAP.md). Наличие кода,
 успешная сборка, установка и подтверждённый host-сценарий — разные статусы.
 
+## Слияние dev/merge в win — 2026-11-10
+
+- В рабочем дереве win объединены win 1d73833 и dev/merge b074cb5.
+  Сохранены Windows-ноды, Volume и displacement; добавлены Ramp, Surface от
+  цвета/значения, Solo и исправления превью материалов из dev/merge.
+- Конфликты описаний нодов EN/RU и захвата материала разрешены объединением
+  возможностей обеих веток. Пользователь разрешил merge-коммит, сборку и замену; публикация не выполнялась.
+- До сборки проверены исходники чтением/diff; результат сборки и установки фиксируется отдельно. Тесты не запускались.
+
+## macOS: шарики материалов, Surface ← цвет, Solo — 2026-11-09, ветка macos, без сборки
+
+- Тест пользователя (Cinema 2027, Metal) после коммитов dorfee 0ba7955/6c6aafa: шарики
+  материалов не рендерились. Журнал: "Shader ball worker: Requested render device is
+  unavailable" (result=8). Причина: res/preview/Shaderball.c4d сохранён с устройством
+  OptiX (1); на macOS его нет. Исправление (worker_bridge.cpp BallDevice): на macOS
+  OptiX в payload шарика заменяется на Metal; Windows без изменений.
+- Material Output Surface принимает цвет/значение: при захвате графа такой провод
+  превращается в Emission (сила 1), как в Blender. Чтобы Node Editor разрешил провод,
+  MaterialNodeSystem объявляет преобразование Color/Vector/Float → ShaderToken
+  (GetConversionFlags/Convert). Не проверено в Cinema.
+- Solo ноды в Node Editor: захват рендера (IPR/PV/шарик) берёт soloed-ноду вместо
+  Material Output; цвет/значение — через тот же Emission. Не проверено в Cinema.
+- Не сделано: квадратное превью вместо шарика при текстуре в Surface; объединение
+  Gradient + Color Ramp в Ramp (Source Auto/UV Map/Alt).
+
 ## Main / M9 — 2026-11-08
 
 - Пользователь сообщил, что Windows-сборка прошла отлично, и разрешил слияние.
@@ -814,3 +839,10 @@ MCP/host/render не запускались. Текущая пользовате
 - L2 RS Sun & Sky (исходники): `Orssky` переводится в Cycles Sky Texture (World) через поле LightDesc `kSky`; связанный RS Sun остаётся Cycles Sun, диск неба тогда выключен. IPR Add: Camera создаёт RS Camera, новый пункт Sun and Sky. Viewport Widget (режим по умолчанию): направление солнца = −Z объекта (как у RS Sun), меняется при вращении без полного перечитывания; Add → Sun and Sky ставит угол как у Sun.
 - Support Cyclex... (исходники): команда `kCyclexSupportCommandId` открывает https://boosty.to/dorfee/donate через `GeOpenHTML`; последний пункт меню Cyclex (после разделителя) и меню Cyclex в RenderView.
 - N9 превью материала шариком (исходники): провайдер `ShaderBallPreview` рендерит `res/preview/Shaderball.c4d` с клоном материала через `RenderMaterialBall` (worker_bridge.cpp); текстурные ноды остаются на CPU-превью, у них добавлен `ispreviewport` на основной выход.
+
+## macOS: шарики / квадрат / Ramp — исходники 2026-11-10 (не собрано)
+- Шарики материалов: отклонённый worker'ом delta или упавшая сессия больше не теряют задачу — `RetryBall` ставит её в начало очереди (до 2 повторов, новый worker); отмена сессии (код 9) не считается сбоем (`cancelEnd`). macOS: `Shaderball.c4d` сохранён с OptiX → `BallDevice` подменяет на Metal.
+- Квадратное превью: если в Surface у Material Output подключена текстурная нода, превью материала = CPU-квадрат этой текстуры (`SquareSurfaceSource` → `ViewportTextureProvider`), не шар.
+- Ramp `org.cinecycles.node.ramp` = Gradient + Color Ramp в одной ноде, как RS Ramp. Группы Input (UV Context, Source Auto/UV Map/Alt, Alt Input, Mapping = 7 типов Gradient), Adjust (Exposure, Old/New Range Min/Max, Invert), Ramp (knots). Имя «Ramp (Gradient, Color Ramp) [Cyclex]» — находится поиском по всем трём словам. Захват `VisitRamp`: Gradient Texture/Alt → MULTIPLY_ADD (`a*f+b`, только не identity) → Color Ramp; новых типов wire нет, worker не меняется. Старые Gradient/Color Ramp оставлены для старых сцен, переименованы «(legacy, use Ramp)». Default knots — общий `SeedRampKnots`.
+- Не сделано из RS Ramp: Noise Amount/Frequency, Texture Space, Load/Save Preset, конвертер RS Ramp → Cyclex Ramp.
+- 2026-11-10 доп.: Alt Input у Ramp вынесен наверх ноды (виден в Node Editor, туда подключается текстура для перекраски). Строки интерполяции knots (Smooth/Cubic/Linear/Step/Blend/Cubic Bias) с иконками Cinema `&i<id>&` (id из SDK example.nodes). macOS: worker по умолчанию ищется в `<предки плагина>/build/cycles-install-macos` и `~/Dev/Cyclex-Cycles_for_C4D/build/cycles-install-macos`; устаревший `cinecycles.ini` больше не блокирует поиск. Шарик, не полученный после 3 попыток, ставится фоновой задачей с refresh — Material Manager обновится сам.
