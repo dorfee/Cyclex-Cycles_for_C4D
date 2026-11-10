@@ -192,6 +192,32 @@ Public Developer ID/notarization и CI/удалённый Mac запуск — �
 H1 runtime не принят. H2 отдельно: evaluated render strands и Principled Hair
 Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guides или Sweep.
 
+## Приёмка 2026-11-10 (установлено: plugin 20261110-030119-611, worker 20261110-030315-212)
+
+Пользователь (Cinema 2027, сцена Downtown_Office):
+1. sRGB (M2): шарик Cyclex-test тёмно-коричневый, как файл почвы; IPR/Final с jpg/png
+   не светлее прежнего вида Cinema; Linear/Raw/ACEScg и HDRI-купол без изменений.
+2. G3a: Material Output → Displacement method True/Both на плотном меше (Subdivision
+   Surface): рельеф в IPR/Final; правка Scale/Height 5–10 раз подряд не «уплывает»
+   (нет накопления); Both = True + bump; возврат в Bump восстанавливает исходный меш.
+3. M10 Math / Vector Math: добавляются из категории Vector; режимы меняют IPR и
+   превью нода; Clamp; Vector Math выходы Vector и Value; Math → Base Color во вьюпорте.
+4. M10 Fresnel / Layer Weight / Light Path / Geometry / Object Info (категория Input):
+   Fresnel/Layer Weight → Mix Shader даёт края; Light Path Is Camera Ray прячет объект
+   от камеры, но не в отражениях; Geometry Backfacing/Normal, Object Info Random.
+5. Выключенный RS Sun & Sky / Dome не светит и не замедляет шарики (Shaderball.c4d).
+6. Старые сцены: материалы без новых нодов рендерятся как раньше.
+
+MCP (по команде, Cinema открыта):
+- Mix Color белый: `%TEMP%\q9.py` — значения factor/base/layer и связи mix_color;
+  сравнить с превью нода и evaluator (`material_viewport.inc` MixColor).
+- Feedback: нет `preview.node.skip` для math/vector_math, нет отказов
+  `Extended material ... capability` (worker MaterialNodes=5), нет `native validation` fail.
+- Шарик Cyclex-test: `%TEMP%\q14.py` → `%TEMP%\ballcheck\ball.png`, средний цвет ≈ текстуре.
+
+Не сделано: G3b adaptive subdivision (нужна передача полигонов вместо треугольников,
+subd UV/нормали), CPU-превью для нодов, зависящих от луча (показывают fallback).
+
 ## Приёмка нодов N1–N6 (не собиралось)
 
 - Сборка Plugin+Worker и shared scene_delta тест (MaterialNodesLevel2Contract) —
