@@ -1347,7 +1347,7 @@ struct DeltaScene
 					objectIds.insert(key.id);
 				else if (key.kind == d::Material)
 					materialIds.insert(key.id);
-				else if (key.kind == d::Light)
+				else if (key.kind == d::Light && !(d::R32(Data(expected,d::Light,key.id,4))==d::lighting::Dome && DarkDome(expected,key.id)))
 					lightIds.insert(key.id);
 				else if (key.kind == d::Particle)
 					particleIds.insert(key.id);

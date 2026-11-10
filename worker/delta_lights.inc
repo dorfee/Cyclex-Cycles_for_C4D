@@ -7,6 +7,10 @@ static float LightFloat(const d::Model& m,d::U64 id,unsigned offset,float fallba
 {const auto *v=m.Get(d::Light,id,d::lighting::kField);return v?d::RF(v->data()+offset):fallback;}
 static std::string LightPath(const d::Model& m,d::U64 id,unsigned field)
 {const auto *v=m.Get(d::Light,id,field);return v?std::string(reinterpret_cast<const char*>(v->data())):std::string();}
+// A Dome whose strength is zero (disabled object or Override OFF) emits nothing: no World
+// shader, Sky Texture or 1024 MIS importance map is built for it.
+static bool DarkDome(const d::Model& m,d::U64 id)
+{const auto *v=m.Get(d::Light,id,2);return v && v->size()>=12 && d::RF(v->data())==0 && d::RF(v->data()+4)==0 && d::RF(v->data()+8)==0;}
 static ccl::ustring LightColorspace(const d::Model& m,d::U64 id)
 {const unsigned c=LightWord(m,id,16,0);return c==1?ccl::u_colorspace_scene_linear_srgb:c==2?ccl::u_colorspace_scene_linear:ccl::u_colorspace_auto;}
 static ccl::Transform LightTransform(const d::Model& model,d::U64 id,unsigned type)
@@ -124,7 +128,7 @@ ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& m
  auto graph=ccl::make_unique<ccl::ShaderGraph>();ccl::ShaderOutput *combined=nullptr;
  for(const auto& [key,value]:model.fields)
  {
-  if(key.kind!=d::Light || key.field || !d::R32(value->data()) || d::R32(Data(model,d::Light,key.id,4))!=d::lighting::Dome)continue;
+  if(key.kind!=d::Light || key.field || !d::R32(value->data()) || d::R32(Data(model,d::Light,key.id,4))!=d::lighting::Dome || DarkDome(model,key.id))continue;
   const auto id=key.id;DomeNodes nodes;
   auto *background=graph->create_node<ccl::BackgroundNode>();background->set_strength(1);nodes.background=background;
   nodes.tint=graph->create_node<ccl::VectorMathNode>();nodes.tint->set_math_type(ccl::NODE_VECTOR_MATH_MULTIPLY);
@@ -193,7 +197,7 @@ void World(ccl::Scene& scene,const d::Model& model)
 {
  d::U64 hash=14695981039346656037ull;unsigned count=0;
  for(const auto& [key,value]:model.fields)
-  if(key.kind==d::Light && !key.field && d::R32(value->data()) && d::R32(Data(model,d::Light,key.id,4))==d::lighting::Dome)
+  if(key.kind==d::Light && !key.field && d::R32(value->data()) && d::R32(Data(model,d::Light,key.id,4))==d::lighting::Dome && !DarkDome(model,key.id))
   {
    ++count;unsigned char identity[8];d::W64(identity,key.id);hash=d::Hash(identity,8,hash);
    for(unsigned f:{2u,5u,6u,7u,11u,d::lighting::kField,d::lighting::kImage,d::lighting::kSky})if(const auto *p=model.Get(d::Light,key.id,f))hash=d::Hash(p->data(),unsigned(p->size()),hash);
