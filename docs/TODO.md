@@ -192,7 +192,7 @@ Public Developer ID/notarization и CI/удалённый Mac запуск — �
 H1 runtime не принят. H2 отдельно: evaluated render strands и Principled Hair
 Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guides или Sweep.
 
-## Приёмка 2026-11-10 (установлено: plugin 20261110-030119-611, worker 20261110-030315-212)
+## Приёмка 2026-11-10 (установлено: plugin+worker 20261110-031040-334)
 
 Пользователь (Cinema 2027, сцена Downtown_Office):
 1. sRGB (M2): шарик Cyclex-test тёмно-коричневый, как файл почвы; IPR/Final с jpg/png
@@ -207,6 +207,10 @@ Chiang/Huang, attrs/intercept/random/root-tip; не подменять их guid
    от камеры, но не в отражениях; Geometry Backfacing/Normal, Object Info Random.
 5. Выключенный RS Sun & Sky / Dome не светит и не замедляет шарики (Shaderball.c4d).
 6. Старые сцены: материалы без новых нодов рендерятся как раньше.
+7. V1 объём: куб с Material Output → Volume = Principled Volume (Density 1–10) — туман
+   внутри куба, Surface не подключён → прозрачная граница; Volume Scatter + Absorption
+   через Add Shader; Emission/Blackbody (Temperature 1500–6000 K) светятся; Volume Bounces
+   в настройках влияют; объём в шарике Material Manager.
 
 MCP (по команде, Cinema открыта):
 - Mix Color белый: `%TEMP%\q9.py` — значения factor/base/layer и связи mix_color;
