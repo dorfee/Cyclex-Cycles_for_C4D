@@ -1064,6 +1064,9 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		}
 		if(++_retries<=3) return maxon::OK; // stage stays 1: the next poll re-adopts or re-queues
 		BallDiag("empty after retries (task never ok, no cached ball)",_graph!=nullptr,_size,_progressive);
+		// Keep one background ball in flight: when it lands, Completed() re-requests the
+		// thumbnail (Update -> cache hit), so the Material Manager fills in by itself.
+		if(_graph!=nullptr) SubmitBackgroundBall(_graph,_size,_stamp,true);
 		_stage=2;_final=true;
 		return maxon::OK;
 	}
