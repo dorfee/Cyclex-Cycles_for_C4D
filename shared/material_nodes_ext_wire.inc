@@ -3,12 +3,13 @@
 // adapters only; no new closure, noise kernel or renderer implementation.
 constexpr unsigned kNodesExtension = 1, kRampSamples = 256, kRampBytes = kRampSamples * 16;
 inline bool IsPrincipled(unsigned type) { return type == Principled || type == PrincipledExtended; }
-inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= ObjectInfo; }
+inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= VolumeAbsorption; }
 // MaterialNodes=2 adds Gradient Texture; =3 the Displacement root with its method
 // word (Bump/True/Both); =4 Math and Vector Math;
-// =5 Fresnel, Layer Weight, Light Path, Geometry, Object Info. A worker
+// =5 Fresnel, Layer Weight, Light Path, Geometry, Object Info; =6 volume output and
+// Principled Volume / Volume Scatter / Volume Absorption. A worker
 // reports its highest level; a level-1 worker never receives level-2 node types.
-inline unsigned NodesLevel(unsigned type) { return type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
+inline unsigned NodesLevel(unsigned type) { return type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
 inline unsigned NodesCapability(const char *p, unsigned n)
 {
  const char token[] = "MaterialNodes=";
@@ -38,6 +39,10 @@ inline unsigned NewParameterCount(unsigned type)
   case Fresnel:return 2;         // IOR, Normal (unlinked: Cycles shading normal)
   case LayerWeight:return 2;     // Blend, Normal
   case LightPath:case GeometryInfo:case ObjectInfo:return 0; // outputs only
+  case VolumeOutput:return 0;    // closure input only (Closure1), third graph root
+  case PrincipledVolume:return 9; // Color, Density, Anisotropy, Absorption Color, Emission Strength/Color, Blackbody Intensity/Tint, Temperature
+  case VolumeScatter:return 3;   // Color, Density, Anisotropy (Henyey-Greenstein)
+  case VolumeAbsorption:return 2; // Color, Density
   default:return 0;
  }
 }
@@ -66,6 +71,8 @@ inline unsigned NewParameterType(unsigned type,unsigned socket)
  if(type==ScalarMath)return socket>=4?Word:Scalar;
  if(type==VectorMath)return socket<=3?Vector3:(socket==4?Scalar:Word);
  if(type==Fresnel || type==LayerWeight)return socket==1?Scalar:Vector3;
+ if(type==PrincipledVolume)return socket==1 || socket==4 || socket==6 || socket==8?Color3:Scalar;
+ if(type==VolumeScatter || type==VolumeAbsorption)return socket==1?Color3:Scalar;
  return Invalid;
 }
 inline const char *NewParameterName(unsigned type,unsigned socket)
@@ -91,13 +98,18 @@ inline const char *NewParameterName(unsigned type,unsigned socket)
  if(type==VectorMath){const char *names[]={"Vector1","Vector2","Vector3","Scale","math_type"};return names[socket-1];}
  if(type==Fresnel)return socket==1?"IOR":"Normal";
  if(type==LayerWeight)return socket==1?"Blend":"Normal";
+ if(type==PrincipledVolume){const char *names[]={"Color","Density","Anisotropy","Absorption Color","Emission Strength","Emission Color","Blackbody Intensity","Blackbody Tint","Temperature"};return names[socket-1];}
+ if(type==VolumeScatter){const char *names[]={"Color","Density","Anisotropy"};return names[socket-1];}
+ if(type==VolumeAbsorption)return socket==1?"Color":"Density";
  return nullptr;
 }
 inline bool NewColorParameter(unsigned type,unsigned socket)
 {
  return (type==PrincipledExtended && socket==29) ||
   ((type==Translucent || type==Glass || type==Toon) && socket==1) ||
-  (type==Metallic && socket<=2);
+  (type==Metallic && socket<=2) ||
+  (type==PrincipledVolume && (socket==1 || socket==4 || socket==6 || socket==8)) ||
+  ((type==VolumeScatter || type==VolumeAbsorption) && socket==1);
 }
 inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char *p,unsigned n)
 {
@@ -129,6 +141,12 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   else if(type==Metallic&&socket==9){if(v<1 || v>100)return false;}
   else if(type==Displacement || type==ScalarMath || type==VectorMath){if(v < -1e9f || v>1e9f)return false;}
   else if(type==Fresnel){if(v<0 || v>1000)return false;}
+  else if(type==PrincipledVolume || type==VolumeScatter || type==VolumeAbsorption) {
+   const bool anisotropy=(type!=VolumeAbsorption && socket==3);
+   if(anisotropy){if(v<-1 || v>1)return false;}
+   else if(type==PrincipledVolume && socket==7){if(v<0 || v>1)return false;}
+   else if(v<0 || v>1e9f)return false; // density, emission strength, temperature (K)
+  }
   else if(type==NoiseTexture || type==VoronoiTexture) {
    if(v<0 || v>1e6f)return false;
    if(socket==3&&v>15)return false;

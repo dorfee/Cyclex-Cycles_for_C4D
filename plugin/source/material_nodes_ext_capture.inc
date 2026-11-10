@@ -20,6 +20,9 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::VectorMath){const char *p[]={"vector1","vector2","vector3","scale","operation"};return p[socket-1];}
  if(type==m::Fresnel)return socket==1?"ior":"normal";
  if(type==m::LayerWeight)return socket==1?"blend":"normal";
+ if(type==m::PrincipledVolume){const char *p[]={"color","density","anisotropy","absorption_color","emission_strength","emission_color","blackbody_intensity","blackbody_tint","temperature"};return p[socket-1];}
+ if(type==m::VolumeScatter){const char *p[]={"color","density","anisotropy"};return p[socket-1];}
+ if(type==m::VolumeAbsorption)return socket==1?"color":"density";
  return "factor";
 }
 // Pinned Cycles NodeMathType order; the wire word is the native enum value.
@@ -52,6 +55,8 @@ static Float ExtraDefault(UInt32 type,UInt32 socket)
   case m::VectorMath:return socket==4?1:0; // Scale 1
   case m::Fresnel:return socket==1?1.5:0;
   case m::LayerWeight:return socket==1?.5:0;
+  case m::PrincipledVolume:return socket==2?1:(socket==9?1000:0); // density 1, temperature 1000 K
+  case m::VolumeScatter:case m::VolumeAbsorption:return socket==2?1:0;
   default:return 0;
  }
 }
@@ -61,6 +66,8 @@ static Vector ExtraVectorDefault(UInt32 type,UInt32 socket)
  switch(type) {
   case m::PrincipledExtended:return socket==19?Vector(1,.2,.1):(socket==29?Vector(1):Vector(0));
   case m::Translucent:case m::Toon:return socket==1?Vector(.8):Vector(0);
+  case m::PrincipledVolume:return socket==1?Vector(.5):((socket==6 || socket==8)?Vector(1):Vector(0));
+  case m::VolumeScatter:case m::VolumeAbsorption:return socket==1?Vector(.8):Vector(0);
   case m::Glass:return socket==1?Vector(1):Vector(0);
   case m::Metallic:
    if(socket==1)return Vector(.617,.577,.540);

@@ -86,6 +86,16 @@ static void MaterialNodesLevel2Contract()
  Require(m::OutputType(m::ObjectInfo,1)==m::Color3 && std::string(m::OutputName(m::ObjectInfo,5))=="Random" && std::string(m::OutputName(m::LayerWeight,1))=="Facing","Object Info/Layer Weight outputs changed");
  unsigned char ior[20]{};d::W64(ior,generation);d::W32(ior+8,m::Scalar);d::WF(ior+16,1.45f);
  Require(m::ValidParameter(m::Fresnel,1,ior,20,generation) && m::InputType(m::Fresnel,2)==m::Vector3,"Fresnel IOR/Normal rejected");
+ // V1 volume: VolumeOutput is the third root, consumes one closure, feeds only the shader.
+ auto volumeOnly=Graph({m::Transparent,m::VolumeOutput,m::PrincipledVolume},{{3,0,2,1}});
+ Require(m::ValidGraph(volumeOnly.data(),unsigned(volumeOnly.size())) && m::VolumeRoot(volumeOnly.data())==2,"volume root rejected");
+ auto volumeEmpty=Graph({m::Transparent,m::VolumeOutput},{});
+ Require(!m::ValidGraph(volumeEmpty.data(),unsigned(volumeEmpty.size())),"empty VolumeOutput accepted");
+ auto twoVolumes=Graph({m::Transparent,m::VolumeOutput,m::VolumeOutput,m::VolumeScatter},{{4,0,2,1},{4,0,3,1}});
+ Require(!m::ValidGraph(twoVolumes.data(),unsigned(twoVolumes.size())),"two volume roots accepted");
+ Require(m::NodesLevel(m::PrincipledVolume)==6 && m::NewColorParameter(m::PrincipledVolume,4) && !m::NewColorParameter(m::PrincipledVolume,2),"volume level/colors changed");
+ unsigned char aniso[20]{};d::W64(aniso,generation);d::W32(aniso+8,m::Scalar);d::WF(aniso+16,-.5f);
+ Require(m::ValidParameter(m::VolumeScatter,3,aniso,20,generation),"negative volume anisotropy rejected");
 }
 static void MaterialNodesContract()
 {

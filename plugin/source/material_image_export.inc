@@ -78,6 +78,9 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.light_path"))return delta::material::LightPath;
   if(asset==maxon::Id("org.cinecycles.node.geometry"))return delta::material::GeometryInfo;
   if(asset==maxon::Id("org.cinecycles.node.object_info"))return delta::material::ObjectInfo;
+  if(asset==maxon::Id("org.cinecycles.node.principled_volume"))return delta::material::PrincipledVolume;
+  if(asset==maxon::Id("org.cinecycles.node.volume_scatter"))return delta::material::VolumeScatter;
+  if(asset==maxon::Id("org.cinecycles.node.volume_absorption"))return delta::material::VolumeAbsorption;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -524,6 +527,7 @@ struct GraphCapture
   UInt32 out=0;
   if(type==delta::material::ScalarMath)return Spec{id,0}; // single Value output ("result")
   if(type==delta::material::VectorMath)return Spec{id,outputId==maxon::Id("value")?1u:0u}; // "vector" | "value"
+  if(type>=delta::material::PrincipledVolume && type<=delta::material::VolumeAbsorption)return Spec{id,0}; // "volume" closure
   if(type>=delta::material::Fresnel && type<=delta::material::ObjectInfo)
   {
    // M10 utility outputs in the wire order of material_graph_wire.h OutputName.
@@ -620,13 +624,14 @@ struct GraphCapture
    MarkRole(link.from,link.output,inputRole,visited);
   }
  }
- maxon::Result<void> Finish(UInt32 surface, UInt32 displacement = 0)
+ maxon::Result<void> Finish(UInt32 surface, UInt32 displacement = 0, UInt32 volume = 0)
  {
   iferr_scope;
   for (auto& entry:entries) entry.role=0;
   UInt32 visited[delta::material::kMaxId+1]{};
   MarkRole(surface,0,1,visited);
   if (displacement) MarkRole(displacement,0,2,visited); // Height is data, not color.
+  if (volume) MarkRole(volume,0,1,visited);
   for (const auto& entry : entries) if (entry.image>=0)
   {
    auto& image=result.images[entry.image];
@@ -638,7 +643,7 @@ struct GraphCapture
   }
   // Coverage-only use may leave the RGB sampler unused. Keep canonical IDs but
   // omit unreachable nodes, values and paths from the accepted portable graph.
-  Bool live[delta::material::kMaxId+1]{}; live[surface]=true; if (displacement) live[displacement]=true;
+  Bool live[delta::material::kMaxId+1]{}; live[surface]=true; if (displacement) live[displacement]=true; if (volume) live[volume]=true;
   for (Int pass=0;pass<nodes.GetCount();++pass)
    for (const auto& link:links) if (live[link.target]) live[link.from]=true;
   for (Int i=links.GetCount()-1;i>=0;--i) { if (!live[links[i].target]) { links.Erase(i) iferr_return; } }
@@ -671,17 +676,40 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
  GraphCapture capture(result); capture.document=doc; capture.paths=paths;
  const auto asset=capture.Asset(end) iferr_return;
  capture.global=capture.EffectiveContext(end,maxon::GraphNode()) iferr_return;
- UInt32 surface=0,displacement=0;
+ UInt32 surface=0,displacement=0,volume=0;
  if (asset==kMaterialOutput)
  {
   const auto input=end.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
   const auto wire=ImageSource(input,&result.inputRejected) iferr_return;
-  if (!wire.IsValid()) return RejectMaterialInput(&result.inputRejected,"Material Output requires a Surface connection."_s);
-  const auto from=capture.Visit(wire,capture.global,1) iferr_return;
-  if (result.pendingImages) return true;
-  if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
-   return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
-  surface=from.id;
+  // V1: Volume -> VolumeOutput root (Closure1). A volume-only material gets a white
+  // Transparent surface: the mesh is just the boundary of the medium (Cycles behaviour
+  // for an unconnected Surface with a connected Volume).
+  const auto volumePort=end.GetInputs().FindChild(maxon::Id("volume")) iferr_return;
+  maxon::GraphNode volumeWire;
+  if (volumePort.IsValid()) { volumeWire=ImageSource(volumePort,&result.inputRejected) iferr_return; }
+  if (!wire.IsValid() && !volumeWire.IsValid()) return RejectMaterialInput(&result.inputRejected,"Material Output requires a Surface or Volume connection."_s);
+  if (wire.IsValid())
+  {
+   const auto from=capture.Visit(wire,capture.global,1) iferr_return;
+   if (result.pendingImages) return true;
+   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
+    return RejectMaterialInput(&result.inputRejected,"Connect a supported Cyclex Shader output to Material Output."_s);
+   surface=from.id;
+  }
+  else
+  {
+   surface=capture.AddNode(delta::material::Transparent) iferr_return;
+   capture.VectorValue(surface,1,Vector(1),delta::material::Color3) iferr_return;
+  }
+  if (volumeWire.IsValid())
+  {
+   const auto from=capture.Visit(volumeWire,capture.global,1) iferr_return;
+   if (result.pendingImages) return true;
+   if (!from.id || delta::material::OutputType(capture.nodes[from.id-1].type,from.type)!=delta::material::Closure)
+    return RejectMaterialInput(&result.inputRejected,"Connect a Cyclex Volume shader to Material Output Volume."_s);
+   volume=capture.AddNode(delta::material::VolumeOutput) iferr_return;
+   capture.LinkTo(from.id,from.type,volume,1) iferr_return;
+  }
   // N6/G3: Displacement height -> native Displacement node (Bump/True/Both), only when connected.
   const auto heightPort=end.GetInputs().FindChild(maxon::Id("displacement")) iferr_return;
   maxon::GraphNode heightWire;
@@ -710,5 +738,5 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
   if (result.pendingImages) return true;
   surface=from.id;
  }
- capture.Finish(surface,displacement) iferr_return; return true;
+ capture.Finish(surface,displacement,volume) iferr_return; return true;
 }

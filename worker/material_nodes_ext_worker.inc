@@ -20,6 +20,10 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::LightPath:return graph.create_node<ccl::LightPathNode>();
   case d::material::GeometryInfo:return graph.create_node<ccl::GeometryNode>();
   case d::material::ObjectInfo:return graph.create_node<ccl::ObjectInfoNode>();
+  case d::material::VolumeOutput:return graph.create_node<ccl::AddClosureNode>(); // Closure1 -> shader output Volume
+  case d::material::PrincipledVolume:return graph.create_node<ccl::PrincipledVolumeNode>();
+  case d::material::VolumeScatter:return graph.create_node<ccl::ScatterVolumeNode>();
+  case d::material::VolumeAbsorption:return graph.create_node<ccl::AbsorptionVolumeNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -43,6 +47,10 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::LightPath:return node->type==ccl::LightPathNode::get_node_type();
   case d::material::GeometryInfo:return node->type==ccl::GeometryNode::get_node_type();
   case d::material::ObjectInfo:return node->type==ccl::ObjectInfoNode::get_node_type();
+  case d::material::VolumeOutput:return node->type==ccl::AddClosureNode::get_node_type();
+  case d::material::PrincipledVolume:return node->type==ccl::PrincipledVolumeNode::get_node_type();
+  case d::material::VolumeScatter:return node->type==ccl::ScatterVolumeNode::get_node_type();
+  case d::material::VolumeAbsorption:return node->type==ccl::AbsorptionVolumeNode::get_node_type();
   default:return false;
  }
 }

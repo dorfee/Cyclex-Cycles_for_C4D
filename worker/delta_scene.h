@@ -345,6 +345,9 @@ struct DeltaScene
 		// MaterialNodes=3: the validated single Displacement root; Shader method Bump/True/Both.
 		if (const unsigned displacement = d::material::DisplacementRoot(p))
 			graph.connect(nodes.at(displacement)->output("Displacement"), graph.output()->input("Displacement"));
+		// MaterialNodes=6: the validated single VolumeOutput root (AddClosure, Closure1 only).
+		if (const unsigned volume = d::material::VolumeRoot(p))
+			graph.connect(nodes.at(volume)->output("Closure"), graph.output()->input("Volume"));
 	}
 	static void SetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket, const unsigned char *p)
 	{
@@ -1538,8 +1541,10 @@ struct DeltaScene
 			}
 			const unsigned surface = d::R32(p + 12), displacement = d::material::DisplacementRoot(p);
 			ccl::ShaderOutput *wantedDisplacement = displacement ? h.nodes.at(displacement)->output("Displacement") : nullptr;
+			const unsigned volumeRoot = d::material::VolumeRoot(p);
+			ccl::ShaderOutput *wantedVolume = volumeRoot ? h.nodes.at(volumeRoot)->output("Closure") : nullptr;
 			if (h.editable->output()->input("Surface")->link != h.nodes.at(surface)->output(d::material::OutputName(d::material::TypeOf(p, surface))) ||
-					h.editable->output()->input("Volume")->link || h.editable->output()->input("Displacement")->link != wantedDisplacement ||
+					h.editable->output()->input("Volume")->link != wantedVolume || h.editable->output()->input("Displacement")->link != wantedDisplacement ||
 					h.submittedHash != hash)
 				return fail("submitted material/surface", id);
 		}

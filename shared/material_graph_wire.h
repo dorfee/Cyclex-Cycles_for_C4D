@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
 inline unsigned Field(unsigned node, unsigned socket)
@@ -100,6 +100,7 @@ inline const char *ParameterName(unsigned type, unsigned socket)
 inline unsigned InputType(unsigned type, unsigned socket)
 {
  if(type==PrincipledExtended && socket<=17)return InputType(Principled,socket);
+ if(type==VolumeOutput)return socket==1?Closure:Invalid;
  if(IsNewNode(type)) {
   const unsigned t=ParameterType(type,socket);
   return t==Word || t==FloatTable ? Invalid : t;
@@ -120,6 +121,7 @@ inline unsigned InputType(unsigned type, unsigned socket)
 inline const char *InputName(unsigned type, unsigned socket)
 {
  if(type==PrincipledExtended && socket<=17)return InputName(Principled,socket);
+ if(type==VolumeOutput)return socket==1?"Closure1":nullptr;
  if(IsNewNode(type))return ParameterName(type,socket);
 	if (type == Principled && socket == 10) return "Normal";
 	if (type == ImageTexture && socket == 6) return "Vector";
@@ -141,6 +143,7 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
  if(type==LightPath)return output<15?Scalar:Invalid;
  if(type==GeometryInfo)return output<6?Vector3:(output==6?Scalar:Invalid);
  if(type==ObjectInfo)return output==0?Vector3:(output==1?Color3:(output<6?Scalar:Invalid));
+ if(type==VolumeOutput || type==PrincipledVolume || type==VolumeScatter || type==VolumeAbsorption)return output==0?Closure:Invalid;
  if(IsNewNode(type))return output==0?Closure:Invalid;
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
 	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
@@ -170,6 +173,8 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==LightPath){const char *n[]={"Is Camera Ray","Is Shadow Ray","Is Diffuse Ray","Is Glossy Ray","Is Singular Ray","Is Reflection Ray","Is Transmission Ray","Is Volume Scatter Ray","Ray Length","Ray Depth","Diffuse Depth","Glossy Depth","Transparent Depth","Transmission Depth","Portal Depth"};return output<15?n[output]:"";}
  if(type==GeometryInfo){const char *n[]={"Position","Normal","Tangent","True Normal","Incoming","Parametric","Backfacing"};return output<7?n[output]:"";}
  if(type==ObjectInfo){const char *n[]={"Location","Color","Alpha","Object Index","Material Index","Random"};return output<6?n[output]:"";}
+ if(type==VolumeOutput)return "Closure";
+ if(type==PrincipledVolume || type==VolumeScatter || type==VolumeAbsorption)return "Volume";
  if(IsNewNode(type))return "BSDF";
 	if (type == ImageTexture) return output == 1 ? "Alpha" : "Color";
 	if (type == MixColor) return "Color";
@@ -206,6 +211,14 @@ inline unsigned DisplacementRoot(const unsigned char *p)
 		if (R32(p + kHeader + i * kNode + 4) == Displacement) { if (found) return ~0u; found = R32(p + kHeader + i * kNode); }
 	return found;
 }
+// V1: the one optional VolumeOutput node is the third graph root (shader output Volume).
+inline unsigned VolumeRoot(const unsigned char *p)
+{
+	unsigned found = 0;
+	for (unsigned i = 0; i < R32(p + 4); ++i)
+		if (R32(p + kHeader + i * kNode + 4) == VolumeOutput) { if (found) return ~0u; found = R32(p + kHeader + i * kNode); }
+	return found;
+}
 inline bool HasImages(const unsigned char *p)
 {
 	for (unsigned i = 0; i < R32(p + 4); ++i)
@@ -238,6 +251,8 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 	if (OutputType(TypeOf(p, surface)) != Closure) return false;
 	const unsigned displacement = DisplacementRoot(p);
 	if (displacement == ~0u) return false;
+	const unsigned volume = VolumeRoot(p);
+	if (volume == ~0u) return false;
 	const unsigned firstLink = kHeader + nodes * kNode;
 	unsigned previousTarget = 0;
 	for (unsigned i = 0; i < links; ++i)
@@ -248,6 +263,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 				!socket || socket >= kSocketStride) return false;
 		if(R32(p)==5 && TypeOf(p,to)==Principled && socket>10)return false;
 		if(TypeOf(p,from)==Displacement)return false; // Only the shader output consumes it.
+		if(TypeOf(p,from)==VolumeOutput)return false; // Only the shader output consumes it.
 		const unsigned input = InputType(TypeOf(p, to), socket), target = Field(to, socket);
 		const unsigned output = OutputType(TypeOf(p, from), R32(link + 4));
 		const bool numeric = (input == Scalar || input == Color3) && (output == Scalar || output == Color3);
@@ -276,6 +292,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 			}
 			if (TypeOf(p, id) == AddClosure && inputs != 2) return false;
 			if (TypeOf(p, id) == MixClosure && closureInputs != 2) return false;
+			if (TypeOf(p, id) == VolumeOutput && closureInputs != 1) return false;
 			if ((TypeOf(p, id) == RgbToBw || TypeOf(p, id) == RgbSplit) && inputs != 1) return false;
 			if (ready) { done[id] = true; ++completed; progress = true; }
 		}
@@ -284,6 +301,7 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 	if (completed != nodes) return false;
 	reachable[surface] = true;
 	if (displacement) reachable[displacement] = true;
+	if (volume) reachable[volume] = true;
 	for (unsigned pass = 0; pass < nodes; ++pass)
 		for (unsigned j = 0; j < links; ++j)
 		{
