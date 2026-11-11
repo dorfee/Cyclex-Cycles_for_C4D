@@ -1411,6 +1411,7 @@ ExportSnapshot(BaseDocument *document,
 		"Cyclex snapshot: uniform Principled, native diffuse/emission and Polygon Selection. Image Texture is supported by incremental IPR; legacy offline snapshots still need the separate material adapter. Automatic PBR/Reflectance applies to incremental IPR. Point-light intensity remains approximate."_s);
 	return true;
 }
+#include "scene_events.inc"  // SP1: Event-driven updates (must be before scene_incremental.inc)
 #include "scene_incremental.inc"
 #include "final_capture.inc"
 }

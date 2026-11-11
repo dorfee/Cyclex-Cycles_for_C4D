@@ -2488,6 +2488,9 @@ struct IncrementalScene
 		initialized = true;
 		return Flush();
 	}
+
+	// SP1: Event-driven updates state
+	IncrementalSceneEventDriven events;
 };
 
 // Host-side gate runs on scratch objects before enabling local geometry. It
