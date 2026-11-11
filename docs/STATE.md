@@ -4,7 +4,8 @@
 
 - Ручные замеры пользователя, A_light, Live IPR (анализатор d2_trace.py). Билд 004817 (база): observe→queued p95 102 мс, →ACK p95 147, frame→commit p95 178, drag 16–32 кадра/2 с, простой ~1,8 read barrier/с. Билд 011134-022 (опрос Observe 15/250 мс): 114 / 154 / 177 мс, drag 10–32, простой ~1,9/с — без улучшения. Причина: барьеры дают страховочный аудит раз в 500 мс в scene_incremental.inc (CheckRoot/Structure/lastWalk), а не частота Observe.
 - Source (не собран): правка Observe откачена; добавлен IncrementalScene::auditMs и SetIncrementalAuditInterval; PreviewDialog ставит 500 мс после EVMSG_CHANGE/ASYNCEDITORMOVE или при зажатой мыши и 2,5 с в простое. Риск: правка без EVMSG_CHANGE появится с задержкой до 2,5 с. План SP1 (EXECUTIONFLAGS/MSG_SCENE hook) не реализован: такого API в SDK нет, scene_events.inc остаётся заглушкой.
-- Установлен 011134-022 (с неэффективной правкой Observe). Сравнение с U-Render пользователь счёл бесполезным и не требует.
+- Билд 014905-689 (аудит 500 мс/2,5 с; коммит 98ba70a), установлен, ручной прогон пользователя, трейс 87708-226924562: observe→queued p95 100 мс, →ACK p95 135, frame→commit p95 176, drag 7–29 кадров/2 с; read barriers в простое ~0,4/с (13 за ~34 с, было ~1,8/с). material_capture в простое остаётся ~0,5/с — не устранён. Цели observe→queued <50 мс и frame→commit <150 мс не достигнуты.
+- Ветка SP1 закрыта по решению пользователя (2026-11-12). Сравнение с U-Render пользователь счёл бесполезным и не требует.
 
 ## Save Here — 2026-11-11, folder and baked-output profile source fixes; runtime open
 
