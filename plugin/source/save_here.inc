@@ -339,8 +339,8 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
   const String prefix=tokenName?String():converted.GetFileString()+String("_");
   Filename folder=converted.GetDirectory();
   if(!folder.IsPopulated())folder=vps->doc->GetDocumentPath();
-  Filename target=folder;
-  target.SetFile(prefix+digits+(out.format==FILTER_PNG?String(".png"):String(".exr")));
+  // Append to the directory. SetFile() would replace its last component (renhrere).
+  const Filename target=folder+(prefix+digits+(out.format==FILTER_PNG?String(".png"):String(".exr")));
   out.file=Canonical(target,vps->doc->GetDocumentPath()) iferr_return;
   if(!GeFExist(out.file.GetDirectory(),true)&&!GeFCreateDirRec(out.file.GetDirectory()))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here: cannot create output folder: ")+out.file.GetDirectory().GetString());
   if(GeFExist(out.file)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output exists; enable Overwrite Existing Files explicitly."));
@@ -390,9 +390,15 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
   if(job.separate&&GeFExist(alphaTemporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary alpha already exists."));
   Bool ownAlpha=false;
   finally {if(GeFExist(temporary))GeFKill(temporary);if(ownAlpha&&GeFExist(alphaTemporary))GeFKill(alphaTemporary);};
+  // The shared IPR converter has already baked the view into these pixels.
+  // Tag their output display space, not the scene-to-display view transform.
+  // For Scene Linear, MakeSceneLinear sets displayProfile to the rendering space.
+  // Skip embedding if the profile is itself a display/view transform; the encoder rejects those.
+  maxon::ColorProfile outputProfile=job.look->displayProfile;
+  if(outputProfile && outputProfile.IsOcioDisplayViewTransform())outputProfile=maxon::ColorProfile();
   Bool profileAttached=false;
-  image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),job.look->viewProfile,thread,&profileAttached) iferr_return;
-  if(job.look->viewProfile&&!profileAttached)
+  image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),outputProfile,thread,&profileAttached) iferr_return;
+  if(outputProfile&&!profileAttached)
    FeedbackDeferred(FeedbackLevel::Warning,String("save_here.profile"),String("The encoder did not accept the output color profile (")+job.look->displayLabel+
     String("); pixels are written in that space without an embedded profile: ")+job.file.GetString());
   if(job.separate){ownAlpha=true;image_output::SaveAlpha(job.raw.GetFirst(),w,h,alphaTemporary,job.format,job.depth,thread) iferr_return;}

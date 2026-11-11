@@ -1,5 +1,19 @@
 # Текущее состояние — 2026-11-11
 
+## SP1 baseline и аудит read barrier — 2026-11-12, source подготовлен, не собран
+
+- Ручные замеры пользователя, A_light, Live IPR (анализатор d2_trace.py). Билд 004817 (база): observe→queued p95 102 мс, →ACK p95 147, frame→commit p95 178, drag 16–32 кадра/2 с, простой ~1,8 read barrier/с. Билд 011134-022 (опрос Observe 15/250 мс): 114 / 154 / 177 мс, drag 10–32, простой ~1,9/с — без улучшения. Причина: барьеры дают страховочный аудит раз в 500 мс в scene_incremental.inc (CheckRoot/Structure/lastWalk), а не частота Observe.
+- Source (не собран): правка Observe откачена; добавлен IncrementalScene::auditMs и SetIncrementalAuditInterval; PreviewDialog ставит 500 мс после EVMSG_CHANGE/ASYNCEDITORMOVE или при зажатой мыши и 2,5 с в простое. Риск: правка без EVMSG_CHANGE появится с задержкой до 2,5 с. План SP1 (EXECUTIONFLAGS/MSG_SCENE hook) не реализован: такого API в SDK нет, scene_events.inc остаётся заглушкой.
+- Установлен 011134-022 (с неэффективной правкой Observe). Сравнение с U-Render пользователь счёл бесполезным и не требует.
+
+## Save Here — 2026-11-11, folder and baked-output profile source fixes; runtime open
+
+- Read-only MCP Cinema 2027, Countdown-cx.c4d: Save Here ON, File=./renhrere/$prj, OutputMatch, Tone/Display ON. Existing Feedback resolves ACES 2.0 / sRGB, tone=on, but writes <project>/0000.exr. Document itself uses Basic colour management.
+- Folder source fix: append frame filename with Filename operator+; SetFile on GetDirectory() replaced the last directory component. No build/install/render/tests performed.
+- Existing Save Here EXR read directly (ZIP Float32): centre RGB=(0.740677,1.640185,0.609983), matching Cinema's decoded values and close to native EXR=(0.738281,1.638672,0.609375). User reports missing tone mapping. This is evidence of the symptom, not proof whether OCIO conversion or encoding loses the view. Pixel conversion/encoder isolation still requires an explicitly authorized diagnostic test.
+- Colour source fix: Save Here still uses the shared IPR Look converter, but now tags converted pixels with displayProfile instead of the composite viewProfile. MakeSceneLinear supplies its rendering-space profile through the same field. The encoder rejects a display/view transform as the profile of already baked pixels. This removes an incorrect profile assignment; whether it fully resolves the reported EXR mismatch remains unverified. No build/install/test/render run.
+- Corrected render.color_path text: native PV receives linear corrections and separate view/display profiles; it does not receive a baked view. Scene settings were not changed.
+
 ## IPR panel polish — 2026-11-11, source only
 
 - Build 20261111-001652-757-plugin failed before linking: missing Cinema namespace qualifiers for file-selection/Undo enums, enum IDs passed where tab drawing requires Vector, and ShiftClick() was private. These source errors have now been corrected; no rebuild or tests have run.

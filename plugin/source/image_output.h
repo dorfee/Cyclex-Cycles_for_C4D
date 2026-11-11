@@ -13,6 +13,10 @@ inline maxon::Result<void> Save(const Float32* rgba,Int32 w,Int32 h,const Filena
  if(!rgba||w<1||h<1||Int64(w)*h>16777216 ||
     !((format==FILTER_PNG&&(depth==8||depth==16)) || (format==FILTER_EXR&&(depth==16||depth==32))))
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Unsupported image extent, format or depth."_s);
+ // A display/view transform is a processor, not the color space of baked pixels.
+ // Passing it as IMAGE profile lets downstream color conversion undo the view.
+ if(profile && profile.IsOcioDisplayViewTransform())
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Baked output requires its display color-space profile, not an OCIO view transform."_s);
  AutoAlloc<BaseBitmap> bitmap;
  if(!bitmap||bitmap->Init(w,h,96)!=IMAGERESULT::OK)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
  BaseBitmap* coverage=alpha?bitmap->AddChannel(true,straight):nullptr;

@@ -106,6 +106,7 @@ struct IncrementalScene
 	UInt32 lastDocumentStamp = 0;
 	BaseTime lastTime;
 	UInt64 lastWalk = 0;
+	UInt64 auditMs = 500; // Recovery audit period; the dialog stretches it while the scene is idle.
 	maxon::BaseArray<MaterialSource> materials;
 	maxon::BaseArray<MaterialImagePath> imagePaths; // One resolver cache per IPR epoch, no repeated filesystem lookup during polling.
 	maxon::HashMap<BaseList2D *, Int> rootLookup, materialLookup;
@@ -2087,7 +2088,7 @@ struct IncrementalScene
 		Bool lightPending=root.lightState.pending;
         for(const auto& generated:root.generatedLights)lightPending=lightPending||generated.lightState.pending;
         if (!forceDataCapture && !lightPending && root.initialized && !root.waitingCache && dataStamp == root.dataStamp && object->GetType() != Ofpgroup &&
-			GetTickCount64() - root.lastDataCheck < 500)
+			GetTickCount64() - root.lastDataCheck < auditMs)
 		{
 			root.lastCheck = GetTickCount64();
 			++stats.checked;
@@ -2395,7 +2396,7 @@ struct IncrementalScene
 			return true;
 		const UInt64 now = GetTickCount64();
 		++stats.polls;
-		if (full || now - lastStructure >= 500 ||
+		if (full || now - lastStructure >= auditMs ||
 				hierarchyDirty != document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY | HDIRTYFLAGS::MATERIAL))
 			{ Structure() iferr_return; }
 		CameraFields() iferr_return;
@@ -2406,7 +2407,7 @@ struct IncrementalScene
 		// Editor camera remains outside this guard. Periodic recovery polling also
 		// catches node-graph edits which do not propagate a DATA stamp reliably.
 		if (!full && documentStamp == lastDocumentStamp && time == lastTime && dynamicRoots.IsEmpty() && recentRoots.IsEmpty() &&
-				now - lastWalk < 400)
+				now - lastWalk < auditMs - 100)
 		{
 			PollMaterials(now, false) iferr_return;
 			return Flush();
@@ -2491,6 +2492,7 @@ struct IncrementalScene
 
 	// SP1: Event-driven updates state
 	IncrementalSceneEventDriven events;
+	UInt32 lastExecutionFlags = 0;
 };
 
 // Host-side gate runs on scratch objects before enabling local geometry. It
@@ -2779,6 +2781,12 @@ IncrementalStats
 GetIncrementalStats(const IncrementalScene *state)
 {
 	return state ? state->stats : IncrementalStats{};
+}
+void
+SetIncrementalAuditInterval(IncrementalScene *state, UInt32 milliseconds)
+{
+	if (state)
+		state->auditMs = milliseconds < 200 ? 200 : milliseconds;
 }
 
 Bool

@@ -1180,6 +1180,7 @@ class PreviewDialog final : public GeDialog
 	preview::PresentationBudget _displayBudget;
 	Bool _reloadRequested = false, _suppressFrames = false, _finalCamera = false;
 	Bool _notificationDirty = false;
+	UInt64 _lastNotifyMs = 0;
 	volatile cxplat::Atomic64 _wantedRevision = 0;
 	UInt64 _revision = 0;
 	Bool _inTick = false, _capturing = false;
@@ -2575,6 +2576,11 @@ class PreviewDialog final : public GeDialog
 		if (_monitor)
 		{
 			ReadCamera(active, active->GetRenderBaseDraw(), false);
+			// SP1: the recovery audit (500 ms, one StopDrawViewsThread barrier per pass) only matters
+			// after an edit. Native change notifications or a held mouse keep it at 500 ms; an idle
+			// scene backs off to 2.5 s. Edits that raise no EVMSG_CHANGE appear after at most that delay.
+			const Bool recentEdit = _notificationDirty || MouseHeld() || now - _lastNotifyMs < 3000;
+			SetIncrementalAuditInterval(_incremental, recentEdit ? 500 : 2500);
 			const IncrementalStats before = GetIncrementalStats(_incremental);
 			String error;
 			if (!PollIncrementalScene(_incremental, active, _width, _height, _finalCamera, error, motionOnly))
@@ -3379,6 +3385,7 @@ public:
 		if ((id == EVMSG_CHANGE || id == EVMSG_ASYNCEDITORMOVE) && CheckCoreMessage(message))
 		{
 			_notificationDirty = true;
+			_lastNotifyMs = cxplat::NowMilliseconds();
             SetTimer(20); // Shared color settings may change while the worker is idle.
 			Trace(id == EVMSG_CHANGE ? kTraceCoreChange : kTraceCoreMove);
 			if (id == EVMSG_ASYNCEDITORMOVE)

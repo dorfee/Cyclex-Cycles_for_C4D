@@ -45,6 +45,9 @@ cinema::String
 IncrementalCameraLabel(const IncrementalScene *scene);
 IncrementalStats
 GetIncrementalStats(const IncrementalScene *scene);
+// Period of the recovery audit (read barrier + structure/data re-check); 500 ms while editing, longer when idle.
+void
+SetIncrementalAuditInterval(IncrementalScene *scene, cinema::UInt32 milliseconds);
 }
 
 namespace cinecycles

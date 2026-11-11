@@ -98,6 +98,8 @@ straight helper; output view is applied once by the respective public SDK path.
 
 ## Cyclex Save Here — перенесён в Render Settings Cyclex (source 2026-11-10, не собрано)
 
+Source fix 2026-11-11 (unbuilt): preserve the full resolved directory by appending the frame filename with Filename operator+. Calling SetFile on GetDirectory() replaces the last directory component and drops renhrere from ./renhrere/$prj. OCIO view selection in Feedback is configuration evidence, not file pixel verification; Save Here bake requires runtime acceptance.
+
 Save Here больше не отдельный VideoPost (ID 1987654362 и ресурс vpcyclexsavehere
 удалены; сохранённые сцены со старым эффектом не мигрируются — новый плагин).
 Это первая вкладка «Save Here» самого узла Cyclex (CC_TAB_SAVEHERE 4007, группа
@@ -108,6 +110,8 @@ Default Save = OFF (путь не задан). Prepare читает сам уз�
 (GeFCreateDirRec); `ren/$prj` → `ren/0001.exr`; литерное имя `shot` → `shot_0001.exr`;
 номер кадра 4 цифры; расширение по Format. Компрессия EXR (Zips/ZIP/PIZ/DWAB…) в
 публичном SDK не найдена (нет ключа для BaseBitmap::Save) — не реализована.
+Source fix 2026-11-11 (unbuilt): Match RenderView uses the same resolved Look converter as IPR. After conversion, the encoder receives Snapshot::displayProfile (the output color space), never Snapshot::viewProfile (the scene-to-display processor). Scene Linear keeps its rendering-space profile via MakeSceneLinear. image_output::Save rejects IsOcioDisplayViewTransform profiles at this baked-pixel boundary. No manual view override is required for saving; parity with IPR is pending an authorized runtime check.
+
 Renderer preflight делает owned Look snapshot на main/no-draw; frame callback
 копирует raw associated Float32 RGBA. Файл кодируется после успешного worker Run,
 а не при progressive updates и не из Draw. Нет зависимости от открытого IPR.
