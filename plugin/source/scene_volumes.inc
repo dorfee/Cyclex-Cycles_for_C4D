@@ -44,7 +44,7 @@ maxon::Result<void> CollectVolumes(BaseObject* first,const Matrix& parent,maxon:
  }
  return maxon::OK;
 }
-maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp)
+maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp,Bool fullPrecision)
 {
  iferr_scope;
  namespace f=delta::volumes;
@@ -82,7 +82,7 @@ maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp)
   if(duplicate){skip(name,"repeats a grid name of this object"_s);continue;}
   const maxon::Volume volume(grid);
   // Vectors are only available as Float; scalars as FP16, the precision Cycles keeps on the device.
-  const maxon::BaseArray<UInt32> nano=maxon::VolumeToolsInterface::GetNanoVDBCopy(volume,vector?maxon::NANOVDBPRECISION::FLOAT:maxon::NANOVDBPRECISION::FP16) iferr_return;
+  const maxon::BaseArray<UInt32> nano=maxon::VolumeToolsInterface::GetNanoVDBCopy(volume,(vector||fullPrecision)?maxon::NANOVDBPRECISION::FLOAT:maxon::NANOVDBPRECISION::FP16) iferr_return;
   const UInt64 nanoBytes=UInt64(nano.GetCount())*4;
   if(nanoBytes<f::kMinGridBytes||memcmp(nano.GetFirst(),"NanoVDB",7)){skip(name,"did not convert to NanoVDB"_s);continue;}
   const Int at=bytes.GetCount();
@@ -120,11 +120,21 @@ maxon::Result<void> VolumeFields(Root& root,BaseObject* object,const Inherited& 
  if(!delta::ValidScalar({root.id,delta::Object,1},matrix,48))
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Volume: invalid object transform."_s);
  const UInt64 material=MaterialId(inheritance.material) iferr_return;
- // Data/cache dirty covers edits; the frame covers Pyro and VDB sequences.
+ // Cyclex Object Tag Volume group (defaults when absent or disabled): Blender volume render settings.
+ const BaseTag* tag=object->GetTag(kCinecyclesObjectTagId);
+ const Bool useTag=tag&&tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED,true);
+ const BaseContainer empty;const BaseContainer& settings=useTag?tag->GetDataInstanceRef():empty;
+ const Float step=settings.GetFloat(CC_OBJECT_VOLUME_STEP,0)*kScale,clipping=settings.GetFloat(CC_OBJECT_VOLUME_CLIPPING,.001);
+ const Bool objectSpace=settings.GetInt32(CC_OBJECT_VOLUME_SPACE,CC_OBJECT_VOLUME_SPACE_OBJECT)==CC_OBJECT_VOLUME_SPACE_OBJECT;
+ const Bool fullPrecision=settings.GetInt32(CC_OBJECT_VOLUME_PRECISION,CC_OBJECT_VOLUME_PRECISION_HALF)==CC_OBJECT_VOLUME_PRECISION_FULL;
+ UChar volumeSettings[16]{};PutFloat(volumeSettings,step);PutFloat(volumeSettings+4,clipping);delta::W32(volumeSettings+8,objectSpace?1:0);
+ if(!f::ValidSettings(volumeSettings,16))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Volume: step size must be 0..1e6 m and clipping 0..1."_s);
+ // Data/cache dirty covers edits; the frame covers Pyro and VDB sequences. Precision changes the payload.
  UInt64 stamp=UInt64(object->GetDirty(DIRTYFLAGS::DATA))|(UInt64(object->GetDirty(DIRTYFLAGS::CACHE))<<32);
  stamp=stamp*1099511628211ull^UInt64(document->GetTime().GetFrame(document->GetFps())+(1<<30));
+ stamp=stamp*1099511628211ull^(fullPrecision?2u:1u);
  if(force||root.volumeStamp!=stamp||root.cacheDirty!=object->GetDirty(DIRTYFLAGS::CACHE))
-  {VolumeGrids(root,object,stamp) iferr_return;}
+  {VolumeGrids(root,object,stamp,fullPrecision) iferr_return;}
  if(!root.volumeOn)return maxon::OK; // no renderable grid (diagnosed) or cache not built yet
  UChar binding[8];delta::W64(binding,material);Add({root.id,delta::Volumes,f::Material},binding,8) iferr_return;
  Add({root.id,delta::Volumes,f::Transform},matrix,48) iferr_return;
@@ -132,6 +142,7 @@ maxon::Result<void> VolumeFields(Root& root,BaseObject* object,const Inherited& 
  UChar props[16];delta::W32(props,inheritance.visible&&!inheritance.layerExcluded&&!state.excluded?1:0);
  delta::W32(props+4,state.rays);delta::W32(props+8,state.holdout?1:0);delta::W32(props+12,state.passId);
  Add({root.id,delta::Volumes,f::Properties},props,16) iferr_return;
+ Add({root.id,delta::Volumes,f::Settings},volumeSettings,16) iferr_return;
  Word(delta::Volumes,root.id,0,1) iferr_return;root.volumeKnown=true;root.volumeMaterial=material;
  return maxon::OK;
 }

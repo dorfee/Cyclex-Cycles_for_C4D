@@ -75,11 +75,11 @@ static void VolumeTransform(openvdb::GridBase& grid,const unsigned char* record,
  xf->postMult(m);
  grid.setTransform(xf);
 }
-void VolumeGrid(ccl::Scene& scene,VolumeHandle& h,openvdb::GridBase::ConstPtr grid,const std::string& name,ccl::AttributeStandard standard,bool vector)
+void VolumeGrid(ccl::Scene& scene,VolumeHandle& h,openvdb::GridBase::ConstPtr grid,const std::string& name,ccl::AttributeStandard standard,bool vector,float clipping)
 {
  ccl::Attribute* attr=standard!=ccl::ATTR_STD_NONE?h.volume->attributes.add(standard,ccl::ustring(name)):
   h.volume->attributes.add(ccl::ustring(name),vector?ccl::TypeVector:ccl::TypeFloat,ccl::ATTR_ELEMENT_VOXEL);
- std::unique_ptr<ccl::ImageLoader> loader=std::make_unique<ccl::VDBImageLoader>(grid,name,0.001f);
+ std::unique_ptr<ccl::ImageLoader> loader=std::make_unique<ccl::VDBImageLoader>(grid,name,clipping);
  ccl::ImageParams params;
  attr->data_voxel_for_write()=scene.image_manager->add_image(std::move(loader),params,false);
  ++h.attributes;
@@ -98,10 +98,13 @@ void Volumes(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d:
   ccl::array<ccl::Node*> shaders;shaders.push_back_slow(shader);shader->tag_used(&scene);
   h.volume->set_used_shaders(shaders);h.volume->tag_update(&scene,false);
  }
- if(created||Changed(previous,model,d::Volumes,id,f::Geometry)) {
+ const auto* settings=Data(model,d::Volumes,id,f::Settings);const float clipping=d::RF(settings+4);
+ // Clipping is baked by VDBImageLoader into the NanoVDB copy, so it reloads the grids too.
+ if(created||Changed(previous,model,d::Volumes,id,f::Geometry)||Changed(previous,model,d::Volumes,id,f::Settings)) {
 #if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
   openvdb::initialize();
   h.volume->clear(true);h.attributes=0;
+  h.volume->set_step_size(d::RF(settings));h.volume->set_object_space(d::R32(settings+8)!=0);
   const auto* p=Data(model,d::Volumes,id,f::Geometry);
   const unsigned count=d::R32(p+4);size_t cursor=f::kHeader;
   openvdb::GridBase::ConstPtr firstScalar;bool density=false;
@@ -117,14 +120,14 @@ void Volumes(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d:
    if(!note.empty())std::cerr<<"Cyclex [!] volume "<<id<<" grid '"<<name<<"': "<<note<<"\n";
    ccl::AttributeStandard standard=ccl::Attribute::name_standard(name.c_str());
    if(standard<ccl::ATTR_STD_VOLUME_DENSITY||standard>ccl::ATTR_STD_VOLUME_VELOCITY_Z)standard=ccl::ATTR_STD_NONE;
-   VolumeGrid(scene,h,grid,name,standard,vector);
+   VolumeGrid(scene,h,grid,name,standard,vector,clipping);
    density=density||standard==ccl::ATTR_STD_VOLUME_DENSITY;
    if(scalar&&!firstScalar)firstScalar=grid;
   }
   // Volume Builder grids carry user names; the first scalar grid also feeds "density" so the
   // default Principled Volume shows it. Documented rule, reported once per upload.
   if(!density&&firstScalar) {
-   VolumeGrid(scene,h,firstScalar,"density",ccl::ATTR_STD_VOLUME_DENSITY,false);
+   VolumeGrid(scene,h,firstScalar,"density",ccl::ATTR_STD_VOLUME_DENSITY,false,clipping);
    std::cerr<<"Cyclex [i] volume "<<id<<": no grid named 'density'; the first scalar grid is also used as density\n";
   }
   h.volume->tag_update(&scene,true);++volumeUploads;
@@ -159,7 +162,9 @@ bool ValidateVolumes(const ccl::Scene& scene,const d::Model& model,std::string& 
      h.object->get_tfm()!=Tfm(Data(model,d::Volumes,key.id,d::volumes::Transform))||
      h.object->get_visibility()!=(d::R32(props)?RayVisibility(d::R32(props+4)):0)||
      h.object->get_use_holdout()!=bool(d::R32(props+8))||h.object->get_pass_id()!=int(d::R32(props+12))||
-     h.volume->get_used_shaders().size()!=1||h.volume->get_used_shaders()[0]!=shader)
+     h.volume->get_used_shaders().size()!=1||h.volume->get_used_shaders()[0]!=shader||
+     h.volume->get_step_size()!=d::RF(Data(model,d::Volumes,key.id,d::volumes::Settings))||
+     h.volume->get_object_space()!=(d::R32(Data(model,d::Volumes,key.id,d::volumes::Settings)+8)!=0))
    {error="Native volume binding/transform/properties/shader mismatch";return false;}
  }
  if(count!=volumes.size()){error="Native volume entity count mismatch";return false;}return true;

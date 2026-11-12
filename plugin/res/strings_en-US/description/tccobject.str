@@ -63,4 +63,14 @@ STRINGTABLE tccobject
  CC_OBJECT_CURVES_ROOT_UV "Root UV (Hair, for image textures)";
  CC_OBJECT_CURVES_STRAND_COLOR "Strand Colour (Hair Material gradient)";
  CC_OBJECT_CURVES_NOTE "Strand colour: Strand Colour node";
+ CC_OBJECT_GROUP_VOLUME "Volume";
+ CC_OBJECT_VOLUME_STEP "Step Size (0 = Auto)";
+ CC_OBJECT_VOLUME_CLIPPING "Clipping";
+ CC_OBJECT_VOLUME_SPACE "Step Space";
+ CC_OBJECT_VOLUME_SPACE_OBJECT "Object";
+ CC_OBJECT_VOLUME_SPACE_WORLD "World";
+ CC_OBJECT_VOLUME_PRECISION "Precision";
+ CC_OBJECT_VOLUME_PRECISION_HALF "Half (FP16)";
+ CC_OBJECT_VOLUME_PRECISION_FULL "Full (Float)";
+ CC_OBJECT_VOLUME_NOTE "Grids: Volume Attribute node";
 }

@@ -71,7 +71,10 @@ GenerateHair result и материалы/UV не следует выводит�
 `Kind=9 Volumes`, named capability `VolumeDesc=1` (worker объявляет только при сборке Cycles
 с `WITH_OPENVDB`+`WITH_NANOVDB`; иначе клиент отказывает адресно до рендера). Поля как у
 Curves: 0 Present U32; 1 Geometry; 2 Material U64; 3 Transform 48B (Mg объекта, прежний
-метрический контракт Object); 4 Properties 16B (visible/rays/holdout/pass ID).
+метрический контракт Object); 4 Properties 16B (visible/rays/holdout/pass ID); 5 Settings 16B
+(step size Float32 м, 0 = авто по вокселю; clipping Float32 0..1 для VDBImageLoader; object space U32; reserved0).
+Settings берутся из группы Volume тега Cyclex (Step Size, Clipping, Step Space Object/World, Precision
+Half/Full — precision действует только в плагине на GetNanoVDBCopy); без тега: 0 / 0.001 / Object / Half.
 
 Geometry: header 16B version1/grid_count(1..64)/0/0 U32, затем на грид запись 128B и NanoVDB:
 +0 nano_bytes U32 (≥672, кратно 4), +4 channels 1|3, +8/+12 reserved0, +16 Float32 3x4
@@ -96,5 +99,5 @@ Bbox Cinema сравнивается с bbox NanoVDB: при зеркале по
 (density/temperature attributes). Principled Volume в материалах теперь читает атрибуты
 `density`/`temperature` (умолчания Blender); на mesh без гридов это ничего не меняет.
 Нода Volume Attribute (MaterialNodes=9) читает стандартные гриды density/color/flame/heat/temperature/velocity.
-Не подключено: velocity/motion blur, step size/clipping/Object space в UI, произвольное имя грида в ноде,
+Не подключено: velocity/motion blur, произвольное имя грида в ноде,
 Cloner/Instance объёмов, NET/Team Render ассеты, macOS worker.

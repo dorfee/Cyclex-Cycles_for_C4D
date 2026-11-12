@@ -38,7 +38,12 @@ static void VolumesContract()
  auto set=[&](unsigned field,d::Bytes bytes){model.fields[{11,d::Volumes,field}]=std::make_shared<const d::Bytes>(std::move(bytes));};
  set(0,Word(1));set(v::Geometry,data);d::Bytes material(8);d::W64(material.data(),1);set(v::Material,material);
  set(v::Transform,Fixture().at({1,d::Camera,1}));d::Bytes props(16);d::W32(props.data(),1);d::W32(props.data()+4,63);set(v::Properties,props);
- std::string error;Require(model.Validate(error),"complete volume model rejected");
+ std::string error;Require(!model.Validate(error),"volume without settings accepted");
+ d::Bytes settings(16);d::WF(settings.data()+4,.001f);d::W32(settings.data()+8,1);set(v::Settings,settings);
+ Require(model.Validate(error),"complete volume model rejected");
+ {auto s=settings;d::WF(s.data()+4,2.f);Require(!v::ValidSettings(s.data(),16),"volume clipping above 1 accepted");
+  s=settings;d::WF(s.data(),-1.f);Require(!v::ValidSettings(s.data(),16),"negative volume step accepted");
+  s=settings;d::W32(s.data()+12,1);Require(!v::ValidSettings(s.data(),16),"reserved volume settings word accepted");}
  d::W64(material.data(),99);set(v::Material,material);Require(!model.Validate(error),"missing volume material accepted");
  d::W64(material.data(),1);set(v::Material,material);model.epoch=1;model.revision=1;model.render=1;
  d::Transaction off;off.epoch=1;off.base=1;off.scene=2;off.render=2;

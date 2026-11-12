@@ -8,7 +8,13 @@ constexpr unsigned kVersion=1,kHeader=16,kRecord=128,kMaxGrids=64,kNameBytes=40;
 constexpr unsigned kMinGridBytes=672;
 // One entity may be up to the mailbox revision chunk; all volumes share the same bound.
 constexpr U64 kBudget=256ull*1024*1024;
-enum Field:unsigned { Present=0,Geometry=1,Material=2,Transform=3,Properties=4 };
+enum Field:unsigned { Present=0,Geometry=1,Material=2,Transform=3,Properties=4,Settings=5 };
+// Settings 16B: step size Float32 metres (0 = automatic from voxel size), clipping Float32 0..1
+// (VDBImageLoader), object space U32 0|1 (step scales with the object), reserved0.
+inline bool ValidSettings(const unsigned char* p,unsigned n)
+{
+ return p&&n==16&&Finite(RF(p))&&RF(p)>=0&&RF(p)<=1e6f&&Finite(RF(p+4))&&RF(p+4)>=0&&RF(p+4)<=1&&R32(p+8)<=1&&!R32(p+12);
+}
 inline bool HasCapability(const char* p,unsigned n)
 {
  const char token[]="VolumeDesc=1";

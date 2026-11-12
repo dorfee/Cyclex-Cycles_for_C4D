@@ -113,7 +113,7 @@ ScalarSize(unsigned kind, unsigned field)
 	if (field == 0)
 		return kind >= Object && kind <= Volumes ? 4 : 0;
  if(kind==Curves)return field==curves::Material?8:(field==curves::Transform?48:(field==curves::Properties?16:0));
- if(kind==Volumes)return field==volumes::Material?8:(field==volumes::Transform?48:(field==volumes::Properties?16:0));
+ if(kind==Volumes)return field==volumes::Material?8:(field==volumes::Transform?48:((field==volumes::Properties||field==volumes::Settings)?16:0));
 	if (kind == Object)
 		return field == 1 ? 48 : (field >= 2 && field <= 7 ? 4 : 0);
 	if (kind == Camera)
@@ -137,6 +137,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		return false;
 	if (key.field == 0)
 		return R32(p) <= 1;
+ if(key.kind==Volumes&&key.field==volumes::Settings)return volumes::ValidSettings(p,n);
  if(key.kind==Volumes) // Same Material/Transform/Properties layout as Curves.
   return ValidScalar({key.id,Curves,key.field},p,n);
  if(key.kind==Curves) {

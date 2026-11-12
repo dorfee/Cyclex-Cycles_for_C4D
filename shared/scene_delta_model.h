@@ -362,7 +362,7 @@ struct Model
                 curveBytes+=geometry->size();if(curveBytes>curves::kBudget){error="Curve payload exceeds 64 MiB";return false;}
             }
             if(key.kind==Volumes && key.field==0 && R32(value->data())) {
-                for(unsigned field=1;field<=volumes::Properties;++field)if(!Get(Volumes,key.id,field))
+                for(unsigned field=1;field<=volumes::Settings;++field)if(!Get(Volumes,key.id,field))
                     {error="Incomplete VolumeDesc";return false;}
                 const auto* geometry=Get(Volumes,key.id,volumes::Geometry);
                 const auto* binding=Get(Volumes,key.id,volumes::Material);
@@ -371,7 +371,7 @@ struct Model
                    !ValidScalar({key.id,Volumes,volumes::Material},binding->data(),unsigned(binding->size()))||
                    !Present(Material,R64(binding->data())))
                     {error="Invalid volume grids/material";return false;}
-                for(unsigned field=volumes::Transform;field<=volumes::Properties;++field) {
+                for(unsigned field=volumes::Transform;field<=volumes::Settings;++field) {
                     const auto* v=Get(Volumes,key.id,field);
                     if(!ValidScalar({key.id,Volumes,field},v->data(),unsigned(v->size())))
                         {error="Invalid retained volume properties/transform";return false;}
