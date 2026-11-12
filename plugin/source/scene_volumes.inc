@@ -61,18 +61,18 @@ maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp,Bool 
  for(const auto& other:roots)if(other.active&&other.id!=root.id){if(other.volumeBytes>=budget)budget=0;else budget-=other.volumeBytes;}
  Bytes bytes;bytes.Resize(f::kHeader) iferr_return;ClearMem(bytes.GetFirst(),bytes.GetCount());
  String skipped;UInt32 count=0;
- auto skip=[&](const String& name,const String& why){skipped+=(skipped.IsPopulated()?"; "_s:""_s)+"'"_s+name+"' "_s+why;};
+ auto skip=[&](const String& name,const String& why){if(skipped.IsPopulated())skipped+=String("; ");skipped+=String("'");skipped+=name;skipped+=String("' ");skipped+=why;};
  for(const auto& ref:found) {
   const maxon::VolumeInterface* grid=ref.object->GetVolume();
   if(!grid||!grid->HasGrid())continue;
-  String name=grid->GetGridName();if(name.IsEmpty())name="grid"_s+String::UIntToString(count);
+  String name(grid->GetGridName());if(name.IsEmpty())name=String("grid")+String(String::UIntToString(UInt32(count)));
   if(grid->GetGridClass()==maxon::GRIDCLASS::SDF){skip(name,"is an SDF (level set): set Volume Builder type to Fog, or use a Volume Mesher for a surface"_s);continue;}
   const maxon::GRIDTYPE type=grid->GetGridType();
   const Bool vector=type==maxon::GRIDTYPE::VECTOR32||type==maxon::GRIDTYPE::VECTOR64;
   if(!vector&&type!=maxon::GRIDTYPE::FLOAT&&type!=maxon::GRIDTYPE::DOUBLE){skip(name,"has a grid type Cycles cannot render (only float/vector)"_s);continue;}
   if(count>=f::kMaxGrids){skip(name,"exceeds 64 grids per object"_s);continue;}
   // Grid name as UTF-8, 1..39 bytes, printable and unique in this entity.
-  maxon::BaseArray<Char> utf8=name.GetCString() iferr_return; // default encoder is UTF-8
+  maxon::BaseArray<Char> utf8=static_cast<const maxon::String&>(name).GetCString() iferr_return; // maxon default encoder: UTF-8
   UChar label[f::kNameBytes]{};Int length=0;
   for(Int i=0;i<utf8.GetCount()&&utf8[i]&&length<Int(f::kNameBytes)-1;++i)if(UChar(utf8[i])>=0x20&&UChar(utf8[i])!=0x7f)label[length++]=UChar(utf8[i]);
   if(!length){skip(name,"has no usable grid name"_s);continue;}
@@ -99,7 +99,7 @@ maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp,Bool 
   ++count;
  }
  delta::W32(bytes.GetFirst(),f::kVersion);delta::W32(bytes.GetFirst()+4,count);
- VolumeDiagnostic(root,object,skipped.IsPopulated()?"Volume grids not rendered: "_s+skipped:String());
+ VolumeDiagnostic(root,object,skipped.IsPopulated()?String("Volume grids not rendered: ")+skipped:String());
  if(!count) { // nothing renderable: retire the entity but keep the warning raised above
   if(root.volumeKnown){Word(delta::Volumes,root.id,0,0) iferr_return;}
   root.volumeOn=false;root.volumeBytes=0;root.volumeHash=0;root.volumeStamp=stamp;return maxon::OK;

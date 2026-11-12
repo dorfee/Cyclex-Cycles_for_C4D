@@ -357,8 +357,8 @@ struct Model
                     if(!ValidScalar({key.id,Curves,field},v->data(),unsigned(v->size())))
                         {error="Invalid retained curve properties/transform";return false;}
                 }
-                if(const auto* graph=Get(Material,R64(binding->data()),material::kGraphField))
-                    if(material::NeedsBinding(graph->data())){error="Curves: image/UV/normal material binding is not connected";return false;}
+                // Image/UV/Normal materials are allowed: the worker builds a per-curve binding
+                // variant (root UV; missing UV -> magenta + diagnostic), see worker/curve_scene.inc.
                 curveBytes+=geometry->size();if(curveBytes>curves::kBudget){error="Curve payload exceeds 64 MiB";return false;}
             }
             if(key.kind==Volumes && key.field==0 && R32(value->data())) {
