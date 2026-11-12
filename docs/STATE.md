@@ -1,6 +1,13 @@
 # Текущее состояние — 2026-11-11
 
-## V2 объёмы (VDB/гриды) — 2026-11-12, собрано, не установлено, не проверено
+## V2 объёмы (VDB/гриды) — 2026-11-12, установлено, Final проверен агентом через MCP
+
+- **Проверка агентом (MCP, Final, сцена Hair + Volume Builder Fog с Figure, voxel 3 см):** объём рендерится формой фигуры (scratchpad vdb10.png). Найдено и исправлено по пути (сборки 222637 → 224225, worker без отладки — следующая):
+  1. **Runtime-ядра не обновлялись:** `build\cycles-install\lib\kernel_sm_89.cubin.zst` был от 2025-10-21 (без NanoVDB) → любая VDB-текстура = IMAGE_MISSING (1,0,1) → однородный «серый бокс». Скопированы ядра из `build\cycles-optix\src\kernel\device\{cuda,optix}` (изменился только cubin); бэкап `build\backups\20261112-kernels-before-nanovdb`. **manual_build их не устанавливает — после пересборки ядер копировать вручную.**
+  2. `VolumeSource` отбрасывал Volume Builder в корне сцены: Cinema ставит ему `BIT_CONTROLOBJECT`. Теперь исключаются только входы под генератором-родителем. Пустой кэш даёт предупреждение `volume.capture` вместо молчания.
+  3. `VolumeInterface::GetWorldBoundingBox()` отдаёт **индексные** координаты; плагин переводит углы через `GetGridTransform()` → worker распознаёт Z-зеркало копии NanoVDB (было: объём на 5,3 м за сценой).
+  4. Worker: объём шейдится вариантом материала только с Volume (Surface-корень, который транслятор подключает всегда, рисовал бокс поверхностью).
+- В сцене пользователя Volume Builder был в режиме SDF (не рендерится в Cycles, это ожидаемо) — переключён на Fog, voxel 10→3 см, тег Cyclex Precision=Full. Density 1 даёт тусклый дым; для видимости ~10–20.
 
 - **Сборка `local-20261112-215612-339`** (build/manual/20261112-215612-339-all, BUILD OK All, complete=true): Cyclex.xdl64 + cinecycles_worker.exe + openvdb.dll. `build/cycles-optix` переконфигурирован с WITH_CYCLES_OPENVDB/NANOVDB=ON, CUDA sm_89 kernel пересобран; worker объявляет `VolumeDesc=1` и `MaterialNodes=9`. Для линковки в pinned deps `windows_x64` (60d6e96) докачаны LFS-объекты `openvdb/**` (были LFS-указатели). Исправлено при сборке: смешение maxon::String/cinema::String в scene_volumes.inc. Не установлено; shared/host/render-тесты не запускались. При установке `openvdb.dll` кладётся рядом с `cinecycles_worker.exe` (зависит только от tbb12.dll и CRT, они уже в runtime).
 

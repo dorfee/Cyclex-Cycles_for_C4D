@@ -6,6 +6,27 @@ struct VolumeHandle { ccl::Volume* volume=nullptr;ccl::Object* object=nullptr;un
 std::map<d::U64,VolumeHandle> volumes;
 ccl::Shader* volumeDefault=nullptr;
 d::U64 volumeUploads=0;
+static constexpr d::U64 kVolumeVariantSlot=~d::U64(0)-1;
+// The translated material always wires a Surface root; on a volume's bounding mesh that would render a
+// solid box. Volume objects use a per-material clone with only the Volume output (Blender volume objects
+// render no surface), kept in the material's variant table like curve bindings.
+ccl::Shader* VolumeOnlyShader(ccl::Scene& scene,d::U64 materialId)
+{
+ auto& material=materials.at(materialId);
+ auto& variant=material.variants[{0,kVolumeVariantSlot}];
+ variant.live=true;
+ if(variant.shader&&variant.generation==material.generation)return variant.shader;
+ auto graph=ccl::make_unique<ccl::ShaderGraph>();
+ std::map<unsigned,ccl::ShaderNode*> nodes;
+ for(const auto& [nodeId,node]:material.nodes)nodes[nodeId]=node->clone(graph.get());
+ ConnectMaterial(*graph,material.structure,nodes);
+ graph->disconnect(graph->output()->input("Surface"));
+ graph->disconnect(graph->output()->input("Displacement"));
+ if(!variant.shader){variant.shader=scene.create_node<ccl::Shader>();variant.shader->name=ccl::ustring("CyclexVolumeOnly");}
+ variant.shader->set_graph(std::move(graph));variant.shader->tag_update(&scene);
+ variant.generation=material.generation;
+ return variant.shader;
+}
 // Clay, or a material without a Volume output, would only shade the bounding mesh. Like a new Blender
 // volume object, such grids use a default Principled Volume (density/temperature attributes).
 const ccl::Shader* ExpectedVolumeShader(const d::Model& model,d::U64 material) const
@@ -15,7 +36,9 @@ const ccl::Shader* ExpectedVolumeShader(const d::Model& model,d::U64 material) c
  const auto& m=materials.at(material);
  if(m.structure.size()<d::material::kHeader)return volumeDefault;
  const unsigned root=d::material::VolumeRoot(m.structure.data());
- return root&&root!=~0u?m.shader:volumeDefault;
+ if(!root||root==~0u)return volumeDefault;
+ const auto variant=m.variants.find({0,kVolumeVariantSlot});
+ return variant!=m.variants.end()?variant->second.shader:nullptr;
 }
 ccl::Shader* VolumeShader(ccl::Scene& scene,const d::Model& model,d::U64 material)
 {
@@ -27,7 +50,8 @@ ccl::Shader* VolumeShader(ccl::Scene& scene,const d::Model& model,d::U64 materia
   volumeDefault=scene.create_node<ccl::Shader>();volumeDefault->name=ccl::ustring("CyclexDefaultVolume");
   volumeDefault->set_graph(std::move(graph));volumeDefault->tag_update(&scene);
  }
- return const_cast<ccl::Shader*>(ExpectedVolumeShader(model,material));
+ if(ExpectedVolumeShader(model,material)==volumeDefault)return volumeDefault;
+ return VolumeOnlyShader(scene,material);
 }
 #if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
 static openvdb::GridBase::Ptr VolumeOpenGrid(const unsigned char* record,std::string& error)

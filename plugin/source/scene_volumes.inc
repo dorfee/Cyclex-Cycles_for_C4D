@@ -10,11 +10,15 @@ maxon::Result<void> RetireVolume(Root& root)
  root.volumeWarning=String();
  root.volumeOn=false;root.volumeBytes=0;root.volumeHash=0;root.volumeMaterial=0;root.volumeStamp=0;return maxon::OK;
 }
-// Objects whose evaluated result is a set of volume grids. Inputs consumed by a generator (for
-// example a Volume Builder under a Volume Mesher) are control objects and keep the mesh route.
+// Objects whose evaluated result is a set of volume grids. Inputs consumed by a generator parent (for
+// example a Volume Builder under a Volume Mesher) keep the mesh route.
 static Bool VolumeSource(const BaseObject* object)
 {
- if(!object||object->GetBit(BIT_CONTROLOBJECT))return false;
+ if(!object)return false;
+ // Cinema sets BIT_CONTROLOBJECT on a top-level Volume Builder too (verified via MCP), so the bit alone
+ // does not mean "consumed". Only an input under a generator parent (e.g. Volume Mesher) keeps the mesh route.
+ const BaseObject* parent=object->GetUp();
+ if(object->GetBit(BIT_CONTROLOBJECT)&&parent&&(parent->GetInfo()&OBJECT_GENERATOR))return false;
  return object->IsInstanceOf(Ovolume)||object->IsInstanceOf(Ovolumeset)||object->IsInstanceOf(Ovolumebuilder)||
   object->IsInstanceOf(Ovolumeloader)||object->IsInstanceOf(Ovolumefilter)||object->IsInstanceOf(Opyro);
 }
@@ -92,14 +96,22 @@ maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp,Bool 
   UChar* r=bytes.GetFirst()+at;ClearMem(r,f::kRecord);
   delta::W32(r,UInt32(nanoBytes));delta::W32(r+4,vector?3:1);
   PutMatrix(r+16,grid->IsInWorldSpace()?inverseRoot:inverseRoot*ref.world);
-  const auto& box=grid->GetWorldBoundingBox();
-  PutVector(r+64,box.GetMin());PutVector(r+76,box.GetMax());
+  // GetWorldBoundingBox reports voxel index coordinates (verified via MCP: -30..30 for a 3 cm grid), so
+  // its corners go through the grid transform to give the world box the worker compares NanoVDB against.
+  const auto& box=grid->GetWorldBoundingBox();const Matrix gridMatrix=grid->GetGridTransform();
+  Vector lo(MAXVALUE_FLOAT),hi(MINVALUE_FLOAT);
+  for(Int corner=0;corner<8;++corner) {
+   const Vector q=gridMatrix*Vector(corner&1?box.GetMax().x:box.GetMin().x,corner&2?box.GetMax().y:box.GetMin().y,corner&4?box.GetMax().z:box.GetMin().z);
+   lo=Vector(Min(lo.x,q.x),Min(lo.y,q.y),Min(lo.z,q.z));hi=Vector(Max(hi.x,q.x),Max(hi.y,q.y),Max(hi.z,q.z));
+  }
+  PutVector(r+64,lo);PutVector(r+76,hi);
   CopyMem(label,r+88,f::kNameBytes);
   CopyMem(nano.GetFirst(),r+f::kRecord,Int(nanoBytes));
   ++count;
  }
  delta::W32(bytes.GetFirst(),f::kVersion);delta::W32(bytes.GetFirst()+4,count);
- VolumeDiagnostic(root,object,skipped.IsPopulated()?String("Volume grids not rendered: ")+skipped:String());
+ if(found.IsEmpty())skipped=String("no VolumeObject in the evaluated cache (cache not built yet, or the object produces no grids)");
+ VolumeDiagnostic(root,object,skipped.IsPopulated()?(found.IsEmpty()?String("Volume not rendered: ")+skipped:String("Volume grids not rendered: ")+skipped):String());
  if(!count) { // nothing renderable: retire the entity but keep the warning raised above
   if(root.volumeKnown){Word(delta::Volumes,root.id,0,0) iferr_return;}
   root.volumeOn=false;root.volumeBytes=0;root.volumeHash=0;root.volumeStamp=stamp;return maxon::OK;
