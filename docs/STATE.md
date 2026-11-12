@@ -681,6 +681,8 @@ Standalone [макет](../prototypes/converter/Cyclex-Converter.html) оста�
 
 ## Установленная пара
 
+> Актуальная пара с 2026-11-12: plugin + worker **local-20261112-225535-883** (разделы V2/Hair вверху). Ниже — история пары от 2026-11-03.
+
 - Plugin **local-20261103-212936-732** + worker **local-worker-20261103-205846-914**.
   Установил пользователь; агент подтвердил загрузку по Feedback `plugin.identity`/
   `worker.identity` (журнал Cinecycles-Feedback-127840-*). Пакеты:
