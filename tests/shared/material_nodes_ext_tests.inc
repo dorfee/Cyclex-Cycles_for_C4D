@@ -102,6 +102,10 @@ static void MaterialNodesLevel2Contract()
  unsigned char hairOffset[20]{};d::W64(hairOffset,generation);d::W32(hairOffset+8,m::Scalar);d::WF(hairOffset+16,-.5f);
  Require(m::ValidParameter(m::PrincipledHair,11,hairOffset,20,generation),"Principled Hair offset in range rejected");
  d::WF(hairOffset+16,2.f);Require(!m::ValidParameter(m::PrincipledHair,11,hairOffset,20,generation),"Principled Hair offset beyond +-90 degrees accepted");
+ Require(m::NodesLevel(m::VolumeAttribute)==9 && m::IsNewNode(m::VolumeAttribute) && m::ParameterCount(m::VolumeAttribute)==1 && m::ParameterType(m::VolumeAttribute,1)==m::Word && m::OutputType(m::VolumeAttribute,0)==m::Color3 && m::OutputType(m::VolumeAttribute,1)==m::Vector3 && m::OutputType(m::VolumeAttribute,2)==m::Scalar && m::OutputType(m::VolumeAttribute,3)==m::Invalid && std::string(m::OutputName(m::VolumeAttribute,2))=="Fac","Volume Attribute level/outputs changed");
+ unsigned char grid[20]{};d::W64(grid,generation);d::W32(grid+8,m::Word);d::W32(grid+16,5);
+ Require(m::ValidParameter(m::VolumeAttribute,1,grid,20,generation),"Volume Attribute velocity grid rejected");
+ d::W32(grid+16,6);Require(!m::ValidParameter(m::VolumeAttribute,1,grid,20,generation),"Volume Attribute grid word 6 accepted");
 }
 static void MaterialNodesContract()
 {

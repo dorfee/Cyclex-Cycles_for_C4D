@@ -45,6 +45,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  };
  for(Int32 i=0;i<7;++i)if(!addGroup(tabs[i],String(tabNames[i]),ConstDescIDLevel(0),true))return false;
  const auto tabFor=[](render::Field f)->Int32 {
+  if(f>=render::VolumeBounce)return 1; // Light Paths > Volumes (Blender: Light Paths + Volumes panels)
   if(f<=render::SubsetLength)return 0;
   if(f<=render::AoAdditive)return 1;
   if(f<=render::DenoiseInputs)return 2;

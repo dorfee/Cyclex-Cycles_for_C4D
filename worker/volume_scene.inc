@@ -61,7 +61,7 @@ static void VolumeTransform(openvdb::GridBase& grid,const unsigned char* record,
   const bool mirrored=xy&&same(world.min().z(),-c[5])&&same(world.max().z(),-c[2]);
   if(!plain&&mirrored)xf->postScale(openvdb::Vec3d(1,1,-1));
   else if(!plain) {
-   std::ostringstream text;text<<"NanoVDB bounds ("<<world.min()<<")-("<<world.max()<<") differ from Cinema bounds ("
+   std::ostringstream text;text<<"NanoVDB bounds ("<<world.min().x()<<','<<world.min().y()<<','<<world.min().z()<<")-("<<world.max().x()<<','<<world.max().y()<<','<<world.max().z()<<") differ from Cinema bounds ("
     <<c[0]<<','<<c[1]<<','<<c[2]<<")-("<<c[3]<<','<<c[4]<<','<<c[5]<<"); grid used unmirrored";
    note=text.str();
   }

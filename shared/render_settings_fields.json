@@ -603,5 +603,49 @@
     "group": "Curves",
     "api": "SceneParams.hair_subdivisions",
     "recreate_session": true
+  },
+  {
+    "field": "VolumeBounce",
+    "type": "I",
+    "default": 0,
+    "min": 0,
+    "max": 1024,
+    "label": "Volume Bounces",
+    "group": "Volumes",
+    "api": "Integrator.max_volume_bounce",
+    "recreate_session": false
+  },
+  {
+    "field": "VolumeStepRate",
+    "type": "F",
+    "default": 1.0,
+    "min": 0.01,
+    "max": 100.0,
+    "label": "Volume Step Rate",
+    "group": "Volumes",
+    "api": "Integrator.volume_step_rate",
+    "recreate_session": false
+  },
+  {
+    "field": "VolumeMaxSteps",
+    "type": "I",
+    "default": 1024,
+    "min": 2,
+    "max": 65536,
+    "label": "Volume Max Steps",
+    "group": "Volumes",
+    "api": "Integrator.volume_max_steps",
+    "recreate_session": false
+  },
+  {
+    "field": "VolumeBiased",
+    "type": "B",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "label": "Biased Volumes (ray marching)",
+    "group": "Volumes",
+    "api": "Integrator.volume_ray_marching",
+    "recreate_session": false
   }
 ]

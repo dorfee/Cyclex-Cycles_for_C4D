@@ -14,7 +14,7 @@ constexpr unsigned kDepthFeature=1u<<16;
 constexpr unsigned long long kMaxFrameBytes=4ull<<30;
 constexpr unsigned kSettingsField=2, kJobField=3, kVersion=1;
 static_assert(sizeof(float)==4&&sizeof(unsigned)==4&&sizeof(delta::U64)==8,"Render wire requires 32-bit floats/words and 64-bit IDs");
-enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, CurveSubdivisions, Count };
+enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, CurveSubdivisions, VolumeBounce, VolumeStepRate, VolumeMaxSteps, VolumeBiased, Count };
 enum ValueType { B, I, F };
 struct Definition {ValueType type; float initial, minimum, maximum; const char* name; const char* group;};
 inline constexpr Definition definitions[Count]={
@@ -73,6 +73,10 @@ inline constexpr Definition definitions[Count]={
 {B,1.0f,0.0f,1.0f,"Compact BVH","Performance"},
 {B,1.0f,0.0f,1.0f,"Unaligned BVH","Performance"},
 {I,3.0f,0.0f,4.0f,"Curve Subdivisions (Hair/Splines)","Curves"},
+{I,0.0f,0.0f,1024.0f,"Volume Bounces","Volumes"},
+{F,1.0f,0.01f,100.0f,"Volume Step Rate","Volumes"},
+{I,1024.0f,2.0f,65536.0f,"Volume Max Steps","Volumes"},
+{B,0.0f,0.0f,1.0f,"Biased Volumes (ray marching)","Volumes"},
 };
 constexpr unsigned kBytes=12+4*Count;
 struct Settings {float values[Count]{}; Settings(){for(unsigned i=0;i<Count;++i)values[i]=definitions[i].initial;} float f(Field k) const{return values[k];} int i(Field k) const{return int(values[k]);} bool b(Field k) const{return values[k]!=0;} };

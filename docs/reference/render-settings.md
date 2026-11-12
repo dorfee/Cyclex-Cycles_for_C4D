@@ -59,6 +59,10 @@
 | CompactBvh | 1 | 0..1 | SceneParams.use_bvh_compact_structure | yes |
 | UnalignedBvh | 1 | 0..1 | SceneParams.use_bvh_unaligned_nodes | yes |
 | CurveSubdivisions | 3 | 0..4 | SceneParams.hair_subdivisions (curve intersection/Embree tessellation; Cycles clamps 1<<n to 16) | yes |
+| VolumeBounce | 0 | 0..1024 | Integrator.max_volume_bounce (до V2 не передавался: Cycles брал 7; Blender default 0) | no |
+| VolumeStepRate | 1 | 0.01..100 | Integrator.volume_step_rate (множитель шага, авто по voxel size) | no |
+| VolumeMaxSteps | 1024 | 2..65536 | Integrator.volume_max_steps | no |
+| VolumeBiased | 0 | 0..1 | Integrator.volume_ray_marching (Biased) | no |
 
 Samples default is IPR 1024 / Final 4096 for new documents. Denoise device changes can recreate Session.
 

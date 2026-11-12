@@ -24,6 +24,7 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::VolumeScatter){const char *p[]={"color","density","anisotropy"};return p[socket-1];}
  if(type==m::VolumeAbsorption)return socket==1?"color":"density";
 
+ if(type==m::VolumeAttribute)return "grid";
  if(type==m::HairBsdf){const char *p[]={"color","offset","roughness_u","roughness_v","component","tangent"};return p[socket-1];}
  if(type==m::PrincipledHair){const char *p[]={"color","melanin","melanin_redness","tint","absorption_coefficient","aspect_ratio","roughness","radial_roughness","coat","ior","offset","random_roughness","random_color","r_lobe","tt_lobe","trt_lobe","parametrization","model"};return p[socket-1];}
  return "factor";
@@ -133,6 +134,7 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
     else if(type==m::ScalarMath){value=ImageOption(node,name,kMathOperations,41,&result.inputRejected) iferr_return;}
     else if(type==m::VectorMath){value=ImageOption(node,name,kVectorMathOperations,30,&result.inputRejected) iferr_return;}
     else if(type==m::PrincipledExtended){const char *choices[]={"burley","random_walk","random_walk_skin","random_walk_legacy"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
+    else if(type==m::VolumeAttribute){const char *choices[]={"density","color","flame","heat","temperature","velocity"};value=ImageOption(node,name,choices,6,&result.inputRejected) iferr_return;}
     else if(type==m::HairBsdf){const char *choices[]={"reflection","transmission"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
     else if(type==m::PrincipledHair&&socket==17){const char *choices[]={"direct","melanin","absorption"};value=ImageOption(node,name,choices,3,&result.inputRejected) iferr_return;}
     else if(type==m::PrincipledHair){const char *choices[]={"chiang","huang"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}

@@ -47,6 +47,7 @@ inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
  i->set_min_bounce(s.i(MinBounce));i->set_max_bounce(s.i(MaxBounce));
  i->set_max_diffuse_bounce(s.i(DiffuseBounce));i->set_max_glossy_bounce(s.i(GlossyBounce));i->set_max_transmission_bounce(s.i(TransmissionBounce));
  i->set_transparent_min_bounce(s.i(TransparentMin));i->set_transparent_max_bounce(s.i(TransparentBounce));
+ i->set_max_volume_bounce(s.i(VolumeBounce));i->set_volume_step_rate(s.f(VolumeStepRate));i->set_volume_max_steps(s.i(VolumeMaxSteps));i->set_volume_ray_marching(s.b(VolumeBiased));
  i->set_sample_clamp_direct(s.f(ClampDirect));i->set_sample_clamp_indirect(s.f(ClampIndirect));i->set_filter_glossy(s.f(FilterGlossy));
  i->set_caustics_reflective(s.b(ReflectCaustics));i->set_caustics_refractive(s.b(RefractCaustics));
  i->set_seed(s.i(Seed));i->set_sampling_pattern(ccl::SamplingPattern(s.i(Pattern)));i->set_scrambling_distance(s.f(Scrambling));

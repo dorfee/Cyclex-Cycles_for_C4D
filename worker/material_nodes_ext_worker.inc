@@ -30,6 +30,7 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::HairInfo:return graph.create_node<ccl::HairInfoNode>();
   case d::material::StrandColor:{auto *attribute=graph.create_node<ccl::AttributeNode>();attribute->set_attribute(ccl::ustring("cyclex_hair_color"));return attribute;}
   case d::material::HairBsdf:return graph.create_node<ccl::HairBsdfNode>();
+  case d::material::VolumeAttribute:{auto *attribute=graph.create_node<ccl::AttributeNode>();attribute->set_attribute(ccl::ustring("density"));return attribute;} // grid word sets the name
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -61,6 +62,7 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::HairInfo:return node->type==ccl::HairInfoNode::get_node_type();
   case d::material::StrandColor:return node->type==ccl::AttributeNode::get_node_type();
   case d::material::HairBsdf:return node->type==ccl::HairBsdfNode::get_node_type();
+  case d::material::VolumeAttribute:return node->type==ccl::AttributeNode::get_node_type();
   default:return false;
  }
 }
@@ -76,6 +78,8 @@ static ccl::DisplacementMethod DisplacementMethodOf(const ccl::ShaderNode *node)
  const unsigned v=found==DisplacementMethods().end()?0u:found->second;
  return v==1?ccl::DISPLACE_TRUE:(v==2?ccl::DISPLACE_BOTH:ccl::DISPLACE_BUMP);
 }
+// Volume Attribute grid word -> Cycles volume attribute (Blender grid names, ATTR_STD_VOLUME_*).
+static constexpr const char *kVolumeGrids[]={"density","color","flame","heat","temperature","velocity"};
 static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,unsigned value)
 {
  if(type==d::material::PrincipledExtended&&socket==23) {
@@ -88,6 +92,7 @@ static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,uns
   else hair->set_model(value?ccl::NODE_PRINCIPLED_HAIR_HUANG:ccl::NODE_PRINCIPLED_HAIR_CHIANG);
   return;}
 
+ if(type==d::material::VolumeAttribute){static_cast<ccl::AttributeNode*>(node)->set_attribute(ccl::ustring(kVolumeGrids[value]));return;}
  if(type==d::material::HairBsdf){static_cast<ccl::HairBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID:ccl::CLOSURE_BSDF_HAIR_REFLECTION_ID);return;}
  if(type==d::material::Toon){static_cast<ccl::ToonBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_GLOSSY_TOON_ID:ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);return;}
  if(type==d::material::Metallic){static_cast<ccl::MetallicBsdfNode*>(node)->set_fresnel_type(value?ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR:ccl::CLOSURE_BSDF_F82_CONDUCTOR);return;}
@@ -112,6 +117,7 @@ static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket
   if(socket==17){const auto v=hair->get_parametrization();return v==ccl::NODE_PRINCIPLED_HAIR_REFLECTANCE?0u:(v==ccl::NODE_PRINCIPLED_HAIR_PIGMENT_CONCENTRATION?1u:2u);}
   return hair->get_model()==ccl::NODE_PRINCIPLED_HAIR_HUANG?1u:0u;}
 
+ if(type==d::material::VolumeAttribute){const ccl::ustring name=static_cast<ccl::AttributeNode*>(node)->get_attribute();for(unsigned i=0;i<6;++i)if(name==kVolumeGrids[i])return i;throw std::runtime_error("Unexpected volume attribute name");}
  if(type==d::material::HairBsdf)return static_cast<ccl::HairBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID?1u:0u;
  if(type==d::material::Toon)return static_cast<ccl::ToonBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_GLOSSY_TOON_ID?1:0;
  if(type==d::material::Metallic)return static_cast<ccl::MetallicBsdfNode*>(node)->get_fresnel_type()==ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR?1:0;

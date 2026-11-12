@@ -88,6 +88,7 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.hair_info"))return delta::material::HairInfo;
   if(asset==maxon::Id("org.cinecycles.node.strand_color"))return delta::material::StrandColor;
   if(asset==maxon::Id("org.cinecycles.node.hair_bsdf"))return delta::material::HairBsdf;
+  if(asset==maxon::Id("org.cinecycles.node.volume_attribute"))return delta::material::VolumeAttribute;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -534,6 +535,11 @@ struct GraphCapture
   }
   UInt32 out=0;
   if(type==delta::material::StrandColor){if(outputId==maxon::Id("alpha"))return Spec{id,1};if(outputId!=maxon::Id("color"))return RejectMaterialInput(&result.inputRejected,"Unsupported Strand Colour output."_s);return Spec{id,0};}
+  if(type==delta::material::VolumeAttribute) {
+   static const char *const volumeOutputs[]={"color","vector","fac"};
+   for(UInt32 i=0;i<3;++i)if(outputId==maxon::Id(volumeOutputs[i]))return Spec{id,i};
+   return RejectMaterialInput(&result.inputRejected,"Unsupported Volume Attribute output."_s);
+  }
   if(type==delta::material::HairInfo) {
    static const char *const hairInfo[]={"is_strand","intercept","length","thickness","tangent_normal","random"};
    for(UInt32 i=0;i<6;++i)if(outputId==maxon::Id(hairInfo[i]))return Spec{id,i};

@@ -3,13 +3,13 @@
 // adapters only; no new closure, noise kernel or renderer implementation.
 constexpr unsigned kNodesExtension = 1, kRampSamples = 256, kRampBytes = kRampSamples * 16;
 inline bool IsPrincipled(unsigned type) { return type == Principled || type == PrincipledExtended; }
-inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= HairBsdf; }
+inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= VolumeAttribute; }
 // MaterialNodes=2 adds Gradient Texture; =3 the Displacement root with its method
 // word (Bump/True/Both); =4 Math and Vector Math;
 // =5 Fresnel, Layer Weight, Light Path, Geometry, Object Info; =6 volume output and
-// Principled Volume / Volume Scatter / Volume Absorption; =8 Principled Hair BSDF, Hair BSDF, Hair Info, Strand Colour. A worker
+// Principled Volume / Volume Scatter / Volume Absorption; =8 Principled Hair BSDF, Hair BSDF, Hair Info, Strand Colour; =9 Volume Attribute (grid word). A worker
 // reports its highest level; a level-1 worker never receives level-2 node types.
-inline unsigned NodesLevel(unsigned type) { return type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
+inline unsigned NodesLevel(unsigned type) { return type==VolumeAttribute ? 9u : type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
 inline unsigned NodesCapability(const char *p, unsigned n)
 {
  const char token[] = "MaterialNodes=";
@@ -44,6 +44,7 @@ inline unsigned NewParameterCount(unsigned type)
   case VolumeScatter:return 3;   // Color, Density, Anisotropy (Henyey-Greenstein)
   case VolumeAbsorption:return 2; // Color, Density
   case HairInfo:case StrandColor:return 0; // outputs only
+  case VolumeAttribute:return 1; // Grid word: 0 density, 1 color, 2 flame, 3 heat, 4 temperature, 5 velocity
   case HairBsdf:return 6; // Color, Offset (rad), RoughnessU, RoughnessV, Component word (0 reflection, 1 transmission), Tangent
   case PrincipledHair:return 18; // Color, Melanin, Melanin Redness, Tint, Absorption Coefficient, Aspect Ratio, Roughness, Radial Roughness, Coat, IOR, Offset (rad), Random Roughness, Random Color, R/TT/TRT lobes, Parametrization word, Model word
   default:return 0;
@@ -78,6 +79,7 @@ inline unsigned NewParameterType(unsigned type,unsigned socket)
  if(type==VolumeScatter || type==VolumeAbsorption)return socket==1?Color3:Scalar;
  if(type==PrincipledHair)return (socket==1||socket==4)?Color3:(socket==5?Vector3:(socket>=17?Word:Scalar));
  if(type==HairBsdf)return socket==1?Color3:(socket==5?Word:(socket==6?Vector3:Scalar));
+ if(type==VolumeAttribute)return socket==1?Word:Invalid;
  return Invalid;
 }
 inline const char *NewParameterName(unsigned type,unsigned socket)
@@ -108,6 +110,7 @@ inline const char *NewParameterName(unsigned type,unsigned socket)
  if(type==VolumeAbsorption)return socket==1?"Color":"Density";
 
  if(type==HairBsdf){const char *names[]={"Color","Offset","RoughnessU","RoughnessV","component","Tangent"};return names[socket-1];}
+ if(type==VolumeAttribute)return "grid";
  if(type==PrincipledHair){const char *names[]={"Color","Melanin","Melanin Redness","Tint","Absorption Coefficient","Aspect Ratio","Roughness","Radial Roughness","Coat","IOR","Offset","Random Roughness","Random Color","R lobe","TT lobe","TRT lobe","parametrization","model"};return names[socket-1];}
  return nullptr;
 }
@@ -130,7 +133,7 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   return true;
  }
  const auto kind=NewParameterType(type,socket);
- if(kind==Word){const unsigned v=R32(p+kValueHeader);return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:(type==Displacement?2u:(type==ScalarMath&&socket==4?40u:(type==VectorMath?29u:(type==PrincipledHair&&socket==17?2u:1u))))));}
+ if(kind==Word){const unsigned v=R32(p+kValueHeader);return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:(type==Displacement?2u:(type==ScalarMath&&socket==4?40u:(type==VectorMath?29u:(type==PrincipledHair&&socket==17?2u:(type==VolumeAttribute?5u:1u)))))));}
  for(unsigned i=kValueHeader;i<n;i+=4) {
   const float v=RF(p+i);if(!Finite(v))return false;
   if(kind==Color3){if(v < -1e9f || v>1e9f)return false;continue;}

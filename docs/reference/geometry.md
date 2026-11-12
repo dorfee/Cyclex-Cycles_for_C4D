@@ -95,5 +95,6 @@ Bbox Cinema сравнивается с bbox NanoVDB: при зеркале по
 Шейдер: материал с Volume output; иначе (и в Clay) — Principled Volume по умолчанию
 (density/temperature attributes). Principled Volume в материалах теперь читает атрибуты
 `density`/`temperature` (умолчания Blender); на mesh без гридов это ничего не меняет.
-Не подключено: velocity/motion blur, step size/clipping/Object space в UI, Volume Info/
-Attribute ноды, Cloner/Instance объёмов, NET/Team Render ассеты, macOS worker.
+Нода Volume Attribute (MaterialNodes=9) читает стандартные гриды density/color/flame/heat/temperature/velocity.
+Не подключено: velocity/motion blur, step size/clipping/Object space в UI, произвольное имя грида в ноде,
+Cloner/Instance объёмов, NET/Team Render ассеты, macOS worker.

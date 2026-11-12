@@ -66,13 +66,13 @@ maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp)
   const maxon::VolumeInterface* grid=ref.object->GetVolume();
   if(!grid||!grid->HasGrid())continue;
   String name=grid->GetGridName();if(name.IsEmpty())name="grid"_s+String::UIntToString(count);
-  if(grid->GetGridClass()==GRIDCLASS::SDF){skip(name,"is an SDF (level set): set Volume Builder type to Fog, or use a Volume Mesher for a surface"_s);continue;}
-  const GRIDTYPE type=grid->GetGridType();
-  const Bool vector=type==GRIDTYPE::VECTOR32||type==GRIDTYPE::VECTOR64;
-  if(!vector&&type!=GRIDTYPE::FLOAT&&type!=GRIDTYPE::DOUBLE){skip(name,"has a grid type Cycles cannot render (only float/vector)"_s);continue;}
+  if(grid->GetGridClass()==maxon::GRIDCLASS::SDF){skip(name,"is an SDF (level set): set Volume Builder type to Fog, or use a Volume Mesher for a surface"_s);continue;}
+  const maxon::GRIDTYPE type=grid->GetGridType();
+  const Bool vector=type==maxon::GRIDTYPE::VECTOR32||type==maxon::GRIDTYPE::VECTOR64;
+  if(!vector&&type!=maxon::GRIDTYPE::FLOAT&&type!=maxon::GRIDTYPE::DOUBLE){skip(name,"has a grid type Cycles cannot render (only float/vector)"_s);continue;}
   if(count>=f::kMaxGrids){skip(name,"exceeds 64 grids per object"_s);continue;}
   // Grid name as UTF-8, 1..39 bytes, printable and unique in this entity.
-  maxon::BaseArray<Char> utf8=name.GetCString(maxon::STRINGENCODING::UTF8) iferr_return;
+  maxon::BaseArray<Char> utf8=name.GetCString() iferr_return; // default encoder is UTF-8
   UChar label[f::kNameBytes]{};Int length=0;
   for(Int i=0;i<utf8.GetCount()&&utf8[i]&&length<Int(f::kNameBytes)-1;++i)if(UChar(utf8[i])>=0x20&&UChar(utf8[i])!=0x7f)label[length++]=UChar(utf8[i]);
   if(!length){skip(name,"has no usable grid name"_s);continue;}
