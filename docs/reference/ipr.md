@@ -105,6 +105,20 @@ Exposure/Gamma/Saturation работают в linear RGB до view; нейтра
 Image layer: Load/Clear, under/over, cover/contain/stretch, image/render visibility,
 независимые opacity и use-alpha. Alpha inspection обходит цвет/слои; RGB/BW
 показывают рендер. Эти каналы — инспекция, не новый export mode.
+
+**AOV в IPR (RenderView Test, source 2026-11-13):** если в Render Settings > AOV
+режим Enabled, включённые подключённые пассы (маска `save_here::MultiPassMask` ∩
+`aov::ConnectedMask`) добавляются в меню каналов после RGBA/RGB/Alpha как
+«AOV: <Label>». Маска фиксируется на сессию IPR: плагин публикует её один раз
+полем `Settings/kIprPassesField` (8 байт, U64 LE), worker создаёт Cycles-пассы
+`cx_<name>` вместе с сессией и отдаёт кадры формата 3 (RGBA + плоскости в
+порядке каталога). Клиент вызывает AOV-callback до RGBA-кадра; RenderView
+прикрепляет плоскости к этому кадру. Смена набора галочек перезапускает IPR
+(Reload), потому что набор пассов живой сессии не меняется. Показ: data-пассы
+(Z/Position/Normal/Roughness/UV/denoising) без view transform; одноканальные
+нормируются по максимуму кадра (фон глубины исключён); цветовые пассы идут через
+Look и view. AOV-канал показывается непрозрачным, без шахматки. Это только
+просмотр: экспорт AOV — Final/Save Here (R6). То же подключено в «Cyclex IPR» (`preview_legacy.inc`).
 Owned raw frame и immutable presentation snapshot переживают Stop; смена вида
 повторно готовит этот же frame на preparation thread с новым generation. Старый
 generation не публикуется, geometry/worker/revision не меняются. Закрытие

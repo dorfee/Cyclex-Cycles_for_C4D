@@ -626,6 +626,8 @@ Run(const Options& initial)
 					o.revision_progress(o.context, samples, total, o.revision);
 				else if (streaming && o.progress)
 					o.progress(o.context, samples, total);
+				bool depth_copied=true; // AOV planes first: the IPR attaches them to the RGBA frame it receives next.
+				if (depth_frame && o.depth) {const auto *rgba = static_cast<const float *>(pixels);const auto count = static_cast<unsigned long long>(o.width) * o.height;depth_copied = o.depth(o.context, rgba + count * 4, o.width, o.height);}
 				const bool copied =
 					o.incremental && o.scene_frame
 						? o.scene_frame(o.context, static_cast<const float *>(pixels), o.width, o.height,
@@ -636,9 +638,8 @@ Run(const Options& initial)
 						: o.frame(o.context, static_cast<const float *>(pixels), o.width, o.height);
                 bool aux_copied=true;
                 if(aux_frame&&o.auxiliary){const auto* rgba=static_cast<const float*>(pixels);const auto count=static_cast<unsigned long long>(o.width)*o.height;aux_copied=o.auxiliary(o.context,rgba+count*4,rgba+count*7,o.width,o.height);}
-				if (depth_frame && o.depth) {const auto *rgba = static_cast<const float *>(pixels);const auto count = static_cast<unsigned long long>(o.width) * o.height;aux_copied = o.depth(o.context, rgba + count * 4, o.width, o.height);}
                 UnmapViewOfFile(pixels);
-                if(!aux_copied)return Result::FrameFailed;
+                if(!aux_copied||!depth_copied)return Result::FrameFailed;
 				if (!copied)
 					return Cancel(o) ? Result::Cancelled : Result::FrameFailed;
 			} // Client mapping/view are closed before acknowledgement permits worker reuse.

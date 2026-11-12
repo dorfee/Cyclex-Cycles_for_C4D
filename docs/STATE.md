@@ -1,5 +1,13 @@
 # Текущее состояние — 2026-11-11
 
+## IPR AOV в меню каналов RenderView и Cyclex IPR — 2026-11-13, собрано, не установлено, не проверено
+
+- Сборка **local-20261113-002932-412** (build\manual\20261113-002932-412-all, BUILD OK All). Не установлена; тесты/рендер не запускались (по указанию пользователя).
+
+- Включённые AOV (Render Settings > AOV Enabled + галочки пассов, только подключённые) появляются в меню каналов RenderView (Test) и Cyclex IPR после RGBA/RGB/Alpha и показываются в IPR. Контракт — [ipr](reference/ipr.md).
+- Изменения: `shared/render_settings.h` (`kIprPassesField=4`, `ValidIprPasses`), `shared/scene_delta_model.h` (валидация поля), `worker/main.cpp` (kDepthFeature/want_depth для любого progressive клиента; маска IPR из поля 4; проверка размера кадра), клиент Windows/POSIX (AOV-callback до RGBA), `scene_incremental` (маска на сессию, одно поле в первой ревизии), `preview_display.h` (AOV-канал непрозрачный), `preview_test.inc` (плоскости в кадре, выбор плоскости, data-пассы без view, нормировка 1-канальных, меню, автоперезапуск IPR при смене набора).
+- Перенесено и в «Cyclex IPR» (`preview_legacy.inc`, тот же код). Не сделано: per-pass Z Near/Far из Save Here в IPR не применяются (нормировка по кадру). Риски: нагрузка — каждый progressive-апдейт копирует все плоскости (много пассов × большое разрешение); кадр > kMaxFrameBytes даёт адресную ошибку worker.
+
 ## V2 объёмы (VDB/гриды) — 2026-11-12, установлено, Final проверен агентом через MCP
 
 - **Проверка агентом (MCP, Final, сцена Hair + Volume Builder Fog с Figure, voxel 3 см):** объём рендерится формой фигуры (scratchpad vdb10.png). Найдено и исправлено по пути (сборки 222637 → 224225, worker без отладки — следующая):

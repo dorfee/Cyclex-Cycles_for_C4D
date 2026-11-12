@@ -25,7 +25,8 @@ CreateIncrementalScene(cinema::BaseDocument *source,
 											 cinema::Bool finalCamera,
 											 cinema::Bool clay,
 											 cinema::OcioConverter *converter,
-											 cinema::String& error);
+											 cinema::String& error,
+											 cinema::UInt64 iprPasses = 0); // IPR AOV mask, fixed for the session (render::kIprPassesField)
 void
 FreeIncrementalScene(IncrementalScene *& scene);
 cinema::Bool

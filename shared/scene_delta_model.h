@@ -89,6 +89,8 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
         {render::Settings settings;if(!render::Decode(p+cursor,n,settings)){error="Invalid renderer settings";return false;}}
         else if (key.kind == Settings && key.field == render::kJobField)
         {render::Job job;if(!render::Decode(p+cursor,n,job)){error="Invalid render window/job";return false;}}
+        else if (key.kind == Settings && key.field == render::kIprPassesField)
+        {if(!render::ValidIprPasses(p+cursor,n)){error="Invalid IPR AOV mask";return false;}}
         else if(key.kind==Curves) {
             if(key.field==curves::Geometry) {if(!curves::Valid(p+cursor,n))return fail("Invalid CurveDesc geometry");}
             else if(!ValidScalar(key,p+cursor,n))return fail("Invalid CurveDesc scalar/transform/properties");

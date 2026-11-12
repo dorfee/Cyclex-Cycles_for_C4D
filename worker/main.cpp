@@ -310,10 +310,20 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     const auto devices = ccl::Device::available_devices(static_cast<ccl::DeviceTypeMask>(1 << type));
     if (devices.empty()) { job.error_code = 6; throw std::runtime_error("Requested device unavailable; no fallback"); }
     auto settings=cinecycles::worker::RenderSettings(delta_model.get(),samples);
-    const auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
+    auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
+    // IPR: the AOV set is fixed per persistent session and travels in its own Settings field.
+    if(request.route==cinecycles::render::Ipr&&request.passes==0&&job.want_depth){
+      if(const auto* b=delta_model?delta_model->Get(d::Settings,1,cinecycles::render::kIprPassesField):nullptr){
+        if(!cinecycles::render::ValidIprPasses(b->data(),unsigned(b->size())))throw std::runtime_error("Invalid IPR AOV mask");
+        request.passes=d::U64(d::R32(b->data()))|(d::U64(d::R32(b->data()+4))<<32);
+      }
+      // A full reload packet of the same session may omit the field: keep the session's pass set.
+      else if(job.persistent&&job.session)request.passes=job.aov_created;
+      if(d::U64(width)*height*(16ull+4ull*cinecycles::aov::Channels(request.passes))>cinecycles::render::kMaxFrameBytes)throw std::runtime_error("IPR AOV frame exceeds the transport limit; disable some AOVs or lower the IPR resolution");
+    }
     job.collect_aux=request.route==cinecycles::render::TeamSingleFrame&&settings.b(cinecycles::render::Denoise);
     if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
-    // AOV planes: local Final only (frame format 3); the mask comes from the render job.
+    // AOV planes (frame format 3): local Final via the render job, IPR via kIprPassesField.
     job.aov_mask=job.want_depth && !job.collect_aux ? request.passes : 0;
     job.collect_depth=job.aov_mask!=0;
     if(job.aov_mask & ~cinecycles::aov::ConnectedMask())throw std::runtime_error("Requested AOV pass is not connected");
@@ -440,7 +450,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     if(created)job.aov_created=0;
     if(job.aov_mask!=job.aov_created){
       // Cycles passes are created with the session; a reused session cannot change its pass set.
-      if(!created)throw std::runtime_error("AOV pass set changed on a reused session");
+      if(!created)throw std::runtime_error("AOV pass set changed on a reused session; restart the IPR");
       for(unsigned index:job.aov_index){
         const ccl::PassType type=AovPassType(index);
         if(type==ccl::PASS_NONE)throw std::runtime_error("AOV pass has no Cycles type");
@@ -709,8 +719,8 @@ int main(int argc, char** argv) {
         if (!p::EncodeHandshake({1,1,device_features | cinecycles::scene::kFeatureSnapshot | (job.progressive?p::kFeatureProgressive:0) | (multi_light?cinecycles::scene::kFeatureMultiLight:0) | (render_tags?cinecycles::scene::kFeatureRenderTags:0) | (shading?cinecycles::scene::kFeatureShading:0) | (principled?cinecycles::scene::kFeaturePrincipled:0) | (mapped_scene?cinecycles::scene_limits::kFeatureMappedScene:0) | (area_light?cinecycles::scene::kFeatureAreaLight:0)}, ack, e)) throw std::runtime_error("Handshake encoding");
         if (persistent) p::WriteU32LE(p::ReadU32LE(ack,4) | p::kFeaturePersistent | (incremental?d::kFeature:0) | (uv_attributes?d::kFeatureUv:0) | (material_graph?d::material::kFeature:0) | (object_properties?d::kFeatureObjectProperties:0) | (material_bindings?d::binding::kFeature:0) | (material_images?d::material::kImageFeature:0) | (material_graph?d::material::kContextFeature | d::material::kChannelFeature | d::material::kLayerFeature | ((handshake.payload.features&d::material::kPbrFeature)?d::material::kPbrFeature:0):0),ack,4);
         if(incremental) p::WriteU32LE(p::ReadU32LE(ack,4)|d::kFeature|(uv_attributes?d::kFeatureUv:0)|(material_graph?d::material::kFeature|d::material::kContextFeature|d::material::kChannelFeature|d::material::kLayerFeature|(handshake.payload.features&d::material::kPbrFeature):0)|(object_properties?d::kFeatureObjectProperties:0)|(material_bindings?d::binding::kFeature:0)|(material_images?d::material::kImageFeature:0),ack,4);
-        p::WriteU32LE(p::ReadU32LE(ack,4)|(handshake.payload.features&(cinecycles::render::kSettingsFeature|cinecycles::render::kFinalFeature|cinecycles::render::kWindowFeature|cinecycles::render::kAuxFeature|(final_model?cinecycles::render::kDepthFeature:0u))),ack,4);
-        job.want_depth=final_model && (handshake.payload.features&cinecycles::render::kDepthFeature)!=0;
+        p::WriteU32LE(p::ReadU32LE(ack,4)|(handshake.payload.features&(cinecycles::render::kSettingsFeature|cinecycles::render::kFinalFeature|cinecycles::render::kWindowFeature|cinecycles::render::kAuxFeature|(job.progressive?cinecycles::render::kDepthFeature:0u))),ack,4);
+        job.want_depth=job.progressive && (handshake.payload.features&cinecycles::render::kDepthFeature)!=0; // Final AOV planes and IPR AOV preview
         if (incremental && (handshake.payload.features & d::kFeatureParticle))
             p::WriteU32LE(p::ReadU32LE(ack,4) | d::kFeatureParticle, ack,4);
         const bool report_identity=(handshake.payload.features&cinecycles::identity::kFeature)!=0;

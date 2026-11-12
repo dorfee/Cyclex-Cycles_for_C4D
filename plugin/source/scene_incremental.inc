@@ -143,6 +143,7 @@ struct IncrementalScene
 	Bool motionOnly = false, viewsStopped = false, forceDataCapture = false;
 	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false, offline = false;
  UChar renderSettingsBytes[render::kBytes]{}; Bool haveRenderSettings=false;
+ UInt64 iprPasses=0; Bool haveIprPasses=false; // IPR AOV mask: published once with the first revision, fixed per session
 	Int32 width = 0, height = 0;
 	UChar camera[kPreviewCameraBytes]{};
 	UInt64 cameraIdentity = 0;
@@ -2415,6 +2416,10 @@ struct IncrementalScene
   if(!ReadDocumentRenderSettings(document,!offline,settings))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid document Render Settings"_s);
   UChar bytes[render::kBytes];if(!render::Encode(settings,bytes,sizeof(bytes)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
   if(!haveRenderSettings||memcmp(bytes,renderSettingsBytes,sizeof(bytes))){Add({1,delta::Settings,render::kSettingsField},bytes,sizeof(bytes)) iferr_return;CopyMem(bytes,renderSettingsBytes,sizeof(bytes));haveRenderSettings=true;}
+  // IPR AOV preview: the worker creates the Cycles passes with the session, so the mask goes out with
+  // the first revision and never changes; the RenderView restarts the IPR when the AOV set changes.
+  if(!offline&&iprPasses&&!haveIprPasses){UChar mask[8];delta::W32(mask,UInt32(iprPasses&0xffffffffu));delta::W32(mask+4,UInt32(iprPasses>>32));
+   Add({1,delta::Settings,render::kIprPassesField},mask,sizeof(mask)) iferr_return;haveIprPasses=true;}
   return maxon::OK;
  }
 	Bool Poll(Bool full)
@@ -2739,7 +2744,8 @@ CreateIncrementalScene(BaseDocument *document,
 											 Bool finalCamera,
 											 Bool clay,
 											 OcioConverter *converter,
-											 String& error)
+											 String& error,
+											 UInt64 iprPasses)
 {
 	if (!IncrementalNormalsGate(error))
 		return nullptr;
@@ -2766,6 +2772,7 @@ CreateIncrementalScene(BaseDocument *document,
 	state->finalCamera = finalCamera;
 	state->ocio = converter;
 	state->clay = clay;
+	state->iprPasses = iprPasses & aov::ConnectedMask();
 	state->cycleStarted = GetTickCount64();
 	state->MaterialFields(nullptr, 1) iferr_return;
 	state->Word(delta::Settings, 1, 0, 1) iferr_return;

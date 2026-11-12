@@ -167,7 +167,7 @@ struct Snapshot {
  maxon::StrongRef<Reference> reference;
  Float gain=1,gamma=1,saturation=1,imageOpacity=.5,renderOpacity=1,split=.5; // split: wipe x, 0..1
  Bool imageEnabled=true,renderEnabled=true,useAlpha=true;
- Int32 channel=2,position=1,fit=0; // RGB/Alpha/RGBA; under/over/wipe; cover/contain/stretch
+ Int32 channel=2,position=1,fit=0; // RGB/Alpha/RGBA, >=3: IPR AOV plane channel-3 (mask order); under/over/wipe; cover/contain/stretch
  Bool blackWhite=false; // B/W toggle: Rec.709 luminance of the RGB or RGBA display
  UInt64 generation=0;
  String summary,displayLabel,viewLabel;
@@ -363,7 +363,7 @@ inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float
  Vector32 c=converted;
  // RGB shows the composite too while a reference is visible, so references work in every mode.
  if(s.channel==0 && s.imageEnabled && s.reference)for(Int32 k=0;k<3;++k)c[k]=rgba[k];
- if(s.channel!=0) {
+ if(s.channel==2) { // RGBA composite; AOV planes (channel>=3) are shown opaque like RGB
   const Float32 checker=((x/12+y/12)&1)? .18f:.25f;
   for(Int32 k=0;k<3;++k)c[k]=rgba[k]+checker*(1-rgba[3]);
  }
