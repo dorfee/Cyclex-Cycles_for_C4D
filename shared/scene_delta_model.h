@@ -68,7 +68,7 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		Key key{ R64(p + cursor + 8), R32(p + cursor) & 65535u, R32(p + cursor) >> 16 };
 		const unsigned n = R32(p + cursor + 4);
 		cursor += kOperation;
-	if (!key.id || key.kind < Object || key.kind > Curves || n > size - cursor || !keys.insert(key).second)
+	if (!key.id || key.kind < Object || key.kind > Volumes || n > size - cursor || !keys.insert(key).second)
 		return fail("Invalid or duplicate field");
 	if (!allowObjectProperties && key.kind == Object && key.field >= 3)
 		return fail("Object properties not negotiated");
@@ -92,6 +92,10 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
         else if(key.kind==Curves) {
             if(key.field==curves::Geometry) {if(!curves::Valid(p+cursor,n))return fail("Invalid CurveDesc geometry");}
             else if(!ValidScalar(key,p+cursor,n))return fail("Invalid CurveDesc scalar/transform/properties");
+        }
+        else if(key.kind==Volumes) {
+            if(key.field==volumes::Geometry) {if(!volumes::Valid(p+cursor,n))return fail("Invalid VolumeDesc grids");}
+            else if(!ValidScalar(key,p+cursor,n))return fail("Invalid VolumeDesc scalar/transform/properties");
         }
 		else if (key.kind == Particle)
         {
@@ -260,7 +264,7 @@ struct Model
 			error = "Camera incomplete";
 			return false;
 		}
-        U64 particleBytes = 0,curveBytes=0;
+        U64 particleBytes = 0,curveBytes=0,volumeBytes=0;
 		if ((Get(Camera,1,4)||Get(Camera,1,5)||Get(Camera,1,6)) && (!Get(Camera,1,4)||!Get(Camera,1,5)||!Get(Camera,1,6)))
   { error="Extended camera incomplete";return false; }
   for (const auto& [key, value] : fields)
@@ -356,6 +360,23 @@ struct Model
                 if(const auto* graph=Get(Material,R64(binding->data()),material::kGraphField))
                     if(material::NeedsBinding(graph->data())){error="Curves: image/UV/normal material binding is not connected";return false;}
                 curveBytes+=geometry->size();if(curveBytes>curves::kBudget){error="Curve payload exceeds 64 MiB";return false;}
+            }
+            if(key.kind==Volumes && key.field==0 && R32(value->data())) {
+                for(unsigned field=1;field<=volumes::Properties;++field)if(!Get(Volumes,key.id,field))
+                    {error="Incomplete VolumeDesc";return false;}
+                const auto* geometry=Get(Volumes,key.id,volumes::Geometry);
+                const auto* binding=Get(Volumes,key.id,volumes::Material);
+                const bool sameGeometry=previous&&previous->Get(Volumes,key.id,volumes::Geometry)==geometry;
+                if((!sameGeometry&&!volumes::Valid(geometry->data(),unsigned(geometry->size())))||
+                   !ValidScalar({key.id,Volumes,volumes::Material},binding->data(),unsigned(binding->size()))||
+                   !Present(Material,R64(binding->data())))
+                    {error="Invalid volume grids/material";return false;}
+                for(unsigned field=volumes::Transform;field<=volumes::Properties;++field) {
+                    const auto* v=Get(Volumes,key.id,field);
+                    if(!ValidScalar({key.id,Volumes,field},v->data(),unsigned(v->size())))
+                        {error="Invalid retained volume properties/transform";return false;}
+                }
+                volumeBytes+=geometry->size();if(volumeBytes>volumes::kBudget){error="Volume grids exceed 256 MiB";return false;}
             }
             if (key.kind == Particle && key.field == 0 && R32(value->data()))
             {
@@ -472,7 +493,7 @@ struct Model
 					it = candidate.fields.erase(it);
 			}
         for (const auto& op : t.operations)
-            if ((op.key.kind == Particle || op.key.kind == Curves) && op.key.field == 0 && !R32(op.value->data()) &&
+            if ((op.key.kind == Particle || op.key.kind == Curves || op.key.kind == Volumes) && op.key.field == 0 && !R32(op.value->data()) &&
                 !candidate.Present(op.key.kind, op.key.id))
             {
                 auto it = candidate.fields.lower_bound({op.key.id, op.key.kind, 1});

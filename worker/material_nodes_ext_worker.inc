@@ -21,7 +21,9 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::GeometryInfo:return graph.create_node<ccl::GeometryNode>();
   case d::material::ObjectInfo:return graph.create_node<ccl::ObjectInfoNode>();
   case d::material::VolumeOutput:return graph.create_node<ccl::AddClosureNode>(); // Closure1 -> shader output Volume
-  case d::material::PrincipledVolume:return graph.create_node<ccl::PrincipledVolumeNode>();
+  case d::material::PrincipledVolume:{ // Blender node defaults: read "density"/"temperature" grids when the object has them (V2)
+   auto *volume=graph.create_node<ccl::PrincipledVolumeNode>();
+   volume->set_density_attribute(ccl::ustring("density"));volume->set_temperature_attribute(ccl::ustring("temperature"));return volume;}
   case d::material::VolumeScatter:return graph.create_node<ccl::ScatterVolumeNode>();
   case d::material::VolumeAbsorption:return graph.create_node<ccl::AbsorptionVolumeNode>();
   case d::material::PrincipledHair:return graph.create_node<ccl::PrincipledHairBsdfNode>();

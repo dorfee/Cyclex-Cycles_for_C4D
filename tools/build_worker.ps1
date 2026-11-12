@@ -9,7 +9,8 @@ $source = Join-Path $repo 'build/deps/cycles-source'
 $sha = & git -c "safe.directory=$($source.Replace('\','/'))" -C $source rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $sha -ne 'a456b761034dda42c32eef9f4aae0fa5a5c9f604') { throw 'Unexpected Cycles SHA.' }
 $hook = (Join-Path $repo 'worker/cmake-hook.cmake').Replace('\','/')
-& cmake -S $source -B $build "-DCMAKE_PROJECT_Cycles_INCLUDE=$hook" *> $log
+# V2: an older cache configured without OpenVDB/NanoVDB is switched on here (rebuilds Cycles + kernels once).
+& cmake -S $source -B $build "-DCMAKE_PROJECT_Cycles_INCLUDE=$hook" -DWITH_CYCLES_OPENVDB=ON -DWITH_CYCLES_NANOVDB=ON *> $log
 if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 35; exit 1 }
 & cmake --build $build --config Release --target cinecycles_worker --parallel $Jobs *>> $log
 if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 40; exit 1 }

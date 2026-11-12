@@ -15,7 +15,8 @@ command.framework;\
 corenodes.framework;\
 nodes.framework;\
 nodespace.framework;\
-exchange.framework
+exchange.framework;\
+volume.framework
 
 C4D=true
 stylecheck.level=3

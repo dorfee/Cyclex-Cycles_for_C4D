@@ -82,6 +82,9 @@ struct IncrementalScene
         UInt64 particleBytes = 0;
         String particleWarning;
         String curveWarning;FeedbackContext curveContext;
+        Bool volumeKnown=false,volumeOn=false;
+        UInt64 volumeBytes=0,volumeHash=0,volumeMaterial=0,volumeStamp=0;
+        String volumeWarning;FeedbackContext volumeContext;
         FeedbackContext particleContext;
 		UInt64 signature = 0, tags = 0, lastCheck = 0, lastChange = 0, missingCacheSince = 0;
 		UInt64 dataStamp = 0, lastMotionCheck = 0, lastDataCheck = 0;
@@ -656,6 +659,7 @@ struct IncrementalScene
 				for (const auto& surface : root.surfaces)
 					for (UInt64 id : surface.bindings) referenced = referenced || id == item.id;
             for(const auto& root:roots)if(root.active&&root.curveOn&&root.curveMaterial==item.id)referenced=true;
+            for(const auto& root:roots)if(root.active&&root.volumeOn&&root.volumeMaterial==item.id)referenced=true;
 			if (!referenced && item.active)
 			{
 				Word(delta::Material, item.id, 0, 0) iferr_return; item.active = false;
@@ -2091,6 +2095,7 @@ struct IncrementalScene
 		return maxon::OK;
 	}
 	#include "scene_curves.inc"
+	#include "scene_volumes.inc"
 	#include "scene_motion_capture.inc"
 	maxon::Result<void> CheckRoot(Root& root)
 	{
@@ -2132,7 +2137,15 @@ struct IncrementalScene
 		root.lastCheck = now;
 		++stats.checked;
         if(!CurveSource(object) && root.curveOn){RetireCurve(root) iferr_return;}
-        if(CurveSource(object)) {
+        if(!VolumeSource(object) && (root.volumeOn || root.volumeWarning.IsPopulated())){RetireVolume(root) iferr_return;}
+        if(VolumeSource(object)) {
+            // V2: Volume Builder/Loader/Filter/Pyro grids; no polygon cache is owed.
+            WaitingCache(root,false);
+            if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
+            if(root.curveOn){RetireCurve(root) iferr_return;}
+            VolumeFields(root,object,inheritance,forceGeometry) iferr_return;
+        }
+        else if(CurveSource(object)) {
             WaitingCache(root,false);
             if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
             CurveFields(root,object,inheritance,forceGeometry) iferr_return;
@@ -2290,7 +2303,7 @@ struct IncrementalScene
 				root.link->SetLink(object);
 				root.id = nextId++;
 				root.index = index;
-				root.dynamic = object->GetFirstCTrack() != nullptr || (CurveSource(object) && (!(object->GetInfo() & OBJECT_ISSPLINE) || object->IsInstanceOf(Ohair)));
+				root.dynamic = object->GetFirstCTrack() != nullptr || VolumeSource(object) || (CurveSource(object) && (!(object->GetInfo() & OBJECT_ISSPLINE) || object->IsInstanceOf(Ohair)));
 				root.light = IsSceneLight(object);
 				for (BaseTag *tag = object->GetFirstTag(); tag; tag = tag->GetNext())
 					root.dynamic = root.dynamic || (tag->GetInfo() & TAG_EXPRESSION) != 0;
@@ -2310,6 +2323,7 @@ struct IncrementalScene
                 RetireSurfaces(root) iferr_return;
                 RetireParticles(root) iferr_return;
                 RetireCurve(root) iferr_return;
+                RetireVolume(root) iferr_return;
                 if (root.particleWarning.IsPopulated() && !referenceOnly)
                     FeedbackResolved("particle.capture"_s,root.particleContext);
                 root.particleWarning = String();
@@ -2331,7 +2345,7 @@ struct IncrementalScene
 			root.dynamic = false;
 			if (!root.active)
 				continue;
-			{ const BaseObject *self = static_cast<BaseObject *>(root.link->GetLink(document)); root.dynamic = self && CurveSource(self) && (!(self->GetInfo() & OBJECT_ISSPLINE) || self->IsInstanceOf(Ohair)); }
+			{ const BaseObject *self = static_cast<BaseObject *>(root.link->GetLink(document)); root.dynamic = self && (VolumeSource(self) || (CurveSource(self) && (!(self->GetInfo() & OBJECT_ISSPLINE) || self->IsInstanceOf(Ohair)))); }
 			for (BaseObject *parent = static_cast<BaseObject *>(root.link->GetLink(document)); parent;
 					 parent = parent->GetUp())
 			{
@@ -2909,6 +2923,7 @@ CaptureIncrementalReference(IncrementalScene *live,
 			root.link->SetLink(source);
 			root.id = original.id;
             root.curveKnown=original.curveKnown;
+            root.volumeKnown=original.volumeKnown;
 			root.light = original.light;
 			root.index = index;
 			if (root.light)

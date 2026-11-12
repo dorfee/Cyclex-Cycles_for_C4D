@@ -205,14 +205,14 @@ class Mailbox
 	}
 	// Large scenes load in several revisions. Scene-wide entities (camera, settings,
 	// materials, lights, world) always go first; geometry follows as whole units
-	// (Object+Mesh fields of one id, or one Particle/Curves entity), so every revision
+	// (Object+Mesh fields of one id, or one Particle/Curves/Volumes entity), so every revision
 	// is a valid scene for SceneModel::Validate: an object is only checked once its
 	// presence field arrives together with its mesh. Units that do not fit stay
 	// un-ACKed in their slots and are sent by the next revision (_deferred).
 	static constexpr U64 kChunkBytes = 256ull * 1024 * 1024;
 	static unsigned UnitClass(unsigned kind)
 	{
-		return kind == Object || kind == Mesh ? 1u : (kind == Particle ? 2u : (kind == Curves ? 3u : 0u));
+		return kind == Object || kind == Mesh ? 1u : (kind == Particle ? 2u : (kind == Curves ? 3u : (kind == Volumes ? 4u : 0u)));
 	}
 	void LimitToChunk() // Transport thread, outside _lock; _sent entries own their refs.
 	{
@@ -354,7 +354,7 @@ public:
             const auto& slot = _slots[i];
             if (!slot.value || (slot.key.kind == Particle && slot.key.id == id) ||
                 (slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
-                ((slot.key.kind == Particle || slot.key.kind == Curves) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)) ||
+                ((slot.key.kind == Particle || slot.key.kind == Curves || slot.key.kind == Volumes) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)) ||
                 !ActiveMaterialSocket(slot)) continue;
             bytes += kOperation + slot.value->size;
         }
@@ -397,7 +397,7 @@ public:
 		}
 		unsigned tombstones = 0;
 		for (unsigned i = 0; i < count; ++i)
-			if ((fields[i].key.kind == Object || fields[i].key.kind == Particle || fields[i].key.kind == Curves) && !fields[i].key.field && fields[i].size == 4 &&
+			if ((fields[i].key.kind == Object || fields[i].key.kind == Particle || fields[i].key.kind == Curves || fields[i].key.kind == Volumes) && !fields[i].key.field && fields[i].size == 4 &&
 					fields[i].data && !R32(fields[i].data)) ++tombstones;
 		auto **retiredMeshes = tombstones ? static_cast<Blob **>(platform::Allocate(
 				size_t(tombstones) * 28 * sizeof(Blob *))) : nullptr;
@@ -450,7 +450,7 @@ public:
                     if (!fields[i].key.field && fields[i].size == 4 && fields[i].data && !R32(fields[i].data))
                     {
                         const bool mesh = fields[i].key.kind == Object && InactiveMesh(fields[i].key.id);
-                        const bool particle = (fields[i].key.kind == Particle || fields[i].key.kind == Curves) && InactiveParticle(fields[i].key.id,fields[i].key.kind);
+                        const bool particle = (fields[i].key.kind == Particle || fields[i].key.kind == Curves || fields[i].key.kind == Volumes) && InactiveParticle(fields[i].key.id,fields[i].key.kind);
                         if (!mesh && !particle) continue;
                         for (unsigned field = 1; field <= (mesh ? 5u : 14u); ++field)
                         {
@@ -609,7 +609,7 @@ public:
 			const Slot& slot = _slots[i];
 			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot) ||
 					(slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
-                    ((slot.key.kind == Particle || slot.key.kind == Curves) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)))
+                    ((slot.key.kind == Particle || slot.key.kind == Curves || slot.key.kind == Volumes) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)))
 				continue;
 			_sent[_sentCount++] = { slot.key, slot.value, slot.ack };
 			Blob::Keep(slot.value);
@@ -728,7 +728,7 @@ public:
 			// Do not reattach a large old mesh ACK after the main thread has
 			// retired its entity. Sent releases those refs on the transport thread.
 			if ((_sent[i].key.kind == Mesh && InactiveMesh(_sent[i].key.id)) ||
-                ((_sent[i].key.kind == Particle || _sent[i].key.kind == Curves) && _sent[i].key.field && InactiveParticle(_sent[i].key.id,_sent[i].key.kind))) continue;
+                ((_sent[i].key.kind == Particle || _sent[i].key.kind == Curves || _sent[i].key.kind == Volumes) && _sent[i].key.field && InactiveParticle(_sent[i].key.id,_sent[i].key.kind))) continue;
 			Blob::Keep(_sent[i].value);
 			Blob *old = slot->ack;
 			slot->ack = _sent[i].value;

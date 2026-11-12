@@ -293,13 +293,14 @@ Run(const Options& initial)
  if(o.payload_size>=24&&!(agreed&(Get32(o.payload+20)==1?2u:1u))){const char text[]="Requested render device is unavailable in this worker; select an available backend explicitly.";if(o.error)o.error(o.context,6,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
  if((agreed&o.required_features)!=o.required_features || (o.final_scene&&!(agreed&render::kFinalFeature)))
  {const char text[]="Worker lacks required Render Settings / final scene / region capability. Update plugin and worker together.";if(o.error)o.error(o.context,5,text,unsigned(sizeof(text)-1));return Result::UnsupportedFeature;}
- bool lightDesc=false, pause_capability=false,curveDesc=false;
+ bool lightDesc=false, pause_capability=false,curveDesc=false,volumeDesc=false;
  unsigned materialNodes=0; // MaterialNodes=<level>; 2 adds Gradient Texture and Bump displacement.
  if (agreed & identity::kFeature)
  {
   if (!Receive(identity::kMessage,1,size) || !size || size>=sizeof(response) || response[size-1]!=0) return Result::ProtocolFailed;
   lightDesc=delta::lighting::HasCapability(reinterpret_cast<const char*>(response),size-1);
   curveDesc=delta::curves::HasCapability(reinterpret_cast<const char*>(response),size-1);
+  volumeDesc=delta::volumes::HasCapability(reinterpret_cast<const char*>(response),size-1);
   materialNodes=delta::material::NodesCapability(reinterpret_cast<const char*>(response),size-1);
   pause_capability=preview_control::HasCapability(reinterpret_cast<const char*>(response),size-1);
   if (o.identity) o.identity(o.context,o.executable,reinterpret_cast<const char*>(response),size-1,agreed);
@@ -443,6 +444,10 @@ Run(const Options& initial)
 	{
         if(o.incremental && delta::RequiresCurves(o.payload,o.payload_size) && !curveDesc) {
             const char message[]="Worker lacks CurveDesc=2. Update plugin and worker together for native curves.";
+            if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;
+        }
+        if(o.incremental && delta::RequiresVolumes(o.payload,o.payload_size) && !volumeDesc) {
+            const char message[]="Worker lacks VolumeDesc=1 (Cycles built without OpenVDB/NanoVDB). Update plugin and worker together for volume grids.";
             if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;
         }
         if(o.incremental && delta::material::RequiredNodesLevel(o.payload,o.payload_size) > materialNodes)

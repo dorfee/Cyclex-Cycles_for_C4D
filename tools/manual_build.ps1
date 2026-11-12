@@ -208,6 +208,15 @@ try {
         Require-File $hook
         if (!(Same-Path $hook (Join-Path $Repo 'worker\cmake-hook.cmake'))) { throw "Unexpected Cycles worker hook: $hook" }
         $cyclesHead = Assert-CyclesPin $cycles $pin.Groups[1].Value
+        # V2 volume grids (VolumeDesc=1) need Cycles with OpenVDB + NanoVDB. An older cache is
+        # switched once here, before configuration hashes; this rebuilds Cycles and its kernels.
+        $vdbOn = (Read-CacheValue $workerCache 'WITH_CYCLES_OPENVDB') -eq 'ON' -and (Read-CacheValue $workerCache 'WITH_CYCLES_NANOVDB') -eq 'ON'
+        if (!$vdbOn -and $CheckOnly) { Write-Host 'Worker cache has OpenVDB/NanoVDB OFF; a real build reconfigures it ON (long Cycles/kernel rebuild).' -ForegroundColor Yellow }
+        elseif (!$vdbOn) {
+            Write-Host 'Reconfiguring Cycles worker cache with OpenVDB/NanoVDB ON (V2 volumes)...'
+            & $cmake -S $cycles -B $workerBuild "-DCMAKE_PROJECT_Cycles_INCLUDE=$hook" -DWITH_CYCLES_OPENVDB=ON -DWITH_CYCLES_NANOVDB=ON | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Cycles reconfigure with OpenVDB/NanoVDB failed.' }
+        }
         $checkedBuilds += $workerCache
         $configurationFiles += $hook
         Write-Host "Cycles source: $cycles"
@@ -283,6 +292,11 @@ try {
             New-Item -ItemType Directory -Path $workerPackage -Force | Out-Null
             Copy-Item -LiteralPath $binary -Destination (Join-Path $workerPackage 'cinecycles_worker.exe')
             $outputs += Get-Item -LiteralPath (Join-Path $workerPackage 'cinecycles_worker.exe')
+            # The worker now links OpenVDB; ship its runtime next to the executable (MPL-2.0, pinned deps).
+            $openvdb = Join-Path $Repo 'build\deps\windows_x64\openvdb\bin\openvdb.dll'
+            Require-File $openvdb
+            Copy-Item -LiteralPath $openvdb -Destination (Join-Path $workerPackage 'openvdb.dll')
+            $outputs += Get-Item -LiteralPath (Join-Path $workerPackage 'openvdb.dll')
         }
         Assert-InputsUnchanged $Repo $sourceBefore
         if ($sourceArchiveHash -ne (Get-FileHash -LiteralPath (Join-Path $package 'source.zip') -Algorithm SHA256).Hash -or

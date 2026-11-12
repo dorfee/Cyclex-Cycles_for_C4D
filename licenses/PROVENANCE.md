@@ -1,5 +1,17 @@
 # Происхождение заимствованного кода
 
+## 2026-11-12 — V2 volume grids (source only)
+
+Worker volume sync follows Blender intern/cycles/blender/volume.cpp (sync_volume_object:
+grids as voxel attributes named by grid, standard volume attributes, Cycles-built bounding
+mesh; adapted pattern, no code copied) on pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604
+VDBImageLoader/ImageManager/Volume (Apache-2.0). NanoVDB→OpenVDB conversion uses unmodified
+nanovdb::tools::nanoToOpenVDB from the pinned Blender windows_x64 deps (OpenVDB/NanoVDB,
+MPL-2.0, Contributors to the OpenVDB Project); openvdb.dll from those deps is shipped
+unmodified next to the worker. Plugin uses public Maxon SDK VolumeObject::GetVolume and
+VolumeToolsInterface::GetNanoVDBCopy. Original GPL-3.0-or-later glue: VolumeDesc=1 wire,
+capability gate, capture and diagnostics. No build/install/host/render or test run.
+
 ## 2026-11-05 — RenderView v4: Blender OCIO config, references, Save Here (source only)
 
 plugin/res/ocio/blender is an unmodified copy of Blender release/datafiles/colormanagement

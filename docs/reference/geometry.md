@@ -63,3 +63,37 @@ H2a (2026-11-12, source): `HairObject::Lock→GenerateHair→ToWorld→Free→Un
 а не факт готовности экспорта C4D Hair object. Неподтверждённое освобождение
 GenerateHair result и материалы/UV не следует выводить из старого примера.
 
+
+## VolumeDesc1: volume grids (V2, source prepared)
+
+2026-11-12 source only; сборки/запусков не было. Состояние — STATE, приёмка — TODO V2.
+
+`Kind=9 Volumes`, named capability `VolumeDesc=1` (worker объявляет только при сборке Cycles
+с `WITH_OPENVDB`+`WITH_NANOVDB`; иначе клиент отказывает адресно до рендера). Поля как у
+Curves: 0 Present U32; 1 Geometry; 2 Material U64; 3 Transform 48B (Mg объекта, прежний
+метрический контракт Object); 4 Properties 16B (visible/rays/holdout/pass ID).
+
+Geometry: header 16B version1/grid_count(1..64)/0/0 U32, затем на грид запись 128B и NanoVDB:
++0 nano_bytes U32 (≥672, кратно 4), +4 channels 1|3, +8/+12 reserved0, +16 Float32 3x4
+grid space→entity local (вращение/масштаб без единиц, перенос в метрах; координаты грида —
+единицы Cinema, ×0.01 в worker), +64 Cinema bbox грида min/max XYZ (единицы Cinema),
++88 имя UTF-8 1..39 байт, NUL-padded до 40, уникально в сущности; затем NanoVDB-буфер
+(начинается с magic `NanoVDB`). Бюджет 256 MiB на все объёмы сцены, без усечения.
+
+Источники (main/noDraw): не-control объекты Ovolume/Ovolumeset/Volume Builder/Loader/Filter/
+Pyro; VolumeObject ищутся в evaluated cache (world = parent·Ml, как CacheTree).
+`VolumeToolsInterface::GetNanoVDBCopy` — FP16 для скаляров, Float для векторов. SDF-гриды и
+не float/vector типы не рендерятся: предупреждение `volume.capture` с именами гридов.
+Stamp: DATA/CACHE dirty + кадр (Pyro/VDB-последовательности); dedupe по хэшу payload.
+
+Worker: NanoVDB → `nanovdb::tools::nanoToOpenVDB` → OpenVDB grid → штатный
+`ccl::VDBImageLoader` (clipping 0.001, precision Cycles), атрибуты `ccl::Volume` по имени
+грида; стандартные имена density/color/flame/heat/temperature/velocity* дают и
+ATTR_STD_*. Нет грида `density` → первый скалярный грид также подаётся как density.
+Bbox Cinema сравнивается с bbox NanoVDB: при зеркале по Z (SDK: копия векторов «отражена
+по XY») Z разворачивается; иное расхождение — предупреждение в лог worker, грид как есть.
+Шейдер: материал с Volume output; иначе (и в Clay) — Principled Volume по умолчанию
+(density/temperature attributes). Principled Volume в материалах теперь читает атрибуты
+`density`/`temperature` (умолчания Blender); на mesh без гридов это ничего не меняет.
+Не подключено: velocity/motion blur, step size/clipping/Object space в UI, Volume Info/
+Attribute ноды, Cloner/Instance объёмов, NET/Team Render ассеты, macOS worker.

@@ -1,5 +1,13 @@
 # Текущее состояние — 2026-11-11
 
+## V2 объёмы (VDB/гриды) — 2026-11-12, source подготовлен, не собран, не проверен
+
+- Маршрут: Volume Builder (Fog) / Volume Loader / Volume Filter / Pyro / Ovolume → `VolumeObject::GetVolume` → `VolumeToolsInterface::GetNanoVDBCopy` (FP16 скаляры, Float векторы) → `VolumeDesc=1` (Kind=9, `shared/volume_desc_wire.inc`) → worker `nanoToOpenVDB` → штатный `ccl::VDBImageLoader` в `ccl::Volume` (`worker/volume_scene.inc`). Плагин: `plugin/source/scene_volumes.inc`, ветка в CheckRoot до Curves; volume-корни dynamic (кадр в stamp). Контракт — [geometry](reference/geometry.md).
+- **Сборка:** Cycles в worker был собран с `WITH_CYCLES_OPENVDB/NANOVDB=OFF`. `build_cycles.ps1`, `build_worker.ps1` и `manual_build.ps1` теперь включают их (manual_build один раз переконфигурирует `build/cycles-optix`; это пересборка Cycles и CUDA/OptiX-ядер — долго). В пакет worker кладётся `openvdb.dll` из pinned deps: при установке его нужно положить рядом с `cinecycles_worker.exe`. В `projectdefinition.txt` плагина добавлен `volume.framework` — проект плагина, возможно, придётся переконфигурировать SDK CMake. macOS worker без OpenVDB → адресный отказ «Worker lacks VolumeDesc=1».
+- Материал без Volume output и Clay → Principled Volume по умолчанию. Principled Volume в материалах теперь читает атрибуты `density`/`temperature` (умолчания Blender). Нет грида `density` → первый скалярный грид подаётся и как density. SDF и не float/vector гриды не рендерятся — предупреждение `volume.capture`.
+- Риски без запуска: конструктор `maxon::Volume(const VolumeInterface*)`; версия NanoVDB у Cinema vs 32.9 в deps (несовпадение major → грид пропускается с сообщением в лог worker); пространство копии NanoVDB (SDK говорит про зеркало по XY для векторов) — worker сверяет bbox и разворачивает Z, иначе предупреждает; есть ли у Pyro (Opyro) VolumeObject в cache; распространяются ли `WITH_OPENVDB/WITH_NANOVDB` на цель worker (иначе capability не объявится). Тесты `tests/shared/volumes_tests.inc` добавлены, не запускались.
+- Не подключено: velocity/motion blur, Step Size/Clipping/Object Space в UI, ноды Volume Info/Attribute, объёмы внутри Cloner/Instance, NET/Team Render, macOS.
+
 ## Hair/Curves: прозрачность, профиль толщины, назначение тегов, Cloner-сплайны — 2026-11-12
 
 Дополнение к разделу «Hair/Fur полный набор» ниже. Собрано: `local-20261112-183648-746` (build\manual\20261112-183648-746-all, BUILD OK All); установка — пользователем; тесты агентом не запускались. Наблюдение пользователя на этой сборке: сцена с Cinema **Fur object** (Ofur) падала целиком (`Curves: generator cache is not ready`) — Fur шёл как генератор с тегом Curves. Проверка через MCP: у Fur нет кэша, Current State to Object даёт пустой Null, SDK API прядей нет.

@@ -13,6 +13,10 @@ if(WIN32)
 endif()
 target_compile_features(cinecycles_worker PRIVATE cxx_std_20)
 target_link_libraries(cinecycles_worker PRIVATE ${cycles_libraries})
+# V2 volume grids (VolumeDesc=1): same OpenVDB/NanoVDB targets Cycles uses, so WITH_* and includes match.
+if(WITH_CYCLES_OPENVDB AND WITH_CYCLES_NANOVDB)
+  target_link_libraries(cinecycles_worker PRIVATE bf::dependencies::optional::openvdb bf::dependencies::optional::nanovdb)
+endif()
 set_target_properties(cinecycles_worker PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cinecycles-worker")
 install(TARGETS cinecycles_worker DESTINATION "${CMAKE_INSTALL_PREFIX}")
