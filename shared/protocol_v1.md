@@ -76,7 +76,7 @@ Not built/tested/installed by this source preparation.
 
 ## CurveDesc v1 (source prepared)
 
-Named token `CurveDesc=1`, Kind8, fields0..4: presence, geometry, material, transform,
+Named token `CurveDesc=2` (geometry v2, optional UV/colour blocks; see reference/geometry.md), Kind8, fields0..4: presence, geometry, material, transform,
 properties. Boundaries/layout are defined in curve_desc_wire.inc; no native Hair/
 Spline objects enter IPC. Every revision is gated before submission, old scenes
 without opted-in curves do not require this token. Decoder/model validate geometry

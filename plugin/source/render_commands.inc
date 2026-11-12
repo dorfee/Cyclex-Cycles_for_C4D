@@ -118,6 +118,17 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   else{BaseContainer cycle;cycle.SetString(0,i==2?"Progressive resolution"_s:"Render View"_s);cycle.SetString(1,i==2?"Full resolution"_s:"Final / Stage Camera"_s);p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);}
   if(!desc->SetParameter(RenderDescId(qualityIds[i],DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
  }
+ {
+  // Live update policy per category (CentiLeo-style Auto Update split). Selected objects, camera and lights always update.
+  const Int32 policyIds[]={kLiveGeometryId,kLiveInstancesId,kLiveMaterialsId};
+  const char* policyNames[]={"Live Update: Geometry / Deformers","Live Update: Particles / Cloner / Instances","Live Update: Materials / Textures"};
+  for(unsigned i=0;i<3;++i){
+   BaseContainer p=GetCustomDataTypeDefault(DTYPE_LONG),cycle;p.SetString(DESC_NAME,String(policyNames[i]));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+   cycle.SetString(0,"Live (continuous, no cache needed)"_s);cycle.SetString(1,"On Release (wait for mouse up)"_s);cycle.SetString(2,"Manual (frozen until Reload)"_s);
+   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);
+   if(!desc->SetParameter(RenderDescId(policyIds[i],DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
+  }
+ }
  // Shared document presentation, not a second set of worker/profile settings.
  // Stage order = processing order: Scene Linear -> Corrections (Exposure, Gamma,
  // Saturation, each with its own switch) -> Tone Mapping (view) -> Display transform.

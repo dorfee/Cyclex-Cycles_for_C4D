@@ -51,3 +51,5 @@ inline constexpr cinema::Int32 kCyclexBallCostId=1987654369;
 inline constexpr cinema::Int32 kCyclexVolumeMaterialCommandId=1987654370;
 inline constexpr cinema::Int32 kCyclexVolumeScatterMaterialCommandId=1987654371;
 inline constexpr cinema::Int32 kCyclexVolumeAbsorptionMaterialCommandId=1987654372;
+inline constexpr cinema::Int32 kCyclexPrincipledHairMaterialCommandId=1987654373;
+inline constexpr cinema::Int32 kCyclexHairBsdfMaterialCommandId=1987654374;

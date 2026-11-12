@@ -186,8 +186,9 @@ public:
 			return false;
 		if (tag->GetType() == kCinecyclesObjectTagId)
 		{
-            if(id[0].id>=CC_OBJECT_CURVES_ENABLED && id[0].id<=CC_OBJECT_CURVES_NOTE &&
-               !(tag->GetObject()->GetInfo()&OBJECT_ISSPLINE))return false;
+            if(id[0].id>=CC_OBJECT_CURVES_ENABLED && id[0].id<=CC_OBJECT_CURVES_RADIUS_SOURCE &&
+               (tag->GetObject()->IsInstanceOf(Ofur)||!((tag->GetObject()->GetInfo()&(OBJECT_ISSPLINE|OBJECT_GENERATOR))||tag->GetObject()->IsInstanceOf(Ohair))))return false;
+            if(id[0].id>=CC_OBJECT_CURVES_ROOT_UV && id[0].id<=CC_OBJECT_CURVES_RADIUS_SOURCE && !tag->GetObject()->IsInstanceOf(Ohair))return false;
             if (id[0].id == CC_OBJECT_OVERRIDE_MOTION || id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_ORDER ||
                 id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_COUNT) return false;
             if ((id[0].id == CC_OBJECT_OVERRIDE_PARTICLES || ObjectOverrideControl(id[0].id) == CC_OBJECT_OVERRIDE_PARTICLES) &&
@@ -509,7 +510,7 @@ BuildMenus()
         BaseContainer menu=*entry->GetContainer();
         if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s) continue;
         EnsureConverterCommand(menu,kCinecyclesParticleMaterialCommandId,"Materials"_s);
-        for(Int32 preset:{kCyclexToonMaterialCommandId,kCyclexGlassMaterialCommandId,kCyclexMetallicMaterialCommandId,kCyclexTranslucentMaterialCommandId,kCyclexVolumeMaterialCommandId,kCyclexVolumeScatterMaterialCommandId,kCyclexVolumeAbsorptionMaterialCommandId})
+        for(Int32 preset:{kCyclexToonMaterialCommandId,kCyclexGlassMaterialCommandId,kCyclexMetallicMaterialCommandId,kCyclexTranslucentMaterialCommandId,kCyclexVolumeMaterialCommandId,kCyclexVolumeScatterMaterialCommandId,kCyclexVolumeAbsorptionMaterialCommandId,kCyclexPrincipledHairMaterialCommandId,kCyclexHairBsdfMaterialCommandId})
             EnsureConverterCommand(menu,preset,"Materials"_s);
         EnsureConverterCommand(menu,kCyclexAddUvContextCommandId,"Materials"_s);
         main->SetIndexData(i,GeData(menu));
@@ -566,7 +567,7 @@ BuildMenus()
 				create.InsData(MENURESOURCE_SUBMENU, menu);
 			}
 			EnsureConverterCommand(create,kCinecyclesParticleMaterialCommandId);
-			for (Int32 preset : {kCyclexToonMaterialCommandId, kCyclexGlassMaterialCommandId, kCyclexMetallicMaterialCommandId, kCyclexTranslucentMaterialCommandId,kCyclexVolumeMaterialCommandId,kCyclexVolumeScatterMaterialCommandId,kCyclexVolumeAbsorptionMaterialCommandId})
+			for (Int32 preset : {kCyclexToonMaterialCommandId, kCyclexGlassMaterialCommandId, kCyclexMetallicMaterialCommandId, kCyclexTranslucentMaterialCommandId,kCyclexVolumeMaterialCommandId,kCyclexVolumeScatterMaterialCommandId,kCyclexVolumeAbsorptionMaterialCommandId,kCyclexPrincipledHairMaterialCommandId,kCyclexHairBsdfMaterialCommandId})
 				EnsureConverterCommand(create, preset);
 			EnsureConverterCommand(create);
 			RemoveViewportTools(create);

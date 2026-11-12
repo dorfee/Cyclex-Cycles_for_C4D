@@ -722,7 +722,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=6 CurveDesc=1";
+          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=8 CurveDesc=2";
 #if defined(__APPLE__)
           // ROADMAP B2.4/B2.5: named capabilities, announced only when Cycles reports them.
           if(!ccl::Device::available_devices(ccl::DEVICE_MASK_METAL).empty()) {info+=" ";info+=cinecycles::backend::kMetalToken;}

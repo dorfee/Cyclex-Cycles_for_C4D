@@ -592,5 +592,16 @@
     "group": "Performance",
     "api": "SceneParams.use_bvh_unaligned_nodes",
     "recreate_session": true
+  },
+  {
+    "field": "CurveSubdivisions",
+    "type": "I",
+    "default": 3,
+    "min": 0,
+    "max": 4,
+    "label": "Curve Subdivisions (Hair/Splines)",
+    "group": "Curves",
+    "api": "SceneParams.hair_subdivisions",
+    "recreate_session": true
   }
 ]

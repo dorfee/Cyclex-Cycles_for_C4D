@@ -3,13 +3,13 @@
 // adapters only; no new closure, noise kernel or renderer implementation.
 constexpr unsigned kNodesExtension = 1, kRampSamples = 256, kRampBytes = kRampSamples * 16;
 inline bool IsPrincipled(unsigned type) { return type == Principled || type == PrincipledExtended; }
-inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= VolumeAbsorption; }
+inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= HairBsdf; }
 // MaterialNodes=2 adds Gradient Texture; =3 the Displacement root with its method
 // word (Bump/True/Both); =4 Math and Vector Math;
 // =5 Fresnel, Layer Weight, Light Path, Geometry, Object Info; =6 volume output and
-// Principled Volume / Volume Scatter / Volume Absorption. A worker
+// Principled Volume / Volume Scatter / Volume Absorption; =8 Principled Hair BSDF, Hair BSDF, Hair Info, Strand Colour. A worker
 // reports its highest level; a level-1 worker never receives level-2 node types.
-inline unsigned NodesLevel(unsigned type) { return type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
+inline unsigned NodesLevel(unsigned type) { return type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
 inline unsigned NodesCapability(const char *p, unsigned n)
 {
  const char token[] = "MaterialNodes=";
@@ -43,6 +43,9 @@ inline unsigned NewParameterCount(unsigned type)
   case PrincipledVolume:return 9; // Color, Density, Anisotropy, Absorption Color, Emission Strength/Color, Blackbody Intensity/Tint, Temperature
   case VolumeScatter:return 3;   // Color, Density, Anisotropy (Henyey-Greenstein)
   case VolumeAbsorption:return 2; // Color, Density
+  case HairInfo:case StrandColor:return 0; // outputs only
+  case HairBsdf:return 6; // Color, Offset (rad), RoughnessU, RoughnessV, Component word (0 reflection, 1 transmission), Tangent
+  case PrincipledHair:return 18; // Color, Melanin, Melanin Redness, Tint, Absorption Coefficient, Aspect Ratio, Roughness, Radial Roughness, Coat, IOR, Offset (rad), Random Roughness, Random Color, R/TT/TRT lobes, Parametrization word, Model word
   default:return 0;
  }
 }
@@ -73,6 +76,8 @@ inline unsigned NewParameterType(unsigned type,unsigned socket)
  if(type==Fresnel || type==LayerWeight)return socket==1?Scalar:Vector3;
  if(type==PrincipledVolume)return socket==1 || socket==4 || socket==6 || socket==8?Color3:Scalar;
  if(type==VolumeScatter || type==VolumeAbsorption)return socket==1?Color3:Scalar;
+ if(type==PrincipledHair)return (socket==1||socket==4)?Color3:(socket==5?Vector3:(socket>=17?Word:Scalar));
+ if(type==HairBsdf)return socket==1?Color3:(socket==5?Word:(socket==6?Vector3:Scalar));
  return Invalid;
 }
 inline const char *NewParameterName(unsigned type,unsigned socket)
@@ -101,6 +106,9 @@ inline const char *NewParameterName(unsigned type,unsigned socket)
  if(type==PrincipledVolume){const char *names[]={"Color","Density","Anisotropy","Absorption Color","Emission Strength","Emission Color","Blackbody Intensity","Blackbody Tint","Temperature"};return names[socket-1];}
  if(type==VolumeScatter){const char *names[]={"Color","Density","Anisotropy"};return names[socket-1];}
  if(type==VolumeAbsorption)return socket==1?"Color":"Density";
+
+ if(type==HairBsdf){const char *names[]={"Color","Offset","RoughnessU","RoughnessV","component","Tangent"};return names[socket-1];}
+ if(type==PrincipledHair){const char *names[]={"Color","Melanin","Melanin Redness","Tint","Absorption Coefficient","Aspect Ratio","Roughness","Radial Roughness","Coat","IOR","Offset","Random Roughness","Random Color","R lobe","TT lobe","TRT lobe","parametrization","model"};return names[socket-1];}
  return nullptr;
 }
 inline bool NewColorParameter(unsigned type,unsigned socket)
@@ -109,7 +117,8 @@ inline bool NewColorParameter(unsigned type,unsigned socket)
   ((type==Translucent || type==Glass || type==Toon) && socket==1) ||
   (type==Metallic && socket<=2) ||
   (type==PrincipledVolume && (socket==1 || socket==4 || socket==6 || socket==8)) ||
-  ((type==VolumeScatter || type==VolumeAbsorption) && socket==1);
+  ((type==VolumeScatter || type==VolumeAbsorption) && socket==1) ||
+  (type==PrincipledHair && (socket==1 || socket==4)) || (type==HairBsdf && socket==1);
 }
 inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char *p,unsigned n)
 {
@@ -121,13 +130,13 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   return true;
  }
  const auto kind=NewParameterType(type,socket);
- if(kind==Word){const unsigned v=R32(p+kValueHeader);return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:(type==Displacement?2u:(type==ScalarMath&&socket==4?40u:(type==VectorMath?29u:1u)))));}
+ if(kind==Word){const unsigned v=R32(p+kValueHeader);return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:(type==Displacement?2u:(type==ScalarMath&&socket==4?40u:(type==VectorMath?29u:(type==PrincipledHair&&socket==17?2u:1u))))));}
  for(unsigned i=kValueHeader;i<n;i+=4) {
   const float v=RF(p+i);if(!Finite(v))return false;
   if(kind==Color3){if(v < -1e9f || v>1e9f)return false;continue;}
   if(kind==Vector3){
    if(type==PrincipledExtended&&socket==19){if(v<0 || v>1e6f)return false;}
-   else if(type==Metallic&&(socket==10||socket==11)){if(v<0 || v>1e6f)return false;}
+   else if((type==Metallic&&(socket==10||socket==11))||(type==PrincipledHair&&socket==5)){if(v<0 || v>1e6f)return false;}
    else if(v < -1e9f || v>1e9f)return false;
    continue;
   }
@@ -146,6 +155,16 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
    if(anisotropy){if(v<-1 || v>1)return false;}
    else if(type==PrincipledVolume && socket==7){if(v<0 || v>1)return false;}
    else if(v<0 || v>1e9f)return false; // density, emission strength, temperature (K)
+  }
+  else if(type==HairBsdf) {
+   if(socket==2){if(v<-1.5708f || v>1.5708f)return false;}
+   else if(v<0 || v>1)return false;
+  }
+  else if(type==PrincipledHair) {
+   if(socket==11){if(v<-1.5708f || v>1.5708f)return false;} // Offset, radians (UI: degrees, converted by the plugin)
+   else if(socket==10){if(v<.001f || v>1000)return false;}
+   else if(socket>=14){if(v<0 || v>100)return false;}
+   else if(v<0 || v>1)return false;
   }
   else if(type==NoiseTexture || type==VoronoiTexture) {
    if(v<0 || v>1e6f)return false;

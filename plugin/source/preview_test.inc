@@ -2581,6 +2581,12 @@ class PreviewDialog final : public GeDialog
 			// scene backs off to 2.5 s. Edits that raise no EVMSG_CHANGE appear after at most that delay.
 			const Bool recentEdit = _notificationDirty || MouseHeld() || now - _lastNotifyMs < 3000;
 			SetIncrementalAuditInterval(_incremental, recentEdit ? 500 : 2500);
+			if (BaseVideoPost *liveNode = FindRenderSettings(active))
+			{
+				const BaseContainer& policy = liveNode->GetDataInstanceRef();
+				SetIncrementalLivePolicy(_incremental, policy.GetInt32(kLiveGeometryId, 0), policy.GetInt32(kLiveInstancesId, 0),
+					policy.GetInt32(kLiveMaterialsId, 0), MouseHeld());
+			}
 			const IncrementalStats before = GetIncrementalStats(_incremental);
 			String error;
 			if (!PollIncrementalScene(_incremental, active, _width, _height, _finalCamera, error, motionOnly))
@@ -2995,7 +3001,7 @@ public:
         MenuAddCommand(kCyclexMetallicMaterialCommandId);MenuAddCommand(kCyclexTranslucentMaterialCommandId);
         MenuAddSeparator();
         MenuAddCommand(kCyclexVolumeMaterialCommandId);MenuAddCommand(kCyclexVolumeScatterMaterialCommandId);
-        MenuAddCommand(kCyclexVolumeAbsorptionMaterialCommandId);
+        MenuAddCommand(kCyclexVolumeAbsorptionMaterialCommandId);MenuAddCommand(kCyclexPrincipledHairMaterialCommandId);MenuAddCommand(kCyclexHairBsdfMaterialCommandId);
         MenuSubEnd();
         MenuFinished();
 

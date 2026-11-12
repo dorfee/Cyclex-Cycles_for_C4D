@@ -15,6 +15,7 @@ struct IncrementalStats
 	cinema::UInt64 motionPolls = 0, readBarriers = 0, materialCaptures = 0;
 	cinema::UInt64 cacheRebuilds = 0, retiredSurfaces = 0, topologyChanges = 0, pendingGeometry = 0;
 	cinema::UInt64 placeholderMaterials = 0, deferredMaterials = 0, pendingImages = 0;
+	cinema::UInt64 deferredDynamic = 0; // Polls that ran out of time budget before visiting every animated/simulated root.
 };
 IncrementalScene *
 CreateIncrementalScene(cinema::BaseDocument *source,
@@ -48,6 +49,11 @@ GetIncrementalStats(const IncrementalScene *scene);
 // Period of the recovery audit (read barrier + structure/data re-check); 500 ms while editing, longer when idle.
 void
 SetIncrementalAuditInterval(IncrementalScene *scene, cinema::UInt32 milliseconds);
+// Live update policy per category, read from the Render Settings node: 0 Live, 1 On Release (deferred while the
+// mouse is held), 2 Manual (frozen until Reload). Selected objects, camera and lights are never deferred; the
+// initial/full capture ignores the policy.
+void
+SetIncrementalLivePolicy(IncrementalScene *scene, cinema::Int32 geometry, cinema::Int32 instances, cinema::Int32 materials, cinema::Bool interacting);
 }
 
 namespace cinecycles

@@ -58,6 +58,7 @@
 | SpatialSplit | 0 | 0..1 | SceneParams.use_bvh_spatial_split | yes |
 | CompactBvh | 1 | 0..1 | SceneParams.use_bvh_compact_structure | yes |
 | UnalignedBvh | 1 | 0..1 | SceneParams.use_bvh_unaligned_nodes | yes |
+| CurveSubdivisions | 3 | 0..4 | SceneParams.hair_subdivisions (curve intersection/Embree tessellation; Cycles clamps 1<<n to 16) | yes |
 
 Samples default is IPR 1024 / Final 4096 for new documents. Denoise device changes can recreate Session.
 

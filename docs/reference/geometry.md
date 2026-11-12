@@ -7,14 +7,14 @@
 2026-11-04 source only: native Spline route, не Hair groom и не геометрический
 инстансинг. Состояние/приёмка — STATE/TODO H1/H2. Сборки/запусков не было.
 
-`Kind=8 Curves`, optional named `CurveDesc=1` в BuildInfo. Envelope1, MaterialDesc6
+`Kind=8 Curves`, optional named `CurveDesc=2` в BuildInfo (v2 = geometry version 2: header-слово 4 attrs, bit0 root UV float2/curve, bit1 linear RGBA float4/key (opacity в w) после блока ключей; размер = 24+4·curves+16·keys+8·curves·[UV]+16·keys·[colour RGBA]). Envelope1, MaterialDesc6
 и ParticleSetDesc1 прежние. Клиент проверяет token перед каждым curve revision;
 никакие feature bits не переиспользуются. Field0 Present U32;1 Geometry;2 Material
 U64;3 Transform48B;4 Properties16B (visible/rays/holdout/pass ID U32). Matrix использует
 прежний метрический/Float32 контракт Object. Старые документы без enabled Curves
 не получают даже tombstone этого типа.
 
-Geometry24B header: version1/curve_count/key_count/shape/reserved0/reserved0 U32;
+Geometry24B header (v2 header: version2, attrs in word4): version2/curve_count/key_count/shape/reserved0/reserved0 U32;
 first_key U32[curves], затем interleaved Float32 local XYZ/radius16B[keys]. Shape:
 0 Rounded Ribbons,1 3D Curves,2 Linear 3D (default). Bounds:262144 curves,1048576 keys,
 64MiB aggregate curve payload внутри прежнего256MiB scene budget. Не менее2 keys,
@@ -59,7 +59,7 @@ Public [HairObject SDK2027](https://developers.maxon.net/docs/cpp/2027_0_0/class
 HairMaterialData, возвращаемый генерацией, нужен для вычисленной толщины/цвета;
 чтение одних root/tip параметров не равно всем shader-зависимым значениям.
 Это указание на публичный путь, не проверка его lifecycle/ownership в2026.3/2027.
-В H1 этот API не вызывался; класс Hair в worker обозначает native geometry Cycles,
+H2a (2026-11-12, source): `HairObject::Lock→GenerateHair→ToWorld→Free→Unlock` вызывается из `HairGeometry` и пишет тот же CurveDesc1; радиусы из тега, материал/UV не читаются. До H2a этот API не вызывался; класс Hair в worker обозначает native geometry Cycles,
 а не факт готовности экспорта C4D Hair object. Неподтверждённое освобождение
 GenerateHair result и материалы/UV не следует выводить из старого примера.
 

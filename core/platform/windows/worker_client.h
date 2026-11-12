@@ -442,7 +442,7 @@ Run(const Options& initial)
 	for (;;) // Many revisions, one process/device connection. Offline callers still render once.
 	{
         if(o.incremental && delta::RequiresCurves(o.payload,o.payload_size) && !curveDesc) {
-            const char message[]="Worker lacks CurveDesc=1. Update plugin and worker together for native curves.";
+            const char message[]="Worker lacks CurveDesc=2. Update plugin and worker together for native curves.";
             if(o.error)o.error(o.context,5,message,unsigned(sizeof(message)-1));return Result::UnsupportedFeature;
         }
         if(o.incremental && delta::material::RequiredNodesLevel(o.payload,o.payload_size) > materialNodes)

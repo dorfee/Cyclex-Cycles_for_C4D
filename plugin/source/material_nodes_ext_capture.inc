@@ -23,6 +23,9 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::PrincipledVolume){const char *p[]={"color","density","anisotropy","absorption_color","emission_strength","emission_color","blackbody_intensity","blackbody_tint","temperature"};return p[socket-1];}
  if(type==m::VolumeScatter){const char *p[]={"color","density","anisotropy"};return p[socket-1];}
  if(type==m::VolumeAbsorption)return socket==1?"color":"density";
+
+ if(type==m::HairBsdf){const char *p[]={"color","offset","roughness_u","roughness_v","component","tangent"};return p[socket-1];}
+ if(type==m::PrincipledHair){const char *p[]={"color","melanin","melanin_redness","tint","absorption_coefficient","aspect_ratio","roughness","radial_roughness","coat","ior","offset","random_roughness","random_color","r_lobe","tt_lobe","trt_lobe","parametrization","model"};return p[socket-1];}
  return "factor";
 }
 // Pinned Cycles NodeMathType order; the wire word is the native enum value.
@@ -57,6 +60,9 @@ static Float ExtraDefault(UInt32 type,UInt32 socket)
   case m::LayerWeight:return socket==1?.5:0;
   case m::PrincipledVolume:return socket==2?1:(socket==9?1000:0); // density 1, temperature 1000 K
   case m::VolumeScatter:case m::VolumeAbsorption:return socket==2?1:0;
+  case m::HairBsdf:return socket==3||socket==4?.2:0; // roughness U/V .2, offset 0 (radians)
+  case m::PrincipledHair: { // Blender/Cycles defaults; Offset is authored in degrees (converted below)
+   static const Float d[]={0,.8,1,0,0,.85,.3,.3,0,1.55,2,0,0,1,1,1};return socket<=16?d[socket-1]:0; }
   default:return 0;
  }
 }
@@ -68,6 +74,8 @@ static Vector ExtraVectorDefault(UInt32 type,UInt32 socket)
   case m::Translucent:case m::Toon:return socket==1?Vector(.8):Vector(0);
   case m::PrincipledVolume:return socket==1?Vector(.5):((socket==6 || socket==8)?Vector(1):Vector(0));
   case m::VolumeScatter:case m::VolumeAbsorption:return socket==1?Vector(.8):Vector(0);
+  case m::HairBsdf:return socket==1?Vector(.8):Vector(0);
+  case m::PrincipledHair:return socket==1?Vector(.017513,.005763,.002059):(socket==4?Vector(1):(socket==5?Vector(.245531,.52,1.365):Vector(0)));
   case m::Glass:return socket==1?Vector(1):Vector(0);
   case m::Metallic:
    if(socket==1)return Vector(.617,.577,.540);
@@ -118,13 +126,16 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
   const char* name=ExtraPort(type,socket);const UInt32 expected=m::ParameterType(type,socket);
   const auto port=node.GetInputs().FindChild(maxon::Id(name)) iferr_return;
   if(expected==m::Word) {
-   UInt32 value=type==m::PrincipledExtended?1:0;
+   UInt32 value=(type==m::PrincipledExtended||(type==m::PrincipledHair&&socket==18))?1:0;
    if(port.IsValid()) {
     if(type==m::NoiseTexture){const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
     else if(type==m::ScalarMath&&socket==5){const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
     else if(type==m::ScalarMath){value=ImageOption(node,name,kMathOperations,41,&result.inputRejected) iferr_return;}
     else if(type==m::VectorMath){value=ImageOption(node,name,kVectorMathOperations,30,&result.inputRejected) iferr_return;}
     else if(type==m::PrincipledExtended){const char *choices[]={"burley","random_walk","random_walk_skin","random_walk_legacy"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
+    else if(type==m::HairBsdf){const char *choices[]={"reflection","transmission"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
+    else if(type==m::PrincipledHair&&socket==17){const char *choices[]={"direct","melanin","absorption"};value=ImageOption(node,name,choices,3,&result.inputRejected) iferr_return;}
+    else if(type==m::PrincipledHair){const char *choices[]={"chiang","huang"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
     else if(type==m::Toon){const char *choices[]={"diffuse","glossy"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
     else if(type==m::GradientTexture){const char *choices[]={"linear","quadratic","easing","diagonal","spherical","quadratic_sphere","radial"};value=ImageOption(node,name,choices,7,&result.inputRejected) iferr_return;}
     else {const char *choices[]={"f82","physical_conductor"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
@@ -145,7 +156,7 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
   else {
    Float value=ExtraDefault(type,socket);
    if(port.IsValid()){value=Value<Float>(node,name,true,&result.inputRejected) iferr_return;}
-   Scalar(id,socket,value) iferr_return;
+   Scalar(id,socket,((type==m::PrincipledHair&&socket==11)||(type==m::HairBsdf&&socket==2))?value*(3.14159265358979323846/180.0):value) iferr_return;
   }
   if(port.IsValid()){Input(node,name,id,socket,expected,expected==m::Color3?1:2,context) iferr_return;}
   if(result.pendingImages)return maxon::OK;

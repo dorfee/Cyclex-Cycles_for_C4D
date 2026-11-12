@@ -250,7 +250,7 @@ Result RunProtocol(const Options& initial, Transport& t)
 	for (;;)
 	{
 		if (o.incremental && delta::RequiresCurves(o.payload, o.payload_size) && !curveDesc)
-		{const char message[] = "Worker lacks CurveDesc=1. Update plugin and worker together for native curves.";if (o.error) o.error(o.context, 5, message, unsigned(sizeof(message) - 1));return Result::UnsupportedFeature;}
+		{const char message[] = "Worker lacks CurveDesc=2. Update plugin and worker together for native curves.";if (o.error) o.error(o.context, 5, message, unsigned(sizeof(message) - 1));return Result::UnsupportedFeature;}
 		if (o.incremental && delta::material::RequiredNodesLevel(o.payload, o.payload_size) > materialNodes)
 		{const char message[] = "Worker lacks the required MaterialNodes level (extended Principled/Ramp/closures/procedurals; level 2: Gradient Texture, Bump displacement). Update plugin and worker together.";if (o.error) o.error(o.context, 5, message, unsigned(sizeof(message) - 1));return Result::UnsupportedFeature;}
 		if (o.incremental && delta::RequiresLightDesc(o.payload, o.payload_size) && !lightDesc)

@@ -24,6 +24,10 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::PrincipledVolume:return graph.create_node<ccl::PrincipledVolumeNode>();
   case d::material::VolumeScatter:return graph.create_node<ccl::ScatterVolumeNode>();
   case d::material::VolumeAbsorption:return graph.create_node<ccl::AbsorptionVolumeNode>();
+  case d::material::PrincipledHair:return graph.create_node<ccl::PrincipledHairBsdfNode>();
+  case d::material::HairInfo:return graph.create_node<ccl::HairInfoNode>();
+  case d::material::StrandColor:{auto *attribute=graph.create_node<ccl::AttributeNode>();attribute->set_attribute(ccl::ustring("cyclex_hair_color"));return attribute;}
+  case d::material::HairBsdf:return graph.create_node<ccl::HairBsdfNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -51,6 +55,10 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::PrincipledVolume:return node->type==ccl::PrincipledVolumeNode::get_node_type();
   case d::material::VolumeScatter:return node->type==ccl::ScatterVolumeNode::get_node_type();
   case d::material::VolumeAbsorption:return node->type==ccl::AbsorptionVolumeNode::get_node_type();
+  case d::material::PrincipledHair:return node->type==ccl::PrincipledHairBsdfNode::get_node_type();
+  case d::material::HairInfo:return node->type==ccl::HairInfoNode::get_node_type();
+  case d::material::StrandColor:return node->type==ccl::AttributeNode::get_node_type();
+  case d::material::HairBsdf:return node->type==ccl::HairBsdfNode::get_node_type();
   default:return false;
  }
 }
@@ -72,6 +80,13 @@ static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,uns
   const ccl::ClosureType modes[]={ccl::CLOSURE_BSSRDF_BURLEY_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_SKIN_ID,ccl::CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID};
   static_cast<ccl::PrincipledBsdfNode*>(node)->set_subsurface_method(modes[value]);return;
  }
+
+ if(type==d::material::PrincipledHair){auto *hair=static_cast<ccl::PrincipledHairBsdfNode*>(node);
+  if(socket==17){const ccl::NodePrincipledHairParametrization p[]={ccl::NODE_PRINCIPLED_HAIR_REFLECTANCE,ccl::NODE_PRINCIPLED_HAIR_PIGMENT_CONCENTRATION,ccl::NODE_PRINCIPLED_HAIR_DIRECT_ABSORPTION};hair->set_parametrization(p[value]);}
+  else hair->set_model(value?ccl::NODE_PRINCIPLED_HAIR_HUANG:ccl::NODE_PRINCIPLED_HAIR_CHIANG);
+  return;}
+
+ if(type==d::material::HairBsdf){static_cast<ccl::HairBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID:ccl::CLOSURE_BSDF_HAIR_REFLECTION_ID);return;}
  if(type==d::material::Toon){static_cast<ccl::ToonBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_GLOSSY_TOON_ID:ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);return;}
  if(type==d::material::Metallic){static_cast<ccl::MetallicBsdfNode*>(node)->set_fresnel_type(value?ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR:ccl::CLOSURE_BSDF_F82_CONDUCTOR);return;}
  if(type==d::material::NoiseTexture){static_cast<ccl::NoiseTextureNode*>(node)->set_use_normalize(value!=0);return;}
@@ -90,6 +105,12 @@ static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket
   for(unsigned i=0;i<4;++i)if(modes[i]==value)return i;
   throw std::runtime_error("Unexpected native subsurface method");
  }
+
+ if(type==d::material::PrincipledHair){const auto *hair=static_cast<ccl::PrincipledHairBsdfNode*>(node);
+  if(socket==17){const auto v=hair->get_parametrization();return v==ccl::NODE_PRINCIPLED_HAIR_REFLECTANCE?0u:(v==ccl::NODE_PRINCIPLED_HAIR_PIGMENT_CONCENTRATION?1u:2u);}
+  return hair->get_model()==ccl::NODE_PRINCIPLED_HAIR_HUANG?1u:0u;}
+
+ if(type==d::material::HairBsdf)return static_cast<ccl::HairBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID?1u:0u;
  if(type==d::material::Toon)return static_cast<ccl::ToonBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_GLOSSY_TOON_ID?1:0;
  if(type==d::material::Metallic)return static_cast<ccl::MetallicBsdfNode*>(node)->get_fresnel_type()==ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR?1:0;
  if(type==d::material::NoiseTexture)return static_cast<ccl::NoiseTextureNode*>(node)->get_use_normalize()?1:0;

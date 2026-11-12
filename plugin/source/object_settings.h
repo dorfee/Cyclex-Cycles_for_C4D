@@ -58,6 +58,7 @@ inline void InitObjectTag(cinema::BaseContainer& d)
     d.SetInt32(CC_OBJECT_PARTICLE_PROTOTYPE_COUNT,0);
  d.SetBool(CC_OBJECT_CURVES_ENABLED,false);
  d.SetFloat(CC_OBJECT_CURVES_ROOT,.1);d.SetFloat(CC_OBJECT_CURVES_TIP,.1);d.SetInt32(CC_OBJECT_CURVES_SHAPE,2);
+ d.SetInt32(CC_OBJECT_CURVES_RADIUS_SOURCE,CC_OBJECT_CURVES_RADIUS_HAIR_MATERIAL);d.SetBool(CC_OBJECT_CURVES_ROOT_UV,true);d.SetBool(CC_OBJECT_CURVES_STRAND_COLOR,true);
 	d.SetBool(CC_OBJECT_HOLDOUT, false);
 	d.SetInt32(CC_OBJECT_PASS_ID, 0);
 	d.SetFloat(CC_OBJECT_TERMINATOR_GEOMETRY, 0.1);
@@ -75,7 +76,7 @@ inline void MigrateObjectTag(cinema::BaseContainer& d)
 }
 inline int ObjectOverrideControl(int parameter)
 {
- if(parameter>=CC_OBJECT_CURVES_ROOT && parameter<=CC_OBJECT_CURVES_SHAPE)return CC_OBJECT_CURVES_ENABLED;
+  if((parameter>=CC_OBJECT_CURVES_ROOT && parameter<=CC_OBJECT_CURVES_SHAPE)||(parameter>=CC_OBJECT_CURVES_ROOT_UV && parameter<=CC_OBJECT_CURVES_RADIUS_SOURCE))return CC_OBJECT_CURVES_ENABLED;
 	if (parameter >= CC_OBJECT_RAY_CAMERA && parameter <= CC_OBJECT_RAY_SHADOW) return CC_OBJECT_OVERRIDE_VISIBILITY;
 	if (parameter == CC_OBJECT_HOLDOUT) return CC_OBJECT_OVERRIDE_MATTE;
 	if (parameter == CC_OBJECT_TERMINATOR_GEOMETRY || parameter == CC_OBJECT_TERMINATOR_SHADING) return CC_OBJECT_OVERRIDE_GEOMETRY;

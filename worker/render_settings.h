@@ -40,7 +40,7 @@ inline void SessionSettings(const render::Settings& s,ccl::SessionParams& p,ccl:
  p.use_sample_subset=s.b(Subset);p.sample_subset_offset=s.i(SubsetOffset);p.sample_subset_length=s.i(SubsetLength);
  q.texture_resolution=1.0f/s.f(TextureResolution);q.texture_limit=s.i(TextureLimit);
  q.use_texture_cache=s.b(TextureCache);q.auto_texture_cache=false;
- q.use_bvh_spatial_split=s.b(SpatialSplit);q.use_bvh_compact_structure=s.b(CompactBvh);q.use_bvh_unaligned_nodes=s.b(UnalignedBvh);
+ q.use_bvh_spatial_split=s.b(SpatialSplit);q.use_bvh_compact_structure=s.b(CompactBvh);q.use_bvh_unaligned_nodes=s.b(UnalignedBvh);q.hair_subdivisions=s.i(CurveSubdivisions);
 }
 inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
  using namespace render;auto* i=scene.integrator;

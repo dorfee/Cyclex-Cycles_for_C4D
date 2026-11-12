@@ -1423,6 +1423,14 @@ RegisterMaterialCommands()
 			"Cyclex Volume Absorption"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Create Cyclex material: Volume Absorption -> Material Output Volume (tinted glass-like medium)"_s,
 			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.volume_absorption", "Cyclex Volume Absorption")) &&
+		RegisterCommandPlugin(kCyclexPrincipledHairMaterialCommandId,
+			"Cyclex Principled Hair"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: Principled Hair BSDF -> Material Output (splines/Hair rendered as curves)"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.principled_hair", "Cyclex Principled Hair")) &&
+		RegisterCommandPlugin(kCyclexHairBsdfMaterialCommandId,
+			"Cyclex Hair BSDF"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"Create Cyclex material: legacy Hair BSDF (reflection/transmission) -> Material Output"_s,
+			NewObjClear(CreateMaterialCommand, "org.cinecycles.node.hair_bsdf", "Cyclex Hair BSDF")) &&
 		RegisterCommandPlugin(kCyclexAddUvContextCommandId,
 			"Cyclex: Add UV Context"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Connect a new UV Context to every selected Cyclex node with a free UV Context input"_s,

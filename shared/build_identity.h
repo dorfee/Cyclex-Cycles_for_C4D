@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // Independent worker identity: never inferred from plugin/package labels.
-#define CINECYCLES_WORKER_BUILD_ID "local-worker-20261110-211617-140"
+#define CINECYCLES_WORKER_BUILD_ID "local-worker-20261112-201032-890"
 #define CINECYCLES_CYCLES_SHA "a456b761034dda42c32eef9f4aae0fa5a5c9f604"
 namespace cinecycles::identity {
 constexpr unsigned kFeature=1u<<24, kMessage=18, kMaxBytes=2048;

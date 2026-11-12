@@ -37,7 +37,7 @@ static d::Bytes Graph(std::initializer_list<unsigned> types, std::initializer_li
 static void MaterialNodesLevel2Contract()
 {
  namespace m=d::material;
- const char two[]="worker=x MaterialNodes=2 CurveDesc=1",one[]="MaterialNodes=1";
+ const char two[]="worker=x MaterialNodes=2 CurveDesc=2",one[]="MaterialNodes=1";
  Require(m::NodesCapability(two,sizeof(two)-1)==2 && m::HasNodesCapability(two,sizeof(two)-1),"MaterialNodes=2 not reported");
  Require(m::NodesCapability(one,sizeof(one)-1)==1,"MaterialNodes=1 level changed");
  for(unsigned output=0;output<2;++output) {
@@ -96,6 +96,12 @@ static void MaterialNodesLevel2Contract()
  Require(m::NodesLevel(m::PrincipledVolume)==6 && m::NewColorParameter(m::PrincipledVolume,4) && !m::NewColorParameter(m::PrincipledVolume,2),"volume level/colors changed");
  unsigned char aniso[20]{};d::W64(aniso,generation);d::W32(aniso+8,m::Scalar);d::WF(aniso+16,-.5f);
  Require(m::ValidParameter(m::VolumeScatter,3,aniso,20,generation),"negative volume anisotropy rejected");
+ Require(m::NodesLevel(m::PrincipledHair)==8 && m::NodesLevel(m::HairInfo)==8 && m::NodesLevel(m::HairBsdf)==8 && m::ParameterCount(m::HairInfo)==0 && m::OutputType(m::HairInfo,4)==m::Vector3 && m::OutputType(m::StrandColor,0)==m::Color3 && m::ParameterCount(m::HairBsdf)==6 && m::InputType(m::HairBsdf,6)==m::Vector3 && m::OutputType(m::StrandColor,1)==m::Scalar && m::IsNewNode(m::PrincipledHair) && m::ParameterCount(m::PrincipledHair)==18 && m::OutputType(m::PrincipledHair,0)==m::Closure,"Principled Hair level/count changed");
+ Require(m::NewColorParameter(m::PrincipledHair,1) && m::NewColorParameter(m::PrincipledHair,4) && !m::NewColorParameter(m::PrincipledHair,5) && m::ParameterType(m::PrincipledHair,5)==m::Vector3 && m::ParameterType(m::PrincipledHair,17)==m::Word,"Principled Hair socket types changed");
+ Require(std::string(m::ParameterName(m::PrincipledHair,1))=="Color" && std::string(m::ParameterName(m::PrincipledHair,14))=="R lobe" && std::string(m::ParameterName(m::PrincipledHair,18))=="model","Principled Hair socket names changed");
+ unsigned char hairOffset[20]{};d::W64(hairOffset,generation);d::W32(hairOffset+8,m::Scalar);d::WF(hairOffset+16,-.5f);
+ Require(m::ValidParameter(m::PrincipledHair,11,hairOffset,20,generation),"Principled Hair offset in range rejected");
+ d::WF(hairOffset+16,2.f);Require(!m::ValidParameter(m::PrincipledHair,11,hairOffset,20,generation),"Principled Hair offset beyond +-90 degrees accepted");
 }
 static void MaterialNodesContract()
 {

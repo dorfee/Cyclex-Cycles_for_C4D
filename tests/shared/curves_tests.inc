@@ -15,9 +15,15 @@ static void CurvesContract()
  bad=data;d::W32(bad.data()+8,3);Require(!c::Valid(bad.data(),unsigned(bad.size())),"key count-only mismatch accepted");
  bad=data;d::WF(bad.data()+c::kHeader+4+12,-1);Require(!c::Valid(bad.data(),unsigned(bad.size())),"negative radius accepted");
  bad=data;d::WF(bad.data()+c::kHeader+4,std::numeric_limits<float>::quiet_NaN());Require(!c::Valid(bad.data(),unsigned(bad.size())),"nonfinite curve accepted");
- bad=data;d::W32(bad.data()+16,1);Require(!c::Valid(bad.data(),unsigned(bad.size())),"reserved curve bits accepted");
+ bad=data;d::W32(bad.data()+20,1);Require(!c::Valid(bad.data(),unsigned(bad.size())),"reserved curve bits accepted");
+ bad=data;d::W32(bad.data()+16,8);Require(!c::Valid(bad.data(),unsigned(bad.size())),"unknown curve attribute bit accepted");
+ bad=data;d::W32(bad.data()+16,c::kAttrUv);Require(!c::Valid(bad.data(),unsigned(bad.size())),"UV flag without UV block accepted");
+ {auto uv=data;uv.resize(uv.size()+8);d::W32(uv.data()+16,c::kAttrUv);d::WF(uv.data()+data.size(),.25f);d::WF(uv.data()+data.size()+4,.75f);Require(c::Valid(uv.data(),unsigned(uv.size())),"curve with root UV rejected");
+  auto both=uv;both.resize(both.size()+32);d::W32(both.data()+16,c::kAttrUv|c::kAttrColor);for(unsigned i=0;i<8;++i)d::WF(both.data()+uv.size()+i*4,i%4==3?1.f:.5f);Require(c::Valid(both.data(),unsigned(both.size())),"curve with UV and per-key colour rejected");
+  d::WF(both.data()+uv.size(),-1.f);Require(!c::Valid(both.data(),unsigned(both.size())),"negative strand colour accepted");
+  d::WF(both.data()+uv.size(),.5f);d::WF(both.data()+uv.size()+12,2.f);Require(!c::Valid(both.data(),unsigned(both.size())),"strand opacity above 1 accepted");}
  Require(!c::Valid(data.data(),unsigned(data.size()-1)),"truncated curve accepted");
- const char yes[]="worker=x CurveDesc=1",no[]="worker=CurveDesc=1 CurveDesc=10";
+ const char yes[]="worker=x CurveDesc=2",no[]="worker=CurveDesc=2 CurveDesc=20";
  Require(c::HasCapability(yes,sizeof(yes)-1)&&!c::HasCapability(no,sizeof(no)-1),"curve capability token boundary failed");
  d::Model model;for(const auto& [key,value]:Fixture())model.fields[key]=std::make_shared<const d::Bytes>(value);
  auto set=[&](unsigned field,d::Bytes bytes){model.fields[{9,d::Curves,field}]=std::make_shared<const d::Bytes>(std::move(bytes));};

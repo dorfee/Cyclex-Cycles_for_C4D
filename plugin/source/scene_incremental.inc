@@ -81,11 +81,13 @@ struct IncrementalScene
         Bool particleKnown = false, particleOn = false;
         UInt64 particleBytes = 0;
         String particleWarning;
+        String curveWarning;FeedbackContext curveContext;
         FeedbackContext particleContext;
 		UInt64 signature = 0, tags = 0, lastCheck = 0, lastChange = 0, missingCacheSince = 0;
 		UInt64 dataStamp = 0, lastMotionCheck = 0, lastDataCheck = 0;
 		UInt32 dirty = 0, cacheDirty = 0;
 		UInt32 layoutKind = 0; // none, native polygon, generated cache, deform cache
+		UChar category = 0; // Live-update category set by CheckRoot: 0 always live (camera/light/unknown), 1 geometry, 2 particles/instances
 		Bool initialized = false, seen = false, active = true, dynamic = false, light = false, waitingCache = false;
 	};
 	struct MaterialSource
@@ -116,7 +118,25 @@ struct IncrementalScene
 	Bool pollingMaterials = false;
 	Int sweepTranslations = 0; // Recovery-sweep re-translations in the current material pass.
 	UInt32 hierarchyDirty = 0;
-	Int cursor = 0, materialCursor = 0, motionCursor = 0;
+	UChar policyGeometry = 0, policyInstances = 0, policyMaterials = 0; // 0 Live, 1 On Release, 2 Manual
+	Bool interacting = false;
+	// A deferred root keeps its last result; it is read again once the policy allows it. Never applies to the first
+	// capture, a full/forced capture (Reload) or categories left Live.
+	Bool Deferred(const Root& root) const
+	{
+		if (forceDataCapture || !initialized || !root.initialized)
+			return false;
+		const UChar policy = root.category == 2 ? policyInstances : (root.category == 1 ? policyGeometry : UChar(0));
+		return policy == 2 || (policy == 1 && interacting);
+	}
+	Bool MaterialsDeferred() const
+	{
+		if (forceDataCapture || !initialized || stats.pendingImages)
+			return false;
+		return policyMaterials == 2 || (policyMaterials == 1 && interacting);
+	}
+	Int cursor = 0, materialCursor = 0, motionCursor = 0, dynamicCursor = 0;
+	static constexpr UInt64 kDynamicSliceMs = 6; // Per-poll budget for animated/simulated roots.
 	Bool motionOnly = false, viewsStopped = false, forceDataCapture = false;
 	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false, offline = false;
  UChar renderSettingsBytes[render::kBytes]{}; Bool haveRenderSettings=false;
@@ -2111,11 +2131,18 @@ struct IncrementalScene
 		const UInt64 now = GetTickCount64();
 		root.lastCheck = now;
 		++stats.checked;
-        if(!(object->GetInfo()&OBJECT_ISSPLINE) && root.curveOn){RetireCurve(root) iferr_return;}
-        if(object->GetInfo()&OBJECT_ISSPLINE) {
+        if(!CurveSource(object) && root.curveOn){RetireCurve(root) iferr_return;}
+        if(CurveSource(object)) {
             WaitingCache(root,false);
             if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
             CurveFields(root,object,inheritance,forceGeometry) iferr_return;
+        }
+        else if(object->IsInstanceOf(Ofur)) {
+            // Cinema Fur exposes no strands (no cache, Current State to Object gives an empty Null):
+            // render nothing for it and warn once instead of failing the whole capture.
+            WaitingCache(root,false);
+            if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
+            CurveDiagnostic(root,object,"Fur object is not supported: Cinema does not expose Fur strands to plugins, so it is not rendered. Use a Hair object (Simulate > Hair > Add Hair) instead."_s);
         }
         else if (object->GetType() == Ofpgroup)
         {
@@ -2226,6 +2253,9 @@ struct IncrementalScene
 		root.dirty = data;
 		root.cacheDirty = cacheDirty;
 		root.initialized = true;
+		root.category = (object->IsInstanceOf(Ocamera) || object->IsInstanceOf(Ostage) || IsSceneLight(object))
+			? UChar(0)
+			: ((object->GetType() == Ofpgroup || object->IsInstanceOf(Omgcloner)) ? UChar(2) : UChar(1));
 		return maxon::OK;
 	}
 	maxon::Result<void> CheckAncestors(BaseObject *object, UInt64 now)
@@ -2260,7 +2290,7 @@ struct IncrementalScene
 				root.link->SetLink(object);
 				root.id = nextId++;
 				root.index = index;
-				root.dynamic = object->GetFirstCTrack() != nullptr;
+				root.dynamic = object->GetFirstCTrack() != nullptr || (CurveSource(object) && (!(object->GetInfo() & OBJECT_ISSPLINE) || object->IsInstanceOf(Ohair)));
 				root.light = IsSceneLight(object);
 				for (BaseTag *tag = object->GetFirstTag(); tag; tag = tag->GetNext())
 					root.dynamic = root.dynamic || (tag->GetInfo() & TAG_EXPRESSION) != 0;
@@ -2301,6 +2331,7 @@ struct IncrementalScene
 			root.dynamic = false;
 			if (!root.active)
 				continue;
+			{ const BaseObject *self = static_cast<BaseObject *>(root.link->GetLink(document)); root.dynamic = self && CurveSource(self) && (!(self->GetInfo() & OBJECT_ISSPLINE) || self->IsInstanceOf(Ohair)); }
 			for (BaseObject *parent = static_cast<BaseObject *>(root.link->GetLink(document)); parent;
 					 parent = parent->GetUp())
 			{
@@ -2409,7 +2440,8 @@ struct IncrementalScene
 		if (!full && documentStamp == lastDocumentStamp && time == lastTime && dynamicRoots.IsEmpty() && recentRoots.IsEmpty() &&
 				now - lastWalk < auditMs - 100)
 		{
-			PollMaterials(now, false) iferr_return;
+			if (!MaterialsDeferred())
+				{ PollMaterials(now, false) iferr_return; }
 			return Flush();
 		}
 		lastDocumentStamp = documentStamp;
@@ -2449,12 +2481,29 @@ struct IncrementalScene
 					}
 				}
 			}
-			for (Int index : dynamicRoots)
-				{ if (roots[index].active && now - roots[index].lastCheck >= 80)
+			// Simulations/animation are read from Cinema's already evaluated caches in this
+			// main-thread poll, so no cache-to-disk step is needed. A heavy simulation must
+			// not freeze the UI: roots are visited round-robin under a time budget (always at
+			// least one), the rest are served by the following polls. No root starves.
+			{
+				const Int count = dynamicRoots.GetCount();
+				const UInt64 sliceStart = GetTickCount64();
+				for (Int step = 0; step < count; ++step)
 				{
-					CheckAncestors(static_cast<BaseObject *>(roots[index].link->GetLink(document)), now) iferr_return;
-					CheckRoot(roots[index]) iferr_return;
-				} }
+					const Int slot = (dynamicCursor + step) % count;
+					auto& root = roots[dynamicRoots[slot]];
+					if (!root.active || now - root.lastCheck < 80 || Deferred(root))
+						continue;
+					CheckAncestors(static_cast<BaseObject *>(root.link->GetLink(document)), now) iferr_return;
+					CheckRoot(root) iferr_return;
+					if (GetTickCount64() - sliceStart >= kDynamicSliceMs && step + 1 < count)
+					{
+						dynamicCursor = (slot + 1) % count;
+						++stats.deferredDynamic;
+						break;
+					}
+				}
+			}
 			for (Int i = recentRoots.GetCount() - 1; i >= 0; --i)
 			{
 				auto& root = roots[recentRoots[i]];
@@ -2463,7 +2512,7 @@ struct IncrementalScene
 					root.recentQueued = false;
 					recentRoots.Erase(i) iferr_return;
 				}
-				else { if (now - root.lastCheck >= 80)
+				else { if (now - root.lastCheck >= 80 && !Deferred(root))
 				{
 					CheckRoot(root) iferr_return;
 				} }
@@ -2481,10 +2530,11 @@ struct IncrementalScene
 			}
 			auto& root = roots[cursor++];
 			++visited;
-			if (now - root.lastCheck >= 80)
+			if (now - root.lastCheck >= 80 && !Deferred(root))
 				{ CheckRoot(root) iferr_return; }
 		}
-		PollMaterials(now, full) iferr_return;
+		if (!MaterialsDeferred())
+			{ PollMaterials(now, full) iferr_return; }
 		CameraFields() iferr_return;
 		initialized = true;
 		return Flush();
@@ -2787,6 +2837,17 @@ SetIncrementalAuditInterval(IncrementalScene *state, UInt32 milliseconds)
 {
 	if (state)
 		state->auditMs = milliseconds < 200 ? 200 : milliseconds;
+}
+void
+SetIncrementalLivePolicy(IncrementalScene *state, Int32 geometry, Int32 instances, Int32 materials, Bool interacting)
+{
+	if (!state)
+		return;
+	const auto clamp = [](Int32 v) { return UChar(v < 0 ? 0 : (v > 2 ? 2 : v)); };
+	state->policyGeometry = clamp(geometry);
+	state->policyInstances = clamp(instances);
+	state->policyMaterials = clamp(materials);
+	state->interacting = interacting;
 }
 
 Bool

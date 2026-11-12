@@ -49,12 +49,18 @@ STRINGTABLE tccobject
  CC_OBJECT_PARTICLE_PROTOTYPE_ORDER_SEQUENTIAL "Sequential";
  CC_OBJECT_PARTICLE_PROTOTYPE_ORDER_RANDOM "Random";
  CC_OBJECT_GROUP_CURVES "Curves";
- CC_OBJECT_CURVES_ENABLED "Render Spline as Curves";
+ CC_OBJECT_CURVES_ENABLED "Render Spline / Hair as Curves";
  CC_OBJECT_CURVES_ROOT "Root Radius";
  CC_OBJECT_CURVES_TIP "Tip Radius";
  CC_OBJECT_CURVES_SHAPE "Shape";
  CC_OBJECT_CURVES_RIBBON "Rounded Ribbons";
  CC_OBJECT_CURVES_THICK "3D Curves";
  CC_OBJECT_CURVES_LINEAR "3D Curves (Linear)";
- CC_OBJECT_CURVES_NOTE "Explicit spline rendering. Closed curves use Root Radius. Image/UV bindings and Hair strands are not connected yet.";
+
+ CC_OBJECT_CURVES_RADIUS_SOURCE "Hair Thickness From";
+ CC_OBJECT_CURVES_RADIUS_TAG "Root/Tip Radius (this tag)";
+ CC_OBJECT_CURVES_RADIUS_HAIR_MATERIAL "Hair Material (Thickness Root/Tip)";
+ CC_OBJECT_CURVES_ROOT_UV "Root UV (Hair, for image textures)";
+ CC_OBJECT_CURVES_STRAND_COLOR "Strand Colour (Hair Material gradient)";
+ CC_OBJECT_CURVES_NOTE "Strand colour: Strand Colour node";
 }
