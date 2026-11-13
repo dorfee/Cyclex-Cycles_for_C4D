@@ -97,6 +97,7 @@ static void VolumeTransform(openvdb::GridBase& grid,const unsigned char* record,
   m(3,row)=d::RF(record+16+(row*4+3)*4);
  }
  xf->postMult(m);
+ xf->postScale(100.0); // entity-local space back in Cinema units (cm); the Cycles Object applies 0.01, so object-space density/step follow Cinema units
  grid.setTransform(xf);
 }
 void VolumeGrid(ccl::Scene& scene,VolumeHandle& h,openvdb::GridBase::ConstPtr grid,const std::string& name,ccl::AttributeStandard standard,bool vector,float clipping)
@@ -161,7 +162,7 @@ void Volumes(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d:
  }
  if(created||Changed(previous,model,d::Volumes,id,f::Transform)||Changed(previous,model,d::Volumes,id,f::Properties)) {
   const auto* props=Data(model,d::Volumes,id,f::Properties);
-  h.object->set_tfm(Tfm(Data(model,d::Volumes,id,f::Transform)));
+  h.object->set_tfm(Tfm(Data(model,d::Volumes,id,f::Transform))*ccl::transform_scale(0.01f,0.01f,0.01f)); // grids are in cm, see VolumeTransform
   h.object->set_visibility(d::R32(props)?RayVisibility(d::R32(props+4)):0);
   h.object->set_use_holdout(d::R32(props+8)!=0);h.object->set_pass_id(int(d::R32(props+12)));
   h.object->tag_update(&scene);
@@ -183,7 +184,7 @@ bool ValidateVolumes(const ccl::Scene& scene,const d::Model& model,std::string& 
   const auto& h=found->second;const auto* props=Data(model,d::Volumes,key.id,d::volumes::Properties);
   const auto* shader=ExpectedVolumeShader(model,d::R64(Data(model,d::Volumes,key.id,d::volumes::Material)));
   if(std::find(scene.objects.begin(),scene.objects.end(),h.object)==scene.objects.end()||h.object->get_geometry()!=h.volume||
-     h.object->get_tfm()!=Tfm(Data(model,d::Volumes,key.id,d::volumes::Transform))||
+     h.object->get_tfm()!=Tfm(Data(model,d::Volumes,key.id,d::volumes::Transform))*ccl::transform_scale(0.01f,0.01f,0.01f)||
      h.object->get_visibility()!=(d::R32(props)?RayVisibility(d::R32(props+4)):0)||
      h.object->get_use_holdout()!=bool(d::R32(props+8))||h.object->get_pass_id()!=int(d::R32(props+12))||
      h.volume->get_used_shaders().size()!=1||h.volume->get_used_shaders()[0]!=shader||

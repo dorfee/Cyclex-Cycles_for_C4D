@@ -42,6 +42,8 @@
 #include "customgui_splinecontrol.h"
 #include "lib_particlegroupobject.h"
 #include "lib_volumeobject.h"
+#include "lib_volumeset.h"
+#include "opyro.h"
 #include "maxon/volume.h"
 #include "maxon/volumetools.h"
 #include "c4d_basematerial.h"

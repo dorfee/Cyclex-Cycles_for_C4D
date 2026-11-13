@@ -34,6 +34,19 @@ void VolumeDiagnostic(Root& root,BaseObject* object,const String& reason)
  root.volumeWarning=reason;root.volumeContext=context;
 }
 struct VolumeGridRef { const VolumeObject* object=nullptr;Matrix world; };
+// A Volume Set (Pyro Output's render result, Volume Set object) keeps its grids inside, not as children.
+maxon::Result<void> AppendVolumeSet(const BaseObject* object,const Matrix& world,maxon::BaseArray<VolumeGridRef>& found)
+{
+ iferr_scope;
+ const auto* set=static_cast<const VolumeSet*>(object);
+ for(Int32 i=0;i<4096;++i) {
+  const VolumeObject* volume=set->GetVolumeAtIndex(i);
+  if(!volume)break;
+  if(!set->GetActiveAtIndex(i))continue;
+  VolumeGridRef ref;ref.object=volume;ref.world=world*volume->GetMl();found.Append(ref) iferr_return;
+ }
+ return maxon::OK;
+}
 // Same matrix rule as CacheTree: world = parent * Ml through the evaluated cache.
 maxon::Result<void> CollectVolumes(BaseObject* first,const Matrix& parent,maxon::BaseArray<VolumeGridRef>& found,Int depth)
 {
@@ -42,6 +55,7 @@ maxon::Result<void> CollectVolumes(BaseObject* first,const Matrix& parent,maxon:
  for(BaseObject* object=first;object;object=object->GetNext()) {
   const Matrix world=parent*object->GetMl();
   if(object->IsInstanceOf(Ovolume)){VolumeGridRef ref;ref.object=static_cast<const VolumeObject*>(object);ref.world=world;found.Append(ref) iferr_return;}
+  if(object->IsInstanceOf(Ovolumeset)){AppendVolumeSet(object,world,found) iferr_return;}
   BaseObject* cache=object->GetDeformCache();if(!cache)cache=object->GetCache();
   if(cache){CollectVolumes(cache,world,found,depth+1) iferr_return;}
   if(object->GetDown()){CollectVolumes(object->GetDown(),world,found,depth+1) iferr_return;}
@@ -54,9 +68,33 @@ maxon::Result<void> VolumeGrids(Root& root,BaseObject* object,UInt64 stamp,Bool 
  namespace f=delta::volumes;
  maxon::BaseArray<VolumeGridRef> found;
  const Matrix rootWorld=object->GetMg();
+ // Pyro Output channels set to "On (Export)" build the Volume Set only for renderers
+ // (BUILDFLAGS::EXTERNALRENDERER); the editor cache the IPR sees is then an empty Null. A render-mode
+ // document copy would duplicate the GPU simulation (VRAM exhaustion, verified 2026-11-13), so the IPR
+ // switches those channels to "On" once: the final render is identical, the editor gets the grids.
+ BaseObject* source=object;
+ const BaseObject* liveCache=object->GetCache();
+ if(!offline&&object->IsInstanceOf(Opyro)&&!(liveCache&&liveCache->IsInstanceOf(Ovolumeset))) {
+  String switched;
+  for(const Int32 channel:{PYRO_OBJECT_DENSITY,PYRO_OBJECT_COLOR,PYRO_OBJECT_FUEL,PYRO_OBJECT_TEMPERATURE,PYRO_OBJECT_VELOCITY}) {
+   GeData value;const DescID id=CreateDescID(DescLevel(channel));
+   if(object->GetParameter(id,value,DESCFLAGS_GET::NONE)&&value.GetType()==DA_LONG&&value.GetInt32()==PYRO_OBJECT_CHANNEL_ONEXPORT) {
+    object->SetParameter(id,GeData(Int32(PYRO_OBJECT_CHANNEL_ON)),DESCFLAGS_SET::NONE);
+    if(switched.IsPopulated())switched+=", "_s;
+    switched+=channel==PYRO_OBJECT_DENSITY?"Density"_s:channel==PYRO_OBJECT_COLOR?"Color"_s:channel==PYRO_OBJECT_FUEL?"Fuel"_s:channel==PYRO_OBJECT_TEMPERATURE?"Temperature"_s:"Velocity"_s;
+   }
+  }
+  if(switched.IsPopulated()&&!referenceOnly) {
+   object->Message(MSG_UPDATE);
+   FeedbackContext context;context.document=document->GetDocumentName().GetString();
+   context.epoch=mailbox?mailbox->Epoch():0;context.entity=root.id;context.path=object->GetName();
+   Feedback(FeedbackLevel::Info,"volume.pyro_channels"_s,String("Pyro Output channels switched from On (Export) to On so the IPR can read the grids (final render unchanged): ")+switched,context);
+  }
+ }
  if(object->IsInstanceOf(Ovolume)){VolumeGridRef ref;ref.object=static_cast<const VolumeObject*>(object);ref.world=rootWorld;found.Append(ref) iferr_return;}
+ else if(object->IsInstanceOf(Ovolumeset)){AppendVolumeSet(object,rootWorld,found) iferr_return;}
  else {
-  BaseObject* cache=object->GetDeformCache();if(!cache)cache=object->GetCache();
+  BaseObject* cache=source->GetDeformCache();if(!cache)cache=source->GetCache();
   // Cache children carry Ml relative to the generator, so the parent matrix is the root itself.
   if(cache){CollectVolumes(cache,rootWorld,found,0) iferr_return;}
  }
@@ -136,8 +174,10 @@ maxon::Result<void> VolumeFields(Root& root,BaseObject* object,const Inherited& 
  const BaseTag* tag=object->GetTag(kCinecyclesObjectTagId);
  const Bool useTag=tag&&tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED,true);
  const BaseContainer empty;const BaseContainer& settings=useTag?tag->GetDataInstanceRef():empty;
- const Float step=settings.GetFloat(CC_OBJECT_VOLUME_STEP,0)*kScale,clipping=settings.GetFloat(CC_OBJECT_VOLUME_CLIPPING,.001);
  const Bool objectSpace=settings.GetInt32(CC_OBJECT_VOLUME_SPACE,CC_OBJECT_VOLUME_SPACE_OBJECT)==CC_OBJECT_VOLUME_SPACE_OBJECT;
+ // Object space: the worker keeps grids in Cinema units (cm) under a 0.01 object scale, so the step stays in cm;
+ // world space steps are in metres.
+ const Float step=settings.GetFloat(CC_OBJECT_VOLUME_STEP,0)*(objectSpace?1.0:kScale),clipping=settings.GetFloat(CC_OBJECT_VOLUME_CLIPPING,.001);
  const Bool fullPrecision=settings.GetInt32(CC_OBJECT_VOLUME_PRECISION,CC_OBJECT_VOLUME_PRECISION_HALF)==CC_OBJECT_VOLUME_PRECISION_FULL;
  UChar volumeSettings[16]{};PutFloat(volumeSettings,step);PutFloat(volumeSettings+4,clipping);delta::W32(volumeSettings+8,objectSpace?1:0);
  if(!f::ValidSettings(volumeSettings,16))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Volume: step size must be 0..1e6 m and clipping 0..1."_s);
