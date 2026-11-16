@@ -45,7 +45,7 @@ Source/resource review не заменяет host-приёмку.
 - New materials (N2) are BSDF → Material Output (`shader`→`surface`); presets
   Cyclex Toon/Glass/Metallic/Translucent use the same command with another BSDF.
 - Visible node/space/renderer/menu/tag/converter/Preview/Feedback/Advanced Render
-  labels, messages and new material names use Cyclex / Cycles (Blender).
+  labels, messages and new material names use Cyclex / Cycles (Blender names).
   Image Texure typo is corrected in EN/RU. Worker-facing human messages also
   use Cyclex. Existing user-authored material/node names are not migrated.
 

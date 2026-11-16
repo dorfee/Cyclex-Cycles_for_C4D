@@ -2698,6 +2698,18 @@ class PreviewDialog final : public GeDialog
 			return;
 		}
 		_mailbox.SetQuality(quality); // A busy mailbox is retried on the next observation.
+        // Follow scene edits controls scene capture, not the IPR render controls.
+        // Denoise and the other settings must still reach the running worker.
+        if (!motionOnly && !_monitor)
+        {
+            String error;
+            if (!PollIncrementalRenderSettings(_incremental, error))
+            {
+                TraceCaptureFailure(error);
+                RequireReload(error);
+                return;
+            }
+        }
 		if (_monitor)
 		{
 			ReadCamera(active, active->GetRenderBaseDraw(), false);

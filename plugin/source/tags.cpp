@@ -9,6 +9,7 @@
 #include "olight.h"
 #include "c4d_resource.h"
 #include "plugin_ids.h"
+#include "plugin_icons.h"
 #include "feedback.h"
 #include "../res/description/cc_future_ids.h"
 #include "../res/description/tcccamera.h"
@@ -415,6 +416,8 @@ static Bool LoadTagIcon(BaseBitmap* target, const String& name)
         }
     return true;
 }
+
+Bool LoadCyclexObjectIcon(BaseBitmap* target) { return LoadTagIcon(target,"cyclex_object"_s); }
 
 // "Support Cyclex" opens the donation page; nothing else is sent or stored.
 class SupportCommand : public CommandData

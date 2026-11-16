@@ -38,8 +38,8 @@ struct ViewportChannelProgram
 };
 struct ViewportEvaluation
 {
-	maxon::nodes::SampleFloat32 samples[256][3]{};
-	cinema::UInt32 stamps[256][3]{};
+	maxon::nodes::SampleFloat32 samples[256][7]{};
+	cinema::UInt32 stamps[256][7]{};
 	cinema::UInt32 generation = 0;
 };
 struct ViewportDecodedImage

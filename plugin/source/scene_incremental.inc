@@ -2814,6 +2814,21 @@ PollIncrementalScene(IncrementalScene *state,
 	return true;
 }
 Bool
+PollIncrementalRenderSettings(IncrementalScene *state, String& error)
+{
+ iferr_scope_handler { error=String(err.ToString());return false; };
+ if (!state || !GeIsMainThreadAndNoDrawThread())
+ {
+  error="Render settings updates require an active IPR registry on the main thread outside Draw."_s;
+  return false;
+ }
+ // Serialize only the effective IPR profile. No geometry/material/camera capture;
+ // Flush retains a busy batch and retries it on the next main-thread observation.
+ state->RenderSettingsFields() iferr_return;
+ if (!state->Flush()) { error=state->error;return false; }
+ return true;
+}
+Bool
 PollIncrementalImageResources(IncrementalScene *state, String& error)
 {
 	if (!state || !GeIsMainThreadAndNoDrawThread()) return false;

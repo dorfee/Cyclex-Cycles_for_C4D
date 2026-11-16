@@ -26,7 +26,7 @@ void ShutdownPreview() {
  cinecycles_legacy::ShutdownPreview();cinecycles_test::ShutdownPreview();
 }
 #else
-// macOS ships RenderView only; legacy Cyclex IPR is not built (B2 decision).
+// macOS ships Cycles IPR (test); legacy Cyclex IPR is not built (B2 decision).
 Bool RegisterPreview() { return cinecycles_test::RegisterPreview(); }
 Bool RegisterEditorProbe() { return true; }
 void ShutdownPreview() { cinecycles_test::ShutdownPreview(); }
@@ -38,7 +38,7 @@ void PreviewUiPhase(PreviewRoute route, const char* phase, cinema::Int32 control
  if (phaseCount[slot] >= 256) return;
  ++phaseCount[slot];
  FeedbackContext context;
- context.path = route == PreviewRoute::Legacy ? "Cyclex IPR"_s : "Cyclex RenderView (Test)"_s;
+ context.path = route == PreviewRoute::Legacy ? "Cyclex IPR"_s : "Cycles IPR (test)"_s;
  context.parameter = control;
  Feedback(FeedbackLevel::Info, "preview.ui.phase"_s,
   String("build=" CINECYCLES_BUILD_ID " | ") + String(phase), context);

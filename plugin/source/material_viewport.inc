@@ -117,10 +117,14 @@ static void HashVector(UInt64& h,const Vector& v)
 	const Float values[]={v.x,v.y,v.z};Hash(h,values,sizeof(values));
 }
 static maxon::Result<maxon::DataDictionary> Snapshot(GraphCapture& capture,UInt32 root,
-	UInt32 socket,UInt32 output,const Vector& fallback,UInt64& hash)
+	UInt32 socket,UInt32 output,const Vector& fallback,UInt64& hash,Bool planePreview=false)
 {
 	iferr_scope;
 	capture.Finish(root) iferr_return;
+ if(!planePreview)for(const auto& node:capture.nodes)
+  if(node.type==Wire::ImageTextureProjected || node.type==Wire::VectorTransform || node.type==Wire::TextureCoordinate || node.type==Wire::MappingTyped)
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Spatial Image Texture/Triplanar is evaluated by Cycles IPR/Final; the native viewport texture exchange has no surface coordinate frame."_s);
+
 	maxon::DataDictionary program,nodes;
 	UInt32 last=0;
 	for(const auto& entry:capture.nodes)
@@ -343,7 +347,7 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
             if(newClosure)
                 FeedbackDeferred(FeedbackLevel::Info,"viewport.closure.approximation"_s,
                     "This BSDF is evaluated by Cycles IPR/Final. Native viewport uses the default material; exact closure exchange is not connected."_s,_diagnosticContext);
-            return defaults(_solo.IsEmpty()?"end source is not a Cyclex or Cycles (Blender) surface":"solo BSDF has no portable viewport output");
+            return defaults(_solo.IsEmpty()?"end source is not a Cyclex or Cycles (Blender names) surface":"solo BSDF has no portable viewport output");
         }
 		const char *output=surfaceType==v::Wire::ImageTexture||surfaceType==v::Wire::ParticleColor?"color":
 			surfaceType==v::Wire::ParticleAlpha?"alpha":surfaceType==v::Wire::MaskMultiply?"value":
@@ -527,7 +531,7 @@ MAXON_METHOD maxon::Result<void> ViewportTextureProvider::Initialize(maxon::Data
                     node.ramp[sample]=maxon::nodes::SampleFloat32(Float32(value.x),Float32(value.y),Float32(value.z),Float32(value.w));
                 }
             }
-			if(node.type!=v::Wire::ImageTexture) continue;
+			if(!v::Wire::IsImageTexture(node.type)) continue;
 			const auto url=record.Get(v::kUrl,maxon::Url());const UInt32 space=UInt32(record.Get(v::kSpace,Int32(0)));
 			Int index=0;while(index<_images.GetCount() && (_images[index].url!=url || _images[index].colorspace!=space)) ++index;
 			if(index==_images.GetCount())
@@ -660,7 +664,7 @@ maxon::Result<void> ViewportTextureProvider::Prepare(const maxon::JobRef& parent
     // N8: Noise/Voronoi are evaluated by the CPU port of the pinned Cycles kernels
     // (material_viewport_noise.inc); no constant fallback is needed any more.
 	for(auto& program:_programs) for(const auto& node:program.nodes)
-		if(node.type==delta::material::ImageTexture && (node.image<0 || node.image>=_images.GetCount() || !_images[node.image].loaded))
+		if(delta::material::IsImageTexture(node.type) && (node.image<0 || node.image>=_images.GetCount() || !_images[node.image].loaded))
 		{
 			if(viewportdiag43::Enabled())viewportdiag43::Record(viewportdiag43::Rejected,_diagnosticId,String("Image unavailable for channel ")+String(program.id.ToString()),_diagnosticContext);
 			if(_single && node.image>=0 && node.image<_images.GetCount())
@@ -698,7 +702,7 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::Input(const ViewportChannel
 maxon::nodes::SampleFloat32 ViewportTextureProvider::Evaluate(const ViewportChannelProgram& p,UInt32 id,
 	UInt32 output,Float u,Float v,UInt32 depth,ViewportEvaluation& cache) const
 {
-	if(!id || id>=UInt32(p.nodes.GetCount()) || output>=3 || depth>32) return viewport39::Pixel(p.fallback);
+	if(!id || id>=UInt32(p.nodes.GetCount()) || output>=7 || depth>64) return viewport39::Pixel(p.fallback);
 	// Shared DAG branches are evaluated once per output and texel. Repeated
 	// Mix/Multiply references must not expand into exponential recursive work.
 	if(cache.stamps[id][output]==cache.generation) return cache.samples[id][output];
@@ -709,8 +713,32 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 	UInt32 output,Float u,Float v,UInt32 depth,ViewportEvaluation& cache) const
 {
 	namespace q=viewport39;namespace m=delta::material;
-	if(!id || id>=UInt32(p.nodes.GetCount()) || depth>32) return q::Pixel(p.fallback);
+	if(!id || id>=UInt32(p.nodes.GetCount()) || depth>64) return q::Pixel(p.fallback);
 	const auto& n=p.nodes[id];
+ // Node thumbnails use a unit XY plane in a world/object frame. Real viewport
+ // texture exchange rejects spatial projections in Snapshot instead of baking
+ // this illustrative plane onto a mesh and claiming object-space correctness.
+ if(n.type==m::GeometryInfo)return q::Pixel(output==1 || output==3?Vector(0,0,1):Vector(u,v,0));
+ if(n.type==m::TextureCoordinate)return q::Pixel(output==1?Vector(0,0,1):Vector(u,v,0));
+ if(n.type==m::VectorTransform)return Input(p,id,4,u,v,depth,cache);
+ if(n.type==m::SeparateXYZ){const auto c=Input(p,id,1,u,v,depth,cache);return q::Pixel(Vector(output==0?c.x:(output==1?c.y:c.z)));}
+ if(n.type==m::CombineXYZ)return q::Pixel(Vector(q::Grey(Input(p,id,1,u,v,depth,cache)),q::Grey(Input(p,id,2,u,v,depth,cache)),q::Grey(Input(p,id,3,u,v,depth,cache))));
+ if(n.type==m::MappingTyped)
+ {
+  const auto sample=Input(p,id,5,u,v,depth,cache);Vector source(sample.x,sample.y,sample.z);
+  const auto loc=Input(p,id,1,u,v,depth,cache),rot=Input(p,id,2,u,v,depth,cache),scl=Input(p,id,3,u,v,depth,cache);
+  const Vector location(loc.x,loc.y,loc.z),scale(scl.x,scl.y,scl.z);
+  const Matrix rotation=MatrixRotZ(rot.z)*MatrixRotY(rot.y)*MatrixRotX(rot.x);
+  const auto divide=[&](const Vector& a)->Vector{return Vector(scale.x?a.x/scale.x:0,scale.y?a.y/scale.y:0,scale.z?a.z/scale.z:0);};
+  Vector mapped;
+  switch(UInt32(n.values[4].x))
+  {
+   case 1:mapped=divide((~rotation)*(source-location));break;
+   case 3:mapped=rotation*divide(source);{const Float length=mapped.GetLength();if(length>1e-12)mapped/=length;}break;
+   default:mapped=rotation*Vector(source.x*scale.x,source.y*scale.y,source.z*scale.z);if(n.values[4].x==0)mapped+=location;break;
+  }
+  return q::Pixel(mapped);
+ }
 	if(n.type==m::ParticleColor || n.type==m::ParticleAlpha) return q::Pixel(Vector(1));
     if(n.type==m::ColorRamp) {
         if(n.ramp.GetCount()!=m::kRampSamples)return q::Pixel(p.fallback);
@@ -766,12 +794,24 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 		const Vector scaled(source.x*scale.x,source.y*scale.y,source.z*scale.z);
 		return q::Pixel((MatrixRotZ(r.z)*MatrixRotY(r.y)*MatrixRotX(r.x))*scaled+n.values[1]);
 	}
-	if(n.type==m::ImageTexture)
+	if(m::IsImageTexture(n.type))
 	{
 		if(n.image<0 || n.image>=_images.GetCount() || !_images[n.image].loaded) return q::Pixel(p.fallback);
 		const auto& image=_images[n.image];
-		const auto source=n.from[6]?Input(p,id,6,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
-		Float x=source.x,y=source.y;
+		const UInt32 socket=n.type==m::ImageTextureProjected?8:6;
+  const auto source=n.from[socket]?Input(p,id,socket,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
+  Float x=source.x,y=source.y;
+  if(n.type==m::ImageTextureProjected)
+  {
+   const UInt32 projection=UInt32(n.values[6].x);
+   if(projection==1){x=1-source.y;y=source.x;} // +Z normal on the thumbnail plane.
+   else if(projection==2 || projection==3)
+   {
+    const Float length=Sqrt(source.x*source.x+source.y*source.y+(projection==2?source.z*source.z:0));
+    x=length>0?.5-ATan2(source.x,source.y)/(2*3.141592653589793):0;
+    y=length>0?(projection==2?1-ACos(ClampValue(Float(source.z)/length,-1.0,1.0))/3.141592653589793:(source.z+1)*.5):0;
+   }
+  }
 		if(!(x>=-1e12 && x<=1e12 && y>=-1e12 && y<=1e12)) return q::Pixel(p.fallback);
 		if(n.extension==2 && (x<0 || x>1 || y<0 || y>1)) return q::Sample(0,0,0,0);
 		auto wrap=[&](Float a)->Float
@@ -992,7 +1032,7 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	if(capture.result.pendingImages) return refuse("image is still loading"_s);
 	if(!from.id) return refuse(capture.result.inputRejected?"input rejected"_s:"no translated output"_s);
 	UInt64 hash=14695981039346656037ull;
-	const auto program=v::Snapshot(capture,from.id,0,from.type,Vector(.5),hash) iferr_return;
+	const auto program=v::Snapshot(capture,from.id,0,from.type,Vector(.5),hash,true) iferr_return;
 	maxon::DataDictionary channels;
 	channels.Set(v::kNodePreviewChannel,program) iferr_return;
 	request.Set(maxon::nodes::PREVIEWIMAGEREQUEST::PROVIDER,ViewportTextureProvider::GetClass()) iferr_return;

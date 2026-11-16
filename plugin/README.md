@@ -18,7 +18,7 @@ Keep `cinecycles.ini` and its `[Cinecycles]` section when migrating an existing
 installation. It points to the existing `cinecycles_worker.exe` runtime.
 Technical plugin/module/node/port IDs and IPC names keep their existing values
 so saved scenes retain their identities. Public names are Cyclex and
-Cycles (Blender).
+Cycles (Blender names).
 
 The external Cycles worker serves IPR and the implemented final/NET adapters.
 Runtime support and remaining limitations are recorded in

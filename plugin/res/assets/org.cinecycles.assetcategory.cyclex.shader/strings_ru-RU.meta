@@ -25,7 +25,7 @@
 							"net.maxon.description.string.base.translatedstring",
 							{
 								"dataType": "net.maxon.interface.string-C",
-								"content": "Шейдеры"
+								"content": "Shader"
 							}
 						]
 					}

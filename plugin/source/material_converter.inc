@@ -214,7 +214,7 @@ enum class Action : Int32 { AddSpace=0, CopyOnly=1, CopyAndAssign=2 };
 MAXON_ENUM_LIST(Action);
 static String ResultName(Action action,Bool standard=true)
 {
- const String family=standard?String("«Cyclex» "):String("«Cycles (Blender)» ");
+ const String family=standard?String("«Cyclex» "):String("«Cycles (Blender names)» ");
  switch(action)
  {
   case Action::AddSpace:return family+String("graph inside source");
@@ -341,7 +341,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
      String("Cyclex node space initialization failed at ")+String(g_spaceInitStep)+String(": ")+String(g_spaceInitError)+
      String(". Check the installed res/nodes database; source materials and assignments were not changed."));
  report="Cyclex Scene Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
- report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender)")+
+ report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender names)")+
   String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action,options.standard)+
   String(" strict=")+String::IntToString(options.strict?1:0)+String(" filename_guess=")+String::IntToString(options.textureNames?1:0)+
   String(" apply_guessed=")+String::IntToString(options.applyGuessed?1:0)+String(" reread_source=")+String::IntToString(options.rereadSource?1:0)+
@@ -450,7 +450,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
    plan.prepared->GetDataInstanceRef().SetInt32(kCyclexBallCostId,Int32(Min(bytes>>20,Int64(LIMIT<Int32>::MAX))));
   }
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
-  plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
+  plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender names)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
  result.summary+=String("Ready materials: ")+String::IntToString(ready)+String("; skipped: ")+String::IntToString(skipped)+
   String("\nMissing Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+

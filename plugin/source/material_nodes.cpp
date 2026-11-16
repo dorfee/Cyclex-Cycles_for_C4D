@@ -328,7 +328,7 @@ public:
 				"Created graph has no Cyclex surface end node."_s);
 			validation iferr_return;
 		}
-		material->SetName(_preset ? String(_presetName) : (_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Cycles (Blender)"_s)));
+		material->SetName(_preset ? String(_presetName) : (_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Cycles (Blender names)"_s)));
 		stage = "document insertion";
 		StopAllThreads(); // Explicit command only; never from the native Add graph callback.
 		{
@@ -470,6 +470,37 @@ maxon::Result<Bool> ReadCinecyclesGraphStamp(BaseMaterial *material,UInt64& stam
   const auto graph=static_cast<NodeMaterial*>(material)->GetGraph(entry.GetKey()) iferr_return;
   stamp=(stamp^UInt64(entry.GetKey().ToString().GetHashCode()))*1099511628211ull;
   stamp=(stamp^UInt64(graph.GetModificationStamp()))*1099511628211ull;
+  // A Reference Object can move without changing its material graph. Include the
+  // resolved transforms (also missing/duplicate-name changes) in the material stamp.
+  maxon::GraphModelHelper::FindNodesByAssetId(graph,maxon::Id("org.cinecycles.node.triplanar"),true,
+   [&](const maxon::GraphNode& node)->maxon::Result<Bool>
+   {
+    iferr_scope;
+    const auto objectId=maxon::InternedId::Create("object") iferr_return;
+    const auto space=OptionalValue<maxon::InternedId>(node,"projection_space",objectId,false,nullptr) iferr_return;
+    const auto mode=OptionalValue<maxon::InternedId>(node,"reference_mode",objectId,false,nullptr) iferr_return;
+    if(space!=maxon::Id("reference") || mode!=maxon::Id("object"))return true;
+    const auto name=OptionalValue<maxon::String>(node,"reference_object",maxon::String(),false,nullptr) iferr_return;
+    BaseDocument* document=material->GetDocument();
+    if(!document)return true;
+    maxon::BaseArray<BaseObject*> pending;
+    if(document->GetFirstObject()){pending.Append(document->GetFirstObject()) iferr_return;}
+    while(pending.GetCount())
+    {
+     BaseObject* object=nullptr;pending.Pop(&object);
+     if(object->GetName()==String(name))
+     {
+      const Matrix matrix=object->GetMg();
+      const Vector vectors[]={matrix.sqmat.v1,matrix.sqmat.v2,matrix.sqmat.v3,matrix.off};
+      UChar bytes[48];for(Int i=0;i<4;++i){delta::WF(bytes+i*12,Float32(vectors[i].x));delta::WF(bytes+i*12+4,Float32(vectors[i].y));delta::WF(bytes+i*12+8,Float32(vectors[i].z));}
+      stamp=delta::Hash(bytes,48,stamp);
+     }
+     if(object->GetNext()){pending.Append(object->GetNext()) iferr_return;}
+     if(object->GetDown()){pending.Append(object->GetDown()) iferr_return;}
+    }
+    return true;
+   }) iferr_return;
+
  }
  return true;
 }
@@ -734,10 +765,67 @@ maxon::Result<Bool> QuickBallRender(QuickBall& q,const maxon::JobRef& parent,con
 // Quick passes still waiting to render; full renders yield to them (all thumbnails first).
 static maxon::AtomicInt32 g_ballQuickPending;
 // N11: the persistent session (worker_bridge.cpp) calls this on the main thread.
+// The clone of a BSDF-node preview gets that node wired to Material Output Surface, so
+// the ball shows the node itself, not the whole material (e.g. an input of Mix Shader).
+static maxon::Result<void> RewireBallSurface(BaseMaterial* clone,const maxon::NodePath& solo)
+{
+	iferr_scope;
+	auto* owner=static_cast<NodeMaterial*>(clone);
+	if(!owner->HasSpace(kSpace)) return maxon::OK;
+	const maxon::nodes::NodesGraphModelRef graph=owner->GetGraph(kSpace) iferr_return;
+	const maxon::GraphNode node=graph.GetNode(solo);
+	maxon::GraphNode output;
+	maxon::GraphModelHelper::FindNodesByAssetId(graph,kMaterialOutput,true,[&](const maxon::GraphNode& found)->Bool{output=found;return false;}) iferr_return;
+	if(!node.IsValid() || !output.IsValid()) return maxon::OK;
+	const auto from=node.GetOutputs().FindChild(maxon::Id("shader")) iferr_return;
+	const auto surface=output.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+	if(!from.IsValid() || !surface.IsValid()) return maxon::OK;
+	auto transaction=graph.BeginTransaction() iferr_return;
+	surface.RemoveConnections(maxon::PORT_DIR::INPUT) iferr_return;
+	from.Connect(surface) iferr_return;
+	transaction.Commit() iferr_return;
+	return maxon::OK;
+}
 BaseMaterial* ShaderBallTask::CloneMaterial()
 {
 	BaseMaterial* material=NodeMaterial::GetMaterial(graph);
-	return material?static_cast<BaseMaterial*>(material->GetClone(COPYFLAGS::NONE,nullptr)):nullptr;
+	BaseMaterial* clone=material?static_cast<BaseMaterial*>(material->GetClone(COPYFLAGS::NONE,nullptr)):nullptr;
+	if(clone && !solo.IsEmpty())
+	{
+		iferr(RewireBallSurface(clone,solo))
+		{FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,String("Node ball shows the whole material, rewiring failed: ")+String(err.ToString()));}
+	}
+	return clone;
+}
+// Ball of a BSDF node: its path when it is not what Material Output Surface already
+// renders (then the material ball is shared); empty for Output, graph root and fallbacks.
+static maxon::Result<maxon::NodePath> BallSoloPath(const maxon::GraphNode& subject)
+{
+	iferr_scope;
+	if(!subject.IsValid()) return maxon::NodePath();
+	maxon::GraphNode node=subject;
+	if(node.GetKind()!=maxon::NODE_KIND::NODE) { node=subject.GetAncestor(maxon::NODE_KIND::NODE) iferr_return; }
+	if(!node.IsValid()) return maxon::NodePath();
+	const auto asset=node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+	if(asset.Get<0>().IsEmpty() || asset.Get<0>()==kMaterialOutput) return maxon::NodePath();
+	const auto shader=node.GetOutputs().FindChild(maxon::Id("shader")) iferr_return;
+	if(!shader.IsValid()) return maxon::NodePath();
+	const auto graph=maxon::Cast<maxon::nodes::NodesGraphModelRef>(node.GetGraph());
+	if(graph==nullptr) return maxon::NodePath();
+	maxon::GraphNode output;
+	maxon::GraphModelHelper::FindNodesByAssetId(graph,kMaterialOutput,true,[&](const maxon::GraphNode& found)->Bool{output=found;return false;}) iferr_return;
+	if(!output.IsValid()) return maxon::NodePath();
+	const auto surface=output.GetInputs().FindChild(maxon::Id("surface")) iferr_return;
+	if(surface.IsValid())
+	{
+		const auto port=ImageSource(surface,nullptr) iferr_return;
+		if(port.IsValid())
+		{
+			const auto source=port.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+			if(source.IsValid() && source.GetPath()==node.GetPath()) return maxon::NodePath();
+		}
+	}
+	return node.GetPath();
 }
 // Cycles ball cache (session memory). Key: graph identity + requested size; the graph
 // modification stamp decides freshness. Material Manager shows the CPU ball as its final
@@ -745,6 +833,7 @@ BaseMaterial* ShaderBallTask::CloneMaterial()
 struct BallCacheEntry
 {
 	maxon::nodes::NodesGraphModelRef graph;
+	maxon::NodePath solo; // BSDF node ball (empty: the material)
 	maxon::IntVector2d size;
 	UInt stamp=0;
 	maxon::nodes::SamplesFloat32Ref pixels; // top-down, unflipped
@@ -755,11 +844,11 @@ struct BallCacheEntry
 };
 static maxon::Spinlock g_ballCacheLock;
 static maxon::BaseArray<BallCacheEntry>* g_ballCache=nullptr;
-static BallCacheEntry* FindBallEntry(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,Bool create)
+static BallCacheEntry* FindBallEntry(const maxon::nodes::NodesGraphModelRef& graph,const maxon::NodePath& solo,const maxon::IntVector2d& size,Bool create)
 {
 	iferr_scope_handler {return nullptr;};
 	if(!g_ballCache){if(!create) return nullptr;g_ballCache=NewObj(maxon::BaseArray<BallCacheEntry>) iferr_return;}
-	for(auto& e:*g_ballCache) if(e.size==size && e.graph==graph) return &e;
+	for(auto& e:*g_ballCache) if(e.size==size && e.graph==graph && e.solo==solo) return &e;
 	if(!create) return nullptr;
 	// Capacity well above a scene's material count (256 caused endless re-render churn with
 	// 263 materials): evict the oldest finished entry, never one that is still pending.
@@ -770,22 +859,22 @@ static BallCacheEntry* FindBallEntry(const maxon::nodes::NodesGraphModelRef& gra
 		if(victim<g_ballCache->GetCount()) {g_ballCache->Erase(victim) iferr_return;}
 	}
 	auto& e=g_ballCache->Append() iferr_return;
-	e.graph=graph;e.size=size;
+	e.graph=graph;e.solo=solo;e.size=size;
 	return &e;
 }
 // Fresh cached Cycles ball, or nullptr. Right after a refresh the stamp may have moved
 // (Update), so the newest image is accepted for a short grace period: no refresh loop.
 // Newest finished ball of this material at this size, whatever its stamp (fallback only).
-static maxon::nodes::SamplesFloat32Ref LatestBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size)
+static maxon::nodes::SamplesFloat32Ref LatestBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::NodePath& solo,const maxon::IntVector2d& size)
 {
 	maxon::ScopedLock lock(g_ballCacheLock);
-	BallCacheEntry* e=FindBallEntry(graph,size,false);
+	BallCacheEntry* e=FindBallEntry(graph,solo,size,false);
 	return e?e->pixels:maxon::nodes::SamplesFloat32Ref();
 }
-static maxon::nodes::SamplesFloat32Ref CachedBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,UInt stamp)
+static maxon::nodes::SamplesFloat32Ref CachedBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::NodePath& solo,const maxon::IntVector2d& size,UInt stamp)
 {
 	maxon::ScopedLock lock(g_ballCacheLock);
-	BallCacheEntry* e=FindBallEntry(graph,size,false);
+	BallCacheEntry* e=FindBallEntry(graph,solo,size,false);
 	if(!e || !e->pixels) return maxon::nodes::SamplesFloat32Ref();
 	if(e->stamp>=stamp) return e->pixels; // same or newer state
 	if(GeGetMilliSeconds()-e->refreshedAt<3000){e->stamp=stamp;return e->pixels;} // adopt the post-refresh stamp
@@ -793,13 +882,13 @@ static maxon::nodes::SamplesFloat32Ref CachedBall(const maxon::nodes::NodesGraph
 }
 // Background submit: one live task per graph/size/stamp; nothing when already cached.
 static maxon::AtomicInt64 g_ballPrefetched,g_ballAdopted,g_ballOwn;
-static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,UInt stamp,Bool refresh,Bool hintHeavy=false,Bool urgent=false)
+static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::NodePath& solo,const maxon::IntVector2d& size,UInt stamp,Bool refresh,Bool hintHeavy=false,Bool urgent=false)
 {
 	iferr_scope_handler {return false;};
 	maxon::StrongRef<ShaderBallTask> task;
 	{
 		maxon::ScopedLock lock(g_ballCacheLock);
-		BallCacheEntry* e=FindBallEntry(graph,size,true);
+		BallCacheEntry* e=FindBallEntry(graph,solo,size,true);
 		if(!e) return false;
 		if(e->pixels && e->stamp>=stamp) return false;
 		if(e->pending && !e->pending->done.Load() && !e->pending->cancelled.Load())
@@ -808,7 +897,7 @@ static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,c
 			e->pending->cancelled.Set(true); // superseded by a newer edit
 		}
 		task=NewObj(ShaderBallTask) iferr_return;
-		task->graph=graph;task->width=Int32(size.x);task->height=Int32(size.y);task->stamp=stamp;task->refresh=refresh;if(hintHeavy && !e->learned) e->heavy=true;
+		task->graph=graph;task->solo=solo;task->width=Int32(size.x);task->height=Int32(size.y);task->stamp=stamp;task->refresh=refresh;if(hintHeavy && !e->learned) e->heavy=true;
 		task->heavy=e->heavy;task->urgent=urgent;
 		e->pending=task;
 	}
@@ -816,10 +905,10 @@ static Bool SubmitBackgroundBall(const maxon::nodes::NodesGraphModelRef& graph,c
 	return true;
 }
 // Live queued/running task for exactly this state (shared: the provider must not cancel it).
-static maxon::StrongRef<ShaderBallTask> PendingBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::IntVector2d& size,UInt stamp)
+static maxon::StrongRef<ShaderBallTask> PendingBall(const maxon::nodes::NodesGraphModelRef& graph,const maxon::NodePath& solo,const maxon::IntVector2d& size,UInt stamp)
 {
 	maxon::ScopedLock lock(g_ballCacheLock);
-	BallCacheEntry* e=FindBallEntry(graph,size,false);
+	BallCacheEntry* e=FindBallEntry(graph,solo,size,false);
 	if(e && e->pending && e->pending->stamp>=stamp && !e->pending->done.Load() && !e->pending->cancelled.Load()) return e->pending;
 	return maxon::StrongRef<ShaderBallTask>();
 }
@@ -844,7 +933,7 @@ static void PrefetchDocumentBalls(const maxon::IntVector2d& size)
 			NodeMaterial* nm=static_cast<NodeMaterial*>(m);
 			if(!nm->HasSpace(kSpace)) continue;
 			iferr(maxon::nodes::NodesGraphModelRef graph=nm->GetGraph(kSpace)) {continue;}
-			else if(graph!=nullptr && SubmitBackgroundBall(graph,size,graph.GetModificationStamp(),false,m->GetDataInstanceRef().GetInt32(kCyclexBallCostId,-1)>=16)) ++queued;
+			else if(graph!=nullptr && SubmitBackgroundBall(graph,maxon::NodePath(),size,graph.GetModificationStamp(),false,m->GetDataInstanceRef().GetInt32(kCyclexBallCostId,-1)>=16)) ++queued;
 		}
 		if(queued) FeedbackDeferred(FeedbackLevel::Info,"preview.material.prefetch"_s,String("Shader balls queued for the document: ")+String::IntToString(queued)+
 			String(" size=")+String::IntToString(size.x)+String(" total_prefetched=")+String::IntToString(g_ballPrefetched.SwapAdd(queued)+queued)+
@@ -862,7 +951,7 @@ void ShaderBallTask::Completed()
 	for(Int i=0;i<Int(width)*height;++i) (*pixels)[i]=maxon::nodes::SampleFloat32(rgba[i*4],rgba[i*4+1],rgba[i*4+2],1);
 	{
 		maxon::ScopedLock lock(g_ballCacheLock);
-		BallCacheEntry* e=FindBallEntry(graph,maxon::IntVector2d(width,height),true);
+		BallCacheEntry* e=FindBallEntry(graph,solo,maxon::IntVector2d(width,height),true);
 		if(!e) return;
 		e->pixels=pixels;e->stamp=stamp;
 		if(renderMs>0){e->heavy=renderMs>400;e->learned=true;} // measured cost beats the converter hint
@@ -950,6 +1039,7 @@ ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int
 	}
 	iferr(_color=SwatchColor(subject)) {}
 	_graph=maxon::Cast<maxon::nodes::NodesGraphModelRef>(subject.GetGraph());
+	iferr(_solo=BallSoloPath(subject)) {_solo=maxon::NodePath();}
 	{
 		// Diagnostic: what Cinema hands the ball provider (Material Output vs Surface).
 		String what=String("init subject=")+(subject.IsValid()?String("valid kind=")+String::IntToString(Int64(subject.GetKind()))+String(" path=")+String(subject.GetPath().ToString()):String("invalid"));
@@ -964,7 +1054,7 @@ ShaderBallPreview::Initialize(maxon::DataDictionaryObjectRef request, maxon::Int
 	{
 		_stamp=_graph.GetModificationStamp();
 		// A finished Cycles ball for this exact state: answer at once.
-		const auto cached=CachedBall(_graph,_size,_stamp);
+		const auto cached=CachedBall(_graph,_solo,_size,_stamp);
 		if(cached && cached->GetCount()==_size.x*_size.y)
 		{
 			_pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
@@ -1017,7 +1107,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 			// Material Manager takes only the final image: the CPU ball is it for now; the
 			// Cycles ball renders in the background and comes back via cache + refresh.
 			_stage=2;_final=true;
-			SubmitBackgroundBall(_graph,_size,_stamp,true);
+			SubmitBackgroundBall(_graph,_solo,_size,_stamp,true);
 		}
 		return maxon::OK;
 	}
@@ -1029,15 +1119,15 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 	{
 		// Adopt the prefetched/queued task for this exact state; otherwise queue one. Only the
 		// Node Editor (progressive) debounces slider edits; the Material Manager goes at once.
-		_task=PendingBall(_graph,_size,_stamp);
+		_task=PendingBall(_graph,_solo,_size,_stamp);
 		if(_task){g_ballAdopted.SwapIncrement();return maxon::OK;}
 		if(_progressive && GeGetMilliSeconds()-_start<150){GeSleep(5);return maxon::OK;}
-		if(SubmitBackgroundBall(_graph,_size,_stamp,false,false,_progressive)) g_ballOwn.SwapIncrement();
-		_task=PendingBall(_graph,_size,_stamp);
+		if(SubmitBackgroundBall(_graph,_solo,_size,_stamp,false,false,_progressive)) g_ballOwn.SwapIncrement();
+		_task=PendingBall(_graph,_solo,_size,_stamp);
 		if(!_task)
 		{
 			// Either it finished meanwhile (cache) or submitting failed.
-			const auto cached=CachedBall(_graph,_size,_stamp);
+			const auto cached=CachedBall(_graph,_solo,_size,_stamp);
 			if(cached && cached->GetCount()==_size.x*_size.y)
 			{
 				_pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
@@ -1056,7 +1146,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		// A shared task can be superseded by a sibling request with a newer stamp (e.g.
 		// Material Output vs. Surface in the Node Editor). Never end with an empty preview:
 		// show the newest ball of this material, else queue again (bounded retries).
-		const auto latest=LatestBall(_graph,_size);
+		const auto latest=LatestBall(_graph,_solo,_size);
 		if(latest && latest->GetCount()==_size.x*_size.y)
 		{
 			_pixels=NewObj(maxon::nodes::SamplesFloat32) iferr_return;
@@ -1069,7 +1159,7 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		BallDiag("empty after retries (task never ok, no cached ball)",_graph!=nullptr,_size,_progressive);
 		// Keep one background ball in flight: when it lands, Completed() re-requests the
 		// thumbnail (Update -> cache hit), so the Material Manager fills in by itself.
-		if(_graph!=nullptr) SubmitBackgroundBall(_graph,_size,_stamp,true);
+		if(_graph!=nullptr) SubmitBackgroundBall(_graph,_solo,_size,_stamp,true);
 		_stage=2;_final=true;
 		return maxon::OK;
 	}
@@ -1380,10 +1470,10 @@ Bool
 RegisterMaterialCommands()
 {
 	return RegisterCommandPlugin(kCinecyclesMaterialCommandId,
-															 "Cycles (Blender)"_s,
+															 "Cycles (Blender names)"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
-															 "Create Cycles (Blender): Blender-style Principled material"_s,
+															 "Create Cycles (Blender names): Blender-style Principled material"_s,
 															 NewObjClear(CreateMaterialCommand)) &&
 		RegisterCommandPlugin(kCinecyclesStandardMaterialCommandId,
 			"Cyclex"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,

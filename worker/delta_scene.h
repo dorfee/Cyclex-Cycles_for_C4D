@@ -361,8 +361,19 @@ struct DeltaScene
 	static void SetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket, const unsigned char *p)
 	{
         if(type==d::material::ColorRamp && socket==2){SetRampTable(node,p);return;}
+        if(type==d::material::ImageTextureProjected) {
+            auto *image=static_cast<ccl::ImageTextureNode*>(node);
+            if(socket==1)image->set_filename(ccl::ustring(reinterpret_cast<const char*>(p)));
+            else if(socket==2){const unsigned v=d::R32(p);image->set_colorspace(v==0?ccl::u_colorspace_auto:(v==1?ccl::u_colorspace_scene_linear_srgb:(v==2?ccl::u_colorspace_data:(v==4?ccl::ustring("ACEScg"):ccl::u_colorspace_scene_linear))));}
+            else if(socket==3){const ccl::InterpolationType v[]={ccl::INTERPOLATION_CLOSEST,ccl::INTERPOLATION_LINEAR,ccl::INTERPOLATION_CUBIC,ccl::INTERPOLATION_SMART};image->set_interpolation(v[d::R32(p)]);}
+            else if(socket==4){const ccl::ExtensionType v[]={ccl::EXTENSION_REPEAT,ccl::EXTENSION_EXTEND,ccl::EXTENSION_CLIP,ccl::EXTENSION_MIRROR};image->set_extension(v[d::R32(p)]);}
+            else if(socket==5){const ccl::ImageAlphaType v[]={ccl::IMAGE_ALPHA_AUTO,ccl::IMAGE_ALPHA_UNASSOCIATED,ccl::IMAGE_ALPHA_ASSOCIATED,ccl::IMAGE_ALPHA_CHANNEL_PACKED,ccl::IMAGE_ALPHA_IGNORE};image->set_alpha_type(v[d::R32(p)]);}
+            else if(socket==6){const ccl::NodeImageProjection v[]={ccl::NODE_IMAGE_PROJ_FLAT,ccl::NODE_IMAGE_PROJ_BOX,ccl::NODE_IMAGE_PROJ_SPHERE,ccl::NODE_IMAGE_PROJ_TUBE};image->set_projection(v[d::R32(p)]);}
+            else if(socket==7)image->set_projection_blend(d::RF(p));
+            return;
+        }
         if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){SetExtraWord(node,type,socket,d::R32(p));return;}
-		if (type == d::material::ImageTexture)
+		if (d::material::IsImageTexture(type))
 		{
 			auto *image = static_cast<ccl::ImageTextureNode *>(node);
 			if (socket == 1) image->set_filename(ccl::ustring(reinterpret_cast<const char *>(p)));
@@ -414,8 +425,21 @@ struct DeltaScene
 	static d::Bytes GetMaterialValue(ccl::ShaderNode *node, unsigned type, unsigned socket)
 	{
         if(type==d::material::ColorRamp && socket==2)return GetRampTable(node);
+        if(type==d::material::ImageTextureProjected) {
+            const auto *image=static_cast<const ccl::ImageTextureNode*>(node);
+            if(socket==1){const auto text=image->get_filename().string();return d::Bytes(text.c_str(),text.c_str()+text.size()+1);}
+            unsigned value=0;
+            if(socket==2){const auto cs=image->get_colorspace();if(cs==ccl::u_colorspace_auto)value=0;else if(cs==ccl::u_colorspace_scene_linear_srgb)value=1;else if(cs==ccl::u_colorspace_data)value=2;else if(cs==ccl::u_colorspace_scene_linear)value=3;else if(cs==ccl::ustring("ACEScg"))value=4;else throw std::runtime_error("Unexpected native image color space");}
+            else if(socket==3){const ccl::InterpolationType v[]={ccl::INTERPOLATION_CLOSEST,ccl::INTERPOLATION_LINEAR,ccl::INTERPOLATION_CUBIC,ccl::INTERPOLATION_SMART};while(value<4&&v[value]!=image->get_interpolation())++value;}
+            else if(socket==4){const ccl::ExtensionType v[]={ccl::EXTENSION_REPEAT,ccl::EXTENSION_EXTEND,ccl::EXTENSION_CLIP,ccl::EXTENSION_MIRROR};while(value<4&&v[value]!=image->get_extension())++value;}
+            else if(socket==5){const ccl::ImageAlphaType v[]={ccl::IMAGE_ALPHA_AUTO,ccl::IMAGE_ALPHA_UNASSOCIATED,ccl::IMAGE_ALPHA_ASSOCIATED,ccl::IMAGE_ALPHA_CHANNEL_PACKED,ccl::IMAGE_ALPHA_IGNORE};while(value<5&&v[value]!=image->get_alpha_type())++value;}
+            else if(socket==6){const ccl::NodeImageProjection v[]={ccl::NODE_IMAGE_PROJ_FLAT,ccl::NODE_IMAGE_PROJ_BOX,ccl::NODE_IMAGE_PROJ_SPHERE,ccl::NODE_IMAGE_PROJ_TUBE};while(value<4&&v[value]!=image->get_projection())++value;}
+            else if(socket==7){d::Bytes bytes(4);d::WF(bytes.data(),image->get_projection_blend());return bytes;}
+            if(value>=(socket==2?5u:(socket==5?5u:4u)))throw std::runtime_error("Unexpected native image option");
+            d::Bytes bytes(4);d::W32(bytes.data(),value);return bytes;
+        }
         if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){d::Bytes bytes(4);d::W32(bytes.data(),GetExtraWord(node,type,socket));return bytes;}
-		if (type == d::material::ImageTexture)
+		if (d::material::IsImageTexture(type))
 		{
 			const auto *image = static_cast<ccl::ImageTextureNode *>(node);
 			if (socket == 1)
@@ -599,7 +623,7 @@ struct DeltaScene
 		}
 		if (!changed) return;
 		for (const auto& [nodeId, node] : h.nodes)
-			if (d::material::TypeOf(structure.data(), nodeId) == d::material::ImageTexture)
+			if (d::material::IsImageTexture(d::material::TypeOf(structure.data(), nodeId)))
 			{
 				auto *image = static_cast<ccl::ImageTextureNode *>(node);
 				// Keep a ready ImageHandle in the editable model. Clones then share
@@ -862,7 +886,7 @@ struct DeltaScene
 					if (mapped != attribute->output("Vector")) for (auto *input : links) { graph->disconnect(input); graph->connect(mapped, input); }
 				}
 			}
-			else if (type == d::material::ImageTexture && !node->input("Vector")->link)
+			else if (d::material::IsImageTexture(type) && !node->input("Vector")->link)
 			{
 				unsigned ordinal;
 				if (!flat && !ResolveUv(object, "", uv, ordinal)) { flags |= d::binding::MissingUv; missingName.clear(); missingNode = nodeId; continue; }

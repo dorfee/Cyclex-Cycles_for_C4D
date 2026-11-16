@@ -443,6 +443,13 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       auto* pass = session.scene->create_node<ccl::Pass>();
       pass->set_name(ccl::ustring("combined")); pass->set_type(ccl::PASS_COMBINED);
     }
+    // Film::finalize_passes converts DENOISED passes to NOISY when denoise is off.
+    // A persistent IPR reuses these Pass objects: restore the named output mode
+    // on each revision, otherwise OFF -> ON keeps exporting the noisy buffer.
+    for(ccl::Pass* pass : session.scene->passes){
+      if(pass->get_type()==ccl::PASS_COMBINED && pass->get_name()==ccl::ustring("combined"))
+        pass->set_mode(settings.b(cinecycles::render::Denoise)?ccl::PassMode::DENOISED:ccl::PassMode::NOISY);
+    }
     if(job.collect_aux && created){
       auto* a=session.scene->create_node<ccl::Pass>();a->set_name(ccl::ustring("net_albedo"));a->set_type(ccl::PASS_DENOISING_ALBEDO);a->set_mode(ccl::PassMode::NOISY);
       auto* n=session.scene->create_node<ccl::Pass>();n->set_name(ccl::ustring("net_normal"));n->set_type(ccl::PASS_DENOISING_NORMAL);n->set_mode(ccl::PassMode::NOISY);
@@ -732,7 +739,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=9 CurveDesc=2";
+          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=10 CurveDesc=2";
 #if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
           info+=" VolumeDesc=1"; // V2 grids need Cycles built with OpenVDB + NanoVDB.
 #endif

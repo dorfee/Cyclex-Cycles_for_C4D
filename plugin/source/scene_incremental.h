@@ -38,6 +38,9 @@ PollIncrementalScene(IncrementalScene *scene,
 										 cinema::String& error, cinema::Bool motionOnly = false);
 cinema::Bool
 SetIncrementalClay(IncrementalScene *scene, cinema::Bool clay, cinema::String& error);
+// Render controls remain live even when scene edit monitoring is disabled.
+cinema::Bool
+PollIncrementalRenderSettings(IncrementalScene *scene, cinema::String& error);
 cinema::Bool
 PollIncrementalImageResources(IncrementalScene *scene, cinema::String& error);
 // Main-thread console drain; no I/O is performed by the Draw observer.

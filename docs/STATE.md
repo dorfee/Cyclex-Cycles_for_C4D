@@ -1,5 +1,64 @@
 # Текущее состояние — 2026-11-11
 
+## Отдельная Triplanar — 2026-11-16, только исходники
+
+- Image Texture возвращена к прежним data/UI/локализациям; добавленные
+  Projection/Blend удалены из её интерфейса и capture. Triplanar — отдельная
+  нода: Image Texture.Color → Triplanar.Image X → материал. При Same Image OFF
+  доступны отдельные Image Y/Z. Coordinate helpers требуют MaterialNodes=10.
+- Исправлен пропуск регистрации Triplanar: в data _info добавлены classification
+  node и существующий descriptionprocessor (как у Image/Ramp); EN/RU получили
+  стандартный net.maxon.object.base.name = Triplanar [Cyclex]. Категория Texture
+  хранится в GUI-описании, а не вместо data-регистрации.
+- Triplanar разворачивается в штатный Cycles graph: одна текстура на все оси или
+  отдельные X/Y/Z, Blend Amount/Curve, Scale/Offset/Rotation, World/Object/Reference,
+  World Space Unit. Reference переключает объект Cinema и ручной frame.
+  Объект задаётся уникальным именем: native object-link control в изученной базе
+  нод/SDK не найден. Missing/duplicate/singular reference получает явную ошибку;
+  его world matrix входит в stamp материала для обновления IPR.
+- Node thumbnail иллюстрирует XY-плоскость; пространственный bake в обычный
+  viewport отклоняется адресно. Это не подтверждение пространственной проекции
+  на модели. Контракт — [materials](reference/materials.md).
+- Два GPT-6 Luna агента помогали с wire/worker и JSON-ресурсами; проверка — чтение
+  исходников/diff. Сборки, установка, тесты и рендер этой правки не запускались.
+
+
+## Cycles IPR (test): клон Cyclex IPR, нативная панель — 2026-11-16, только исходники
+
+- По поручению пользователя прежний Cyclex RenderView (Test) заменён клоном
+  текущего Cyclex IPR с его native Attribute Manager-панелями. Имя тестовой
+  команды/окна — Cycles IPR (test); command ID/RestoreLayout, route и раздельное
+  владение backend сохранены. Основной Cyclex IPR этой правкой не менялся.
+- Иконка команды берётся из того же cyclex_object.png через существующую
+  RGB24 + alpha загрузку иконки тега Cyclex Object.
+- Правая панель тестовой копии изначально скрыта; штатный BitmapButtonCustomGui
+  размещён справа в menu line, доступен также View > Settings panel. Панель
+  скрывается через публичный HideElement, с сохранением ширины splitter.
+  Гистограмма остаётся внутри панели; разделы — нативный TabGroup, Color/Output
+  и AOV используют DescriptionCustomGui. Скрытие не меняет render settings.
+- Публичного API именно внутренней кнопки Node Editor в проверенном SDK нет:
+  используется native control с системными стрелками, а не копия её внутренней
+  команды/иконки. Подтверждена только структура исходников, не внешний вид в host.
+- Сборка, установка, skill audit, UI/host/render и другие тесты не выполнялись.
+  Приёмка — TODO I9; layout/Undo/параметры/гистограмма нуждаются в host-проверке.
+
+## IPR Denoise: повторное включение и Follow scene edits — 2026-11-16, только исходники
+
+- Пользователь: Final выключен, Denoise подсвечивается, изображение остаётся
+  шумным. Чтением найден обрыв: при Follow scene edits OFF в worker отправлялась
+  только Quality без render::Denoise; полный Render Settings delta не обновлялся.
+  Состояние Follow scene edits в пользовательском запуске не установлено.
+- В worker найден независимый обрыв повторного включения: Cycles Film при OFF
+  понижает Combined до NOISY, а persistent IPR сохраняет этот Pass при ON.
+  Worker теперь явно восстанавливает режим именованного Combined по effective
+  Denoise на каждой ревизии через штатный Pass::set_mode. Cycles не изменялся.
+- Добавлена отправка только effective IPR Render Settings независимо от слежения
+  за сценой в обеих панелях. Используется прежний mailbox/ACK и повтор busy batch;
+  геометрия, материалы и камера при этом не пересчитываются. На паузе обновление
+  откладывается до Resume. Final-профиль и режим Final quality не изменены.
+- Проверено чтением/diff; сборка, установка и runtime-проверки не выполнялись.
+  Приёмка — TODO I8.
+
 ## Final: ожидание главного потока — 2026-11-16, собрано, не установлено
 
 - В журнале LAMP_3line.c4d кадры 10/11 завершились result=0; следующая подготовка
@@ -949,7 +1008,7 @@ Cinema Save и Save Here. Оставлено осознанно: Alpha Channel/S
 
 - Persistent worker/IPR/deltas/epoch/ACK/shared memory, evaluated geometry/cache,
   normals/UV/Phong/assignments, transforms и generated objects.
-- Own Cyclex / Cycles (Blender) graphs, native/RS/classic reader и немодальный
+- Own Cyclex / Cycles (Blender names) graphs, native/RS/classic reader и немодальный
   Scene Converter. [Материалы/конвертер](reference/materials.md),
   [NodeSpace/drop/category](reference/node-authoring.md).
 - SDK viewport provider своих графов, Feedback/JSONL/identity/binding diagnostics.
@@ -1005,6 +1064,8 @@ MCP/host/render не запускались. Текущая пользовате
 - N8 CPU Noise/Voronoi (исходники): порт ядер Cycles для превью нодов и вьюпорта; evaluator считает строки параллельно на всех ядрах. GPU в API превью Cinema недоступен.
 - L2 RS Sun & Sky (исходники): `Orssky` переводится в Cycles Sky Texture (World) через поле LightDesc `kSky`; связанный RS Sun остаётся Cycles Sun, диск неба тогда выключен. IPR Add: Camera создаёт RS Camera, новый пункт Sun and Sky. Viewport Widget (режим по умолчанию): направление солнца = −Z объекта (как у RS Sun), меняется при вращении без полного перечитывания; Add → Sun and Sky ставит угол как у Sun.
 - Support Cyclex... (исходники): команда `kCyclexSupportCommandId` открывает https://boosty.to/dorfee/donate через `GeOpenHTML`; последний пункт меню Cyclex (после разделителя) и меню Cyclex в RenderView.
+- UI поверхностных нод (собрано `local-20261116-203147-896`, не установлено агентом, не проверено). Cycles (Blender names) `principled`: порядок и короткие подписи Blender 4 Principled BSDF (корневые Base Color/Metallic/Roughness/IOR/Alpha/Normal, панели Diffuse, Subsurface, Specular, Transmission, Coat, Sheen, Emission, Thin Film). Cyclex `standard_surface`: группы и подписи Redshift Standard Material (Base, Specular, Transmission, Subsurface, Sheen, Thin Film, Coat, Emission, Geometry). В обеих Subsurface Method — выпадающий список без порта (`constantparameter` + `hideportinnodegraph`); UV Context — порт в конце. ID портов/групп не менялись; единицы оставлены в подписях (м, нм, обороты). Подписи пунктов enum — внутренние ID (строк enum в базе нет). Нет в обеих относительно Blender: Thin Wall, Dispersion Scale/Abbe. Интерфейс плагина только на английском: видимое имя семейства «Cycles (Blender)» → «Cycles (Blender names)» (код, описания, конвертер), ресурсы ru-RU (база нод, категории ассетов) — копии en-US. После сборки 203147-896 заголовки групп в теле ноды не появились; в исходниках (не собрано) группы вложены, как у RS Standard Material: родительская группа Base Properties (Cyclex) / Principled BSDF (Blender names, вместе с корневыми портами) под Inputs, секции внутри неё. Причина «групп нет» (проверено через MCP: описание AM ноды, все группы на корне 1000491, порты без групп → во вкладке Preview): значения ui.base.groupid в базе нод были типа net.maxon.datatype.id, а SDK объявляет GROUPID как InternedId (RS/SDK пишут net.maxon.datatype.internedid). Исправлено во всей базе (342 значения), только ресурсы, не установлено.
+- N9 шарик BSDF-ноды (собрано `local-20261116-203147-896`, не установлено агентом, не проверено): нода, которая не является источником Surface у Material Output (например входы Mix Shader), рендерит свой шарик — в клоне материала её выход `shader` подключается к Surface; кэш шариков ключуется по graph+путь ноды+размер. Раньше все BSDF-ноды показывали шарик всего материала (наблюдение пользователя на triplanar-test).
 - N9 превью материала шариком (исходники): провайдер `ShaderBallPreview` рендерит `res/preview/Shaderball.c4d` с клоном материала через `RenderMaterialBall` (worker_bridge.cpp); текстурные ноды остаются на CPU-превью, у них добавлен `ispreviewport` на основной выход.
 
 ## macOS: шарики / квадрат / Ramp — исходники 2026-11-10 (не собрано)

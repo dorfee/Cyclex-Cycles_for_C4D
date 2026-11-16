@@ -131,3 +131,32 @@ Missing buffers produce addressed Feedback before the worker starts. Legacy File
 Source/diff inspection only; host interaction and rendering require separate permission.
 
 AOV names follow the native field/checkbox pattern. Changes synchronize the owning Cinema Multi-Pass list within the parameter Undo block; no manual Update action remains. Cinema Save retains output path/format and decides disk saving. Read compatibility covers the two previous per-pass layouts. Build-only verification does not establish host behavior.
+
+## Cycles IPR (test) native inspector — 2026-11-16
+
+The user-selected baseline is a clone of the current Cyclex IPR. The test command
+retains its technical ID/RestoreLayout while its label is Cycles IPR (test).
+Canonical owners: GeDialog GroupBeginInMenuLine + BitmapButtonCustomGui for the
+sidebar toggle, HideElement/GroupWeights for visibility/width, TabGroupBegin for
+section selection and DescriptionCustomGui for Color/Output and AOV parameters.
+The existing custom histogram stays inside the same hidden sidebar above the tabs.
+Cinema owns native colors, typography, focus, button feedback, tooltips and DPI;
+no new palette or drawn sidebar button. The public toggle uses Cinema arrow icons;
+the Node Editor's private toggle is not exposed through the checked public API.
+The sidebar starts hidden; View > Settings panel provides a native menu alternative.
+Visibility applies after the input callback on the existing main/noDraw service;
+UI show/hide does not alter render settings or start/stop the worker. Both command
+backends remain separately owned. Native tab selection shows one section at a time.
+Source/diff and SDK contracts only. Build, audit, UI/keyboard/DPI/docking/Undo and
+histogram rendering remain unverified pending a separate authorized host run.
+
+
+## Triplanar authoring controls
+
+Use native Maxon node descriptions: Texture, Coordinates and Reference groups,
+existing Cinema number/color/enum widgets and inherited host colors/fonts.
+Same Image selects Image X for all axes; Reference mode selects unique Cinema
+object name or manual Position/Rotation/Scale. Keep inactive values for mode
+switching. Rotation values are authored in degrees. Node thumbnails depict an XY
+plane; native viewport spatial baking is explicitly unsupported. Runtime layout
+and dynamic field enabling have not been verified; no build/UI tests authorized.

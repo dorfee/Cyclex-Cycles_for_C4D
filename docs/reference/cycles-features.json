@@ -13,81 +13,79 @@
       "phase": "P3",
       "items": [
         {
-          "symbol": "CC_FUTURE_ADAPTIVE",
+          "symbol": "render::Adaptive",
           "label": "Adaptive sampling",
           "type": "bool",
-          "status": "planned",
-          "id": 30000
+          "status": "implemented_render_settings",
+          "id": 3101
         },
         {
-          "symbol": "CC_FUTURE_NOISE_THRESHOLD",
+          "symbol": "render::Noise",
           "label": "Noise threshold",
           "type": "real",
-          "status": "planned",
-          "id": 30001
+          "status": "implemented_render_settings",
+          "id": 3102
         },
         {
-          "symbol": "CC_FUTURE_MIN_SAMPLES",
+          "symbol": "render::MinSamples",
           "label": "Minimum samples",
           "type": "long",
-          "status": "planned",
-          "id": 30002
+          "status": "implemented_render_settings",
+          "id": 3103
         },
         {
-          "symbol": "CC_FUTURE_TIME_LIMIT",
+          "symbol": "render::TimeLimit",
           "label": "Render time limit",
           "type": "real",
-          "status": "planned",
-          "id": 30003
+          "status": "implemented_render_settings",
+          "id": 3104
         },
         {
-          "symbol": "CC_FUTURE_SEED",
+          "symbol": "render::Seed",
           "label": "Sampling seed",
           "type": "long",
-          "status": "planned",
-          "id": 30004
+          "status": "implemented_render_settings",
+          "id": 3105
         },
         {
-          "symbol": "CC_FUTURE_ANIMATED_SEED",
+          "symbol": "render::AnimatedSeed",
           "label": "Animated seed",
           "type": "bool",
-          "status": "planned",
-          "id": 30005
+          "status": "implemented_render_settings",
+          "id": 3106
         },
         {
-          "symbol": "CC_FUTURE_SAMPLE_PATTERN",
+          "symbol": "render::Pattern",
           "label": "Sampling pattern",
           "type": "stat",
-          "status": "planned",
-          "id": 30006
+          "status": "implemented_render_settings",
+          "id": 3107
         },
         {
-          "symbol": "CC_FUTURE_PATH_GUIDING",
           "label": "Path guiding (backend check required)",
           "type": "bool",
           "status": "planned",
           "id": 30007
         },
         {
-          "symbol": "CC_FUTURE_GUIDING_TRAINING",
           "label": "Guiding training samples",
           "type": "long",
           "status": "planned",
           "id": 30008
         },
         {
-          "symbol": "CC_FUTURE_LIGHT_TREE",
+          "symbol": "render::LightTree",
           "label": "Light tree control",
           "type": "bool",
-          "status": "planned",
-          "id": 30009
+          "status": "implemented_render_settings",
+          "id": 3124
         },
         {
-          "symbol": "CC_FUTURE_LIGHT_THRESHOLD",
+          "symbol": "render::LightThreshold",
           "label": "Light sampling threshold",
           "type": "real",
-          "status": "planned",
-          "id": 30010
+          "status": "implemented_render_settings",
+          "id": 3125
         }
       ],
       "group_symbol": "CC_FUTURE_GROUP_ADAPTIVE",
@@ -101,49 +99,45 @@
       "phase": "P3",
       "items": [
         {
-          "symbol": "CC_FUTURE_DENOISE_RENDER",
+          "symbol": "render::Denoise",
           "label": "Denoise final render",
           "type": "bool",
-          "status": "planned",
-          "id": 30011
+          "status": "implemented_render_settings",
+          "id": 3136
         },
         {
-          "symbol": "CC_FUTURE_DENOISE_PREVIEW",
           "label": "Denoise preview",
           "type": "bool",
           "status": "planned",
           "id": 30012
         },
         {
-          "symbol": "CC_FUTURE_DENOISER",
           "label": "Denoiser: OpenImageDenoise / OptiX",
           "type": "stat",
           "status": "planned",
           "id": 30013
         },
         {
-          "symbol": "CC_FUTURE_DENOISE_PASSES",
+          "symbol": "render::DenoiseInputs",
           "label": "Denoising albedo / normal inputs",
           "type": "stat",
-          "status": "planned",
-          "id": 30014
+          "status": "implemented_render_settings",
+          "id": 3138
         },
         {
-          "symbol": "CC_FUTURE_DENOISE_START",
+          "symbol": "render::DenoiseStart",
           "label": "Denoise start sample",
           "type": "long",
-          "status": "planned",
-          "id": 30015
+          "status": "implemented_render_settings",
+          "id": 3137
         },
         {
-          "symbol": "CC_FUTURE_DENOISE_QUALITY",
           "label": "Denoiser quality / prefilter",
           "type": "stat",
           "status": "planned",
           "id": 30016
         },
         {
-          "symbol": "CC_FUTURE_DENOISE_GPU",
           "label": "Denoiser GPU selection",
           "type": "bool",
           "status": "planned",
@@ -161,81 +155,81 @@
       "phase": "P3",
       "items": [
         {
-          "symbol": "CC_FUTURE_DIFFUSE_BOUNCES",
+          "symbol": "render::DiffuseBounce",
           "label": "Diffuse bounces",
           "type": "long",
-          "status": "planned",
-          "id": 30018
+          "status": "implemented_render_settings",
+          "id": 3115
         },
         {
-          "symbol": "CC_FUTURE_GLOSSY_BOUNCES",
+          "symbol": "render::GlossyBounce",
           "label": "Glossy bounces",
           "type": "long",
-          "status": "planned",
-          "id": 30019
+          "status": "implemented_render_settings",
+          "id": 3116
         },
         {
-          "symbol": "CC_FUTURE_TRANSMISSION_BOUNCES",
+          "symbol": "render::TransmissionBounce",
           "label": "Transmission bounces",
           "type": "long",
-          "status": "planned",
-          "id": 30020
+          "status": "implemented_render_settings",
+          "id": 3117
         },
         {
-          "symbol": "CC_FUTURE_VOLUME_BOUNCES",
+          "symbol": "render::VolumeBounce",
           "label": "Volume bounces",
           "type": "long",
-          "status": "planned",
-          "id": 30021
+          "status": "implemented_render_settings",
+          "id": 3155
         },
         {
-          "symbol": "CC_FUTURE_TRANSPARENT_BOUNCES",
+          "symbol": "render::TransparentBounce",
           "label": "Transparent bounces",
           "type": "long",
-          "status": "planned",
-          "id": 30022
+          "status": "implemented_render_settings",
+          "id": 3118
         },
         {
-          "symbol": "CC_FUTURE_CLAMP_DIRECT",
+          "symbol": "render::ClampDirect",
           "label": "Direct light clamp",
           "type": "real",
-          "status": "planned",
-          "id": 30023
+          "status": "implemented_render_settings",
+          "id": 3119
         },
         {
-          "symbol": "CC_FUTURE_CLAMP_INDIRECT",
+          "symbol": "render::ClampIndirect",
           "label": "Indirect light clamp",
           "type": "real",
-          "status": "planned",
-          "id": 30024
+          "status": "implemented_render_settings",
+          "id": 3120
         },
         {
-          "symbol": "CC_FUTURE_FILTER_GLOSSY",
+          "symbol": "render::FilterGlossy",
           "label": "Filter glossy",
           "type": "real",
-          "status": "planned",
-          "id": 30025
+          "status": "implemented_render_settings",
+          "id": 3121
         },
         {
-          "symbol": "CC_FUTURE_REFLECT_CAUSTICS",
+          "symbol": "render::ReflectCaustics",
           "label": "Reflective caustics",
           "type": "bool",
-          "status": "planned",
-          "id": 30026
+          "status": "implemented_render_settings",
+          "id": 3122
         },
         {
-          "symbol": "CC_FUTURE_REFRACT_CAUSTICS",
+          "symbol": "render::RefractCaustics",
           "label": "Refractive caustics",
           "type": "bool",
-          "status": "planned",
-          "id": 30027
+          "status": "implemented_render_settings",
+          "id": 3123
         },
         {
-          "symbol": "CC_FUTURE_FAST_GI",
+          "symbol": "render::AoBounces",
           "label": "Fast GI approximation",
           "type": "bool",
-          "status": "planned",
-          "id": 30028
+          "status": "implemented_render_settings",
+          "id": 3132
         }
       ],
       "group_symbol": "CC_FUTURE_GROUP_PATHS",
@@ -249,39 +243,39 @@
       "phase": "P4",
       "items": [
         {
-          "symbol": "CC_FUTURE_FILM_TRANSPARENT",
+          "symbol": "render::Transparent",
           "label": "Transparent film / alpha",
           "type": "bool",
-          "status": "planned",
-          "id": 30029
+          "status": "implemented_render_settings",
+          "id": 3142
         },
         {
-          "symbol": "CC_FUTURE_TRANSPARENT_GLASS",
+          "symbol": "render::TransparentGlass",
           "label": "Transparent glass",
           "type": "bool",
-          "status": "planned",
-          "id": 30030
+          "status": "implemented_render_settings",
+          "id": 3143
         },
         {
-          "symbol": "CC_FUTURE_PIXEL_FILTER",
+          "symbol": "render::Filter",
           "label": "Pixel filter: Box / Gaussian / Blackman-Harris",
           "type": "stat",
-          "status": "planned",
-          "id": 30031
+          "status": "implemented_render_settings",
+          "id": 3140
         },
         {
-          "symbol": "CC_FUTURE_FILTER_WIDTH",
+          "symbol": "render::FilterWidth",
           "label": "Pixel filter width",
           "type": "real",
-          "status": "planned",
-          "id": 30032
+          "status": "implemented_render_settings",
+          "id": 3141
         },
         {
-          "symbol": "CC_FUTURE_FILM_EXPOSURE",
+          "symbol": "render::Exposure",
           "label": "Cycles film exposure (separate from C4D view transform)",
           "type": "real",
-          "status": "planned",
-          "id": 30033
+          "status": "implemented_render_settings",
+          "id": 3139
         }
       ],
       "group_symbol": "CC_FUTURE_GROUP_FILM",
@@ -295,42 +289,38 @@
       "phase": "P0",
       "items": [
         {
-          "symbol": "CC_FUTURE_PERSISTENT_SESSION",
           "label": "Persistent Cycles session",
           "type": "bool",
           "status": "planned",
           "id": 30034
         },
         {
-          "symbol": "CC_FUTURE_SCENE_DELTAS",
           "label": "Camera / transform / material delta updates",
           "type": "stat",
           "status": "planned",
           "id": 30035
         },
         {
-          "symbol": "CC_FUTURE_THREAD_BUDGET",
+          "symbol": "render::Threads",
           "label": "Configurable CPU thread budget",
           "type": "long",
-          "status": "planned",
-          "id": 30036
+          "status": "implemented_render_settings",
+          "id": 3145
         },
         {
-          "symbol": "CC_FUTURE_MEMORY_LIMIT",
           "label": "Memory / tile budget",
           "type": "long",
           "status": "planned",
           "id": 30037
         },
         {
-          "symbol": "CC_FUTURE_TEXTURE_CACHE",
+          "symbol": "render::TextureCache",
           "label": "Texture cache (pinned backend audit required)",
           "type": "stat",
-          "status": "planned",
-          "id": 30038
+          "status": "implemented_render_settings",
+          "id": 3150
         },
         {
-          "symbol": "CC_FUTURE_BVH_OPTIONS",
           "label": "BVH options (pinned backend audit required)",
           "type": "stat",
           "status": "planned",
@@ -348,28 +338,24 @@
       "phase": "P6",
       "items": [
         {
-          "symbol": "CC_FUTURE_CUDA",
           "label": "CUDA device selection",
           "type": "stat",
           "status": "planned",
           "id": 30040
         },
         {
-          "symbol": "CC_FUTURE_HIP",
           "label": "HIP / AMD support",
           "type": "stat",
           "status": "planned",
           "id": 30041
         },
         {
-          "symbol": "CC_FUTURE_ONEAPI",
           "label": "oneAPI / Intel support",
           "type": "stat",
           "status": "planned",
           "id": 30042
         },
         {
-          "symbol": "CC_FUTURE_MULTI_GPU",
           "label": "Multiple GPU selection",
           "type": "stat",
           "status": "planned",
@@ -387,60 +373,55 @@
       "phase": "P5",
       "items": [
         {
-          "symbol": "CC_FUTURE_ADAPTIVE_SUBDIV",
           "label": "Adaptive subdivision",
           "type": "bool",
           "status": "planned",
           "id": 30044
         },
         {
-          "symbol": "CC_FUTURE_DICING_RATE",
           "label": "Render / preview dicing rate",
           "type": "real",
           "status": "planned",
           "id": 30045
         },
         {
-          "symbol": "CC_FUTURE_SUBDIV_LIMIT",
           "label": "Maximum subdivisions",
           "type": "long",
           "status": "planned",
           "id": 30046
         },
         {
-          "symbol": "CC_FUTURE_VOLUME_STEP",
+          "symbol": "render::VolumeStepRate",
           "label": "Volume render step rate",
           "type": "real",
-          "status": "planned",
-          "id": 30047
+          "status": "implemented_render_settings",
+          "id": 3156
         },
         {
-          "symbol": "CC_FUTURE_VOLUME_PREVIEW_STEP",
           "label": "Volume preview step rate",
           "type": "real",
           "status": "planned",
           "id": 30048
         },
         {
-          "symbol": "CC_FUTURE_VOLUME_STEPS",
+          "symbol": "render::VolumeMaxSteps",
           "label": "Volume maximum steps",
           "type": "long",
-          "status": "planned",
-          "id": 30049
+          "status": "implemented_render_settings",
+          "id": 3157
         },
         {
-          "symbol": "CC_FUTURE_CURVES",
           "label": "Native C4D hair / curves translation",
           "type": "stat",
           "status": "planned",
           "id": 30050
         },
         {
-          "symbol": "CC_FUTURE_CURVE_SHAPE",
+          "symbol": "render::CurveSubdivisions",
           "label": "Curve shape / subdivisions",
           "type": "stat",
-          "status": "planned",
-          "id": 30051
+          "status": "implemented_render_settings",
+          "id": 3154
         }
       ],
       "group_symbol": "CC_FUTURE_GROUP_GEOMETRY",
@@ -454,28 +435,25 @@
       "phase": "P5",
       "items": [
         {
-          "symbol": "CC_FUTURE_SIMPLIFY_SUBDIV",
           "label": "Subdivision limit",
           "type": "long",
           "status": "planned",
           "id": 30052
         },
         {
-          "symbol": "CC_FUTURE_TEXTURE_LIMIT",
+          "symbol": "render::TextureLimit",
           "label": "Texture resolution limit",
           "type": "long",
-          "status": "planned",
-          "id": 30053
+          "status": "implemented_render_settings",
+          "id": 3149
         },
         {
-          "symbol": "CC_FUTURE_CAMERA_CULL",
           "label": "Camera culling",
           "type": "bool",
           "status": "planned",
           "id": 30054
         },
         {
-          "symbol": "CC_FUTURE_DISTANCE_CULL",
           "label": "Distance culling",
           "type": "bool",
           "status": "planned",
@@ -493,21 +471,18 @@
       "phase": "P4",
       "items": [
         {
-          "symbol": "CC_FUTURE_MOTION_BLUR",
           "label": "Export native C4D motion blur",
           "type": "bool",
           "status": "planned",
           "id": 30056
         },
         {
-          "symbol": "CC_FUTURE_SHUTTER_POSITION",
           "label": "Shutter position / curve",
           "type": "stat",
           "status": "planned",
           "id": 30057
         },
         {
-          "symbol": "CC_FUTURE_ROLLING_SHUTTER",
           "label": "Rolling shutter",
           "type": "bool",
           "status": "planned",
@@ -525,28 +500,24 @@
       "phase": "P2",
       "items": [
         {
-          "symbol": "CC_FUTURE_WORLD_HDRI",
           "label": "Environment HDRI",
           "type": "file",
           "status": "planned",
           "id": 30059
         },
         {
-          "symbol": "CC_FUTURE_WORLD_SAMPLING",
           "label": "Environment importance sampling",
           "type": "bool",
           "status": "planned",
           "id": 30060
         },
         {
-          "symbol": "CC_FUTURE_WORLD_VISIBILITY",
           "label": "Environment ray visibility",
           "type": "stat",
           "status": "planned",
           "id": 30061
         },
         {
-          "symbol": "CC_FUTURE_WORLD_VOLUME",
           "label": "World volume shader",
           "type": "stat",
           "status": "planned",
@@ -585,49 +556,42 @@
           "id": 30065
         },
         {
-          "symbol": "CC_FUTURE_PRINCIPLED_EXTRA",
           "label": "Coat / sheen / subsurface",
           "type": "stat",
           "status": "planned",
           "id": 30066
         },
         {
-          "symbol": "CC_FUTURE_TEXTURES_UV",
           "label": "Textures / UV / Asset Browser paths",
           "type": "stat",
           "status": "planned",
           "id": 30067
         },
         {
-          "symbol": "CC_FUTURE_NORMAL_BUMP",
           "label": "Normal / bump mapping",
           "type": "stat",
           "status": "planned",
           "id": 30068
         },
         {
-          "symbol": "CC_FUTURE_DISPLACEMENT",
           "label": "Bump / true displacement",
           "type": "stat",
           "status": "planned",
           "id": 30069
         },
         {
-          "symbol": "CC_FUTURE_MATERIAL_ALPHA",
           "label": "Alpha / transparent shadows",
           "type": "stat",
           "status": "planned",
           "id": 30070
         },
         {
-          "symbol": "CC_FUTURE_MATERIAL_VOLUME",
           "label": "Volume material sampling",
           "type": "stat",
           "status": "planned",
           "id": 30071
         },
         {
-          "symbol": "CC_FUTURE_OSL",
           "label": "OSL scripts (backend check required)",
           "type": "stat",
           "status": "planned",
@@ -645,49 +609,42 @@
       "phase": "P6",
       "items": [
         {
-          "symbol": "CC_FUTURE_PASS_DEPTH",
           "label": "Depth pass",
           "type": "bool",
           "status": "planned",
           "id": 30073
         },
         {
-          "symbol": "CC_FUTURE_PASS_NORMAL",
           "label": "Normal pass",
           "type": "bool",
           "status": "planned",
           "id": 30074
         },
         {
-          "symbol": "CC_FUTURE_PASS_DIFFUSE",
           "label": "Diffuse / glossy / transmission passes",
           "type": "stat",
           "status": "planned",
           "id": 30075
         },
         {
-          "symbol": "CC_FUTURE_PASS_DENOISING",
           "label": "Denoising data passes",
           "type": "stat",
           "status": "planned",
           "id": 30076
         },
         {
-          "symbol": "CC_FUTURE_CRYPTOMATTE",
           "label": "Cryptomatte",
           "type": "bool",
           "status": "planned",
           "id": 30077
         },
         {
-          "symbol": "CC_FUTURE_LIGHT_GROUPS",
           "label": "Light groups",
           "type": "stat",
           "status": "planned",
           "id": 30078
         },
         {
-          "symbol": "CC_FUTURE_CUSTOM_AOV",
           "label": "Custom shader AOV",
           "type": "stat",
           "status": "planned",
@@ -705,14 +662,12 @@
       "phase": "P7",
       "items": [
         {
-          "symbol": "CC_FUTURE_BAKE_SURFACE",
           "label": "Bake diffuse / normal / AO",
           "type": "stat",
           "status": "planned",
           "id": 30080
         },
         {
-          "symbol": "CC_FUTURE_BAKE_OUTPUT",
           "label": "Bake output / selected-to-active / cage",
           "type": "stat",
           "status": "planned",

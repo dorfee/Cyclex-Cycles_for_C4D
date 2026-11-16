@@ -232,3 +232,27 @@ reserved/pause values и exact BuildInfo token cases. Это проверяет 
 а не Session/ACK order, UI, CUDA drain, долгую Pause или teardown. По разрешению
 один shared прогон2026-11-03 прошёл190 checks/0 failures. Реальная Pause остаётся
 не принятой; новые запуски отдельно.
+
+Настройки рендера IPR (включая Denoise) продолжают передаваться через прежний
+Settings delta при выключенном Follow scene edits. Отдельный settings-only путь
+не обходит сцену; busy mailbox сохраняет пакет до следующего main/noDraw poll.
+На Pause значение сохраняется в документе и передаётся после Resume. Final
+использует прежний отдельный профиль; режим Final quality сохраняет свой контракт.
+
+Worker на каждой ревизии выставляет режим именованного Combined-пасса по
+effective Denoise: ON → DENOISED, OFF → NOISY. Это восстанавливает желаемый
+режим после понижения в Film::finalize_passes при OFF в persistent IPR.
+
+## Cycles IPR (test), source 2026-11-16
+
+Прежняя тестовая команда RenderView (Test) сохраняет command ID и RestoreLayout,
+но отображается как Cycles IPR (test). preview_test.inc — отдельный клон текущего
+Cyclex IPR с native DescriptionCustomGui, собственной route и состоянием backend.
+Правая панель изначально скрыта: публичные GroupBeginInMenuLine + native
+BitmapButtonCustomGui, HideElement и GroupWeights управляют только UI.
+View > Settings panel — клавиатурная альтернатива. Native TabGroup переключает
+Color / Output, AOV, References, Render. Наша HistogramArea остаётся в kRightPanel
+над вкладками и скрывается вместе с ней; кадры/scene/settings не принадлежат панели.
+Иконка команды использует существующий RGB24 + alpha loader Cyclex Object.
+Внутренний sidebar toggle Node Editor не вызывается: он не предоставлен публичным
+GeDialog API; для кнопки используются системные стрелки Cinema.

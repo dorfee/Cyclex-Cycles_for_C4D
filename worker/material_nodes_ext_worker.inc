@@ -31,6 +31,12 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::StrandColor:{auto *attribute=graph.create_node<ccl::AttributeNode>();attribute->set_attribute(ccl::ustring("cyclex_hair_color"));return attribute;}
   case d::material::HairBsdf:return graph.create_node<ccl::HairBsdfNode>();
   case d::material::VolumeAttribute:{auto *attribute=graph.create_node<ccl::AttributeNode>();attribute->set_attribute(ccl::ustring("density"));return attribute;} // grid word sets the name
+  case d::material::ImageTextureProjected:return graph.create_node<ccl::ImageTextureNode>();
+  case d::material::VectorTransform:return graph.create_node<ccl::VectorTransformNode>();
+  case d::material::TextureCoordinate:return graph.create_node<ccl::TextureCoordinateNode>();
+  case d::material::SeparateXYZ:return graph.create_node<ccl::SeparateXYZNode>();
+  case d::material::CombineXYZ:return graph.create_node<ccl::CombineXYZNode>();
+  case d::material::MappingTyped:return graph.create_node<ccl::MappingNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -63,6 +69,12 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::StrandColor:return node->type==ccl::AttributeNode::get_node_type();
   case d::material::HairBsdf:return node->type==ccl::HairBsdfNode::get_node_type();
   case d::material::VolumeAttribute:return node->type==ccl::AttributeNode::get_node_type();
+  case d::material::ImageTextureProjected:return node->type==ccl::ImageTextureNode::get_node_type();
+  case d::material::VectorTransform:return node->type==ccl::VectorTransformNode::get_node_type();
+  case d::material::TextureCoordinate:return node->type==ccl::TextureCoordinateNode::get_node_type();
+  case d::material::SeparateXYZ:return node->type==ccl::SeparateXYZNode::get_node_type();
+  case d::material::CombineXYZ:return node->type==ccl::CombineXYZNode::get_node_type();
+  case d::material::MappingTyped:return node->type==ccl::MappingNode::get_node_type();
   default:return false;
  }
 }
@@ -93,6 +105,10 @@ static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,uns
   return;}
 
  if(type==d::material::VolumeAttribute){static_cast<ccl::AttributeNode*>(node)->set_attribute(ccl::ustring(kVolumeGrids[value]));return;}
+ if(type==d::material::VectorTransform){auto *transform=static_cast<ccl::VectorTransformNode*>(node);
+  if(socket==1){const ccl::NodeVectorTransformType values[]={ccl::NODE_VECTOR_TRANSFORM_TYPE_POINT,ccl::NODE_VECTOR_TRANSFORM_TYPE_VECTOR,ccl::NODE_VECTOR_TRANSFORM_TYPE_NORMAL};transform->set_transform_type(values[value]);}
+  else {const ccl::NodeVectorTransformConvertSpace values[]={ccl::NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD,ccl::NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT,ccl::NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA};if(socket==2)transform->set_convert_from(values[value]);else transform->set_convert_to(values[value]);}return;}
+ if(type==d::material::MappingTyped){const ccl::NodeMappingType values[]={ccl::NODE_MAPPING_TYPE_POINT,ccl::NODE_MAPPING_TYPE_TEXTURE,ccl::NODE_MAPPING_TYPE_VECTOR,ccl::NODE_MAPPING_TYPE_NORMAL};static_cast<ccl::MappingNode*>(node)->set_mapping_type(values[value]);return;}
  if(type==d::material::HairBsdf){static_cast<ccl::HairBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID:ccl::CLOSURE_BSDF_HAIR_REFLECTION_ID);return;}
  if(type==d::material::Toon){static_cast<ccl::ToonBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_GLOSSY_TOON_ID:ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);return;}
  if(type==d::material::Metallic){static_cast<ccl::MetallicBsdfNode*>(node)->set_fresnel_type(value?ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR:ccl::CLOSURE_BSDF_F82_CONDUCTOR);return;}
@@ -118,6 +134,10 @@ static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket
   return hair->get_model()==ccl::NODE_PRINCIPLED_HAIR_HUANG?1u:0u;}
 
  if(type==d::material::VolumeAttribute){const ccl::ustring name=static_cast<ccl::AttributeNode*>(node)->get_attribute();for(unsigned i=0;i<6;++i)if(name==kVolumeGrids[i])return i;throw std::runtime_error("Unexpected volume attribute name");}
+ if(type==d::material::VectorTransform){const auto *transform=static_cast<const ccl::VectorTransformNode*>(node);
+  if(socket==1){const ccl::NodeVectorTransformType values[]={ccl::NODE_VECTOR_TRANSFORM_TYPE_POINT,ccl::NODE_VECTOR_TRANSFORM_TYPE_VECTOR,ccl::NODE_VECTOR_TRANSFORM_TYPE_NORMAL};for(unsigned i=0;i<3;++i)if(transform->get_transform_type()==values[i])return i;}
+  else {const ccl::NodeVectorTransformConvertSpace values[]={ccl::NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD,ccl::NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT,ccl::NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA};const auto actual=socket==2?transform->get_convert_from():transform->get_convert_to();for(unsigned i=0;i<3;++i)if(actual==values[i])return i;}throw std::runtime_error("Unexpected native vector transform option");}
+ if(type==d::material::MappingTyped){const auto actual=static_cast<const ccl::MappingNode*>(node)->get_mapping_type();const ccl::NodeMappingType values[]={ccl::NODE_MAPPING_TYPE_POINT,ccl::NODE_MAPPING_TYPE_TEXTURE,ccl::NODE_MAPPING_TYPE_VECTOR,ccl::NODE_MAPPING_TYPE_NORMAL};for(unsigned i=0;i<4;++i)if(actual==values[i])return i;throw std::runtime_error("Unexpected native mapping type");}
  if(type==d::material::HairBsdf)return static_cast<ccl::HairBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID?1u:0u;
  if(type==d::material::Toon)return static_cast<ccl::ToonBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_GLOSSY_TOON_ID?1:0;
  if(type==d::material::Metallic)return static_cast<ccl::MetallicBsdfNode*>(node)->get_fresnel_type()==ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR?1:0;

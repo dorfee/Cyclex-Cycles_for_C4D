@@ -11,6 +11,13 @@
 Уточнение о legacy UI не доказывает причину S4. Новые UI-изменения требуют
 учёта этого инцидента; независимая подготовка альфы и чтение исходников допустимы.
 
+## Нативная тестовая панель IPR — решение 2026-11-16
+
+Эксперименты интерфейса ведутся в Cycles IPR (test), клоне текущего Cyclex IPR
+на прежнем test command ID. Первый шаг — native menu-line переключатель,
+скрываемая панель с нашей гистограммой и штатными вкладками/параметрами Cinema.
+Приёмка и дальнейшие действия — TODO I9; основной Cyclex IPR сохраняет свой UI.
+
 ## Этапы RenderView и сохранения
 
 Нумерация единая, задачи ссылаются на неё; отдельного PLAN-15/16 или второй очереди нет.
@@ -117,7 +124,7 @@ Pause/resume RenderView — отдельная I5. Python frontend потреб�
 
 ## Материалы и authoring
 
-Один backend, Cyclex / Cycles (Blender), общий reader для IPR и converter.
+Один backend, Cyclex / Cycles (Blender names), общий reader для IPR и converter.
 Довести native/RS/Classic, C4D Layers, normal/UV/projected bindings, image chains,
 первую загрузку viewport. Затем Ramp, полный необходимый OpenPBR/узлы;
 OSL — отдельный этап. Не объявлять прохождение неизвестных узлов их поддержкой.
@@ -394,3 +401,9 @@ defaults/фазы не являются support matrix.
 RS-only чёрный viewport при Cyclex принят пользователем; bridge и массовые
 служебные графы не развивать без нового поручения. Hydra migration не ведётся.
 Устаревшие OpenCL/branched-path defaults из старых интеграций не наследовать.
+
+
+Triplanar: отдельная macro-нода после неизменённой Image Texture, с XYZ,
+координатными пространствами и Reference manual/object. Source
+подготовлен; native object chooser остаётся отдельным улучшением (сейчас unique
+name), сборка/runtime приёмка — M12 в TODO. Ядро Cycles не расширяется.

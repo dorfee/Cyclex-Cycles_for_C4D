@@ -5,7 +5,7 @@
 
 ## Источник и reader
 
-Один Cycles backend и два authoring семейства Cyclex / Cycles (Blender), прежние
+Один Cycles backend и два authoring семейства Cyclex / Cycles (Blender names), прежние
 IDs. Общий reader для временного IPR descriptor и редактируемого converter result.
 Приоритет: собственный авторский граф → поддержанный RS граф → classic/PBR;
 открытый Node Editor space не определяет источник. Исходные graphs/tags/UV не
@@ -284,3 +284,65 @@ NEWOBJ publication. Detached copies/VP/tags are cleaned on failure; publication
 rollback restores previous active profile. Current mode retains old in-place
 behavior. Analyze never inserts a copy. Inherited RenderData and Take behavior,
 Undo/Redo/activation/clone branches require explicit host acceptance.
+
+
+## Отдельная Triplanar (source only)
+
+Image Texture сохраняет прежний интерфейс, filename/color/alpha/UV Context и
+пять wire-параметров с Vector socket=6. Projection/Blend в неё не добавляются.
+Авторская схема: `Image Texture.Color → Triplanar.Image X → Material.Base Color`.
+При Same Image OFF подключаются дополнительные Image Texture к Image Y/Z.
+Triplanar ищется как `Triplanar [Cyclex]` в категории Cyclex Texture. В data _info
+обязательны classification=node и org.cinecycles.nodes.descriptionprocessor;
+GUI menu category и localized net.maxon.object.base.name описываются отдельно.
+
+Triplanar (`org.cinecycles.node.triplanar`) — авторский macro поверх native
+Mapping/Vector Transform/Math/Image Texture/Mix Color. Same Image On Each Axis
+использует Image X трижды, иначе используются независимые X/Y/Z. Поддержанные
+texture/color цепи захватываются заново для каждой оси; координаты image и
+процедурных текстур переопределяются проекцией. Собственный UV Context
+этих текстур не накладывается повторно внутри Triplanar. Цветовое пространство, фильтрация,
+extension и alpha проходят обычным image reader. Constants тоже поддержаны.
+
+Scale задаёт частоту, Offset — сдвиг после Scale/Rotation, Rotation — XYZ Euler
+в градусах (Rz*Ry*Rx). Scale/Offset/Rotation доступны как vector inputs; нулевые компоненты
+константного масштаба отклоняются. World Space Unit задаётся в сантиметрах:
+worker Position (метры) умножается на 100/unit, затем применяется Mapping.
+При unit=1, scale=.01 период составляет 100 см. Object использует native
+world-to-object point/normal transform; World сохраняет мировую систему.
+Reference Object разрешается по точному уникальному имени в текущем документе;
+Manual Reference хранит Position (см), Rotation (градусы), Scale. Для reference
+point применяется inverse frame, для нормали — inverse transpose. Матрица
+опорного объекта включена в stamp; чтение документа только main/noDraw.
+Переименование объекта требует обновить имя в ноде.
+
+Нормали после перехода в выбранное пространство проходят normal Mapping с теми
+же Scale/Rotation. Из abs(normal), нормализованной по сумме XYZ, строятся веса:
+`w_i = pow(max((n_i - max(n) + width) / width, 0), curve)`, затем нормируются.
+`width=max(Blend Amount, 1e-6)`, curve ограничена .01..64. Amount=0 выбирает
+доминирующую ось; при равенстве веса равны. Это контракт macro, не точное
+воспроизведение математической кривой Redshift или native Box Blend.
+Разворот противоположных граней повторяет ориентацию Cycles Box; C4D/OIIO
+row conversion применяется один раз к image UV. Выход — Color; tangent normal
+maps не получают автоматического triplanar reorientation.
+
+Wire MaterialDesc остаётся v6. Старый ImageTexture (пять параметров, Vector=6)
+не менялся. Внутренние appended типы: ImageTextureProjected (params 1..5 прежние,
+projection Word=6, blend Scalar=7, Vector link=8; сохранён в worker, но не
+выводится в авторский Image Texture), VectorTransform,
+TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped. Все требуют
+MaterialNodes>=10; парсер capabilities поддерживает многозначный уровень.
+Старый worker получает ранний отказ capability вместо несовместимого графа.
+Сохраняются общие bounds 255 nodes/1024 links; слишком большой macro даёт
+адресный отказ. Ядро/SDK/third_party не изменены.
+
+Превью ноды использует условную XY-плоскость и единичный world/object frame.
+Reference Object вне main/noDraw недоступен для thumbnail и даёт диагностику.
+Native viewport texture exchange не содержит frame поверхности: spatial graph
+отклоняется, сохраняется штатный fallback. IPR/Final используют native Cycles
+surface coordinates. Сборка и runtime-поведение новой реализации не проверены.
+
+Описание полей на референсе сопоставлено с [Maxon TriPlanar Inputs](https://help.maxon.net/c4d/en-us/Content/html/COM_REDSHIFT3D_REDSHIFT4C4D_NODES_CORE_TRIPLANAR-NET_MAXON_NODE_BASE_GROUP_INPUTS.html).
+Reference здесь — выбранный frame, без Redshift Object Tag/rest-position snapshot.
+Image Y/Z и reference-поля в текущем native UI остаются видимыми: capture
+использует их по Same Image / Reference Mode, динамическое enabling не подключено.

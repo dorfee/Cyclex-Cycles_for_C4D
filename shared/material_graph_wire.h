@@ -12,9 +12,10 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
+inline bool IsImageTexture(unsigned type) { return type == ImageTexture || type == ImageTextureProjected; }
 inline unsigned Field(unsigned node, unsigned socket)
 {
 	return kSocketBase + node * kSocketStride + socket;
@@ -101,6 +102,9 @@ inline unsigned InputType(unsigned type, unsigned socket)
 {
  if(type==PrincipledExtended && socket<=17)return InputType(Principled,socket);
  if(type==VolumeOutput)return socket==1?Closure:Invalid;
+ if(type==ImageTextureProjected)return socket==8?Vector3:Invalid;
+ if(type==MappingTyped)return ((socket>=1&&socket<=3)||socket==5)?Vector3:Invalid;
+ if(type==TextureCoordinate)return Invalid;
  if(IsNewNode(type)) {
   const unsigned t=ParameterType(type,socket);
   return t==Word || t==FloatTable ? Invalid : t;
@@ -122,6 +126,9 @@ inline const char *InputName(unsigned type, unsigned socket)
 {
  if(type==PrincipledExtended && socket<=17)return InputName(Principled,socket);
  if(type==VolumeOutput)return socket==1?"Closure1":nullptr;
+ if(type==ImageTextureProjected && socket==8)return "Vector";
+ if(type==MappingTyped && socket==5)return "Vector";
+ if(type==VectorTransform && socket==4)return "Vector";
  if(IsNewNode(type))return ParameterName(type,socket);
 	if (type == Principled && socket == 10) return "Normal";
 	if (type == ImageTexture && socket == 6) return "Vector";
@@ -148,6 +155,11 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
  if(type==HairInfo)return output==4?Vector3:(output<6?Scalar:Invalid);
  if(type==StrandColor)return output==0?Color3:(output==1?Scalar:Invalid);
  if(type==VolumeAttribute)return output==0?Color3:(output==1?Vector3:(output==2?Scalar:Invalid));
+ if(type==ImageTextureProjected)return output==0?Color3:(output==1?Scalar:Invalid);
+ if(type==VectorTransform || type==MappingTyped)return output==0?Vector3:Invalid;
+ if(type==TextureCoordinate)return output<7?Vector3:Invalid;
+ if(type==SeparateXYZ)return output<3?Scalar:Invalid;
+ if(type==CombineXYZ)return output==0?Vector3:Invalid;
  if(IsNewNode(type))return output==0?Closure:Invalid;
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
 	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
@@ -183,8 +195,12 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==HairInfo){const char *n[]={"Is Strand","Intercept","Length","Thickness","Tangent Normal","Random"};return output<6?n[output]:"";}
  if(type==StrandColor)return output==1?"Alpha":"Color";
  if(type==VolumeAttribute){const char *n[]={"Color","Vector","Fac"};return output<3?n[output]:"";}
+ if(type==ImageTextureProjected)return output==1?"Alpha":"Color";
+ if(type==VectorTransform || type==MappingTyped || type==CombineXYZ)return "Vector";
+ if(type==TextureCoordinate){const char *n[]={"Generated","Normal","UV","Object","Camera","Window","Reflection"};return output<7?n[output]:nullptr;}
+ if(type==SeparateXYZ){const char *n[]={"X","Y","Z"};return output<3?n[output]:nullptr;}
  if(IsNewNode(type))return "BSDF";
-	if (type == ImageTexture) return output == 1 ? "Alpha" : "Color";
+	if (type == ImageTexture || type == ImageTextureProjected) return output == 1 ? "Alpha" : "Color";
 	if (type == MixColor) return "Color";
 	if (type == MaskMultiply) return "Value";
 	if (type == MixClosure) return "Closure";
@@ -230,7 +246,7 @@ inline unsigned VolumeRoot(const unsigned char *p)
 inline bool HasImages(const unsigned char *p)
 {
 	for (unsigned i = 0; i < R32(p + 4); ++i)
-		if (R32(p + kHeader + i * kNode + 4) == ImageTexture) return true;
+		if (IsImageTexture(R32(p + kHeader + i * kNode + 4))) return true;
 	return false; // Only call after ValidGraph, or on an accepted graph.
 }
 inline bool NeedsBinding(const unsigned char *p)
@@ -238,7 +254,7 @@ inline bool NeedsBinding(const unsigned char *p)
 	for (unsigned i = 0; i < R32(p + 4); ++i)
 	{
 		const auto t = R32(p + kHeader + i * kNode + 4);
-		if (t == ImageTexture || t == UvMap || t == NormalMap) return true;
+		if (IsImageTexture(t) || t == UvMap || t == NormalMap || t == TextureCoordinate) return true;
 	}
 	return false;
 }

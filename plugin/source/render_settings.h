@@ -44,6 +44,8 @@ inline Bool ReadRenderSettings(const BaseContainer& bc,Bool ipr,Int32 frame,rend
  if(bc.GetInt32(kSettingsSchemaId,0)>=1)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,fromIpr(f));const GeData* item=bc.GetDataPointer(id);if(item)out.values[i]=Float32(d.type==render::F?bc.GetFloat(id,d.initial):d.type==render::B?(bc.GetBool(id,d.initial!=0)?1:0):bc.GetInt32(id,Int32(d.initial)));}
  if(ipr){out.values[render::TimeLimit]=0;out.values[render::AutoTile]=0;}
  if(out.b(render::AnimatedSeed)){out.values[render::Seed]=Float32((UInt32(out.i(render::Seed))^UInt32(frame)*0x9e3779b9u)&0xffffffu);out.values[render::AnimatedSeed]=0;}
+ if(out.values[render::MinBounce]>out.values[render::MaxBounce])out.values[render::MinBounce]=out.values[render::MaxBounce];
+ if(out.values[render::TransparentMin]>out.values[render::TransparentBounce])out.values[render::TransparentMin]=out.values[render::TransparentBounce];
  return render::Valid(out);
 }
 // Host alpha request, as with Cinema's Standard/Redshift renderers: Save > Alpha Channel

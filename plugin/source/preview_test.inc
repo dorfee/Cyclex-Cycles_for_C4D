@@ -8,10 +8,13 @@
 #include "../../core/platform/primitives.h"
 #include "maxon/utilities/undef_win_macros.h"
 #include "c4d.h"
+#include "customgui_description.h"
+#include "customgui_bitmapbutton.h"
 #include "c4d_shader.h"
 #include "c4d_scenehookdata.h"
 #include "ddoc.h"
 #include "drendersettings.h"
+#include "description/vpbase.h"
 #include "maxon/thread.h"
 #include "maxon/parallelfor.h"
 #include "maxon/gfx_image.h"
@@ -19,6 +22,7 @@
 #include "maxon/gfx_image_colorspaces.h"
 #include "maxon/gfx_image_pixelformats.h"
 #include "plugin_ids.h"
+#include "plugin_icons.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"
 #include "render_settings.h"
@@ -74,7 +78,7 @@ constexpr Int32 kChannelMode=2050,kBlackWhite=2051;
 constexpr Int32 kViewBody=120,kRightPanel=121,kCorrections=2054,kPause=2055,kHistogram=2061;
 constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
-constexpr Int32 kChipLook=2090,kChipReference=2091,kChipRender=2092,kFileResult=2093; // inspector filter chips, "what is written" card
+constexpr Int32 kAttrColor=2090,kAttrAov=2091,kFileResult=2093; // native attribute panels, "what is written" card
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -429,7 +433,7 @@ SaveTrace()
 	}
 	file.Close();
 	SaveCaptureFailures(stem + String(".log"));
-	GePrint(String("Cyclex IPR trace saved: ") + path +
+	GePrint(String("Cycles IPR (test) trace saved: ") + path +
 					String("; dropped=") + String::IntToString(cxplat::CompareExchange64(&g_trace.dropped, 0, 0)));
 }
 
@@ -445,8 +449,9 @@ public:
 private:
     String _label;
     AutoAlloc<BaseBitmap> _off,_on;
-    Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false;
+    Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false,_tab=false;
     Int32 _action=0; // command sent on click; 0 = this area's own id
+    Bool _shiftClick=false;
     // Prototype SVG icons pre-rendered at 2x per tone (res/icons/transport/<glyph>_<tone>.png).
     // Two slots: Play/Pause share one button. Loaded on the main thread in SetGlyph.
     enum Tone { Muted, Text, Ink, Accent, Off, ToneCount };
@@ -510,7 +515,9 @@ private:
         DrawSetPen(color);DrawRectangle(2,0,x1-2,y1);DrawRectangle(0,2,x1,y1-2);DrawRectangle(1,1,x1-1,y1-1);
     }
 public:
+    Bool ShiftClick() const { return _shiftClick; }
     void Label(const String& text){_label=text;}
+    void Tab(Bool value){_tab=value;}
     void SetGlyph(Glyph glyph){_glyph=glyph;LoadGlyphIcons(glyph);}
     void Primary(Bool value){_primary=value;} // Play/Pause toggle: green Play, grey Pause
     void Action(Int32 id){_action=id;}
@@ -521,7 +528,7 @@ public:
         _hasIcon=_off && _on && _off->Init(off)==IMAGERESULT::OK && _on->Init(on)==IMAGERESULT::OK;
         if(_hasIcon)_label=String();return _hasIcon;
     }
-    Bool GetMinSize(Int32& w,Int32& h) override {w=_hasIcon || _glyph!=Glyph::None?28:Max(44,Int32(_label.GetLength()*8+12));h=28;return true;}
+    Bool GetMinSize(Int32& w,Int32& h) override {w=_hasIcon || _glyph!=Glyph::None?28:Max(44,Int32(_label.GetLength()*8+12));h=_tab?22:28;return true;}
     void DrawMsg(Int32,Int32,Int32,Int32,const BaseContainer&) override {
         if(GetWidth()<4 || GetHeight()<4)return;
         OffScreenOn();SetClippingRegion(0,0,GetWidth(),GetHeight()); // (x,y,w,h): full area, no stale last row/column
@@ -539,6 +546,14 @@ public:
                 const Int32 size=16;
                 DrawBitmap(icon,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,icon->GetBw(),icon->GetBh(),BMP_NORMALSCALED|BMP_ALLOWALPHA);
             } else DrawGlyph(ink); // vector fallback if res/icons/transport is missing
+            return;
+        }
+        if(_tab) { // Cinema-style selected tab: muted blue face, clear light label.
+            DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
+            const Vector tabBlue(.24,.36,.58);
+            if(_selected){DrawSetPen(tabBlue);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);}
+            DrawSetTextCol(_selected?Vector(.89,.906,.918):Vector(.635,.675,.706),_selected?tabBlue:Vector(.098,.11,.122));
+            DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
             return;
         }
         // Toggle labels (Final, Denoise, Log): off = panel background + muted text, no frame;
@@ -560,6 +575,7 @@ public:
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
         if(!_enabled)return true;
+        _shiftClick=(message.GetInt32(BFM_INPUT_QUALIFIER)&QSHIFT)!=0;
         BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,_action?_action:GetId());SendParentMessage(action);return true;
     }
 };
@@ -1201,8 +1217,13 @@ class PreviewDialog final : public GeDialog
  UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
- SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton,_chipLook,_chipReference,_chipRender;
- Bool _chipOn[3]={true,false,false}; // inspector sections shown (Look, References, Render); toggled independently
+ BitmapButtonCustomGui* _panelToggle=nullptr; // Cinema owns this native menu-line control.
+ SquareViewButton _playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
+ // Native Attribute Manager panels (owned by the dialog; slot 0 Color / Output, slot 1 AOV), the tab each
+ // shows, and the node/document they currently show.
+ DescriptionCustomGui* _attr[2]={nullptr,nullptr};Int32 _attrTab[2]={0,0};BaseDocument* _attrDocument=nullptr;BaseList2D* _attrNode=nullptr;
+ // Column weights of the image | panel split; the splitter is dragged by the user and kept while the plugin lives.
+ BaseContainer _bodyWeights;Bool _bodyWeightsSet=false;
  Bool _denoise=false; // Mirrors render::Denoise of the active Cyclex settings (toolbar toggle).
  Float _imageSplit=.5; // Reference wipe position, 0..1 of the image width.
  Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA, 3+k AOV k of _aovMask
@@ -1210,7 +1231,7 @@ class PreviewDialog final : public GeDialog
  UInt64 _aovMask=0; // IPR AOV set of the running session (Render Settings > AOV, enabled passes)
  maxon::BaseArray<Float32> _pendingPlanes; // transport thread: planes of the frame delivered next
  Bool _pendingPlanesValid=false; UInt32 _pendingPlanesW=0,_pendingPlanesH=0;
- Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
+ Bool _wantedPanelVisible=false,_panelLayoutPending=false,_panelLayoutInitialized=false;
 	DisplayPreparation _prepare;
 	maxon::StrongRef<PreparedPreviewFrame> _displayFrame;
 	AutoAlloc<BaseBitmap> _backBitmap;
@@ -1230,7 +1251,6 @@ class PreviewDialog final : public GeDialog
 	preview::PresentationBudget _displayBudget;
 	Bool _reloadRequested = false, _suppressFrames = false, _finalCamera = false;
 	Bool _notificationDirty = false;
-	UInt64 _lastNotifyMs = 0;
 	volatile cxplat::Atomic64 _wantedRevision = 0;
 	UInt64 _revision = 0;
 	Bool _inTick = false, _capturing = false;
@@ -1243,7 +1263,7 @@ class PreviewDialog final : public GeDialog
  maxon::StrongRef<presentation::Reference> _reference;
  maxon::BaseArray<maxon::CString> _displays,_views;
  UInt64 _viewGeneration=0,_displayPresentation=0,_viewDocumentStamp=0;
- Bool _rightPanelVisible=true; // UI state only; never enters scene/settings/IPC.
+ Bool _rightPanelVisible=false; // UI state only; never enters scene/settings/IPC.
  BaseDocument* _viewDocument=nullptr; // identity only, reacquired before access
  Filename _referenceFile;
 	maxon::BaseArray<UChar> _byteRow;
@@ -1549,7 +1569,7 @@ class PreviewDialog final : public GeDialog
             for (Int32 id = presentation::DisplayEnabled; id <= presentation::CorrectionsEnabled; ++id)
                 types += String(" | ") + String::IntToString(id) + String("=") + String::IntToString(data.GetType(id));
         }
-        FeedbackContext context; context.path = "Cyclex RenderView (Test)"_s;
+        FeedbackContext context; context.path = "Cycles IPR (test)"_s;
         Feedback(FeedbackLevel::Info, "preview.ui.color_types"_s, types, context);
     }
     void SyncColorControls() {
@@ -1745,39 +1765,59 @@ class PreviewDialog final : public GeDialog
     Bool SetRightPanelVisible(Bool visible) {
         if(!GeIsMainThreadAndNoDrawThread())return false;
         _wantedPanelVisible=visible;_panelLayoutPending=true;
-        _settingsButton.Selected(visible);
-        if(IsOpen())_settingsButton.Redraw();
+        if(_panelToggle)_panelToggle->SetToggleState(visible);
+        MenuInitString(kToggleSidebar,true,visible);
         // Input handler returns before the native layout tree is touched.
         SetTimer(20);SpecialEventAdd(kCinecyclesPreviewEventId);return true;
     }
-    void SyncChips() {
-        SquareViewButton* chips[3]={&_chipLook,&_chipReference,&_chipRender};
-        for(Int i=0;i<3;++i)ToolState(*chips[i],true,_chipOn[i]);
+    // Shows the active document's Cyclex Render Settings in the native parameter panel, on its
+    // Color tab. Rebinds only when the node or document changed, so scrolling/focus survive ticks.
+    // The values are the node's own: edits here and in Render Settings are the same parameters.
+    void BindAttributes() {
+        if(!IsOpen() || !GeIsMainThreadAndNoDrawThread())return;
+        auto* doc=GetActiveDocument();BaseList2D* node=FindRenderSettings(doc);
+        if(node==_attrNode && doc==_attrDocument)return;
+        _attrNode=node;_attrDocument=doc;
+        for(Int slot=0;slot<2;++slot) {
+            if(!_attr[slot])continue;
+            if(node) {
+                _attr[slot]->SetObject(node);
+                _attr[slot]->SetActiveTabPage(DescID::Create(DescLevel(_attrTab[slot],DTYPE_GROUP,0)));
+            } else {
+                AutoAlloc<AtomArray> none;
+                if(none)_attr[slot]->SetObjectList(*none);
+            }
+        }
     }
     void ApplyPendingPanelLayout() {
         if(!_panelLayoutPending || !GeIsMainThreadAndNoDrawThread())return;
         _panelLayoutPending=false;
-        {   // Filter chips: each pressed chip shows its section; at least one stays on.
-            static constexpr Int32 sections[3]={140,141,142};
-            Bool changed=false;
-            for(Int i=0;i<3;++i)if(HideElement(sections[i],!_chipOn[i]))changed=true;
-            if(changed)LayoutChanged(kRightPanel);
-        }
         if(_panelLayoutInitialized && _rightPanelVisible==_wantedPanelVisible)return;
         PreviewUiPhase(PreviewRoute::RenderViewTest, "sidebar.apply.enter", kToggleSidebar);
+        if(_rightPanelVisible)GroupWeightsSave(kViewBody,_bodyWeights);
         if(!HideElement(kRightPanel,!_wantedPanelVisible))return;
+        if(_wantedPanelVisible)GroupWeightsLoad(kViewBody,_bodyWeights);
         _rightPanelVisible=_wantedPanelVisible;_panelLayoutInitialized=true;
         LayoutChanged(kViewBody);_area.Redraw();
         PreviewUiPhase(PreviewRoute::RenderViewTest, "sidebar.apply.ready", kToggleSidebar);
     }
     Bool AddSettingsToggle() {
-        const Filename icons=GeGetPluginPath()+"res"_s+"icons"_s;
-        _settingsButton.Label("Settings"_s);
-        if(!_settingsButton.LoadIcon(icons+"cyclex_preferences_off.png"_s,icons+"cyclex_preferences_on.png"_s))
-            FeedbackDeferred(FeedbackLevel::Warning,"renderview.icon"_s,"Cannot load preferences icon; showing a square text button."_s);
-        _settingsButton.Selected(_wantedPanelVisible);
-        if(!AddUserArea(kToggleSidebar,BFH_RIGHT|BFV_CENTER,28,28))return false;
-        AttachUserArea(_settingsButton,kToggleSidebar);return true;
+        // Public SDK menu-line group + native toggle: Cinema owns mouse/keyboard,
+        // theme and DPI. The private Node Editor sidebar command is not reused.
+        if(!GroupBeginInMenuLine())return false;
+        BaseContainer button;
+        button.SetBool(BITMAPBUTTON_BUTTON,true);
+        button.SetBool(BITMAPBUTTON_TOGGLE,true);
+        button.SetString(BITMAPBUTTON_TOOLTIP,"Show / hide settings panel"_s);
+        button.SetInt32(BITMAPBUTTON_ICONID1,RESOURCEIMAGE_ARROWRIGHT);
+        button.SetInt32(BITMAPBUTTON_ICONID2,RESOURCEIMAGE_ARROWLEFT);
+        button.SetInt32(BITMAPBUTTON_FORCE_SIZE,16);
+        _panelToggle=static_cast<BitmapButtonCustomGui*>(AddCustomGui(kToggleSidebar,CUSTOMGUI_BITMAPBUTTON,
+            "Settings panel"_s,BFH_RIGHT|BFV_CENTER,24,24,button));
+        GroupEnd();
+        if(!_panelToggle)return false;
+        _panelToggle->SetToggleState(_wantedPanelVisible);
+        return true;
     }
     maxon::StrongRef<PreparedPreviewFrame> PublishedFrame() {
         _area.bitmapLock.LockShared();
@@ -2659,14 +2699,21 @@ class PreviewDialog final : public GeDialog
 			return;
 		}
 		_mailbox.SetQuality(quality); // A busy mailbox is retried on the next observation.
+        // Follow scene edits controls scene capture, not the IPR render controls.
+        // Denoise and the other settings must still reach the running worker.
+        if (!motionOnly && !_monitor)
+        {
+            String error;
+            if (!PollIncrementalRenderSettings(_incremental, error))
+            {
+                TraceCaptureFailure(error);
+                RequireReload(error);
+                return;
+            }
+        }
 		if (_monitor)
 		{
 			ReadCamera(active, active->GetRenderBaseDraw(), false);
-			// SP1: the recovery audit (500 ms, one StopDrawViewsThread barrier per pass) only matters
-			// after an edit. Native change notifications or a held mouse keep it at 500 ms; an idle
-			// scene backs off to 2.5 s. Edits that raise no EVMSG_CHANGE appear after at most that delay.
-			const Bool recentEdit = _notificationDirty || MouseHeld() || now - _lastNotifyMs < 3000;
-			SetIncrementalAuditInterval(_incremental, recentEdit ? 500 : 2500);
 			if (BaseVideoPost *liveNode = FindRenderSettings(active))
 			{
 				const BaseContainer& policy = liveNode->GetDataInstanceRef();
@@ -3054,10 +3101,10 @@ public:
 	}
     Bool CreateLayout() override {
         PreviewUiPhase(PreviewRoute::RenderViewTest, "layout.enter");
-        SetTitle("Cyclex RenderView (Test)"_s);
+        SetTitle("Cycles IPR (test)"_s);
         _panelLayoutInitialized=false;
-        // Native C4D layout (Cyclex RenderView v4): menu bar / toolbar / image + inspector /
-        // status. Inspector = histogram + Look | References | Render tabs of label/control
+        // Native C4D layout (Cycles IPR test): menu bar / toolbar / image + inspector /
+        // status. Inspector = histogram + native Color / Output | AOV | References | Render tabs of label/control
         // rows. No web view or foreign window toolkit; Cinema owns DPI, theme and docking.
         const auto label=[this](Int32 id,const maxon::String& text){AddStaticText(id,BFH_LEFT|BFV_CENTER,92,0,text,0);};
         const auto rows=[this](Int32 id){GroupBegin(id,BFH_SCALEFIT,2,0,String(),0);GroupBorderSpace(6,6,6,6);GroupSpace(8,5);};
@@ -3089,7 +3136,11 @@ public:
         MenuAddCommand(kCyclexVolumeMaterialCommandId);MenuAddCommand(kCyclexVolumeScatterMaterialCommandId);
         MenuAddCommand(kCyclexVolumeAbsorptionMaterialCommandId);MenuAddCommand(kCyclexPrincipledHairMaterialCommandId);MenuAddCommand(kCyclexHairBsdfMaterialCommandId);
         MenuSubEnd();
+        MenuSubBegin("View"_s);
+        MenuAddString(kToggleSidebar,"Settings panel"_s);
+        MenuSubEnd();
         MenuFinished();
+        if(!AddSettingsToggle())return false;
 
         // Layer 1 - toolbar. Transport + copy first (top-left, as in other renderers),
         // then render toggles, then viewer-only settings that are never baked in.
@@ -3118,63 +3169,55 @@ public:
         AddComboBox(kZoomMode,BFH_RIGHT|BFV_CENTER,80,0);ZoomChoices();
         AddButton(kOriginal,BFH_RIGHT|BFV_CENTER,0,0,"1:1"_s);
         AddSeparatorV(20,BFV_CENTER);
-        if(!AddSettingsToggle())return false;
         GroupEnd();
 
         // Layer 2 - image and inspector. kRightPanel is the element the toggle hides.
-        GroupBegin(kViewBody,BFH_SCALEFIT|BFV_SCALEFIT,2,0,String(),0);
+        // The body is a weighted group: drag the splitter between image and panel to resize the panel.
+        GroupBegin(kViewBody,BFH_SCALEFIT|BFV_SCALEFIT,2,0,String(),BFV_GRIDGROUP_ALLOW_WEIGHTS);
         AddUserArea(kImage,BFH_SCALEFIT|BFV_SCALEFIT,640,360);AttachUserArea(_area,kImage);
-        GroupBegin(kRightPanel,BFH_RIGHT|BFV_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,0,4,0);GroupSpace(0,6);
-        AddUserArea(kHistogram,BFH_SCALEFIT,330,96);AttachUserArea(_histogram,kHistogram);
-        // Filter chips (toggle buttons) instead of tabs: each chip shows or hides its section.
-        GroupBegin(139,BFH_SCALEFIT,3,1,String(),0);GroupSpace(4,0);GroupBorderSpace(0,2,0,2);
-        _chipLook.Label("Look"_s);AddUserArea(kChipLook,BFH_LEFT|BFV_CENTER,56,28);AttachUserArea(_chipLook,kChipLook);
-        _chipReference.Label("References"_s);AddUserArea(kChipReference,BFH_LEFT|BFV_CENTER,88,28);AttachUserArea(_chipReference,kChipReference);
-        _chipRender.Label("Render"_s);AddUserArea(kChipRender,BFH_LEFT|BFV_CENTER,68,28);AttachUserArea(_chipRender,kChipRender);
-        GroupEnd();
-        ScrollGroupBegin(143,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,330,0);
-        GroupBegin(135,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);
-
-        GroupBegin(140,BFH_SCALEFIT,1,0,String(),0);
-        GroupBegin(131,BFH_SCALEFIT,1,0,String(),0);
-        // Preview: viewer-only inspection (Greyscale) and the IPR material override (Clay).
+        GroupBegin(kRightPanel,BFH_SCALEFIT|BFV_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,0,4,0);GroupSpace(0,6);
+        AddUserArea(kHistogram,BFH_SCALEFIT|BFV_TOP,160,96);AttachUserArea(_histogram,kHistogram);
+        // Preview controls remain above the native tabs whenever the inspector is visible.
         rows(177);
         label(178,"Greyscale"_s);AddCheckbox(kBlackWhite,BFH_SCALEFIT,0,0,"Show luminance"_s);
         label(179,"Clay render"_s);AddCheckbox(kClay,BFH_SCALEFIT,0,0,"Override materials (IPR)"_s);
         GroupEnd();
-        AddSeparatorH(0,BFH_SCALEFIT);
-        rows(146);
-        label(150,"Transform"_s);AddCheckbox(kDisplayEnabled,BFH_SCALEFIT,0,0,"Display transform (OFF = linear)"_s);
-        label(154,"OCIO config"_s);
-        AddComboBox(kConfigSource,BFH_SCALEFIT,160,0);
-        AddChild(kConfigSource,0,"Document"_s);AddChild(kConfigSource,1,"Cinema 4D / Redshift (ACES)"_s);
-        AddChild(kConfigSource,2,"Blender (AgX, Filmic, Standard)"_s);AddChild(kConfigSource,3,"Custom file..."_s);
-        label(151,"Display"_s);AddComboBox(kDisplayName,BFH_SCALEFIT,160,0);
-        label(152,"Tone mapping"_s);AddCheckbox(kToneEnabled,BFH_SCALEFIT,0,0,"OCIO view"_s);
-        label(153,"View"_s);AddComboBox(kViewName,BFH_SCALEFIT,160,0);
+        ScrollGroupBegin(143,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,160,0);
+        // Top-anchored like the Attribute Manager: short content stays at the top of the panel, never centred.
+        TabGroupBegin(135,BFH_SCALEFIT|BFV_TOP,TAB_TABS);
+
+        // Native parameter panel (Attribute Manager widgets, right-click reset, Undo) bound to the
+        // Cyclex Render Settings node, restricted to one tab: every other tab is hidden, so the
+        // section selector is the native tab strip.
+        const auto attributePanel=[this](Int32 slot,Int32 gadget,Int32 tab){
+            BaseContainer attr;attr.SetBool(DESCRIPTION_ALLOWFOLDING,true);
+            attr.SetInt32(DESCRIPTION_HIDE_TOP_GROUP_TITLE,DESCRIPTION_HIDE_TOP_GROUP_TITLE_ALWAYS);
+            _attr[slot]=static_cast<DescriptionCustomGui*>(AddCustomGui(gadget,CUSTOMGUI_DESCRIPTION,String(),BFH_SCALEFIT|BFV_SCALEFIT,160,320,attr));
+            _attrTab[slot]=tab;
+            if(!_attr[slot]){FeedbackDeferred(FeedbackLevel::Warning,"renderview.attributes"_s,"Cannot create the native attribute panel."_s);return;}
+            iferr(_attr[slot]->ModifyDescription(maxon::Delegate<void(GeListNode*,Description&,DESCFLAGS_DESC)>([tab](GeListNode*,Description& description,DESCFLAGS_DESC){
+                const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,presentation::Group,kTabPerformance,kTabSystem,CC_TAB_SAVEHERE,CC_TAB_AOV};
+                for(const Int32 other:tabs)
+                    if(BaseContainer* group=description.GetParameterI(DescID::Create(DescLevel(other,DTYPE_GROUP,0)),nullptr))group->SetBool(DESC_HIDE,other!=tab);
+            }))) {
+                FeedbackDeferred(FeedbackLevel::Warning,"renderview.attributes"_s,String("Cannot restrict the attribute panel to one tab: ")+String(err.ToString()));
+            }
+        };
+        _attrDocument=nullptr;_attrNode=nullptr;
+
+        // Color / Output (the shared Look) and what the file will contain.
+        GroupBegin(140,BFH_SCALEFIT|BFV_TOP,1,0,"Color / Output"_s,0);
+        attributePanel(0,kAttrColor,presentation::Group);
+        GroupEnd(); // Color / Output
+
+        // AOV: the node's AOV tab.
+        GroupBegin(186,BFH_SCALEFIT|BFV_TOP,1,0,"AOV"_s,0);
+        attributePanel(1,kAttrAov,CC_TAB_AOV);
         GroupEnd();
-        AddSeparatorH(0,BFH_SCALEFIT);
-        rows(147);
-        label(156,"Corrections"_s);AddCheckbox(kCorrections,BFH_SCALEFIT,0,0,"Before view transform"_s);
-        label(123,"Exposure EV"_s);AddEditSlider(kExposure,BFH_SCALEFIT,160,0);
-        label(124,"Gamma"_s);AddEditSlider(kGamma,BFH_SCALEFIT,160,0);
-        label(125,"Saturation"_s);AddEditSlider(kSaturation,BFH_SCALEFIT,160,0);
-        GroupEnd();
-        AddSeparatorH(0,BFH_SCALEFIT);
-        GroupBegin(149,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);
-        AddStaticText(157,BFH_LEFT,0,0,"Processing chain"_s,0);
-        AddMultiLineEditText(kColorSummary,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
-        GroupEnd();
-        AddSeparatorH(0,BFH_SCALEFIT);
-        GroupBegin(184,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);GroupSpace(0,2);
-        AddStaticText(185,BFH_LEFT,0,0,"Written to file (Save Here)"_s,0);
-        AddMultiLineEditText(kFileResult,BFH_SCALEFIT,0,52,DR_MULTILINE_READONLY|DR_MULTILINE_WORDWRAP);
-        GroupEnd();
-        GroupEnd();GroupEnd(); // 131, Look
 
         // References: a still image (file or a snapshot of the current render) shown over,
         // under or beside the render (wipe). Viewer-only: never sent to the worker or PV.
-        GroupBegin(141,BFH_SCALEFIT,1,0,String(),0);
+        GroupBegin(141,BFH_SCALEFIT|BFV_TOP,1,0,"References"_s,0);
         rows(148);
         label(158,"Reference"_s);AddCheckbox(kImageEnabled,BFH_SCALEFIT,0,0,"Show reference"_s);
         label(159,"Source"_s);AddStaticText(kImageName,BFH_SCALEFIT,0,0,"No image"_s,0);
@@ -3195,8 +3238,8 @@ public:
         AddStaticText(181,BFH_SCALEFIT,0,0,"Snapshot keeps the current frame for A/B comparison."_s,0);
         GroupEnd(); // References
 
-        GroupBegin(142,BFH_SCALEFIT,1,0,String(),0);
-        GroupBegin(130,BFH_SCALEFIT,1,0,String(),0);GroupSpace(0,6);GroupBorderSpace(0,6,0,0);
+        GroupBegin(142,BFH_SCALEFIT|BFV_TOP,1,0,"Render"_s,0);
+        GroupBegin(130,BFH_SCALEFIT|BFV_TOP,1,0,String(),0);GroupSpace(0,6);GroupBorderSpace(0,6,0,0);
         // Shared profile (light paths, film, denoise inputs, performance, output).
         GroupBegin(173,BFH_SCALEFIT,2,1,String(),0);GroupBorderSpace(6,0,6,0);GroupSpace(6,0);
         AddButton(kOpenRenderSettings,BFH_LEFT,0,0,"Render Settings..."_s);
@@ -3234,10 +3277,21 @@ public:
         AddStaticText(kCameraSource,BFH_SCALEFIT,0,0,String(),0);AddStaticText(kSync,BFH_SCALEFIT,0,0,String(),0);
         AddButton(kValidate,BFH_LEFT,0,0,"Validate scene state"_s);
         GroupEnd();
-        GroupEnd();GroupEnd(); // 130, Render
+        GroupEnd(); // 130
+        GroupEnd(); // Render
 
-        GroupEnd();GroupEnd(); // 135 (sections), scroll
+        GroupEnd();GroupEnd(); // 135 (native tabs), scroll
         GroupEnd(); // right panel
+        // Column weights: image flexible, panel starts at 380 px; the user drags the splitter (BFM_WEIGHTS_CHANGED).
+        if(!_bodyWeightsSet) {
+            _bodyWeights.SetInt32(GROUPWEIGHTS_PERCENT_W_CNT,2);
+            _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_W_VAL+0,1);
+            _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_W_VAL+1,-380);
+            _bodyWeights.SetInt32(GROUPWEIGHTS_PERCENT_H_CNT,1);
+            _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_H_VAL+0,1);
+            _bodyWeightsSet=true;
+        }
+        GroupWeightsLoad(kViewBody,_bodyWeights);
         GroupEnd(); // body
 
         // Layer 3 - one status line: state/messages left, quality (spp, time, device) right.
@@ -3270,7 +3324,8 @@ public:
 		SetBool(kClay,_clay);
         SyncRenderControls(GetActiveDocument());
         SetRightPanelVisible(_rightPanelVisible);
-        SyncChips();_panelLayoutPending=true;SetTimer(20); // apply the chip sections after the first layout
+        BindAttributes();
+        SetInt32(135,140);_panelLayoutPending=true;SetTimer(20); // apply the section visibility after the first layout
         UpdateFeedbackButton();
 
 		client::PathChar directory[16000]{};
@@ -3313,14 +3368,6 @@ public:
         if(id==kChannelMode){Int32 item=0;GetInt32(kChannelMode,item);SelectChannel(ChannelOfMenu(item));return PresentationCommand(kChannel);}
         if(id==kBlackWhite){Bool value=false;GetBool(kBlackWhite,value);SetBlackWhite(value);return PresentationCommand(kChannel);}
         if(id==kToggleSidebar)return SetRightPanelVisible(!_wantedPanelVisible);
-        if(id==kChipLook || id==kChipReference || id==kChipRender) {
-            const Int i=id==kChipLook?0:id==kChipReference?1:2;
-            Int shown=0;for(Bool on:_chipOn)shown+=on?1:0;
-            if(_chipOn[i] && shown==1)return true; // one section always stays visible
-            _chipOn[i]=!_chipOn[i];SyncChips();
-            _panelLayoutPending=true; // layout is changed on the timer, never inside the click
-            SetTimer(20);SpecialEventAdd(kCinecyclesPreviewEventId);return true;
-        }
         if(id==kFit || id==kOriginal) {
                         _area.zoomMode=id==kFit?0:2;_area.zoom=1;_area.panX=_area.panY=0;ZoomChoices();_area.Redraw();return true;
         }
@@ -3450,13 +3497,25 @@ public:
 		}
 		return true;
 	}
+	Int32 Message(const BaseContainer& msg, BaseContainer& result) override
+	{
+		// The user dragged the splitter between the image and the inspector: remember the weights.
+		if(_rightPanelVisible && _wantedPanelVisible && msg.GetId()==BFM_WEIGHTS_CHANGED && msg.GetInt32(BFM_WEIGHTS_CHANGED)==kViewBody)GroupWeightsSave(kViewBody,_bodyWeights);
+		return GeDialog::Message(msg,result);
+	}
 	Bool CoreMessage(Int32 id, const BaseContainer& message) override
  {
   if(id==kCinecyclesFeedbackEventId && GeIsMainThreadAndNoDrawThread())
   {
    FeedbackFlush();UpdateFeedbackButton();return true;
   }
-  if(id==EVMSG_CHANGE && !_pending && GeIsMainThreadAndNoDrawThread())UpdateSaveHere(); // cheap: one video post list walk
+  if(id==EVMSG_CHANGE && GeIsMainThreadAndNoDrawThread()) {
+   if(!_pending)UpdateSaveHere(); // cheap: one video post list walk
+   BindAttributes();
+   // An edit in the native panel (or in Render Settings) changes the node: let the timer refresh the preview.
+   auto* doc=GetActiveDocument();auto* settings=FindRenderSettings(doc);
+   if(doc && !(presentation::Read(settings?settings->GetDataInstance():nullptr)==_viewOptions))SetTimer(20);
+  }
 		if (id == kCinecyclesPreviewEventId)
 		{
 			if (!_inTick && !_capturing && GeIsMainThreadAndNoDrawThread())
@@ -3477,7 +3536,6 @@ public:
 		if ((id == EVMSG_CHANGE || id == EVMSG_ASYNCEDITORMOVE) && CheckCoreMessage(message))
 		{
 			_notificationDirty = true;
-			_lastNotifyMs = cxplat::NowMilliseconds();
             SetTimer(20); // Shared color settings may change while the worker is idle.
 			Trace(id == EVMSG_CHANGE ? kTraceCoreChange : kTraceCoreMove);
 			if (id == EVMSG_ASYNCEDITORMOVE)
@@ -3604,7 +3662,7 @@ public:
 		};
         ApplyPendingPanelLayout();
 		cxplat::Increment64(&_timerTicks);
-		CheckDocumentIdentity();
+		CheckDocumentIdentity();BindAttributes();
 		PumpWorkerFault();
 		ConsumeAck();
 		PumpPause();
@@ -3665,11 +3723,15 @@ void TraceBackendViewport(cinema::BaseDocument* document,cinema::BaseDraw* view,
 Bool
 RegisterPreview()
 {
+    AutoAlloc<BaseBitmap> icon;
+    BaseBitmap* menuIcon=nullptr;
+    if(icon && LoadCyclexObjectIcon(icon))menuIcon=icon;
+    else FeedbackDeferred(FeedbackLevel::Error,"preview.icon"_s,"Cycles IPR (test): Cyclex Object menu icon is unavailable."_s);
 	return RegisterCommandPlugin(kCinecyclesRenderViewTestCommandId,
-															 "Cyclex RenderView (Test)"_s,
+															 "Cycles IPR (test)"_s,
 															 0,
-															 nullptr,
-															 "Open experimental Cyclex RenderView"_s,
+															 menuIcon,
+															 "Open Cycles IPR (test) with native settings panel and histogram"_s,
 															 NewObjClear(PreviewCommand));
 }
 void

@@ -37,6 +37,7 @@ struct GraphCapture
   UInt32 id = 0, type = 0, role = 0, valueNode = 0, splitNode = 0, coverageNode = 0;
   Int image = -1;
   Bool building = true;
+  UInt32 coordinateKey = 0;
  };
  struct ContextEntry { maxon::GraphNode node; UInt32 mapped = 0, procedural = 0; };
  MaterialGraphData& result;
@@ -49,6 +50,8 @@ struct GraphCapture
  maxon::BaseArray<Link> links;
  maxon::BaseArray<Entry> entries;
  maxon::BaseArray<ContextEntry> contexts;
+ UInt32 coordinateOverride = 0;
+ maxon::BaseArray<maxon::GraphNode> triplanarStack;
  explicit GraphCapture(MaterialGraphData& value) : result(value) {}
  static UInt32 NodeType(const maxon::Id& asset)
  {
@@ -72,7 +75,7 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
   // Ramp (Gradient + Color Ramp in one node, like Redshift Ramp) is captured by VisitRamp
   // as a small Cycles chain; for preview/texture classification it behaves as a ramp.
-  if(asset==maxon::Id("org.cinecycles.node.ramp"))return delta::material::ColorRamp;
+  if(asset==maxon::Id("org.cinecycles.node.ramp") || asset==maxon::Id("org.cinecycles.node.triplanar"))return delta::material::ColorRamp;
   if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
   if(asset==maxon::Id("org.cinecycles.node.math"))return delta::material::ScalarMath;
   if(asset==maxon::Id("org.cinecycles.node.vector_math"))return delta::material::VectorMath;
@@ -209,6 +212,13 @@ struct GraphCapture
  maxon::Result<UInt32> Coordinates(const maxon::GraphNode& context, Bool procedural = false)
  {
   iferr_scope;
+  if(coordinateOverride)
+  {
+   if(procedural || viewport)return coordinateOverride;
+   const UInt32 flip=AddNode(delta::material::Mapping) iferr_return;
+   VectorValue(flip,1,Vector(0,1,0)) iferr_return;VectorValue(flip,2,Vector(0)) iferr_return;VectorValue(flip,3,Vector(1,-1,1)) iferr_return;
+   LinkTo(coordinateOverride,0,flip,4) iferr_return;return flip;
+  }
   for (const auto& old : contexts) if (old.node == context) return procedural ? old.procedural : old.mapped;
   const String name = ContextName(context) iferr_return;
   const UInt32 uv = AddNode(delta::material::UvMap) iferr_return;
@@ -330,6 +340,7 @@ struct GraphCapture
   return maxon::OK;
  }
  #include "material_nodes_ext_capture.inc"
+ #include "material_triplanar_capture.inc"
  // Returned type carries the output index, not NodeType.
  maxon::Result<Spec> Visit(const maxon::GraphNode& output, const maxon::GraphNode& inherited, UInt32 role)
  {
@@ -343,6 +354,7 @@ struct GraphCapture
   iferr_scope;
   if (result.pendingImages) return Spec{};
   const auto asset = Asset(node) iferr_return;
+  if (asset == maxon::Id("org.cinecycles.node.triplanar")) return VisitTriplanar(node,outputId,inherited,role);
   if (asset == maxon::Id("org.cinecycles.node.ramp")) return VisitRamp(node, outputId, inherited, role);
   UInt32 type = NodeType(asset);
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
@@ -389,7 +401,7 @@ struct GraphCapture
    { context = EffectiveContext(node, inherited) iferr_return; }
   const UInt32 usage = type == delta::material::ImageTexture && outputId == maxon::Id("alpha") ? 0u : role;
   Int index = 0;
-  while (index < entries.GetCount() && (entries[index].node != node || entries[index].context != context)) ++index;
+  while (index < entries.GetCount() && (entries[index].node != node || entries[index].context != context || entries[index].coordinateKey != coordinateOverride)) ++index;
   UInt32 id = 0;
   if (index < entries.GetCount())
   {
@@ -403,6 +415,7 @@ struct GraphCapture
    if(type==delta::material::Principled) {const Bool extended=ExtendedSurface(node) iferr_return;if(extended)type=delta::material::PrincipledExtended;}
    id = AddNode(type) iferr_return;
    entries.Append(Entry{node,context,id,type,usage,0,0,0,-1,true}) iferr_return;
+   entries[index].coordinateKey=coordinateOverride;
    if (type == delta::material::ParticleColor || type == delta::material::ParticleAlpha)
    {
     Text(id,1,type == delta::material::ParticleColor ? "cinecycles_particle_color"_s : "cinecycles_particle_alpha"_s) iferr_return;
@@ -571,7 +584,7 @@ struct GraphCapture
    else return RejectMaterialInput(&result.inputRejected,"Unsupported procedural/Ramp output."_s);
    return Spec{id,out};
   }
-  if (type==delta::material::ImageTexture)
+  if (type == delta::material::ImageTexture)
   {
    if (outputId==maxon::Id("coverage"))
    {
@@ -630,7 +643,7 @@ struct GraphCapture
  {
   if (visited[id]&role) return;
   const UInt32 type=nodes[id-1].type;
-  if (type==delta::material::ImageTexture && output==1) return; // Alpha is independent of RGB color management.
+  if (type == delta::material::ImageTexture && output==1) return; // Alpha is independent of RGB color management.
   visited[id]|=role;
   for (auto& entry:entries) if (entry.id==id && entry.image>=0) entry.role|=role;
   for (const auto& link:links) if (link.target==id)

@@ -49,6 +49,7 @@ struct QuickBall
 struct ShaderBallTask : public MaterialBallTask
 {
 	maxon::nodes::NodesGraphModelRef graph;
+	maxon::NodePath solo;           // BSDF node previewed on its own (empty: whole material)
 	maxon::UInt stamp = 0;          // graph modification stamp at request time
 	maxon::Bool refresh = false;    // Material Manager: ask Cinema to re-request the thumbnail
 	cinema::BaseMaterial* CloneMaterial() override;
@@ -69,6 +70,7 @@ private:
 	maxon::IntVector2d _size;
 	maxon::Color32 _color = maxon::Color32(0.8);
 	maxon::nodes::NodesGraphModelRef _graph;
+	maxon::NodePath _solo; // BSDF node that is not the Surface source: its own ball
 	maxon::nodes::SamplesFloat32Ref _pixels;
 	maxon::Int _stage = 0;
 	maxon::Bool _final = false;
