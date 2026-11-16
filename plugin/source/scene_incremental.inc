@@ -2392,6 +2392,14 @@ struct IncrementalScene
 			CopyMem(values, camera, kPreviewCameraBytes);
 			cameraIdentity = identity;
 		}
+		// Cyclex "Use Default Light" OFF: no camera light object at all. Present=0 makes the
+		// worker delete light id 1, and the light record is not sent. Unreadable settings keep ON.
+		render::Settings lightSettings;
+		if (ReadDocumentRenderSettings(document, !offline, lightSettings) && !lightSettings.b(render::UseDefaultLight))
+		{
+			Word(delta::Light, 1, 0, 0) iferr_return;
+			return maxon::OK;
+		}
 		// Preserve the existing camera-following fallback without moving authored lights.
 		Bool authored = false;
 		for (Int index : lightRoots)

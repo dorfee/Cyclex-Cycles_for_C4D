@@ -11,6 +11,8 @@ int main(){
  check(render::Encode(source,bytes.data(),unsigned(bytes.size())),"default settings encode");
  render::Settings decoded;check(render::Decode(bytes.data(),unsigned(bytes.size()),decoded),"default settings decode");
  for(unsigned f=0;f<render::Count;++f)check(source.values[f]==decoded.values[f],render::definitions[f].name);
+ check(render::definitions[render::UseDefaultLight].initial==1 && source.b(render::UseDefaultLight),"default light on by default");
+ source.values[render::UseDefaultLight]=0;check(render::Encode(source,bytes.data(),unsigned(bytes.size()))&&render::Decode(bytes.data(),unsigned(bytes.size()),decoded)&&!decoded.b(render::UseDefaultLight),"default light off round trip");source.values[render::UseDefaultLight]=1;
  source.values[render::Samples]=4096;source.values[render::Exposure]=4;check(render::Encode(source,bytes.data(),unsigned(bytes.size())),"HDR exposure encode");
  check(render::Decode(bytes.data(),unsigned(bytes.size()),decoded)&&decoded.i(render::Samples)==4096&&decoded.f(render::Exposure)==4,"HDR exposure preserved");
  bytes[0]=2;check(!render::Decode(bytes.data(),unsigned(bytes.size()),decoded),"unknown settings version rejected");
