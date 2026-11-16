@@ -797,6 +797,11 @@ BaseMaterial* ShaderBallTask::CloneMaterial()
 	}
 	return clone;
 }
+const BaseDocument* ShaderBallTask::Document()
+{
+	BaseMaterial* material=NodeMaterial::GetMaterial(graph);
+	return material?material->GetDocument():nullptr;
+}
 // Ball of a BSDF node: its path when it is not what Material Output Surface already
 // renders (then the material ball is shared); empty for Output, graph root and fallbacks.
 static maxon::Result<maxon::NodePath> BallSoloPath(const maxon::GraphNode& subject)

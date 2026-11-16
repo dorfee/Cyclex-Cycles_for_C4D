@@ -57,6 +57,9 @@ struct MaterialBallTask
 	virtual ~MaterialBallTask() = default;
 	// Main thread: returns a clone owned by the session (nullptr = material gone).
 	virtual cinema::BaseMaterial* CloneMaterial() = 0;
+	// Main thread: document that owns the material (nullptr = material or document gone).
+	virtual const cinema::BaseDocument* Document() { return nullptr; }
+	maxon::AtomicBool otherDocument; // set by the session on the main thread: not the active scene, waits
 	// Session thread, after rgba/ok are final and before done is set (cache, refresh).
 	virtual void Completed() {}
 	maxon::AtomicBool cancelled, done;

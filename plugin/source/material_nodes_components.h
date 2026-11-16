@@ -53,6 +53,7 @@ struct ShaderBallTask : public MaterialBallTask
 	maxon::UInt stamp = 0;          // graph modification stamp at request time
 	maxon::Bool refresh = false;    // Material Manager: ask Cinema to re-request the thumbnail
 	cinema::BaseMaterial* CloneMaterial() override;
+	const cinema::BaseDocument* Document() override;
 	void Completed() override;      // stores the Cycles ball in the preview cache
 };
 // N9: material-level preview rendered by Cycles on res/preview/Shaderball.c4d.

@@ -481,9 +481,10 @@ maxon::StrongRef<MaterialBallTask> PopBall()
   {g_balls.tasks[i]->done.Set(true);g_balls.tasks.Erase(i) iferr_ignore("bounded erase");}
  // FIFO with a heavy lane: materials whose last render was slow (learned, no graph walk)
  // never hold back light ones. While light work is queued, at most one session renders a
- // heavy ball; with only heavy work left, every session may take one.
+ // heavy ball; with only heavy work left, every session may take one. Interactive requests
+ // go first, then the active scene (RankBalls); other open scenes only when it is done.
  Int light=-1,heavy=-1;
- for(Int i=0;i<g_balls.tasks.GetCount();++i) if(g_balls.tasks[i]->urgent){light=i;break;} // interactive first
+ for(Int i=0;i<g_balls.tasks.GetCount();++i) if(g_balls.tasks[i]->urgent){light=i;break;}
  if(light>=0)
  {
   maxon::StrongRef<MaterialBallTask> task=g_balls.tasks[light];
@@ -491,11 +492,13 @@ maxon::StrongRef<MaterialBallTask> PopBall()
   if(task->heavy){task->inHeavyLane=true;++g_balls.heavyRunning;}
   return task;
  }
- for(Int i=0;i<g_balls.tasks.GetCount() && (light<0 || heavy<0);++i)
- {
-  if(g_balls.tasks[i]->heavy){if(heavy<0) heavy=i;}
-  else if(light<0) light=i;
- }
+ for(Int pass=0;pass<2 && light<0 && heavy<0;++pass)
+  for(Int i=0;i<g_balls.tasks.GetCount() && (light<0 || heavy<0);++i)
+  {
+   if(pass==0 && g_balls.tasks[i]->otherDocument.Load()) continue;
+   if(g_balls.tasks[i]->heavy){if(heavy<0) heavy=i;}
+   else if(light<0) light=i;
+  }
  Int pick=-1;
  if(light<0) pick=heavy;
  else if(heavy>=0 && heavy<light && g_balls.heavyRunning==0) pick=heavy;
@@ -505,6 +508,32 @@ maxon::StrongRef<MaterialBallTask> PopBall()
  g_balls.tasks.Erase(pick) iferr_ignore("bounded pop");
  if(task->heavy){task->inHeavyLane=true;++g_balls.heavyRunning;}
  return task;
+}
+// Before each pop, on the main thread: mark balls that belong to another open scene (they
+// wait behind the active one) and drop those whose material or document is gone (closed
+// scene), so a background document can no longer hold back the visible thumbnails.
+void RankBalls()
+{
+ iferr_scope_handler{return;};
+ // Owned by the lambda too: after a timeout the main-thread job may still run.
+ struct List {maxon::BaseArray<maxon::StrongRef<MaterialBallTask>> tasks;};
+ maxon::StrongRef<List> list=NewObj(List) iferr_return;
+ {
+  maxon::ScopedLock lock(g_balls.lock);
+  for(const auto& t:g_balls.tasks) if(!t->urgent && !t->cancelled.Load()) {list->tasks.Append(t) iferr_return;}
+ }
+ if(list->tasks.IsEmpty()) return;
+ const auto result=maxon::ExecuteOnMainThread([list]()->maxon::Result<void>{
+  const BaseDocument* active=GetActiveDocument();
+  for(const auto& t:list->tasks)
+  {
+   const BaseDocument* owner=t->Document();
+   if(!owner) t->cancelled.Set(true);
+   else t->otherDocument.Set(owner!=active);
+  }
+  return maxon::OK;
+ },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(1));
+ iferr(result){} // ranking is advisory: on a timeout the previous marks stay
 }
 UInt32 BallR32(const UChar* p){return UInt32(p[0])|UInt32(p[1])<<8|UInt32(p[2])<<16|UInt32(p[3])<<24;}
 UInt64 BallR64(const UChar* p){return UInt64(BallR32(p))|UInt64(BallR32(p+4))<<32;}
@@ -659,6 +688,7 @@ bool SessionNext(void* p,client::Options& o)
   if(g_balls.shutdown.Load()) return false;
   if(!MaterialBallsMayRender()) return false; // CPU round first; the session loop polls again
   if(s.rendered>=150) return false;          // recycle: SessionFinished ends this worker
+  RankBalls();
   maxon::StrongRef<MaterialBallTask> task=PopBall();
   if(!task) return false;
   s.taskStart=GeGetMilliSeconds();
