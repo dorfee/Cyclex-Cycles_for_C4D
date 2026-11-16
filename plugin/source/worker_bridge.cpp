@@ -166,13 +166,31 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
  const ULONGLONG captureStart=GetTickCount64(),deadline=captureStart+120000;
  // Small main-thread requests leave it free to process Preview cleanup. No UI
  // pump, StopAllThreads, GeSleep, or worker started before IPR teardown.
- Bool stopped=false;
- while(!stopped&&!Cancelled(&output)&&GetTickCount64()<deadline){
+ Bool stopped=false,waitReported=false;String lastWaitError;
+ const auto preparationCancelled=[&](){return Cancelled(&output)||maxon::JobInterface::IsCurrentJobCancelled();};
+ while(!stopped&&!preparationCancelled()&&GetTickCount64()<deadline){
+  // RETURN_ON_CANCEL also cancels an unserviced queued request after this short wait.
+  // ExecuteOnMainThread joins that request before returning; this capture-free lambda
+  // can be retried without leaving callbacks which refer to this render's stack.
   const auto result=maxon::ExecuteOnMainThread([]()->maxon::Result<Bool>{return StopPreviewForFinal();},maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(1));
-  iferr(stopped=result){return Fail(output,"render.main_thread"_s,"Main-thread render preparation could not be serviced; the requested entry point is not supported in this context."_s);}
+  iferr(stopped=result){
+   if(preparationCancelled())return Fail(output,"render.cancelled"_s,String("Render preparation cancelled while waiting for the main thread: ")+String(err.ToString()));
+   if(!err.IsInstanceOf<maxon::OperationCancelledError>())
+    return Fail(output,"render.main_thread"_s,String("Main-thread IPR shutdown request failed; no final worker was started: ")+String(err.ToString()));
+   lastWaitError=String(err.ToString());
+   if(!waitReported){
+    waitReported=true;
+    FeedbackDeferred(FeedbackLevel::Info,"render.main_thread_wait"_s,
+     String("Main-thread IPR shutdown request did not finish within the short wait; retrying within the 120-second preparation limit. SDK: ")+lastWaitError,output.context);
+   }
+  }
   if(!stopped)WaitForSingleObject(output.preparationWait.h,20);
  }
- if(!stopped||Cancelled(&output))return Fail(output,"render.cancelled"_s,"Render preparation was cancelled or timed out while stopping IPR."_s);
+ if(preparationCancelled())return Fail(output,"render.cancelled"_s,"Render preparation cancelled while stopping IPR; no final worker was started."_s);
+ if(!stopped||GetTickCount64()>=deadline)return Fail(output,"render.main_thread_timeout"_s,
+  String("Timed out after 120 seconds waiting for main-thread IPR shutdown; no final worker was started.")+
+  (lastWaitError.IsPopulated()?String(" Last SDK error: ")+lastWaitError:String()));
+ if(waitReported)FeedbackDeferred(FeedbackLevel::Info,"render.main_thread_wait"_s,"Main-thread IPR shutdown request completed; continuing final render preparation."_s,output.context);
  Bool captured=false,pending=true,colorLogged=false;String lastPending;
  while(pending&&!Cancelled(&output)&&GetTickCount64()<deadline){
  const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
@@ -265,7 +283,7 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
 #endif
  if(!workerFound){Fail(output,"render.worker"_s,"Worker folder is not configured. Choose it in Preview."_s);return RENDERRESULT::FAILED;}
  Bytes payload;
- if(!Prepare(output,node,payload))return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
+ if(!Prepare(output,node,payload))return (Cancelled(&output)||maxon::JobInterface::IsCurrentJobCancelled())?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
  if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
