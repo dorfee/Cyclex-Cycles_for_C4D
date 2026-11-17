@@ -123,7 +123,7 @@ Look и view. AOV-канал показывается непрозрачным, 
 **Light Groups / Puzzle Matte в IPR (source 2026-11-17, R10):** после AOV в меню
 добавляются «Light Group: <имя>» и «Puzzle Matte k: R a G b B c». Раскладка
 (`save_here::BuildExtra`) фиксируется на сессию и публикуется полем
-`Settings/extra::kField` (=5): version, groups, mattes, хеши групп (FNV-1a имени,
+`Settings/extra::kField` (=5): version, groups, mattes, remainder, хеши групп (FNV-1a имени,
 по возрастанию), R/G/B ID маттов. Хеш группы идёт в Object field 8 и Light
 field 16; worker называет группу `lg<hex>`. Кадр формата 3: после AOV-плоскостей
 по 3 float на пиксель для каждой группы, затем каждого матта (`Options::extra_channels`).

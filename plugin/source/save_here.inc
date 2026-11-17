@@ -104,6 +104,7 @@ Bool BuildAov(Description* desc) {
  // Light Groups: one Combined pass per Light Group name of the Cyclex Light / Object tags.
  if(!AddGroup(desc,GroupAovLightGroups,"Light Groups",tab,true))return false;
  if(!AddRow(desc,GroupAovLightGroups,AovLightGroups,DTYPE_BOOL,String("Light Group passes (one per name in Cyclex tags, layer LG_<name>)")))return false;
+ if(!AddRow(desc,GroupAovLightGroups,AovLightRemainder,DTYPE_BOOL,String("Remainder (lights, emission and World without a group, layer LG_Remainder)")))return false;
  {
   BaseContainer button=GetCustomDataTypeDefault(DTYPE_BUTTON);button.SetString(DESC_NAME,String("Refresh Multi-Pass layers (after adding/renaming Light Groups)"));
   if(!desc->SetParameter(DescID::Create(DescLevel(AovRefreshLayers,DTYPE_BUTTON,0)),button,DescID::Create(DescLevel(GroupAovLightGroups,DTYPE_GROUP,0))))return false;
@@ -236,7 +237,7 @@ Bool Default(const BaseContainer& b,Int32 id,GeData& out) {
   return true;
  }
  if(b.GetDataPointer(id))return false;
- if(id==AovLightGroups){out=GeData(false);return true;}
+ if(id==AovLightGroups||id==AovLightRemainder){out=GeData(false);return true;}
  {const Int32 matte=MatteOf(id);if(matte>=0){const Int32 slot=(id-AovMatteBase)%4;out=slot?GeData(Int32(matte*3+slot)):GeData(false);return true;}}
  if(id==File){out=GeData(Filename());return true;}
  if(id==Format){out=GeData(Int32(FILTER_PNG));return true;}
@@ -260,6 +261,7 @@ Bool Enabling(const BaseContainer& b,Int32 key) {
  if(key==AovFile||key==AovOverwrite)return false; // retired custom AOV file settings
  {const Int32 pass=PassOf(key);if(pass>=0)return aovOn;}
  if(key==AovLightGroups)return aovOn;
+ if(key==AovLightRemainder)return aovOn&&b.GetBool(AovLightGroups,false);
  if(key==AovRefreshLayers)return aovOn&&b.GetBool(AovLightGroups,false);
  {const Int32 matte=MatteOf(key);if(matte>=0)return aovOn&&((key-AovMatteBase)%4==0||b.GetBool(MatteId(UInt(matte),0),false));}
  const Bool zOn=aovOn&&PassOutput(b,0)!=PassOff;

@@ -291,6 +291,11 @@ class FrameOutput final : public ccl::OutputDriver {
         if(!tile.get_pass_pixels(name,3,plane.data())){if(final){job.fail("Light Group pass unavailable: "+name);return false;}continue;}
         if(!store(base+g,plane.data()))return false;
       }
+      if(job.extra.remainder){
+        std::vector<float> plane(count*3);
+        if(tile.get_pass_pixels(xp::RemainderPassName(),3,plane.data())){if(!store(base+job.extra.groups,plane.data()))return false;}
+        else if(final){job.fail("Light Group Remainder pass unavailable");return false;}
+      }
       if(job.extra.mattes){
         std::vector<std::vector<float>> ranks(cinecycles::extra::kCryptoLayers,std::vector<float>(count*4));
         bool ok=true;
@@ -299,7 +304,7 @@ class FrameOutput final : public ccl::OutputDriver {
         else{
           std::vector<std::vector<float>> mattes;
           xp::ResolveMattes(job.extra,job.matte_lookup,ranks,count,mattes);
-          for(unsigned m=0;m<job.extra.mattes;++m)if(!store(base+job.extra.groups+m,mattes[m].data()))return false;
+          for(unsigned m=0;m<job.extra.mattes;++m)if(!store(base+cinecycles::extra::ColorPlanes(job.extra)+m,mattes[m].data()))return false;
         }
       }
     }
@@ -519,6 +524,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     {
       // Puzzle Mattes: Cryptomatte object ids of this revision's objects -> Pass Index.
       const ccl::thread_scoped_lock scene_lock(session.scene->mutex);
+      cinecycles::worker::extra_passes::ApplyRemainder(*session.scene,job.extra);
       cinecycles::worker::extra_passes::BuildLookup(*session.scene,job.extra,job.matte_lookup);
     }
     session.set_output_driver(ccl::make_unique<FrameOutput>(job, width, height));

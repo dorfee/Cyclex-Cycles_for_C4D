@@ -1534,6 +1534,7 @@ struct IncrementalScene
         Word(delta::Particle,root.id,f::Rays,props.rays) iferr_return;
         Word(delta::Particle,root.id,f::Holdout,props.holdout ? 1 : 0) iferr_return;
         Word(delta::Particle,root.id,f::PassId,props.passId) iferr_return;
+        Word(delta::Particle,root.id,f::LightGroup,props.lightGroup) iferr_return;
         UChar terminator[8];
         PutFloat(terminator,props.terminatorGeometry); PutFloat(terminator+4,props.terminatorShading);
         Add({root.id,delta::Particle,f::Terminator},terminator,sizeof(terminator)) iferr_return;
@@ -2444,7 +2445,7 @@ struct IncrementalScene
   if(!offline&&iprPasses&&!haveIprPasses){UChar mask[8];delta::W32(mask,UInt32(iprPasses&0xffffffffu));delta::W32(mask+4,UInt32(iprPasses>>32));
    Add({1,delta::Settings,render::kIprPassesField},mask,sizeof(mask)) iferr_return;haveIprPasses=true;}
   // Light Group / Puzzle Matte planes (IPR and local Final): fixed with the session like the AOV mask.
-  if(!extra::Empty(extraSpec)&&!haveExtraSpec){UChar spec[12+4*extra::kMaxLightGroups+12*extra::kMaxMattes];const UInt32 n=extra::Bytes(extraSpec);
+  if(!extra::Empty(extraSpec)&&!haveExtraSpec){UChar spec[16+4*extra::kMaxLightGroups+12*extra::kMaxMattes];const UInt32 n=extra::Bytes(extraSpec);
    if(!extra::Encode(extraSpec,spec,n))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid Light Group / Puzzle Matte pass set"_s);
    Add({1,delta::Settings,extra::kField},spec,n) iferr_return;haveExtraSpec=true;}
   return maxon::OK;

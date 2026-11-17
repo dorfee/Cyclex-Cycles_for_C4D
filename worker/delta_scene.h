@@ -1225,7 +1225,7 @@ struct DeltaScene
             for (unsigned i = 0; i < count; ++i) pc->get_shader()[i] = 0;
         if (geometryChanged) { pc->tag_update(&scene, topology); ++pointcloudUploads; }
         bool objectChanged = created;
-        for (unsigned field : {f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator})
+        for (unsigned field : {f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator, f::LightGroup})
             objectChanged = objectChanged || Changed(previous, model, d::Particle, id, field);
         if (objectChanged)
         {
@@ -1234,6 +1234,8 @@ struct DeltaScene
                 RayVisibility(d::R32(Data(model, d::Particle, id, f::Rays))) : 0);
             object->set_use_holdout(d::R32(Data(model, d::Particle, id, f::Holdout)) != 0);
             object->set_pass_id(int(d::R32(Data(model, d::Particle, id, f::PassId))));
+            {const auto *group = model.Get(d::Particle, id, f::LightGroup);
+             object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(group ? d::R32(group->data()) : 0)));}
             const auto *terminator = Data(model, d::Particle, id, f::Terminator);
             object->set_shadow_terminator_geometry_offset(d::RF(terminator));
             object->set_shadow_terminator_shading_offset(d::RF(terminator+4));

@@ -194,6 +194,7 @@ maxon::Result<void> VolumeFields(Root& root,BaseObject* object,const Inherited& 
  UChar props[16];delta::W32(props,inheritance.visible&&!inheritance.layerExcluded&&!state.excluded?1:0);
  delta::W32(props+4,state.rays);delta::W32(props+8,state.holdout?1:0);delta::W32(props+12,state.passId);
  Add({root.id,delta::Volumes,f::Properties},props,16) iferr_return;
+ Word(delta::Volumes,root.id,extra::kGeometryField,state.lightGroup) iferr_return;
  Add({root.id,delta::Volumes,f::Settings},volumeSettings,16) iferr_return;
  Word(delta::Volumes,root.id,0,1) iferr_return;root.volumeKnown=true;root.volumeMaterial=material;
  return maxon::OK;

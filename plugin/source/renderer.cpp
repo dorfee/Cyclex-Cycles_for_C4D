@@ -190,7 +190,7 @@ public:
           const cinema::Int32 changed=(*post->descid)[0].id;
           const cinema::Int32 pass=cinecycles::save_here::PassOf(changed);
           const cinema::Int32 matte=cinecycles::save_here::MatteOf(changed);
-          if(changed==cinecycles::save_here::AovMode||changed==cinecycles::save_here::AovLightGroups||(matte>=0&&changed==cinecycles::save_here::MatteId(cinema::UInt(matte),0))||(pass>=0&&(changed==cinecycles::save_here::PassNameId(cinema::UInt(pass))||changed==cinecycles::save_here::PassEnabledId(cinema::UInt(pass)))))
+          if(changed==cinecycles::save_here::AovMode||changed==cinecycles::save_here::AovLightGroups||changed==cinecycles::save_here::AovLightRemainder||(matte>=0&&changed==cinecycles::save_here::MatteId(cinema::UInt(matte),0))||(pass>=0&&(changed==cinecycles::save_here::PassNameId(cinema::UInt(pass))||changed==cinecycles::save_here::PassEnabledId(cinema::UInt(pass)))))
             if(!cinecycles::save_here::SyncMultiPass(static_cast<cinema::BaseVideoPost*>(node)))
               cinecycles::FeedbackDeferred(cinecycles::FeedbackLevel::Error,"render.aov_sync"_s,"Cannot allocate native AOV entries. Change the AOV setting again to retry."_s);
         }

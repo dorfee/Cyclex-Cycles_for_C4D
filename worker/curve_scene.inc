@@ -110,11 +110,12 @@ void Curves(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d::
   ccl::array<ccl::Node*> shaders;shaders.push_back_slow(shader);shader->tag_used(&scene);
   h.hair->set_used_shaders(shaders);h.hair->tag_update(&scene,false);
  }
- if(created||Changed(previous,model,d::Curves,id,f::Transform)||Changed(previous,model,d::Curves,id,f::Properties)) {
+ if(created||Changed(previous,model,d::Curves,id,f::Transform)||Changed(previous,model,d::Curves,id,f::Properties)||Changed(previous,model,d::Curves,id,cinecycles::extra::kGeometryField)) {
   const auto* props=Data(model,d::Curves,id,f::Properties);
   h.object->set_tfm(Tfm(Data(model,d::Curves,id,f::Transform)));
   h.object->set_visibility(d::R32(props)?RayVisibility(d::R32(props+4)):0);
   h.object->set_use_holdout(d::R32(props+8)!=0);h.object->set_pass_id(int(d::R32(props+12)));
+  {const auto* group=model.Get(d::Curves,id,cinecycles::extra::kGeometryField);h.object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(group?d::R32(group->data()):0)));}
   h.object->tag_update(&scene);
  }
 }

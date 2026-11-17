@@ -26,7 +26,7 @@ constexpr Int32 Save=5000,File=5001,Format=5002,Depth=5003,Alpha=5004,Straight=5
  AovPassBase=5300,
  // Light Groups (one Combined pass per Light Group name found in Cyclex tags) and
  // Puzzle Mattes (slot k: AovMatteBase + 4*k + {0 enabled, 1 Red, 2 Green, 3 Blue Pass Index}).
- AovLightGroups=5560,AovMatteBase=5561,AovRefreshLayers=5594,
+ AovLightGroups=5560,AovMatteBase=5561,AovLightRemainder=5593,AovRefreshLayers=5594,
  // Description-only sub-category groups (filters) of the Save Here and AOV tabs.
  GroupFile=5800,GroupAlpha=5801,GroupColor=5802,GroupAov=5803,GroupInfo=5804,GroupAovMain=5805,GroupAovZ=5806,
  GroupAovLightGroups=5807,GroupAovMattes=5808,
@@ -88,6 +88,7 @@ inline Int32 LightGroupBufferId(UInt32 hash){return Int32(0x01000000u|(hash&0x00
 inline Bool IsExtraBufferId(Int32 id){return (id>=MatteBufferId(0)&&id<MatteBufferId(kMatteSlots))||(UInt32(id)&0xFF000000u)==0x01000000u;}
 inline String MatteName(UInt k){return String("PuzzleMatte")+String::UIntToString(k+1);}
 inline String LightGroupLayerName(const String& group){return String("LG_")+group;}
+constexpr UInt32 kRemainderHash=0; // buffer key of the Remainder layer (real group hashes are never 0)
 // Native layer label.
 inline String PassLabel(UInt i){return String(aov::Label(unsigned(i)));}
 // Name passed to Cinema Multi-Pass: the user's string, or the short default label if empty.
@@ -131,7 +132,7 @@ inline void Init(BaseContainer& b){
  b.SetInt32(AovMode,AovDisabled);b.SetFilename(AovFile,Filename(String("$prj_AOV")));b.SetBool(AovOverwrite,false);
  b.SetBool(AovMultiPart,false);b.SetBool(AovAutoCrop,false);b.SetInt32(AovCompression,0);b.SetInt32(AovStorage,0);
  for(UInt i=0;i<aov::kCount;++i)if(aov::Connected(unsigned(i))){b.SetString(PassNameId(i),PassShort(i));b.SetBool(PassEnabledId(i),false);}
- b.SetBool(AovLightGroups,false);
+ b.SetBool(AovLightGroups,false);b.SetBool(AovLightRemainder,false);
  for(UInt k=0;k<kMatteSlots;++k){b.SetBool(MatteId(k,0),false);for(UInt c=0;c<3;++c)b.SetInt32(MatteId(k,1+c),Int32(k*3+c+1));}
 }
 // Legacy beauty writer only. AOV pixels and files belong to Cinema's native pipeline.

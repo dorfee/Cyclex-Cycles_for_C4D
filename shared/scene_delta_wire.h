@@ -21,7 +21,7 @@ enum Field : unsigned
 {
     Present = 0, Position = 1, Radius = 2, Count = 3, Material = 4, Color = 5,
     Transform = 6, Visible = 7, Rays = 8, Holdout = 9, Mode = 10,
-    RadiusScale = 11, Version = 12, PassId = 13, Terminator = 14
+    RadiusScale = 11, Version = 12, PassId = 13, Terminator = 14, LightGroup = 15
 };
 inline bool SupportedMode(unsigned mode) { return mode <= 1; }
 }
@@ -112,6 +112,7 @@ ScalarSize(unsigned kind, unsigned field)
 {
 	if (field == 0)
 		return kind >= Object && kind <= Volumes ? 4 : 0;
+ if((kind==Curves||kind==Volumes)&&field==16)return 4; // extra::kGeometryField, light group hash
  if(kind==Curves)return field==curves::Material?8:(field==curves::Transform?48:(field==curves::Properties?16:0));
  if(kind==Volumes)return field==volumes::Material?8:(field==volumes::Transform?48:((field==volumes::Properties||field==volumes::Settings)?16:0));
 	if (kind == Object)
@@ -125,7 +126,7 @@ ScalarSize(unsigned kind, unsigned field)
 	if (kind == Particle)
         return field == particle::Material ? 8 : (field == particle::Transform ? 48 :
             (field == particle::Terminator ? 8 :
-            ((field == particle::Count || (field >= particle::Visible && field <= particle::PassId)) ? 4 : 0)));
+            ((field == particle::Count || field == particle::LightGroup || (field >= particle::Visible && field <= particle::PassId)) ? 4 : 0)));
 	if (kind == Settings)
 		return field == 1 ? 4 : 0; // Clay override, authored materials retained.
 	return 0;
@@ -141,6 +142,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
  if(key.kind==Volumes) // Same Material/Transform/Properties layout as Curves.
   return ValidScalar({key.id,Curves,key.field},p,n);
  if(key.kind==Curves) {
+  if(key.field==16)return true; // light group hash
   if(key.field==curves::Material)return R64(p)!=0;
   if(key.field==curves::Transform)return ValidScalar({key.id,Object,1},p,n);
   if(key.field==curves::Properties)return R32(p)<=1&&R32(p+4)<=63&&R32(p+8)<=1&&R32(p+12)<=32767;
@@ -182,6 +184,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
             case particle::RadiusScale: return Finite(RF(p)) && RF(p) >= 0.001f && RF(p) <= 100;
             case particle::Version: return R32(p) == particle::kVersion;
             case particle::PassId: return R32(p) <= 32767;
+            case particle::LightGroup: return true;
             case particle::Terminator:
                 return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1 &&
                     Finite(RF(p+4)) && RF(p+4) >= 0 && RF(p+4) <= 1;

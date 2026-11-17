@@ -1558,7 +1558,7 @@ class PreviewDialog final : public GeDialog
 		const Bool planes = self._pendingPlanesValid && self._pendingPlanesW == width && self._pendingPlanesH == height;
 		self._pendingPlanesValid = false;
 		return self._prepare.Submit(pixels, info, planes ? self._pendingPlanes.GetFirst() : nullptr, planes ? self._aovMask : 0,
-			planes ? extra::Planes(self._extraLayout.spec) : 0u, self._extraLayout.spec.groups);
+			planes ? extra::Planes(self._extraLayout.spec) : 0u, extra::ColorPlanes(self._extraLayout.spec));
 	}
 	// Transport thread: worker frame format 3 delivers the AOV planes of _aovMask before the RGBA callback.
 	static bool AovPlanes(void *context, const float *planes, unsigned width, unsigned height)

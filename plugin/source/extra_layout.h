@@ -53,6 +53,12 @@ inline maxon::Result<void> BuildExtra(const BaseContainer& b,BaseDocument* doc,E
    out.layers.Append(LightGroupLayerName(names[i])) iferr_return;
    out.buffers.Append(LightGroupBufferId(hashes[i])) iferr_return;
   }
+  if(b.GetBool(AovLightRemainder,false)){
+   out.spec.remainder=1;
+   out.labels.Append(String("Light Group: (Remainder)")) iferr_return;
+   out.layers.Append(LightGroupLayerName(String("Remainder"))) iferr_return;
+   out.buffers.Append(LightGroupBufferId(kRemainderHash)) iferr_return;
+  }
  }
  for(UInt k=0;k<kMatteSlots;++k){
   if(!MatteOn(b,k))continue;

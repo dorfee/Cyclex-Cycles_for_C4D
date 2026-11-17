@@ -4,6 +4,7 @@
 // Cycles Cryptomatte Object ranks: R/G/B = summed coverage of the objects whose Pass Index
 // equals the matte's R/G/B ID. Reuses Cycles' own object name hash (scene/object.cpp).
 #include "shared/extra_passes.h"
+#include "scene/background.h"
 #include "scene/film.h"
 #include "scene/object.h"
 #include "scene/pass.h"
@@ -26,6 +27,9 @@ inline std::string LightGroupName(unsigned hash)
   return text;
 }
 inline std::string LightGroupPassName(unsigned hash) { return "cx_" + LightGroupName(hash); }
+// Remainder: every emitter (object, light, World) without a light group.
+constexpr const char* kRemainder = "lg_rest";
+inline std::string RemainderPassName() { return std::string("cx_") + kRemainder; }
 inline std::string CryptoPassName(unsigned layer)
 {
   char text[32];
@@ -48,6 +52,13 @@ inline void CreatePasses(ccl::Scene& scene, const x::Spec& spec)
     pass->set_lightgroup(ccl::ustring(LightGroupName(spec.group[i])));
     pass->set_mode(ccl::PassMode::NOISY);
   }
+  if (spec.remainder) {
+    auto* pass = scene.create_node<ccl::Pass>();
+    pass->set_name(ccl::ustring(RemainderPassName()));
+    pass->set_type(ccl::PASS_COMBINED);
+    pass->set_lightgroup(ccl::ustring(kRemainder));
+    pass->set_mode(ccl::PassMode::NOISY);
+  }
   if (spec.mattes) {
     scene.film->set_cryptomatte_passes(ccl::CRYPT_OBJECT);
     scene.film->set_cryptomatte_depth(int(x::kCryptoLayers));
@@ -58,6 +69,15 @@ inline void CreatePasses(ccl::Scene& scene, const x::Spec& spec)
       pass->set_mode(ccl::PassMode::NOISY);
     }
   }
+}
+// After each sync: objects and World without a group join the Remainder group (if requested).
+inline void ApplyRemainder(ccl::Scene& scene, const x::Spec& spec)
+{
+  if (!spec.remainder) return;
+  const ccl::ustring rest(kRemainder);
+  for (ccl::Object* object : scene.objects)
+    if (object->get_lightgroup().empty()) { object->set_lightgroup(rest); object->tag_update(&scene); }
+  if (scene.background->get_lightgroup().empty()) { scene.background->set_lightgroup(rest); scene.background->tag_update(&scene); }
 }
 // Cryptomatte object id bits -> Pass Index, rebuilt after each scene sync (before rendering).
 using MatteLookup = std::unordered_map<std::uint32_t, unsigned>;
