@@ -210,6 +210,45 @@ struct DeltaScene
 			v[i] = d::RF(p + i * 4);
 		return Matrix(v);
 	}
+	// Motion samples (shared/motion_wire.h): N matrices in Cycles motion_time order, or empty.
+	static ccl::array<ccl::Transform> MotionTfm(const d::Model& m, unsigned kind, d::U64 id, unsigned field,
+		const ccl::Transform& post = ccl::transform_identity())
+	{
+		ccl::array<ccl::Transform> motion;
+		const auto *v = m.Get(kind, id, field);
+		if (!v || !cinecycles::motion::ValidTransforms(v->data(), unsigned(v->size()))) return motion;
+		const unsigned samples = unsigned(v->size()) / 48;
+		motion.resize(samples);
+		for (unsigned k = 0; k < samples; ++k) motion[k] = Tfm(v->data() + k * 48) * post;
+		return motion;
+	}
+	// Mesh field 4: per-sample point positions -> Cycles position motion steps (centre = step 0).
+	static void ApplyDeformation(ccl::Scene& scene, ccl::Mesh& mesh, const d::Model& m, d::U64 id, unsigned points)
+	{
+		const auto *v = m.Get(d::Mesh, id, cinecycles::motion::kMeshField);
+		ccl::Attribute *position = mesh.attributes.find(ccl::ATTR_STD_POSITION);
+		const bool valid = v && position && cinecycles::motion::ValidMesh(v->data(), unsigned(v->size())) &&
+			d::R32(v->data() + 8) == points;
+		if (!valid)
+		{
+			if (position && position->has_motion()) { position->remove_motion(); mesh.tag_update(&scene, true); }
+			mesh.set_use_motion_blur(false);
+			return;
+		}
+		const unsigned samples = d::R32(v->data() + 4), centre = samples / 2;
+		mesh.set_motion_steps(samples);
+		mesh.set_use_motion_blur(true);
+		position->add_motion(&mesh);
+		for (unsigned k = 0, step = 1; k < samples; ++k)
+		{
+			if (k == centre) continue;
+			auto *dst = position->data_for_write<ccl::packed_float3>(int(step++));
+			const unsigned char *src = v->data() + cinecycles::motion::kHeader + size_t(k) * points * 12;
+			for (unsigned i = 0; i < points; ++i) dst[i] = Vec(src + size_t(i) * 12);
+		}
+		position->modified = true;
+		mesh.tag_update(&scene, true);
+	}
 	static unsigned ObjectWord(const d::Model& m, d::U64 id, unsigned field, unsigned fallback = 0)
 	{
 		const auto *v = m.Get(d::Object, id, field);
@@ -1038,6 +1077,8 @@ struct DeltaScene
 			++meshUploads;
 			clayChanged = true; // Binding ranges may have changed independently of topology.
 		}
+		if (meshChanged || Changed(previous, model, d::Mesh, id, cinecycles::motion::kMeshField))
+			ApplyDeformation(scene, *h.mesh, model, id, points);
 		if (meshChanged)
 			InvalidateTangents(h);
 		const auto *uv = model.Get(d::Mesh, id, d::kUvField);
@@ -1122,6 +1163,11 @@ struct DeltaScene
 			h.object->set_tfm(Tfm(Data(model, d::Object, id, 1)));
 			objectChanged = true;
 			++transformUpdates;
+		}
+		if (created || Changed(previous, model, d::Object, id, cinecycles::motion::kObjectField))
+		{
+			h.object->set_motion(MotionTfm(model, d::Object, id, cinecycles::motion::kObjectField));
+			objectChanged = true;
 		}
 		bool propertiesChanged = created;
 		for (unsigned field = 2; field <= cinecycles::extra::kObjectField; ++field)
@@ -1225,11 +1271,12 @@ struct DeltaScene
             for (unsigned i = 0; i < count; ++i) pc->get_shader()[i] = 0;
         if (geometryChanged) { pc->tag_update(&scene, topology); ++pointcloudUploads; }
         bool objectChanged = created;
-        for (unsigned field : {f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator, f::LightGroup})
+        for (unsigned field : {f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator, f::LightGroup, cinecycles::motion::kParticleField})
             objectChanged = objectChanged || Changed(previous, model, d::Particle, id, field);
         if (objectChanged)
         {
             object->set_tfm(Tfm(Data(model, d::Particle, id, f::Transform)));
+            object->set_motion(MotionTfm(model, d::Particle, id, cinecycles::motion::kParticleField));
             object->set_visibility(d::R32(Data(model, d::Particle, id, f::Visible)) ?
                 RayVisibility(d::R32(Data(model, d::Particle, id, f::Rays))) : 0);
             object->set_use_holdout(d::R32(Data(model, d::Particle, id, f::Holdout)) != 0);
@@ -1327,6 +1374,8 @@ struct DeltaScene
 			}
 		if (Changed(previous, model, d::Camera, 1, 1))
 			scene.camera->set_matrix(Tfm(Data(model, d::Camera, 1, 1)));
+		if (Changed(previous, model, d::Camera, 1, cinecycles::motion::kCameraField))
+			scene.camera->set_motion(MotionTfm(model, d::Camera, 1, cinecycles::motion::kCameraField));
 		if (Changed(previous, model, d::Camera, 1, 2))
 			scene.camera->set_fov(d::RF(Data(model, d::Camera, 1, 2)));
 		if (Changed(previous, model, d::Camera, 1, 3))

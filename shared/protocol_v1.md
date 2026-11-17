@@ -29,6 +29,7 @@ Epoch/base/scene/render revision и SceneApplied ACK реально исполь
 определения MessageType не доказывает поддержку конкретного entry point/backend.
 Transport код — core/worker_client.h и worker/main.cpp; MaterialDesc/RenderSettings/
 LightDesc/ParticleSetDesc имеют собственные shared contracts/capability checks.
+Motion: Object 9, Particle 16, Curves/Volumes 17, Camera 7 (N×48 матриц), Mesh 4 (точки сэмплов), `motion_wire.h`.
 Light Groups / Puzzle Matte: Settings field 5 (`extra_passes.h`), Object field 8 и Light field 16
 (хеш имени группы); плоскости формата 3 после AOV, требуют kDepthFeature.
 Mapped scene имеет отдельный лимит256MiB, его нельзя путать с control payload.

@@ -42,9 +42,9 @@ inline constexpr Definition catalog[]={
 inline constexpr unsigned kCount=sizeof(catalog)/sizeof(catalog[0]);
 static_assert(kCount<=64,"Pass masks are 64-bit");
 // Passes the worker can extract today with plain Cycles pass transport (no extra scene export):
-// depth..ao (0-16), volume direct/indirect (25-26), denoising albedo/normal (27-28).
+// depth..ao (0-16), motion vector (20, needs motion samples), volume direct/indirect (25-26), denoising albedo/normal (27-28).
 // Each index is a bit of render::Job::passes and of the final frame layout (format 3).
-inline constexpr bool Connected(unsigned i) { return i<=16||i==25||i==26||i==27||i==28; }
+inline constexpr bool Connected(unsigned i) { return i<=16||i==20||i==25||i==26||i==27||i==28; }
 inline constexpr bool ExportAvailable(unsigned i) { return i<kCount&&Connected(i); }
 inline constexpr unsigned long long ConnectedMask() {
  unsigned long long m=0;for(unsigned i=0;i<kCount;++i)if(Connected(i))m|=1ull<<i;return m;
@@ -54,14 +54,14 @@ inline constexpr unsigned Channels(unsigned long long mask) {
  unsigned c=0;for(unsigned i=0;i<kCount;++i)if(mask&(1ull<<i))c+=catalog[i].channels;return c;
 }
 // Technical passes (no colour management, raw values); the rest are linear colour.
-inline constexpr bool Data(unsigned i) { return i<=4||i==27||i==28; }
+inline constexpr bool Data(unsigned i) { return i<=4||i==20||i==27||i==28; }
 // UI names (Cinema Multi-Pass layer and file suffix use the same text).
 inline constexpr const char* Label(unsigned i) {
  constexpr const char* labels[]={"Z","Position","Normal","Roughness","UV","Diffuse Color","Diffuse Direct","Diffuse Indirect",
   "Glossy Color","Glossy Direct","Glossy Indirect","Transmission Color","Transmission Direct","Transmission Indirect",
   "Emission","Background","AO"};
  if(i<sizeof(labels)/sizeof(labels[0]))return labels[i];
- if(i==25)return "Volume Direct";if(i==26)return "Volume Indirect";if(i==27)return "Denoising Albedo";if(i==28)return "Denoising Normal";
+ if(i==20)return "Motion Vector";if(i==25)return "Volume Direct";if(i==26)return "Volume Indirect";if(i==27)return "Denoising Albedo";if(i==28)return "Denoising Normal";
  return i<kCount?catalog[i].name:"";
 }
 // Short default Multi-Pass layer names (the user can rename them in the AOV tab).
@@ -69,7 +69,7 @@ inline constexpr const char* ShortLabel(unsigned i) {
  constexpr const char* labels[]={"Z","Pos","N","Rough","UV","DiffCol","DiffDir","DiffInd",
   "GlossCol","GlossDir","GlossInd","TransCol","TransDir","TransInd","Emi","BG","AO"};
  if(i<sizeof(labels)/sizeof(labels[0]))return labels[i];
- if(i==25)return "VolDir";if(i==26)return "VolInd";if(i==27)return "DnAlbedo";if(i==28)return "DnN";
+ if(i==20)return "Vector";if(i==25)return "VolDir";if(i==26)return "VolInd";if(i==27)return "DnAlbedo";if(i==28)return "DnN";
  return i<kCount?catalog[i].name:"";
 }
 }

@@ -29,9 +29,11 @@ STRINGTABLE tccobject
  CC_OBJECT_OVERRIDE_LIGHTGROUP "Override Light Group";
  CC_OBJECT_LIGHT_GROUP "Light Group Name (emission + child lights)";
  CC_OBJECT_GROUP_MOTION "Motion Blur";
- CC_OBJECT_OVERRIDE_MOTION "[X] Override Motion Blur";
+ CC_OBJECT_OVERRIDE_MOTION "Override Motion Blur";
+ CC_OBJECT_MOTION_TRANSFORM "Transform Motion Blur";
+ CC_OBJECT_MOTION_DEFORM "Deformation Motion Blur";
  CC_OBJECT_RESOURCE_OBJECT_DEFORMATION "[X] Deformation Motion Blur";
- CC_OBJECT_RESOURCE_OBJECT_MOTION_STEPS "[X] Motion Steps";
+ CC_OBJECT_RESOURCE_OBJECT_MOTION_STEPS "[X] Motion Steps (per object; Render Settings steps apply)";
  CC_OBJECT_GROUP_EXCLUSION "Exclusion";
  CC_OBJECT_OVERRIDE_EXCLUSION "Override Exclusion";
  CC_OBJECT_EXCLUDE "Exclude from Cycles";

@@ -19,6 +19,7 @@ maxon::Result<void> CurveObjectFields(Root& root,BaseObject* object,const Inheri
  UChar props[16];delta::W32(props,inheritance.visible&&!inheritance.layerExcluded&&!state.excluded?1:0);
  delta::W32(props+4,state.rays);delta::W32(props+8,state.holdout?1:0);delta::W32(props+12,state.passId);
  Add({root.id,delta::Curves,delta::curves::Properties},props,16) iferr_return;
+ if(offline){motionFlags.Insert(root.id,state.motionTransform?1u:0u) iferr_return;}
  return Word(delta::Curves,root.id,extra::kGeometryField,state.lightGroup);
 }
 // Splines and Hair always enter the curve path (the tag decides ON/OFF). A generator (Cloner,

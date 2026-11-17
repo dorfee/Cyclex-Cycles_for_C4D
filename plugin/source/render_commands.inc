@@ -45,6 +45,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  };
  for(Int32 i=0;i<7;++i)if(!addGroup(tabs[i],String(tabNames[i]),ConstDescIDLevel(0),true))return false;
  const auto tabFor=[](render::Field f)->Int32 {
+  if(f>=render::MotionBlur)return 3; // Film > Motion Blur (Blender: Render Properties > Motion Blur)
   if(f>=render::VolumeBounce)return 1; // Light Paths > Volumes (Blender: Light Paths + Volumes panels)
   if(f<=render::SubsetLength)return 0;
   if(f<=render::AoAdditive)return 1;
@@ -70,9 +71,11 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(d.type==render::F){p.SetFloat(DESC_MIN,d.minimum);p.SetFloat(DESC_MAX,d.maximum);p.SetFloat(DESC_STEP,.01);p.SetFloat(DESC_DEFAULT,d.initial);}
   else if(d.type==render::B)p.SetBool(DESC_DEFAULT,d.initial!=0);
   else{p.SetInt32(DESC_MIN,Int32(d.minimum));p.SetInt32(DESC_MAX,Int32(d.maximum));p.SetInt32(DESC_STEP,1);p.SetInt32(DESC_DEFAULT,field==render::Samples?(ipr?1024:4096):Int32(d.initial));}
-  if(field==render::Pattern||field==render::Filter||field==render::DenoiseInputs){
+  if(field==render::Pattern||field==render::Filter||field==render::DenoiseInputs||field==render::MotionPosition||field==render::RollingShutter){
    BaseContainer cycle;
    if(field==render::Pattern){cycle.SetString(0,"Sobol Burley"_s);cycle.SetString(1,"Tabulated Sobol"_s);cycle.SetString(2,"Blue Noise Pure"_s);cycle.SetString(3,"Blue Noise First"_s);cycle.SetString(4,"Blue Noise Round"_s);}
+   else if(field==render::MotionPosition){cycle.SetString(0,"Start on Frame"_s);cycle.SetString(1,"Center on Frame"_s);cycle.SetString(2,"End on Frame"_s);}
+   else if(field==render::RollingShutter){cycle.SetString(0,"None"_s);cycle.SetString(1,"Top-Bottom"_s);}
    else if(field==render::Filter){cycle.SetString(0,"Box"_s);cycle.SetString(1,"Gaussian"_s);cycle.SetString(2,"Blackman-Harris"_s);}
    else{cycle.SetString(0,"Color"_s);cycle.SetString(1,"Color + Albedo"_s);cycle.SetString(2,"Color + Albedo + Normal"_s);}
    p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);
@@ -174,7 +177,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(!desc->SetParameter(RenderDescId(CC_DEVICE,DTYPE_LONG),p,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;
  }
  for(unsigned i=0;i<2;++i){BaseContainer p=GetCustomDataTypeDefault(DTYPE_BUTTON);p.SetString(DESC_NAME,i?"Team Render..."_s:"Cyclex Advanced Render..."_s);if(!desc->SetParameter(RenderDescId(i?kTeamButton:kAdvancedButton,DTYPE_BUTTON),p,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;}
- BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,"[X] Stereo, user Multi-Pass, OIDN, motion blur, guiding and new volume/geometry pipelines. No automatic mode substitution."_s);
+ BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,"[X] Stereo, user Multi-Pass, OIDN, guiding and new volume/geometry pipelines. No automatic mode substitution."_s);
  if(!desc->SetParameter(RenderDescId(kUnsupportedText,DTYPE_STATICTEXT),info,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;
  flags|=DESCFLAGS_DESC::LOADED;return true;
 }

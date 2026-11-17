@@ -74,7 +74,9 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		return fail("Object properties not negotiated");
 	if (!allowParticle && key.kind == Particle)
 		return fail("Particle fields not negotiated");
-        if(key.kind==Light && (key.field>=lighting::kField || (key.field==4 && n==4 && R32(p+cursor)>2)))
+        if(motion::IsField(key.kind,key.field))
+        {if(!motion::Valid(key.kind,p+cursor,n))return fail("Invalid motion samples");}
+        else if(key.kind==Light && (key.field>=lighting::kField || (key.field==4 && n==4 && R32(p+cursor)>2)))
         {
             if(!allowLights)return fail("LightDesc v1 not negotiated");
             if(key.field==lighting::kField){if(!lighting::Valid(p+cursor,n))return fail("Invalid LightDesc v1");}

@@ -110,6 +110,8 @@ public:
      if(p>=CC_OBJECT_RAY_CAMERA && p<=CC_OBJECT_RAY_SHADOW)value=GeData(Bool(state.rays&(1u<<(p-CC_OBJECT_RAY_CAMERA))));
      else if(p==CC_OBJECT_HOLDOUT)value=GeData(Bool(state.holdout));
      else if(p==CC_OBJECT_PASS_ID)value=GeData(Int32(state.passId));
+     else if(p==CC_OBJECT_MOTION_TRANSFORM)value=GeData(Bool(state.motionTransform));
+     else if(p==CC_OBJECT_MOTION_DEFORM)value=GeData(Bool(state.motionDeform));
      else if(p==CC_OBJECT_LIGHT_GROUP)value=GeData(ResolveLightGroupName(const_cast<BaseObject*>(tag->GetObject())));
      else if(p==CC_OBJECT_EXCLUDE)value=GeData(Bool(state.excluded));
      else if(p==CC_OBJECT_TERMINATOR_GEOMETRY)value=GeData(Float(state.terminatorGeometry));
@@ -134,7 +136,7 @@ public:
    auto *tag=static_cast<BaseTag*>(node);
    const Int32 p=id[0].id;
    if(tag->GetType()==kCinecyclesObjectTagId &&
-      (p==CC_OBJECT_OVERRIDE_VISIBILITY || p==CC_OBJECT_OVERRIDE_MATTE || p==CC_OBJECT_OVERRIDE_GEOMETRY || p==CC_OBJECT_OVERRIDE_ID || p==CC_OBJECT_OVERRIDE_EXCLUSION || p==CC_OBJECT_OVERRIDE_LIGHTGROUP) && value.GetBool())
+      (p==CC_OBJECT_OVERRIDE_VISIBILITY || p==CC_OBJECT_OVERRIDE_MATTE || p==CC_OBJECT_OVERRIDE_GEOMETRY || p==CC_OBJECT_OVERRIDE_ID || p==CC_OBJECT_OVERRIDE_EXCLUSION || p==CC_OBJECT_OVERRIDE_LIGHTGROUP || p==CC_OBJECT_OVERRIDE_MOTION) && value.GetBool())
    {
     auto& d=tag->GetDataInstanceRef();
     // A missing marker identifies a saved tag: preserve all of its authored values.
@@ -146,6 +148,7 @@ public:
      if(p==CC_OBJECT_OVERRIDE_MATTE)d.SetBool(CC_OBJECT_HOLDOUT,state.holdout);
      if(p==CC_OBJECT_OVERRIDE_GEOMETRY){d.SetFloat(CC_OBJECT_TERMINATOR_GEOMETRY,state.terminatorGeometry);d.SetFloat(CC_OBJECT_TERMINATOR_SHADING,state.terminatorShading);}
      if(p==CC_OBJECT_OVERRIDE_ID)d.SetInt32(CC_OBJECT_PASS_ID,Int32(state.passId));
+     if(p==CC_OBJECT_OVERRIDE_MOTION){d.SetBool(CC_OBJECT_MOTION_TRANSFORM,state.motionTransform);d.SetBool(CC_OBJECT_MOTION_DEFORM,state.motionDeform);}
      if(p==CC_OBJECT_OVERRIDE_LIGHTGROUP)d.SetString(CC_OBJECT_LIGHT_GROUP,ResolveLightGroupName(const_cast<BaseObject*>(tag->GetObject())));
      if(p==CC_OBJECT_OVERRIDE_EXCLUSION)d.SetBool(CC_OBJECT_EXCLUDE,state.excluded);
      d.SetInt32(CC_OBJECT_SEEDED_GROUPS,d.GetInt32(CC_OBJECT_SEEDED_GROUPS)|bit);
@@ -196,7 +199,7 @@ public:
              const BaseObject* o=tag->GetObject();
              if(!(o->IsInstanceOf(Ovolume)||o->IsInstanceOf(Ovolumeset)||o->IsInstanceOf(Ovolumebuilder)||o->IsInstanceOf(Ovolumeloader)||o->IsInstanceOf(Ovolumefilter)||o->IsInstanceOf(Opyro)))return false;
             }
-            if (id[0].id == CC_OBJECT_OVERRIDE_MOTION || id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_ORDER ||
+            if (id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_ORDER ||
                 id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_COUNT) return false;
             if ((id[0].id == CC_OBJECT_OVERRIDE_PARTICLES || ObjectOverrideControl(id[0].id) == CC_OBJECT_OVERRIDE_PARTICLES) &&
                 tag->GetObject()->GetType() != Ofpgroup) return false;

@@ -146,6 +146,8 @@ struct IncrementalScene
  UChar renderSettingsBytes[render::kBytes]{}; Bool haveRenderSettings=false;
  UInt64 iprPasses=0; Bool haveIprPasses=false; // IPR AOV mask: published once with the first revision, fixed per session
  extra::Spec extraSpec; Bool haveExtraSpec=false; // Light Group / Puzzle Matte planes: published once, fixed per session
+ Bool motionCaptured=false;
+ maxon::HashMap<UInt64,UInt32> motionFlags; // Final only: entity id -> 1 transform blur, 2 deformation blur (Cyclex Object tag)
 	Int32 width = 0, height = 0;
 	UChar camera[kPreviewCameraBytes]{};
 	UInt64 cameraIdentity = 0;
@@ -1535,6 +1537,7 @@ struct IncrementalScene
         Word(delta::Particle,root.id,f::Holdout,props.holdout ? 1 : 0) iferr_return;
         Word(delta::Particle,root.id,f::PassId,props.passId) iferr_return;
         Word(delta::Particle,root.id,f::LightGroup,props.lightGroup) iferr_return;
+        if(offline){motionFlags.Insert(root.id,props.motionTransform?1u:0u) iferr_return;}
         UChar terminator[8];
         PutFloat(terminator,props.terminatorGeometry); PutFloat(terminator+4,props.terminatorShading);
         Add({root.id,delta::Particle,f::Terminator},terminator,sizeof(terminator)) iferr_return;
@@ -1797,6 +1800,7 @@ struct IncrementalScene
 		Word(delta::Object, surface->id, 4, props.holdout ? 1 : 0) iferr_return;
 		Word(delta::Object, surface->id, 5, props.passId) iferr_return;
 		Word(delta::Object, surface->id, extra::kObjectField, props.lightGroup) iferr_return; // emissive geometry light group
+		if (offline) { motionFlags.Insert(surface->id, (props.motionTransform ? 1u : 0u) | (props.motionDeform ? 2u : 0u)) iferr_return; }
 		UChar value[4];
 		PutFloat(value, props.terminatorGeometry);
 		Add({ surface->id, delta::Object, 6 }, value, 4) iferr_return;

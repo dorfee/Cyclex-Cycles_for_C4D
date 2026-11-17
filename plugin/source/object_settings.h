@@ -43,6 +43,7 @@ inline object_settings::Override ReadObjectOverride(const cinema::BaseContainer&
 	if (d.GetBool(CC_OBJECT_OVERRIDE_GEOMETRY)) o.groups |= Geometry;
 	if (d.GetBool(CC_OBJECT_OVERRIDE_ID)) o.groups |= ObjectId;
 	if (d.GetBool(CC_OBJECT_OVERRIDE_LIGHTGROUP)) o.groups |= LightGroup;
+	if (d.GetBool(CC_OBJECT_OVERRIDE_MOTION)) o.groups |= Motion;
 	if (d.GetBool(CC_OBJECT_OVERRIDE_EXCLUSION)) o.groups |= Exclusion;
 	o.values.rays = 0;
 	const int ids[] = { CC_OBJECT_RAY_CAMERA, CC_OBJECT_RAY_DIFFUSE, CC_OBJECT_RAY_GLOSSY,
@@ -52,6 +53,8 @@ inline object_settings::Override ReadObjectOverride(const cinema::BaseContainer&
 	o.values.excluded = d.GetBool(CC_OBJECT_EXCLUDE);
 	o.values.passId = unsigned(d.GetInt32(CC_OBJECT_PASS_ID));
 	o.values.lightGroup = LightGroupHash(d.GetString(CC_OBJECT_LIGHT_GROUP));
+	o.values.motionTransform = d.GetBool(CC_OBJECT_MOTION_TRANSFORM, true);
+	o.values.motionDeform = d.GetBool(CC_OBJECT_MOTION_DEFORM, true);
 	o.values.terminatorGeometry = float(d.GetFloat(CC_OBJECT_TERMINATOR_GEOMETRY, 0.1));
 	o.values.terminatorShading = float(d.GetFloat(CC_OBJECT_TERMINATOR_SHADING));
 	return o; // Disabled [X] IDs are intentionally never read.
@@ -89,6 +92,9 @@ inline void InitObjectTag(cinema::BaseContainer& d)
 	d.SetInt32(CC_OBJECT_PASS_ID, 0);
 	d.SetBool(CC_OBJECT_OVERRIDE_LIGHTGROUP, false);
 	d.SetString(CC_OBJECT_LIGHT_GROUP, cinema::String());
+	d.SetBool(CC_OBJECT_OVERRIDE_MOTION, false);
+	d.SetBool(CC_OBJECT_MOTION_TRANSFORM, true);
+	d.SetBool(CC_OBJECT_MOTION_DEFORM, true);
 	d.SetFloat(CC_OBJECT_TERMINATOR_GEOMETRY, 0.1);
 	d.SetFloat(CC_OBJECT_TERMINATOR_SHADING, 0);
 }
@@ -110,6 +116,7 @@ inline int ObjectOverrideControl(int parameter)
 	if (parameter == CC_OBJECT_TERMINATOR_GEOMETRY || parameter == CC_OBJECT_TERMINATOR_SHADING) return CC_OBJECT_OVERRIDE_GEOMETRY;
 	if (parameter == CC_OBJECT_PASS_ID) return CC_OBJECT_OVERRIDE_ID;
 	if (parameter == CC_OBJECT_LIGHT_GROUP) return CC_OBJECT_OVERRIDE_LIGHTGROUP;
+	if (parameter == CC_OBJECT_MOTION_TRANSFORM || parameter == CC_OBJECT_MOTION_DEFORM) return CC_OBJECT_OVERRIDE_MOTION;
     if (parameter == CC_OBJECT_PARTICLE_MODE || parameter == CC_OBJECT_PARTICLE_RADIUS_SCALE)
         return CC_OBJECT_OVERRIDE_PARTICLES;
 	if (parameter == CC_OBJECT_EXCLUDE) return CC_OBJECT_OVERRIDE_EXCLUSION;

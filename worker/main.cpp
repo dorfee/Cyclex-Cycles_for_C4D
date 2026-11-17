@@ -169,6 +169,7 @@ struct Job {
   // Light Group / Puzzle Matte planes (after the catalog planes, aov_buffers[aov_index.size()+p]).
   cinecycles::extra::Spec extra,extra_created;
   cinecycles::worker::extra_passes::MatteLookup matte_lookup;
+  bool motion_blur=false; // Final with motion blur: Cycles writes no motion vector pass (zeros are sent)
   bool collect_aux=false,want_depth=false,collect_depth=false; // want_depth: negotiated kDepthFeature (Final AOV planes)
   std::atomic<std::uint64_t> generation{0};
   std::atomic<unsigned> samples{0};
@@ -240,7 +241,7 @@ inline ccl::PassType AovPassType(unsigned index) {
     case 5:return ccl::PASS_DIFFUSE_COLOR;case 6:return ccl::PASS_DIFFUSE_DIRECT;case 7:return ccl::PASS_DIFFUSE_INDIRECT;
     case 8:return ccl::PASS_GLOSSY_COLOR;case 9:return ccl::PASS_GLOSSY_DIRECT;case 10:return ccl::PASS_GLOSSY_INDIRECT;
     case 11:return ccl::PASS_TRANSMISSION_COLOR;case 12:return ccl::PASS_TRANSMISSION_DIRECT;case 13:return ccl::PASS_TRANSMISSION_INDIRECT;
-    case 14:return ccl::PASS_EMISSION;case 15:return ccl::PASS_BACKGROUND;case 16:return ccl::PASS_AO;
+    case 14:return ccl::PASS_EMISSION;case 15:return ccl::PASS_BACKGROUND;case 16:return ccl::PASS_AO;case 20:return ccl::PASS_MOTION;
     case 25:return ccl::PASS_VOLUME_DIRECT;case 26:return ccl::PASS_VOLUME_INDIRECT;
     case 27:return ccl::PASS_DENOISING_ALBEDO;case 28:return ccl::PASS_DENOISING_NORMAL;
     default:return ccl::PASS_NONE;
@@ -272,7 +273,7 @@ class FrameOutput final : public ccl::OutputDriver {
         const unsigned index=job.aov_index[k],channels=cinecycles::aov::catalog[index].channels;
         std::vector<float> plane(size_t(w)*h*channels),flipped(plane.size());
         const std::string name=std::string("cx_")+cinecycles::aov::catalog[index].name;
-        if(!tile.get_pass_pixels(name,int(channels),plane.data())){if(final){job.fail((std::string("AOV pass unavailable: ")+name).c_str());return false;}continue;}
+        if(!tile.get_pass_pixels(name,int(channels),plane.data())){if(index==20&&job.motion_blur)std::fill(plane.begin(),plane.end(),0.0f);else{if(final){job.fail((std::string("AOV pass unavailable: ")+name).c_str());return false;}continue;}}
         const size_t stride=size_t(w)*channels;
         for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*stride,plane.data()+size_t(h-1-row)*stride,stride*sizeof(float));
         if(!job.aov_buffers[k]->Update(x,y,w,h,flipped)){job.fail("AOV pass tile bounds");return false;}
@@ -484,6 +485,8 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     unsigned char settings_bytes[cinecycles::render::kBytes];
     if(!cinecycles::render::Encode(settings,settings_bytes,sizeof(settings_bytes)))throw std::runtime_error("Invalid effective render settings");
     if(created||!job.have_settings||std::memcmp(settings_bytes,job.last_settings.data(),sizeof(settings_bytes))){cinecycles::worker::IntegratorSettings(settings,*session.scene);std::memcpy(job.last_settings.data(),settings_bytes,sizeof(settings_bytes));job.have_settings=true;}
+    job.motion_blur=request.route!=cinecycles::render::Ipr&&settings.b(cinecycles::render::MotionBlur);
+    cinecycles::worker::MotionSettings(settings,*session.scene,request.route!=cinecycles::render::Ipr,(job.aov_mask>>20)&1);
     session.scene->camera->set_full_width(int(request.fullWidth));
     session.scene->camera->set_full_height(int(request.fullHeight));
     session.scene->camera->compute_auto_viewplane();

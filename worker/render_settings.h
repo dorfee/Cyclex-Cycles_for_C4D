@@ -43,6 +43,18 @@ inline void SessionSettings(const render::Settings& s,ccl::SessionParams& p,ccl:
  q.use_texture_cache=s.b(TextureCache);q.auto_texture_cache=false;
  q.use_bvh_spatial_split=s.b(SpatialSplit);q.use_bvh_compact_structure=s.b(CompactBvh);q.use_bvh_unaligned_nodes=s.b(UnalignedBvh);q.hair_subdivisions=s.i(CurveSubdivisions);
 }
+// Motion blur (Final only; the IPR captures one time sample). Motion vectors without blur use
+// samples at frame -1, 0, +1, i.e. a 2-frame shutter, as Blender does for the Vector pass.
+inline void MotionSettings(const render::Settings& s,ccl::Scene& scene,bool final,bool vectorPass){
+ using namespace render;
+ const bool blur=final&&s.b(MotionBlur);
+ scene.integrator->set_motion_blur(blur);
+ auto* c=scene.camera;
+ c->set_shuttertime(blur||!vectorPass?s.f(ShutterTime):2.0f);
+ c->set_motion_position(blur?ccl::MotionPosition(s.i(MotionPosition)):ccl::MOTION_POSITION_CENTER);
+ c->set_rolling_shutter_type(blur&&s.i(RollingShutter)?ccl::Camera::ROLLING_SHUTTER_TOP:ccl::Camera::ROLLING_SHUTTER_NONE);
+ c->set_rolling_shutter_duration(s.f(RollingDuration));
+}
 inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
  using namespace render;auto* i=scene.integrator;
  i->set_min_bounce(std::min(s.i(MinBounce),s.i(MaxBounce)));i->set_max_bounce(s.i(MaxBounce));

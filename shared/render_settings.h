@@ -3,6 +3,7 @@
 #include "scene_delta_wire.h"
 #include "aov.h"
 #include "extra_passes.h"
+#include "motion_wire.h"
 // Explicit field encoding. No SDK, STL, host pointers or raw structure dumps.
 namespace cinecycles::render {
 constexpr unsigned kSettingsFeature=1u<<27, kFinalFeature=1u<<28, kWindowFeature=1u<<29;
@@ -15,7 +16,7 @@ constexpr unsigned kDepthFeature=1u<<16;
 constexpr unsigned long long kMaxFrameBytes=4ull<<30;
 constexpr unsigned kSettingsField=2, kJobField=3, kIprPassesField=4, kVersion=1; // kIprPassesField: 8-byte AOV mask (U64 LE) for the persistent IPR session
 static_assert(sizeof(float)==4&&sizeof(unsigned)==4&&sizeof(delta::U64)==8,"Render wire requires 32-bit floats/words and 64-bit IDs");
-enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, CurveSubdivisions, VolumeBounce, VolumeStepRate, VolumeMaxSteps, VolumeBiased, UseDefaultLight, Count };
+enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, CurveSubdivisions, VolumeBounce, VolumeStepRate, VolumeMaxSteps, VolumeBiased, UseDefaultLight, MotionBlur, MotionPosition, ShutterTime, MotionSteps, DeformationBlur, CameraBlur, RollingShutter, RollingDuration, Count };
 enum ValueType { B, I, F };
 struct Definition {ValueType type; float initial, minimum, maximum; const char* name; const char* group;};
 inline constexpr Definition definitions[Count]={
@@ -79,6 +80,14 @@ inline constexpr Definition definitions[Count]={
 {I,1024.0f,2.0f,65536.0f,"Volume Max Steps","Volumes"},
 {B,0.0f,0.0f,1.0f,"Biased Volumes (ray marching)","Volumes"},
 {B,1.0f,0.0f,1.0f,"Use Default Light","Lights"},
+{B,0.0f,0.0f,1.0f,"Motion Blur (Final)","Motion Blur"},
+{I,1.0f,0.0f,2.0f,"Position","Motion Blur"},
+{F,0.5f,0.01f,10.0f,"Shutter (frames)","Motion Blur"},
+{I,1.0f,1.0f,7.0f,"Motion Steps (samples = 2 x steps + 1)","Motion Blur"},
+{B,1.0f,0.0f,1.0f,"Deformation Blur","Motion Blur"},
+{B,1.0f,0.0f,1.0f,"Camera Motion Blur","Motion Blur"},
+{I,0.0f,0.0f,1.0f,"Rolling Shutter","Motion Blur"},
+{F,0.1f,0.0f,1.0f,"Rolling Shutter Duration","Motion Blur"},
 };
 constexpr unsigned kBytes=12+4*Count;
 struct Settings {float values[Count]{}; Settings(){for(unsigned i=0;i<Count;++i)values[i]=definitions[i].initial;} float f(Field k) const{return values[k];} int i(Field k) const{return int(values[k]);} bool b(Field k) const{return values[k]!=0;} };

@@ -160,9 +160,10 @@ void Volumes(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d:
   throw std::runtime_error("VolumeDesc grids reached a worker built without OpenVDB/NanoVDB");
 #endif
  }
- if(created||Changed(previous,model,d::Volumes,id,f::Transform)||Changed(previous,model,d::Volumes,id,f::Properties)||Changed(previous,model,d::Volumes,id,cinecycles::extra::kGeometryField)) {
+ if(created||Changed(previous,model,d::Volumes,id,f::Transform)||Changed(previous,model,d::Volumes,id,f::Properties)||Changed(previous,model,d::Volumes,id,cinecycles::extra::kGeometryField)||Changed(previous,model,d::Volumes,id,cinecycles::motion::kGeometryField)) {
   const auto* props=Data(model,d::Volumes,id,f::Properties);
   h.object->set_tfm(Tfm(Data(model,d::Volumes,id,f::Transform))*ccl::transform_scale(0.01f,0.01f,0.01f)); // grids are in cm, see VolumeTransform
+  h.object->set_motion(MotionTfm(model,d::Volumes,id,cinecycles::motion::kGeometryField,ccl::transform_scale(0.01f,0.01f,0.01f)));
   h.object->set_visibility(d::R32(props)?RayVisibility(d::R32(props+4)):0);
   h.object->set_use_holdout(d::R32(props+8)!=0);h.object->set_pass_id(int(d::R32(props+12)));
   {const auto* group=model.Get(d::Volumes,id,cinecycles::extra::kGeometryField);h.object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(group?d::R32(group->data()):0)));}

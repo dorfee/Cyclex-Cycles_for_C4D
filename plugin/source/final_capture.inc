@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included by scene_export.cpp next to the incremental exporter. One-shot uses
 // the same capture primitives, not its mailbox, observer or editor evaluation.
+#include "final_motion.inc"
 Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
  const render::Job& job,Bytes& bytes,String& error,OcioConverter* ocio,void*& capture,Bool& pending,const extra::Spec* extraSpec){
  iferr_scope_handler {error=String(err.ToString());return false;};
@@ -68,6 +69,10 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
   return true;
  }
  error=String();
+ if(!fresh.motionCaptured){
+  String motionWarning;CaptureMotion(fresh,document,settings,job,motionWarning) iferr_return;fresh.motionCaptured=true;
+  if(motionWarning.IsPopulated())FeedbackDeferred(FeedbackLevel::Warning,"render.motion"_s,motionWarning);
+ }
  UChar resolved[render::kBytes],window[render::kJobBytes];
  if(!render::Encode(settings,resolved,sizeof(resolved))||!render::Encode(job,window,sizeof(window)))return false;
  fresh.Add({1,delta::Settings,render::kSettingsField},resolved,sizeof(resolved)) iferr_return;
