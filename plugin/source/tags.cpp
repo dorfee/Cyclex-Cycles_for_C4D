@@ -212,6 +212,16 @@ public:
                 (tag->GetType()==kCinecyclesCameraTagId?id[0].id==CC_CAMERA_PROJECTION:
                  (id[0].id==CC_LIGHT_MULTIPLIER || id[0].id==CC_LIGHT_RADIUS || id[0].id==CC_LIGHT_SPREAD));
             if(!legacyField && !TagOverrides(tag,group))return false;
+            if(tag->GetType()==kCinecyclesCameraTagId)
+            {
+                const Int32 projection=tag->GetDataInstanceRef().GetInt32(CC_CAMERA_PROJECTION);
+                const Int32 p=id[0].id;
+                if(p==CC_CAMERA_ORTHO_WIDTH && projection!=CC_CAMERA_ORTHOGRAPHIC)return false;
+                if(p==CC_CAMERA_FISHEYE_FOV && projection!=CC_CAMERA_FISHEYE_EQUIDISTANT)return false;
+                if(p==CC_CAMERA_FISHEYE_LENS && projection!=CC_CAMERA_FISHEYE_EQUISOLID)return false;
+                if(p>=CC_CAMERA_LAT_MIN && p<=CC_CAMERA_LON_MAX && projection!=CC_CAMERA_PANORAMA && projection!=CC_CAMERA_CYLINDRICAL)return false;
+                if((p==CC_CAMERA_FOCAL || p==CC_CAMERA_SENSOR || p==CC_CAMERA_FIT) && projection!=CC_CAMERA_NATIVE)return false;
+            }
             if(tag->GetType()==kCinecyclesLightTagId)
             {
                 const Int32 type=TagOverrides(tag,CC_LIGHT_OVERRIDE_SHAPE)?tag->GetDataInstanceRef().GetInt32(CC_LIGHT_TYPE):SourceLightType(const_cast<BaseObject*>(tag->GetObject()));

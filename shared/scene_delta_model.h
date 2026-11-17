@@ -277,7 +277,19 @@ struct Model
   {
    if (key.kind == Object && key.field == 0 && R32(value->data()))
 			{
-				const auto *mesh = Get(Mesh, key.id, 1);
+				// G1: an instance object uses the Mesh fields of its owner (no chains, owner present).
+				U64 source = key.id;
+				if (const auto *instance = Get(Object, key.id, kInstanceField)) source = R64(instance->data());
+				if (source != key.id)
+				{
+					const auto *owner = Get(Object, source, kInstanceField);
+					if (!Present(Object, source) || (owner && R64(owner->data()) != source))
+					{
+						error = "Instance source object missing or itself an instance";
+						return false;
+					}
+				}
+				const auto *mesh = Get(Mesh, source, 1);
 				if (!mesh || !Get(Object, key.id, 1) || !Get(Object, key.id, 2))
 				{
 					error = "Object incomplete";
@@ -299,19 +311,19 @@ struct Model
 					return false;
 				}
 				const unsigned offset = 16 + points * 12 + faces * 12;
-				if (const auto *uv = Get(Mesh, key.id, kUvField))
-					if ((!(previous && previous->Get(Mesh, key.id, kUvField) == uv) && !ValidUv(uv->data(), unsigned(uv->size()))) || R32(uv->data() + 4) != faces ||
+				if (const auto *uv = Get(Mesh, source, kUvField))
+					if ((!(previous && previous->Get(Mesh, source, kUvField) == uv) && !ValidUv(uv->data(), unsigned(uv->size()))) || R32(uv->data() + 4) != faces ||
 							R64(uv->data() + 8) != R64(mesh->data() + 8))
 					{
 						error = "Stale UV topology/domain";
 						return false;
 					}
-				const auto *map = Get(Mesh, key.id, binding::kMapField);
-				const auto *meta = Get(Mesh, key.id, binding::kMetaField);
+				const auto *map = Get(Mesh, source, binding::kMapField);
+				const auto *meta = Get(Mesh, source, binding::kMetaField);
 				if (map || meta)
 				{
-					const bool checkedMap = previous && previous->Get(Mesh, key.id, binding::kMapField) == map;
-					const bool checkedMeta = previous && previous->Get(Mesh, key.id, binding::kMetaField) == meta;
+					const bool checkedMap = previous && previous->Get(Mesh, source, binding::kMapField) == map;
+					const bool checkedMeta = previous && previous->Get(Mesh, source, binding::kMetaField) == meta;
 					if (!map || !meta || (!checkedMap && !binding::ValidMap(map->data(), unsigned(map->size()))) ||
 							(!checkedMeta && !binding::ValidMeta(meta->data(), unsigned(meta->size()))) ||
 							R32(map->data() + 4) != faces || R64(map->data() + 8) != R64(mesh->data() + 8) ||
@@ -320,7 +332,7 @@ struct Model
 						error = "Incomplete or stale material bindings";
 						return false;
 					}
-					const auto *uv = Get(Mesh, key.id, kUvField);
+					const auto *uv = Get(Mesh, source, kUvField);
 					for (unsigned slot = 0; slot < R32(map->data() + 16); ++slot)
 					{
 						const unsigned ordinal = R32(binding::Record(meta->data(), slot) + 8);

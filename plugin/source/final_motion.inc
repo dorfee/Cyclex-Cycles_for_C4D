@@ -70,7 +70,10 @@ static maxon::Result<void> CaptureMotion(IncrementalScene& fresh,BaseDocument* d
   Track& track=tracks.Append() iferr_return;
   track.key=update.key;track.motionField=field;
  }
- if(tracks.IsEmpty())return maxon::OK;
+ // Camera FOV across the shutter (zoom blur): first/last sample -> Camera field 9 (pre, post).
+ Bool fovTrack=blur&&cameraBlur&&latest.FindValue(Packed({1,delta::Camera,2}))!=nullptr;
+ UChar fovSamples[12]{}; // first, centre, last
+ if(tracks.IsEmpty()&&!fovTrack)return maxon::OK;
  // Evaluate the owned render document at each sample time; always restore the frame.
  const BaseTime base=document->GetTime();const Float fps=Float(document->GetFps()>0?document->GetFps():25);
  Bool moved=false;
@@ -95,6 +98,11 @@ static maxon::Result<void> CaptureMotion(IncrementalScene& fresh,BaseDocument* d
    if(!sample->Poll(true)){warning=String("Motion blur: shutter sample capture failed (")+sample->error+String("); rendered without motion.");return maxon::OK;}
    Latest(sample->updates,found) iferr_return;source=&sample->updates;
   }
+  if(fovTrack&&(k==0||k==centre||k+1==samples)) {
+   const Int* index=found.FindValue(Packed({1,delta::Camera,2}));
+   if(!index||(*source)[*index].data.GetCount()!=4)fovTrack=false;
+   else CopyMem((*source)[*index].data.GetFirst(),fovSamples+(k==0?0:(k==centre?4:8)),4);
+  }
   for(auto& track:tracks){
    if(!track.ok)continue;
    const Int* index=found.FindValue(Packed(track.key));
@@ -108,6 +116,13 @@ static maxon::Result<void> CaptureMotion(IncrementalScene& fresh,BaseDocument* d
  }
  // Publish: changed entities only (a static entity gets no motion field).
  Int published=0,dropped=0;
+ if(fovTrack) {
+  if(centreShift!=0){fresh.Add({1,delta::Camera,2},fovSamples+4,4) iferr_return;}
+  if(memcmp(fovSamples,fovSamples+4,4)||memcmp(fovSamples+8,fovSamples+4,4)) {
+   UChar pair[8];CopyMem(fovSamples,pair,4);CopyMem(fovSamples+8,pair+4,4);
+   fresh.Add({1,delta::Camera,delta::camera_lens::kFovMotionField},pair,8) iferr_return;++published;
+  }
+ }
  for(auto& track:tracks){
   if(!track.ok){++dropped;continue;}
   const Bool mesh=track.key.kind==delta::Mesh;

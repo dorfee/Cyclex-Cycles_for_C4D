@@ -12,7 +12,7 @@ struct PreviewSceneCache;
 // Main-thread observation only. Reuses the exporter's explicit camera-mode
 // selection and wire conversion. No scene evaluation, geometry or graph capture.
 // Complete explicit wire state: matrix/FOV/projection, viewplane+pixel aspect+fit, DOF, lens/f-number.
-inline constexpr cinema::Int32 kPreviewCameraBytes=108;
+inline constexpr cinema::Int32 kPreviewCameraBytes=148; // +40: Camera field 8 lens (projection extras, clipping)
 cinema::Bool
 ReadPreviewCameraState(cinema::BaseDocument *document,
 											cinema::Int32 width, cinema::Int32 height,

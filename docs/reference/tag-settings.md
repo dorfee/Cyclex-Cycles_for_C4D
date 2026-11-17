@@ -38,7 +38,7 @@ No editor-camera or generated-cache changes. [Defaults](materials.md); [acceptan
 
 | Group | Inputs | Contract |
 |---|---|---|
-| Lens / Framing | Projection, focal length, sensor size, fit, shift X/Y | Perspective / equirectangular; lens/sensor in mm. Auto/Horizontal/Vertical fit uses Cycles/Blender's sensor-axis convention. Source RS fit remains its public virtual FOV while OFF; the displayed/seeded sensor uses the equivalent Horizontal frame derived from the public horizontal FOV. RS Crop/Fit/Square enums are not silently clamped to another RS mode. |
+| Lens / Framing | Projection, focal length, sensor size, fit, shift X/Y, ortho width, fisheye FOV/lens, latitude/longitude | Perspective, Orthographic, Panorama Equirectangular / Fisheye Equidistant / Fisheye Equisolid / Mirror Ball / Central Cylindrical; lens/sensor in mm. OFF maps the source: Cinema Parallel → Orthographic (frame width 1024/Zoom, LuxC4D convention), Cinema Spherical Lat-Long (+ Long/Lat range unless Full Range) → Equirectangular, RS Orthographic/Spherical/Fisheye/Cylindrical → Orthographic/Equirectangular/Fisheye Equidistant/Central Cylindrical (height = tan(latitude)). Side/axonometric views, cubic spherical mappings, stereo and RS vertical-orthographic cylinder are refused with a message. Native Near/Far Clipping (Cinema and RS) → Cycles clip; disabled = Cycles defaults 1e-5/1e5. Auto/Horizontal/Vertical fit uses Cycles/Blender's sensor-axis convention. Source RS fit remains its public virtual FOV while OFF; the displayed/seeded sensor uses the equivalent Horizontal frame derived from the public horizontal FOV. RS Crop/Fit/Square enums are not silently clamped to another RS mode. |
 | Depth of Field / Focus | Enable DOF, f-number, manual distance, target link, offset | Distance in C4D scene units, converted with existing kScale=0.01. Target uses distance along the camera axis, plus offset. Aperture radius = focal_mm × .001 / (2 × f-number). Panorama disables DOF. F-number never changes exposure. |
 | Bokeh | Blades, rotation, aperture aspect | 0 = circle, otherwise 3-128; rotation radians internally / degrees in UI; aspect .001-1000. |
 
@@ -46,8 +46,8 @@ Defaults for new stored controls: 36 mm lens/sensor, Horizontal, f/8,
 distance 2000 C4D numeric units, circle/aspect 1. Overrides start OFF;
 source values are seeded on first activation, not these stored defaults.
 Matrices remain on the source camera. Pixel aspect remains in Render Settings.
-Native orthographic/fisheye/stereo, image bokeh/distortion/post effects remain
-unimplemented. Native C4D DOF is not imported by the existing reader while OFF;
+Stereo (two-eye render), image bokeh/distortion/post effects remain unimplemented.
+Final motion blur also blurs FOV (zoom) changes inside the shutter (Camera fov_pre/fov_post). Native C4D DOF is not imported by the existing reader while OFF;
 the Cyclex Focus Override enables analytic DOF on a native camera.
 Older legacy snapshot/cached paths explicitly refuse active extended camera
 overrides; supported IPR and Final use ReadPreviewCameraState.

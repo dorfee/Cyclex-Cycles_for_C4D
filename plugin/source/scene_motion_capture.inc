@@ -129,6 +129,13 @@ static UInt64 DataStamp(BaseObject *object)
 		value = (value ^ UInt64(owner->GetHDirty(HDIRTYFLAGS::TAG | HDIRTYFLAGS::OBJECT_HIERARCHY |
 			HDIRTYFLAGS::NBITS | HDIRTYFLAGS::ANIMATION))) * 1099511628211ull;
 	}
+	// G1: an Instance root also changes when its reference (another root) is edited.
+	if (object && object->IsInstanceOf(Oinstance))
+		if (const BaseObject *reference = static_cast<InstanceObject *>(object)->GetReferenceObject(object->GetDocument()))
+		{
+			value = (value ^ UInt64(reference->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::CACHE | DIRTYFLAGS::MATRIX))) * 1099511628211ull;
+			value = (value ^ UInt64(reference->GetHDirty(HDIRTYFLAGS::TAG | HDIRTYFLAGS::OBJECT_HIERARCHY))) * 1099511628211ull;
+		}
 	return value;
 }
 maxon::Result<void> SceneReadBarrier()

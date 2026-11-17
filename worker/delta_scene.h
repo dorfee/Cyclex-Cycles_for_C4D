@@ -40,13 +40,61 @@ namespace cinecycles::worker
 namespace d = cinecycles::delta;
 // Stable Surface/Binding identity only. UV source, flags and SRT are versions,
 // never historical cache keys. Every variant shares the ready ImageManager.
+// Orthographic viewplanes are in world units: the unit viewplane times Camera field 8 ortho scale.
+inline float CameraViewplaneScale(const d::Model& model)
+{
+ const auto *projection=model.Get(d::Camera,1,3);const auto *lens=model.Get(d::Camera,1,d::camera_lens::kLensField);
+ return projection&&lens&&d::R32(projection->data())==d::camera_lens::Orthographic?d::RF(lens->data()):1.0f;
+}
 inline void ApplyCameraViewplane(ccl::Camera& camera,const d::Model& model)
 {
+ const float scale=CameraViewplaneScale(model);
  if(const auto *field=model.Get(d::Camera,1,4))
  {
-  const auto *p=field->data();camera.set_viewplane_left(d::RF(p));camera.set_viewplane_right(d::RF(p+4));
-  camera.set_viewplane_bottom(d::RF(p+8));camera.set_viewplane_top(d::RF(p+12));
+  const auto *p=field->data();camera.set_viewplane_left(d::RF(p)*scale);camera.set_viewplane_right(d::RF(p+4)*scale);
+  camera.set_viewplane_bottom(d::RF(p+8)*scale);camera.set_viewplane_top(d::RF(p+12)*scale);
  }
+ else if(scale!=1.0f)
+ {
+  camera.set_viewplane_left(camera.get_viewplane_left()*scale);camera.set_viewplane_right(camera.get_viewplane_right()*scale);
+  camera.set_viewplane_bottom(camera.get_viewplane_bottom()*scale);camera.set_viewplane_top(camera.get_viewplane_top()*scale);
+ }
+}
+// Camera field 3 projection + field 8 lens (fisheye, panorama ranges, clipping). Absent lens = Cycles defaults.
+inline void ApplyCameraLens(ccl::Camera& camera,const d::Model& model)
+{
+ namespace l=d::camera_lens;
+ const auto *type=model.Get(d::Camera,1,3);
+ const unsigned projection=type?d::R32(type->data()):0u;
+ const auto *field=model.Get(d::Camera,1,l::kLensField);
+ switch(projection)
+ {
+  case l::Perspective:camera.set_camera_type(ccl::CAMERA_PERSPECTIVE);break;
+  case l::Orthographic:camera.set_camera_type(ccl::CAMERA_ORTHOGRAPHIC);break;
+  default:
+   camera.set_camera_type(ccl::CAMERA_PANORAMA);
+   camera.set_panorama_type(projection==l::FisheyeEquidistant?ccl::PANORAMA_FISHEYE_EQUIDISTANT:projection==l::FisheyeEquisolid?ccl::PANORAMA_FISHEYE_EQUISOLID:
+    projection==l::MirrorBall?ccl::PANORAMA_MIRRORBALL:projection==l::Cylindrical?ccl::PANORAMA_CENTRAL_CYLINDRICAL:ccl::PANORAMA_EQUIRECTANGULAR);
+ }
+ if(!field){camera.set_nearclip(1e-5f);camera.set_farclip(1e5f);return;}
+ const auto *p=field->data();
+ camera.set_fisheye_fov(d::RF(p+4));camera.set_fisheye_lens(d::RF(p+8));
+ camera.set_latitude_min(d::RF(p+12));camera.set_latitude_max(d::RF(p+16));
+ camera.set_longitude_min(d::RF(p+20));camera.set_longitude_max(d::RF(p+24));
+ // Central cylindrical: U = longitude (rad), V = height on the unit cylinder = tan(latitude).
+ camera.set_central_cylindrical_range_u_min(d::RF(p+20));camera.set_central_cylindrical_range_u_max(d::RF(p+24));
+ camera.set_central_cylindrical_range_v_min(std::tan(d::RF(p+12)));camera.set_central_cylindrical_range_v_max(std::tan(d::RF(p+16)));
+ camera.set_nearclip(d::RF(p+28));camera.set_farclip(d::RF(p+32));
+}
+// Field 2 FOV; Final shutter FOV motion (field 9 pre/post) for zoom blur, else constant.
+inline void ApplyCameraFov(ccl::Camera& camera,const d::Model& model)
+{
+ const auto *base=model.Get(d::Camera,1,2);if(!base)return;
+ const float fov=d::RF(base->data());
+ camera.set_fov(fov);
+ const auto *motion=model.Get(d::Camera,1,d::camera_lens::kFovMotionField);
+ camera.set_fov_pre(motion?d::RF(motion->data()):fov);camera.set_fov_post(motion?d::RF(motion->data()+4):fov);
+ camera.set_use_perspective_motion(motion!=nullptr); // Blender: perspective motion only when the FOV moves
 }
 using ImageVariantKey = std::tuple<d::U64, d::U64>;
 using BindingUvTransform = std::array<float, 4>;
@@ -87,6 +135,8 @@ struct ObjectHandle
 	std::vector<d::U64> shaderGenerations;
 	std::vector<ImageVariant *> imageVariants; // Stable own map entries, not render-graph pointers.
 	bool displaced = false; // G3: Cycles wrote true displacement into positions/corner normals.
+	bool shared = false; // G1: mesh belongs to the owner handle (Object field 10); never deleted here.
+	d::U64 source = 0;
 };
 struct LampHandle
 {
@@ -128,7 +178,7 @@ struct DeltaScene
  ccl::unique_ptr<ccl::ShaderGraph> worldEditable;
  std::map<d::U64,DomeNodes> domes;
  d::U64 worldHash=0;
-		d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0, pointcloudUploads = 0;
+		d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0, pointcloudUploads = 0, instanceBinds = 0;
 	d::U64 materialStructures = 0, materialSocketUpdates = 0;
 	d::U64 objectPropertyUpdates = 0;
 	d::U64 assignmentUpdates = 0, bindingMetadataUpdates = 0;
@@ -1003,9 +1053,45 @@ struct DeltaScene
 		variant.generation = material.generation; variant.metadataHash=metadataHash; variant.uvTransform = uvTransform; variant.uvLayout = object.uvLayout; variant.uv = uv; variant.flags = tagFlags;
 		return variant.shader;
 	}
+	// G1: Object field 10 names the owner whose Mesh fields this object instances (own id = owner).
+	static d::U64 InstanceSource(const d::Model& model, d::U64 id)
+	{
+		const auto *field = model.Get(d::Object, id, d::kInstanceField);
+		return field ? d::R64(field->data()) : id;
+	}
+	// Drops a handle whose ownership mode changed; the next call recreates it from the model.
+	void ResetHandle(ccl::Scene& scene, ObjectHandle& h)
+	{
+		if (h.object) scene.delete_node(h.object);
+		if (h.mesh && !h.shared) scene.delete_node(h.mesh);
+		h = ObjectHandle{};
+	}
+	void Instance(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id, d::U64 source)
+	{
+		auto owner = objects.find(source);
+		if (owner == objects.end() || !owner->second.mesh || owner->second.shared) return; // Model validation guarantees an owner.
+		auto& h = objects[id];
+		if (h.object && !h.shared) ResetHandle(scene, h);
+		const bool created = !h.object;
+		if (created)
+		{
+			h.id = id;
+			h.object = scene.create_node<ccl::Object>();
+			h.object->name = ccl::ustring("Cyclex:" + std::to_string(id));
+		}
+		const bool rebound = created || h.mesh != owner->second.mesh;
+		if (rebound)
+		{
+			h.mesh = owner->second.mesh; h.shared = true; h.source = source;
+			h.object->set_geometry(h.mesh);
+			++instanceBinds;
+		}
+		ObjectState(scene, model, previous, id, h, rebound);
+	}
 	void Mesh(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id, bool clayChanged)
 	{
 		auto& h = objects[id];
+		if (h.shared) ResetHandle(scene, h);
 		const auto *bytes = model.Get(d::Mesh, id, 1);
 		const auto *p = bytes->data();
 		const unsigned points = d::R32(p), faces = d::R32(p + 4), indices = 16 + points * 12,
@@ -1157,6 +1243,10 @@ struct DeltaScene
 			}
 		}
 		for (auto *variant : h.imageVariants) variant->live = true;
+		ObjectState(scene, model, previous, id, h, created);
+	}
+	void ObjectState(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id, ObjectHandle& h, bool created)
+	{
 		bool objectChanged = created;
 		if (created || Changed(previous, model, d::Object, id, 1))
 		{
@@ -1301,7 +1391,7 @@ struct DeltaScene
 			if (!model.Present(d::Object, it->first))
 			{
 				scene.delete_node(it->second.object);
-				scene.delete_node(it->second.mesh);
+				if (!it->second.shared) scene.delete_node(it->second.mesh);
 				it = objects.erase(it);
 			}
 			else
@@ -1333,11 +1423,15 @@ struct DeltaScene
 				if (key.kind == d::Material)
 					Material(scene, model, previous, key.id);
 		const bool clayChanged = Changed(previous, model, d::Settings, 1, 1);
+		std::vector<d::U64> instances; // G1: bound after every owner mesh exists.
 		for (const auto& [key, value] : model.fields)
 			if (key.field == 0 && d::R32(value->data()))
 			{
 				if (key.kind == d::Object)
-					Mesh(scene, model, previous, key.id, clayChanged);
+				{
+					if (InstanceSource(model, key.id) != key.id) instances.push_back(key.id);
+					else Mesh(scene, model, previous, key.id, clayChanged);
+				}
 				else 				if (key.kind == d::Light)
 					Light(scene, model, previous, key.id);
 				else if (key.kind == d::Particle)
@@ -1345,6 +1439,7 @@ struct DeltaScene
                 else if(key.kind==d::Curves)Curves(scene,model,previous,key.id);
                 else if(key.kind==d::Volumes)Volumes(scene,model,previous,key.id);
 			}
+		for (d::U64 id : instances) Instance(scene, model, previous, id, InstanceSource(model, id));
 		// Assignments reuse stable Surface/Binding IDs across all parameter edits.
 		// Every path shares the ready ImageManager.
 		for (auto& [id, material] : materials)
@@ -1366,7 +1461,7 @@ struct DeltaScene
 		if (materialUpdates != materialUpdatesBefore || meshUploads != meshUploadsBefore)
 			for (auto& [id, h] : objects)
 			{
-				if (!h.mesh || !model.Get(d::Mesh, id, 1)) continue;
+				if (!h.mesh || h.shared || !model.Get(d::Mesh, id, 1)) continue;
 				const bool displacing = h.mesh->has_true_displacement();
 				if (!displacing && !h.displaced) continue;
 				Mesh(scene, model, nullptr, id, true);
@@ -1376,15 +1471,10 @@ struct DeltaScene
 			scene.camera->set_matrix(Tfm(Data(model, d::Camera, 1, 1)));
 		if (Changed(previous, model, d::Camera, 1, cinecycles::motion::kCameraField))
 			scene.camera->set_motion(MotionTfm(model, d::Camera, 1, cinecycles::motion::kCameraField));
-		if (Changed(previous, model, d::Camera, 1, 2))
-			scene.camera->set_fov(d::RF(Data(model, d::Camera, 1, 2)));
-		if (Changed(previous, model, d::Camera, 1, 3))
-		{
-			const bool panorama = d::R32(Data(model, d::Camera, 1, 3)) != 0;
-			scene.camera->set_camera_type(panorama ? ccl::CAMERA_PANORAMA : ccl::CAMERA_PERSPECTIVE);
-			if (panorama)
-				scene.camera->set_panorama_type(ccl::PANORAMA_EQUIRECTANGULAR);
-		}
+		if (Changed(previous, model, d::Camera, 1, 2) || Changed(previous, model, d::Camera, 1, d::camera_lens::kFovMotionField))
+			ApplyCameraFov(*scene.camera, model);
+		if (Changed(previous, model, d::Camera, 1, 3) || Changed(previous, model, d::Camera, 1, d::camera_lens::kLensField))
+			ApplyCameraLens(*scene.camera, model);
 		if(Changed(previous,model,d::Camera,1,5))
   {
    if(const auto *field=model.Get(d::Camera,1,5))
@@ -1417,14 +1507,23 @@ struct DeltaScene
 		if (scene.camera->get_matrix() != Tfm(Data(expected, d::Camera, 1, 1)) ||
 				!closeEnough(scene.camera->get_fov(), d::RF(Data(expected, d::Camera, 1, 2))))
 			return fail("camera", 1);
-		if (scene.camera->get_camera_type() !=
-				(d::R32(Data(expected, d::Camera, 1, 3)) ? ccl::CAMERA_PANORAMA : ccl::CAMERA_PERSPECTIVE))
-			return fail("camera projection", 1);
+		{
+			const unsigned projection = d::R32(Data(expected, d::Camera, 1, 3));
+			const ccl::CameraType type = projection == d::camera_lens::Perspective ? ccl::CAMERA_PERSPECTIVE :
+				(projection == d::camera_lens::Orthographic ? ccl::CAMERA_ORTHOGRAPHIC : ccl::CAMERA_PANORAMA);
+			if (scene.camera->get_camera_type() != type) return fail("camera projection", 1);
+			if (const auto *lens = expected.Get(d::Camera, 1, d::camera_lens::kLensField))
+				if (!closeEnough(scene.camera->get_nearclip(), d::RF(lens->data() + 28)) || !closeEnough(scene.camera->get_farclip(), d::RF(lens->data() + 32)) ||
+						(type == ccl::CAMERA_PANORAMA && (!closeEnough(scene.camera->get_latitude_min(), d::RF(lens->data() + 12)) ||
+						!closeEnough(scene.camera->get_longitude_max(), d::RF(lens->data() + 24)))))
+					return fail("camera lens / clipping", 1);
+		}
 		if(const auto *v=expected.Get(d::Camera,1,4))
   {
+   const float scale=CameraViewplaneScale(expected);
    const auto *p=v->data();
-   if(!closeEnough(scene.camera->get_viewplane_left(),d::RF(p)) || !closeEnough(scene.camera->get_viewplane_right(),d::RF(p+4)) ||
-    !closeEnough(scene.camera->get_viewplane_bottom(),d::RF(p+8)) || !closeEnough(scene.camera->get_viewplane_top(),d::RF(p+12)))return fail("camera viewplane / shift / sensor fit",1);
+   if(!closeEnough(scene.camera->get_viewplane_left(),d::RF(p)*scale) || !closeEnough(scene.camera->get_viewplane_right(),d::RF(p+4)*scale) ||
+    !closeEnough(scene.camera->get_viewplane_bottom(),d::RF(p+8)*scale) || !closeEnough(scene.camera->get_viewplane_top(),d::RF(p+12)*scale))return fail("camera viewplane / shift / sensor fit",1);
   }
   if(const auto *v=expected.Get(d::Camera,1,5))
   {
@@ -1469,6 +1568,13 @@ struct DeltaScene
 					!closeEnough(h.object->get_shadow_terminator_geometry_offset(), ObjectFloat(expected, id, 6, 0.1f)) ||
 					!closeEnough(h.object->get_shadow_terminator_shading_offset(), ObjectFloat(expected, id, 7)))
 				return fail("native object properties", id);
+			if (const d::U64 source = InstanceSource(expected, id); source != id)
+			{
+				const auto owner = objects.find(source);
+				if (!h.shared || owner == objects.end() || owner->second.shared || h.mesh != owner->second.mesh)
+					return fail("instance geometry binding", id);
+				continue; // Mesh, UV and bindings are validated on the owner.
+			}
 			const auto *p = Data(expected, d::Mesh, id, 1);
 			const unsigned points = d::R32(p), faces = d::R32(p + 4), indices = 16 + points * 12,
 										 shading = indices + faces * 12;

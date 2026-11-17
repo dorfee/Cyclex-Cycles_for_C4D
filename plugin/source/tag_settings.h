@@ -10,6 +10,7 @@
 #include "light_source.h"
 #include "../res/description/tcccamera.h"
 #include "../res/description/tcclight.h"
+#include "camera_projection.h"
 
 namespace cinecycles
 {
@@ -17,7 +18,7 @@ inline cinema::Int32 TagOverrideControl(cinema::Int32 type, cinema::Int32 p)
 {
  if(type==kCinecyclesCameraTagId)
  {
-  if(p==CC_CAMERA_PROJECTION || (p>=CC_CAMERA_FOCAL && p<=CC_CAMERA_SHIFT_Y))return CC_CAMERA_OVERRIDE_LENS;
+  if(p==CC_CAMERA_PROJECTION || (p>=CC_CAMERA_FOCAL && p<=CC_CAMERA_LON_MAX))return CC_CAMERA_OVERRIDE_LENS;
   if(p>=CC_CAMERA_DOF && p<=CC_CAMERA_OFFSET)return CC_CAMERA_OVERRIDE_FOCUS;
   if(p>=CC_CAMERA_BLADES && p<=CC_CAMERA_ASPECT)return CC_CAMERA_OVERRIDE_BOKEH;
  }
@@ -54,7 +55,23 @@ inline cinema::Bool NativeTagValue(const cinema::BaseTag *tag, cinema::Int32 p, 
  {
   switch(p)
   {
-   case CC_CAMERA_PROJECTION:v=GeData(Int32((o->IsInstanceOf(Ocamera)?static_cast<CameraObject*>(o)->GetProjection():lux::Integer(*o,CAMERA_PROJECTION,-1))==Pperspective?0:-1));break;
+   case CC_CAMERA_PROJECTION:case CC_CAMERA_ORTHO_WIDTH:case CC_CAMERA_FISHEYE_FOV:case CC_CAMERA_FISHEYE_LENS:
+   case CC_CAMERA_LAT_MIN:case CC_CAMERA_LAT_MAX:case CC_CAMERA_LON_MIN:case CC_CAMERA_LON_MAX:
+   {
+    CameraLens lens;const Bool known=NativeCameraLens(o,lens);
+    switch(p)
+    {
+     case CC_CAMERA_PROJECTION:v=GeData(Int32(known?lens.projection:CC_CAMERA_UNSUPPORTED));break;
+     case CC_CAMERA_ORTHO_WIDTH:v=GeData(lens.orthoWidth);break;
+     case CC_CAMERA_FISHEYE_FOV:v=GeData(lens.fisheyeFov);break;
+     case CC_CAMERA_FISHEYE_LENS:v=GeData(lens.fisheyeLens);break;
+     case CC_CAMERA_LAT_MIN:v=GeData(lens.latMin);break;
+     case CC_CAMERA_LAT_MAX:v=GeData(lens.latMax);break;
+     case CC_CAMERA_LON_MIN:v=GeData(lens.lonMin);break;
+     default:v=GeData(lens.lonMax);break;
+    }
+    break;
+   }
    case CC_CAMERA_FOCAL:v=GeData(o->IsInstanceOf(Ocamera)?static_cast<CameraObject*>(o)->GetFocus():lux::Real(*o,CAMERA_FOCUS,36));break;
    case CC_CAMERA_SENSOR:
    {
@@ -121,6 +138,8 @@ inline void InitCameraTag(cinema::BaseContainer& d)
  for(cinema::Int32 id:{CC_CAMERA_OVERRIDE_LENS,CC_CAMERA_OVERRIDE_FOCUS,CC_CAMERA_OVERRIDE_BOKEH})d.SetBool(id,false);
  d.SetFloat(CC_CAMERA_FOCAL,36);d.SetFloat(CC_CAMERA_SENSOR,36);d.SetInt32(CC_CAMERA_FIT,1);
  d.SetFloat(CC_CAMERA_FNUMBER,8);d.SetFloat(CC_CAMERA_DISTANCE,2000);d.SetFloat(CC_CAMERA_ASPECT,1);
+ const CameraLens lens;d.SetFloat(CC_CAMERA_ORTHO_WIDTH,lens.orthoWidth);d.SetFloat(CC_CAMERA_FISHEYE_FOV,lens.fisheyeFov);d.SetFloat(CC_CAMERA_FISHEYE_LENS,lens.fisheyeLens);
+ d.SetFloat(CC_CAMERA_LAT_MIN,lens.latMin);d.SetFloat(CC_CAMERA_LAT_MAX,lens.latMax);d.SetFloat(CC_CAMERA_LON_MIN,lens.lonMin);d.SetFloat(CC_CAMERA_LON_MAX,lens.lonMax);
 }
 inline void InitLightTag(cinema::BaseContainer& d)
 {

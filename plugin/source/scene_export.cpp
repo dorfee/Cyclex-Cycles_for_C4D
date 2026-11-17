@@ -850,9 +850,18 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
 	const String context = selected + String(" projection=") + String::IntToString(nativeProjection) +
 		String(" aperture=") + String::FloatToString(aperture) + String(" focal=") + String::FloatToString(focal) +
 		String(" shiftX=") + String::FloatToString(shiftX) + String(" shiftY=") + String::FloatToString(shiftY);
-	if (projection < 0 || projection > 1) return fail(String("Unsupported Cyclex camera projection. ") + context);
-	if (!lensOverride && projection == 0 && nativeProjection != Pperspective)
-		return fail(String("Only Perspective is supported in this camera mode. ") + context);
+	// Projection: Lens Override (or a legacy tag) chooses explicitly; otherwise the native
+	// Cinema/RS projection is mapped (Parallel/RS Orthographic, Spherical, RS Fisheye/Cylindrical).
+	CameraLens lens;
+	if (lensOverride) { TagCameraLens(*td, lens); projection = lens.projection; }
+	else if (legacy) lens.projection = projection;
+	else
+	{
+		String unsupported;
+		if (!NativeCameraLens(camera, lens, &unsupported)) return fail(unsupported + String(" ") + context);
+		projection = lens.projection;
+	}
+	if (projection < 0 || projection > Int32(delta::camera_lens::kMaxProjection)) return fail(String("Unsupported Cyclex camera projection. ") + context);
 
 	if (!(aperture > 0 && aperture < 1e9 && focal > 0 && focal < 1e9))
 		return fail(String("Camera aperture/focal length is invalid. ") + context);
@@ -913,6 +922,19 @@ ReadPreviewCameraState(BaseDocument *document, Int32 width, Int32 height,
  PutFloat(values+80,distance);PutFloat(values+84,dof?focal*.001/(2*fnumber):0);
  Put32(values+88,blades);PutFloat(values+92,angle);PutFloat(values+96,aspect);
  PutFloat(values+100,focal);PutFloat(values+104,fnumber);
+ // Camera field 8. Ortho scale = world units per viewplane unit; the viewplane's horizontal
+ // half extent is ax, so the frame width is exactly the C4D/RS parallel width (1024/zoom).
+ if(!(lens.orthoWidth>0 && lens.orthoWidth<1e12))return fail(String("Invalid orthographic width. ")+context);
+ if(!(lens.fisheyeFov>0 && lens.fisheyeFov<=6.2832 && lens.fisheyeLens>0 && lens.fisheyeLens<1e6))return fail(String("Invalid fisheye FOV/lens. ")+context);
+ if(!(lens.latMin>=-1.5708 && lens.latMin<lens.latMax && lens.latMax<=1.5708 && lens.lonMin>=-6.2832 && lens.lonMin<lens.lonMax && lens.lonMax<=6.2832))
+  return fail(String("Invalid panorama latitude/longitude range. ")+context);
+ Float nearClip=1e-5,farClip=1e5; // Cycles defaults = clipping off
+ if(lux::Integer(*camera,CAMERAOBJECT_NEAR_CLIPPING_ENABLE,0))nearClip=Max(1e-5,lux::Real(*camera,CAMERAOBJECT_NEAR_CLIPPING,0)*kScale);
+ if(lux::Integer(*camera,CAMERAOBJECT_FAR_CLIPPING_ENABLE,0))farClip=lux::Real(*camera,CAMERAOBJECT_FAR_CLIPPING,1e7)*kScale;
+ if(!(farClip>nearClip && farClip<1e12))return fail(String("Camera far clipping must be beyond near clipping. ")+context);
+ PutFloat(values+108,lens.orthoWidth*kScale*.5/ax);PutFloat(values+112,lens.fisheyeFov);PutFloat(values+116,lens.fisheyeLens);
+ PutFloat(values+120,lens.latMin);PutFloat(values+124,lens.latMax);PutFloat(values+128,lens.lonMin);PutFloat(values+132,lens.lonMax);
+ PutFloat(values+136,nearClip);PutFloat(values+140,farClip);Put32(values+144,0);
  if(warning)
  {
   *warning=String();

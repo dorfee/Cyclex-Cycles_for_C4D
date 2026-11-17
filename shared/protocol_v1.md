@@ -32,6 +32,9 @@ LightDesc/ParticleSetDesc имеют собственные shared contracts/cap
 Motion: Object 9, Particle 16, Curves/Volumes 17, Camera 7 (N×48 матриц), Mesh 4 (точки сэмплов), `motion_wire.h`.
 Light Groups / Puzzle Matte: Settings field 5 (`extra_passes.h`), Object field 8 и Light field 16
 (хеш имени группы); плоскости формата 3 после AOV, требуют kDepthFeature.
+Camera field 3 = проекция 0..6 (`camera_lens::Projection`), field 8 = линза 40 B (ortho scale,
+fisheye FOV/lens, широта/долгота, near/far clip), field 9 = FOV pre/post шаттера (Final); всё под kFeatureCamera.
+G1: Object field 10 = U64 id владельца Mesh-полей (свой id = владеет); инстанс без цепочек, владелец присутствует.
 Mapped scene имеет отдельный лимит256MiB, его нельзя путать с control payload.
 Новые formats/outputs требуют согласования обеих сторон; прежний envelope сохраняется.
 

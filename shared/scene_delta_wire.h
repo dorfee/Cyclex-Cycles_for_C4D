@@ -25,6 +25,18 @@ enum Field : unsigned
 };
 inline bool SupportedMode(unsigned mode) { return mode <= 1; }
 }
+// Camera field 3 values; field 8 lens (40 B) and field 9 FOV shutter motion (pre, post; Final only).
+namespace camera_lens
+{
+enum Projection : unsigned { Perspective = 0, Equirectangular = 1, Orthographic = 2, FisheyeEquidistant = 3,
+    FisheyeEquisolid = 4, MirrorBall = 5, Cylindrical = 6, kMaxProjection = 6 };
+constexpr unsigned kLensField = 8, kLensBytes = 40, kFovMotionField = 9;
+// Lens floats: ortho scale (world units per viewplane unit), fisheye FOV (rad), fisheye lens (mm),
+// latitude min/max, longitude min/max (rad), near/far clip (world units); u32 reserved 0.
+}
+// Object field 10 (G1 shared geometry): U64 id of the entity whose Mesh fields this object instances.
+// Absent or own id = the object owns Mesh fields under its own id.
+constexpr unsigned kInstanceField = 10;
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
 constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
@@ -116,9 +128,9 @@ ScalarSize(unsigned kind, unsigned field)
  if(kind==Curves)return field==curves::Material?8:(field==curves::Transform?48:(field==curves::Properties?16:0));
  if(kind==Volumes)return field==volumes::Material?8:(field==volumes::Transform?48:((field==volumes::Properties||field==volumes::Settings)?16:0));
 	if (kind == Object)
-		return field == 1 ? 48 : (field >= 2 && field <= 8 ? 4 : 0); // 8: light group hash
+		return field == 1 ? 48 : (field == kInstanceField ? 8 : (field >= 2 && field <= 8 ? 4 : 0)); // 8: light group hash, 10: instance source
 	if (kind == Camera)
-		return field==1?48:((field==2||field==3)?4:(field==4?24:(field==5?20:(field==6?8:0))));
+		return field==1?48:((field==2||field==3)?4:(field==4?24:(field==5?20:((field==6||field==camera_lens::kFovMotionField)?8:(field==camera_lens::kLensField?camera_lens::kLensBytes:0)))));
 	if (kind == Material)
 		return field <= 9 ? ((field == 2 || field == 3) ? 12 : 4) : 0;
 	if (kind == Light)
@@ -156,6 +168,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		if (key.field == 4) return R32(p) <= 1; // Holdout.
 		if (key.field == 5) return R32(p) <= 32767; // Pass index.
 		if (key.field == 8) return true; // Light group hash, any value (0 = none).
+		if (key.field == kInstanceField) return R64(p) != 0; // own id = owner, other id = instance of that owner
 		return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1; // Terminator geometry/shading.
 	}
 	if(key.kind==Camera && key.field==4)
@@ -163,8 +176,16 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 	if(key.kind==Camera && key.field==5)
   return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>=0&&(R32(p+8)==0||(R32(p+8)>=3&&R32(p+8)<=128))&&Finite(RF(p+12))&&Finite(RF(p+16),1000)&&RF(p+16)>0;
 	if(key.kind==Camera && key.field==6)return Finite(RF(p))&&RF(p)>0&&Finite(RF(p+4))&&RF(p+4)>0;
+ if(key.kind==Camera && key.field==camera_lens::kFovMotionField)return Finite(RF(p))&&RF(p)>0&&RF(p)<3.14159265f&&Finite(RF(p+4))&&RF(p+4)>0&&RF(p+4)<3.14159265f;
+ if(key.kind==Camera && key.field==camera_lens::kLensField)
+ {
+  for(unsigned i=0;i<36;i+=4)if(!Finite(RF(p+i)))return false;
+  return RF(p)>0 && RF(p+4)>0 && RF(p+4)<=6.2832f && RF(p+8)>0 &&
+   RF(p+12)>=-1.5708f && RF(p+12)<RF(p+16) && RF(p+16)<=1.5708f && RF(p+20)>=-6.2832f && RF(p+20)<RF(p+24) && RF(p+24)<=6.2832f &&
+   RF(p+28)>0 && RF(p+32)>RF(p+28) && R32(p+36)==0;
+ }
 	if (key.kind == Camera && key.field == 3)
-		return R32(p) <= 1;
+		return R32(p) <= camera_lens::kMaxProjection;
 	if (key.kind == Material && key.field == 1)
 		return R32(p) <= 1;
 	if (key.kind == Light && key.field == 16)

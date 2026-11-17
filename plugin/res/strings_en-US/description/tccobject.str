@@ -32,7 +32,6 @@ STRINGTABLE tccobject
  CC_OBJECT_OVERRIDE_MOTION "Override Motion Blur";
  CC_OBJECT_MOTION_TRANSFORM "Transform Motion Blur";
  CC_OBJECT_MOTION_DEFORM "Deformation Motion Blur";
- CC_OBJECT_RESOURCE_OBJECT_DEFORMATION "[X] Deformation Motion Blur";
  CC_OBJECT_RESOURCE_OBJECT_MOTION_STEPS "[X] Motion Steps (per object; Render Settings steps apply)";
  CC_OBJECT_GROUP_EXCLUSION "Exclusion";
  CC_OBJECT_OVERRIDE_EXCLUSION "Override Exclusion";

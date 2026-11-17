@@ -44,6 +44,10 @@ struct IncrementalScene
         UInt64 geometryHash = 0, publishedUvHash = 0;
         Bool uvPublished = false;
 		UInt32 warningFlags = 0;
+		// G1: owner surface id whose Mesh fields this surface instances (0 = owns its Mesh fields).
+		UInt64 source = 0;
+		BaseMaterial *inheritedMaterial = nullptr; // Compared only, never dereferenced.
+		Bool worldDependent = false; // Sticky: inherited native binding axes depend on the world matrix.
 	};
 	struct LightState
 	{
@@ -73,6 +77,7 @@ struct IncrementalScene
 		maxon::BaseArray<Surface> surfaces;
 		maxon::BaseArray<GeneratedLight> generatedLights;
 		maxon::HashMap<String, Int> lightLookup;
+		maxon::HashMap<const BaseObject *, Int> prototypes; // G1: polygon -> owner surface index (this root only)
 		Bool moDataLights = false, generatedPresent = false, generatedOn = false, lightRegistryRegistered = false;
 		String lightDiagnostic;
         Bool curveKnown=false,curveOn=false;
@@ -118,6 +123,7 @@ struct IncrementalScene
 	maxon::HashMap<BaseList2D *, Int> rootLookup, materialLookup;
 	maxon::BaseArray<Update> updates;
 	UInt64 nextId = 2, lastStructure = 0, cycleStarted = 0;
+	Int instanceDepth = 0; // G1: >0 while walking an Instance reference (lights come from LightReference).
 	UInt64 materialPass = 0, materialImageRevision = 0;
 	Bool pollingMaterials = false;
 	Int sweepTranslations = 0; // Recovery-sweep re-translations in the current material pass.
@@ -1295,6 +1301,7 @@ struct IncrementalScene
 			if (tag) { axis = tag->GetMl(); scale = tag->GetScale(); }
 			if (owner && owner != mesh)
 			{
+				if (b.native) surface.worldDependent = true; // G1: per-placement axes, never shared
 				if (b.native) { if (world != owner->GetMg()) relative = ~world * owner->GetMg(); }
 				else if (projection != TEXTURETAG_PROJECTION_UVW) flags |= delta::binding::UnresolvedAxis;
 			}
@@ -1777,18 +1784,52 @@ struct IncrementalScene
 		const UInt32 dirty = mesh->GetDirty(DIRTYFLAGS::DATA);
 		const UInt32 cacheDirty = mesh->GetDirty(DIRTYFLAGS::CACHE);
 		const UInt64 tagStamp = Tags(mesh);
-		if (!surface->initialized || forceGeometry || mesh != surface->identity || dirty != surface->dirty || cacheDirty != surface->cacheDirty ||
-				tagStamp != surface->tags || mesh->GetPointCount() != surface->points ||
-				mesh->GetPolygonCount() != surface->faces)
+		// G1: a repeated visit of the same polygon in this root (Instance, Multi-Instance,
+		// render-instance Cloner/Matrix) shares the first visit's Mesh/UV/binding fields.
+		// Only Object fields cross the wire; Cycles instances the shared geometry.
+		const Int self = Int(surface - root.surfaces.GetFirst());
+		Surface *owner = nullptr;
+		const Int *prototype = root.prototypes.FindValue(mesh);
+		Bool prototypeValid = false;
+		if (prototype && *prototype >= 0 && *prototype < root.surfaces.GetCount() && *prototype != self)
 		{
-			Geometry(*surface, mesh, inheritance) iferr_return;
-			root.lastChange = GetTickCount64();
+			Surface& candidate = root.surfaces[*prototype];
+			prototypeValid = candidate.source == 0 && candidate.initialized && candidate.identity == mesh &&
+				candidate.points == mesh->GetPointCount() && candidate.faces == mesh->GetPolygonCount();
+			if (prototypeValid && candidate.renderable && !candidate.worldDependent && candidate.inheritedMaterial == inheritance.material &&
+					candidate.dirty == dirty && candidate.cacheDirty == cacheDirty && candidate.tags == tagStamp)
+				owner = &candidate;
 		}
-		if (surface->renderable)
+		if (owner)
 		{
-			UvFields(*surface, mesh) iferr_return;
-			BindingFields(*surface, mesh, matrix, inheritance) iferr_return;
+			if (surface->source != owner->id) root.lastChange = GetTickCount64();
+			surface->source = owner->id;
+			surface->renderable = owner->renderable;
+			++stats.instancedSurfaces;
 		}
+		else
+		{
+			const Bool wasInstance = surface->source != 0;
+			surface->source = 0;
+			if (!surface->initialized || wasInstance || forceGeometry || mesh != surface->identity || dirty != surface->dirty || cacheDirty != surface->cacheDirty ||
+					tagStamp != surface->tags || mesh->GetPointCount() != surface->points ||
+					mesh->GetPolygonCount() != surface->faces)
+			{
+				Geometry(*surface, mesh, inheritance) iferr_return;
+				root.lastChange = GetTickCount64();
+			}
+			if (surface->renderable)
+			{
+				UvFields(*surface, mesh) iferr_return;
+				BindingFields(*surface, mesh, matrix, inheritance) iferr_return;
+			}
+			if (!prototypeValid)
+			{
+				if (Int *entry = root.prototypes.FindValue(mesh)) *entry = self;
+				else { root.prototypes.Insert(mesh, self) iferr_return; }
+			}
+		}
+		surface->inheritedMaterial = inheritance.material;
 		Word(delta::Object, surface->id, 0, surface->renderable ? 1 : 0) iferr_return;
 		if (!surface->initialized || matrix != surface->matrix)
 			{ MatrixField(surface->id, matrix) iferr_return; }
@@ -1806,6 +1847,9 @@ struct IncrementalScene
 		Add({ surface->id, delta::Object, 6 }, value, 4) iferr_return;
 		PutFloat(value, props.terminatorShading);
 		Add({ surface->id, delta::Object, 7 }, value, 4) iferr_return;
+		UChar source[8];
+		delta::W64(source, surface->source ? surface->source : surface->id);
+		Add({ surface->id, delta::Object, delta::kInstanceField }, source, 8) iferr_return;
 		surface->identity = mesh;
 		surface->dirty = dirty;
 		surface->cacheDirty = cacheDirty;
@@ -1817,6 +1861,36 @@ struct IncrementalScene
 		return maxon::OK;
 	}
 	#include "scene_generated_lights.inc"
+	// G1: Instance / Multi-Instance geometry (also render-instance Cloner/Matrix caches). The reference
+	// root is placed at the instance matrix; repeated polygons share Mesh fields in SurfaceNode.
+	static constexpr Int kMaxRootSurfaces = 262144;
+	maxon::Result<void> InstanceGeometry(Root& root, InstanceObject *instance, const Matrix& world, const String& path,
+		const Inherited& inheritance, UInt64& signature, Bool forceGeometry, Bool layoutOnly)
+	{
+		iferr_scope;
+		BaseObject *source = instance ? const_cast<BaseObject *>(instance->GetReferenceObject(document)) : nullptr;
+		if (!source || source == instance) return maxon::OK;
+		if (instanceDepth >= 16)
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Instance recursion exceeds 16 levels."_s);
+		++instanceDepth;
+		finally { --instanceDepth; };
+		const Matrix sourceLocal = ~source->GetMl(); // CacheTree applies the source Ml again.
+		if (instance->IsMultiInstance())
+		{
+			// GetInstanceMatrix is global; delta adapts a reference reached through another instance.
+			const Matrix placement = world * ~instance->GetMg();
+			const UInt count = instance->GetInstanceCount();
+			if (Int(count) + root.surfaces.GetCount() > kMaxRootSurfaces)
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, String("Multi-Instance '") + instance->GetName() +
+					String("' has ") + String::UIntToString(UInt64(count)) + String(" instances; the per-object limit is 262144."));
+			for (UInt i = 0; i < count; ++i)
+				CacheTree(root, source, placement * instance->GetInstanceMatrix(i) * sourceLocal,
+					path + String("/instance/") + String::UIntToString(UInt64(i)), inheritance, signature, forceGeometry, layoutOnly, true) iferr_return;
+		}
+		else
+			CacheTree(root, source, world * sourceLocal, path + String("/reference"), inheritance, signature, forceGeometry, layoutOnly, true) iferr_return;
+		return maxon::OK;
+	}
 	maxon::Result<void> CacheTree(Root& root,
 																BaseObject *first,
 																const Matrix& parent,
@@ -1824,11 +1898,12 @@ struct IncrementalScene
 																const Inherited& inheritance,
 																UInt64& signature,
 																Bool forceGeometry,
-																Bool layoutOnly = false)
+																Bool layoutOnly = false,
+														Bool single = false)
 	{
 		iferr_scope;
 		Int32 index = 0;
-		for (BaseObject *object = first; object; object = object->GetNext(), ++index)
+		for (BaseObject *object = first; object; object = single ? nullptr : object->GetNext(), ++index)
 		{
 			Inherited current = inheritance;
 			if (object->GetRenderMode() != MODE_UNDEF) current.visible = object->GetRenderMode() == MODE_ON;
@@ -1856,13 +1931,14 @@ struct IncrementalScene
 			}
 			else { if (IsSceneLight(object) && !object->GetBit(BIT_CONTROLOBJECT))
 			{
-				if (!layoutOnly && !root.moDataLights)
+				if (!layoutOnly && !root.moDataLights && instanceDepth == 0)
 					{ GeneratedLightNode(root, object, world, path, current) iferr_return; }
 			}
 			else { if (object->IsInstanceOf(Oinstance))
 			{
-				if (!layoutOnly && !root.moDataLights)
+				if (!layoutOnly && !root.moDataLights && instanceDepth == 0)
 					{ LightReference(root, object, world, path, current, 0, false) iferr_return; }
+				InstanceGeometry(root, static_cast<InstanceObject *>(object), world, path, current, signature, forceGeometry, layoutOnly) iferr_return;
 			}
 			else { if (object->IsInstanceOf(Opolygon) && !object->GetBit(BIT_CONTROLOBJECT))
 			{
@@ -2113,6 +2189,7 @@ struct IncrementalScene
 			}
 		stats.retiredSurfaces += UInt64(root.surfaces.GetCount());
 		root.surfaces.Reset();
+		root.prototypes.Reset();
 		return maxon::OK;
 	}
 	#include "scene_curves.inc"
@@ -2409,6 +2486,7 @@ struct IncrementalScene
 			Add({1,delta::Camera,4},values+56,24) iferr_return;
 			Add({1,delta::Camera,5},values+80,20) iferr_return;
 			Add({1,delta::Camera,6},values+100,8) iferr_return;
+			Add({1,delta::Camera,delta::camera_lens::kLensField},values+108,delta::camera_lens::kLensBytes) iferr_return;
 			CopyMem(values, camera, kPreviewCameraBytes);
 			cameraIdentity = identity;
 		}

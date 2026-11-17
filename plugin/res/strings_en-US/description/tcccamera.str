@@ -25,16 +25,22 @@ STRINGTABLE tcccamera
  CC_CAMERA_PROJECTION "Projection";
  CC_CAMERA_UNSUPPORTED "[X] Source projection requires an explicit supported choice";
  CC_CAMERA_NATIVE "Perspective";
- CC_CAMERA_PANORAMA "Cycles equirectangular panorama";
+ CC_CAMERA_PANORAMA "Panorama: Equirectangular";
+ CC_CAMERA_ORTHOGRAPHIC "Orthographic";
+ CC_CAMERA_FISHEYE_EQUIDISTANT "Panorama: Fisheye Equidistant";
+ CC_CAMERA_FISHEYE_EQUISOLID "Panorama: Fisheye Equisolid";
+ CC_CAMERA_MIRROR_BALL "Panorama: Mirror Ball";
+ CC_CAMERA_CYLINDRICAL "Panorama: Central Cylindrical";
+ CC_CAMERA_ORTHO_WIDTH "Orthographic Width (frame width)";
+ CC_CAMERA_FISHEYE_FOV "Fisheye FOV (Equidistant)";
+ CC_CAMERA_FISHEYE_LENS "Fisheye Lens mm (Equisolid)";
+ CC_CAMERA_LAT_MIN "Latitude Min (Equirect; Cylindrical height)";
+ CC_CAMERA_LAT_MAX "Latitude Max";
+ CC_CAMERA_LON_MIN "Longitude Min (Equirect / Cylindrical)";
+ CC_CAMERA_LON_MAX "Longitude Max";
 
  CC_CAMERA_RESOURCE_GROUP_CAMERA "Unsupported camera features";
- CC_CAMERA_RESOURCE_CAMERA_DOF "[X] Export native C4D DOF / focus / aperture";
- CC_CAMERA_RESOURCE_CAMERA_ORTHO "[X] Orthographic projection";
- CC_CAMERA_RESOURCE_CAMERA_SHIFT "[X] Export native film shift";
- CC_CAMERA_RESOURCE_CAMERA_FISHEYE "[X] Fisheye / mirror-ball / cubemap panorama";
- CC_CAMERA_RESOURCE_PANORAMA_LATITUDE "[X] Panorama latitude range";
- CC_CAMERA_RESOURCE_PANORAMA_LONGITUDE "[X] Panorama longitude range";
- CC_CAMERA_RESOURCE_CAMERA_STEREO "[X] Stereo panorama";
+ CC_CAMERA_RESOURCE_CAMERA_STEREO "[X] Stereo (two-eye render)";
 
  CC_CAMERA_FIT_AUTO "Auto";
  CC_CAMERA_FIT_HORIZONTAL "Horizontal";
