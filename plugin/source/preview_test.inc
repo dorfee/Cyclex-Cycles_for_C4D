@@ -1829,11 +1829,14 @@ class PreviewDialog final : public GeDialog
         button.SetBool(BITMAPBUTTON_BUTTON,true);
         button.SetBool(BITMAPBUTTON_TOGGLE,true);
         button.SetString(BITMAPBUTTON_TOOLTIP,"Show / hide settings panel"_s);
-        button.SetInt32(BITMAPBUTTON_ICONID1,RESOURCEIMAGE_ARROWRIGHT);
-        button.SetInt32(BITMAPBUTTON_ICONID2,RESOURCEIMAGE_ARROWLEFT);
+        // Cinema built-in "panel" icon 13631 (icons/13631.webp), the same one for both states;
+        // the toggle state shows ON/OFF. Fixed 16 px so the menu line keeps its height.
+        constexpr Int32 kSidebarIcon=13631;
+        button.SetInt32(BITMAPBUTTON_ICONID1,kSidebarIcon);
+        button.SetInt32(BITMAPBUTTON_ICONID2,kSidebarIcon);
         button.SetInt32(BITMAPBUTTON_FORCE_SIZE,16);
         _panelToggle=static_cast<BitmapButtonCustomGui*>(AddCustomGui(kToggleSidebar,CUSTOMGUI_BITMAPBUTTON,
-            "Settings panel"_s,BFH_RIGHT|BFV_CENTER,24,24,button));
+            String(),BFH_RIGHT|BFV_CENTER,16,16,button));
         GroupEnd();
         if(!_panelToggle)return false;
         _panelToggle->SetToggleState(_wantedPanelVisible);
@@ -3217,7 +3220,7 @@ public:
             _attrTab[slot]=tab;
             if(!_attr[slot]){FeedbackDeferred(FeedbackLevel::Warning,"renderview.attributes"_s,"Cannot create the native attribute panel."_s);return;}
             iferr(_attr[slot]->ModifyDescription(maxon::Delegate<void(GeListNode*,Description&,DESCFLAGS_DESC)>([tab](GeListNode*,Description& description,DESCFLAGS_DESC){
-                const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,presentation::Group,kTabPerformance,kTabSystem,CC_TAB_SAVEHERE,CC_TAB_AOV};
+                const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,kTabMotion,presentation::Group,kTabPerformance,kTabSystem,CC_TAB_SAVEHERE,CC_TAB_AOV};
                 for(const Int32 other:tabs)
                     if(BaseContainer* group=description.GetParameterI(DescID::Create(DescLevel(other,DTYPE_GROUP,0)),nullptr))group->SetBool(DESC_HIDE,other!=tab);
             }))) {

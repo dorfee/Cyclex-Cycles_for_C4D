@@ -106,7 +106,7 @@ public:
 		if (!node)
 			return false;
 		const cinema::Int32 parameter = id[0].id;
-        if(parameter==cinecycles::kUnsupportedText || parameter==cinecycles::presentation::Info || parameter==cinecycles::kOptixUnavailableId)return false;
+        if(parameter==cinecycles::kUnsupportedText || (parameter>=cinecycles::kUnsupportedRows && parameter<cinecycles::kUnsupportedRows+10) || parameter==cinecycles::presentation::Info || parameter==cinecycles::kOptixUnavailableId)return false;
         const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
         if(parameter==cinecycles::presentation::ExposureEnabled || parameter==cinecycles::presentation::GammaEnabled || parameter==cinecycles::presentation::SaturationEnabled)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
         if(parameter==cinecycles::presentation::Exposure)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::ExposureEnabled,true);

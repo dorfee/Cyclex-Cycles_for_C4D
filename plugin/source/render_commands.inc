@@ -36,22 +36,23 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
 
  // First tab: Save Here (its group is declared first in vpcinecycles.res, which fixes the tab order).
  if(!save_here::BuildDescription(desc))return false;
- const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,presentation::Group,kTabPerformance,kTabSystem};
- const char* tabNames[]={"Sampling","Light Paths","Denoising","Film / Alpha","Color / Output","Performance","System"};
+ const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,kTabMotion,presentation::Group,kTabPerformance,kTabSystem};
+ const char* tabNames[]={"Sampling","Light Paths","Denoising","Film / Alpha","Motion Blur","Color / Output","Performance","System"};
+ constexpr Int32 kTabCount=Int32(sizeof(tabs)/sizeof(tabs[0]));
  const auto addGroup=[&](Int32 id,const String& name,const DescID& parent,Bool opened)->Bool {
   BaseContainer group=GetCustomDataTypeDefault(DTYPE_GROUP);group.SetString(DESC_NAME,name);
   group.SetInt32(DESC_DEFAULT,opened?1:0);group.SetInt32(DESC_COLUMNS,1);
   return desc->SetParameter(RenderDescId(id,DTYPE_GROUP),group,parent);
  };
- for(Int32 i=0;i<7;++i)if(!addGroup(tabs[i],String(tabNames[i]),ConstDescIDLevel(0),true))return false;
+ for(Int32 i=0;i<kTabCount;++i)if(!addGroup(tabs[i],String(tabNames[i]),ConstDescIDLevel(0),true))return false;
  const auto tabFor=[](render::Field f)->Int32 {
-  if(f>=render::MotionBlur)return 3; // Film > Motion Blur (Blender: Render Properties > Motion Blur)
+  if(f>=render::MotionBlur)return 4; // Motion Blur tab (Blender: Render Properties > Motion Blur)
   if(f>=render::VolumeBounce)return 1; // Light Paths > Volumes (Blender: Light Paths + Volumes panels)
   if(f<=render::SubsetLength)return 0;
   if(f<=render::AoAdditive)return 1;
   if(f<=render::DenoiseInputs)return 2;
   if(f<=render::TransparentRoughness)return 3;
-  return 5;
+  return 6;
  };
  // Picture Viewer stays one click away in the first tab.
  {
@@ -82,7 +83,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   }
   return desc->SetParameter(RenderDescId(SettingId(field,ipr),type),p,RenderDescId(parent,DTYPE_GROUP));
  };
- for(Int32 tab:{0,1,2,3,5}){
+ for(Int32 tab:{0,1,2,3,4,6}){
   const char* previous=nullptr;Int32 groupId=kProfileLayoutBase+tab*20;
   for(unsigned f=0;f<render::Count;++f){
    const auto field=render::Field(f);if(tabFor(field)!=tab)continue;const auto& d=render::definitions[f];
@@ -177,8 +178,15 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(!desc->SetParameter(RenderDescId(CC_DEVICE,DTYPE_LONG),p,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;
  }
  for(unsigned i=0;i<2;++i){BaseContainer p=GetCustomDataTypeDefault(DTYPE_BUTTON);p.SetString(DESC_NAME,i?"Team Render..."_s:"Cyclex Advanced Render..."_s);if(!desc->SetParameter(RenderDescId(i?kTeamButton:kAdvancedButton,DTYPE_BUTTON),p,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;}
- BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,"[X] Stereo, user Multi-Pass, OIDN, guiding and new volume/geometry pipelines. No automatic mode substitution."_s);
- if(!desc->SetParameter(RenderDescId(kUnsupportedText,DTYPE_STATICTEXT),info,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;
+ // Not connected yet: one row per item (a single long line overflowed the panel).
+ {
+  const char* rows[]={"Not connected yet [X]:","  Stereo rendering","  User Multi-Pass","  OIDN","  Path guiding","  New volume / geometry pipelines","No automatic mode substitution."};
+  for(Int32 i=0;i<Int32(sizeof(rows)/sizeof(rows[0]));++i)
+  {
+   BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,String(rows[i]));
+   if(!desc->SetParameter(RenderDescId(kUnsupportedRows+i,DTYPE_STATICTEXT),info,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;
+  }
+ }
  flags|=DESCFLAGS_DESC::LOADED;return true;
 }
 Bool RequestPictureViewer(BaseDocument* doc){

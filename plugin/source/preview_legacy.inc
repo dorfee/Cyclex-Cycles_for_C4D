@@ -3222,7 +3222,7 @@ public:
             _attrTab[slot]=tab;
             if(!_attr[slot]){FeedbackDeferred(FeedbackLevel::Warning,"renderview.attributes"_s,"Cannot create the native attribute panel."_s);return;}
             iferr(_attr[slot]->ModifyDescription(maxon::Delegate<void(GeListNode*,Description&,DESCFLAGS_DESC)>([tab](GeListNode*,Description& description,DESCFLAGS_DESC){
-                const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,presentation::Group,kTabPerformance,kTabSystem,CC_TAB_SAVEHERE,CC_TAB_AOV};
+                const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,kTabMotion,presentation::Group,kTabPerformance,kTabSystem,CC_TAB_SAVEHERE,CC_TAB_AOV};
                 for(const Int32 other:tabs)
                     if(BaseContainer* group=description.GetParameterI(DescID::Create(DescLevel(other,DTYPE_GROUP,0)),nullptr))group->SetBool(DESC_HIDE,other!=tab);
             }))) {

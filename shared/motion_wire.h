@@ -5,11 +5,11 @@
 // spread uniformly over the shutter (Cycles Object::motion_time order, centre = N/2) and sends:
 //  - transforms: N * 48-byte matrices (same layout as Object field 1) for Object field 9,
 //    Particle field 16, Curves/Volumes field 17 and Camera field 7;
-//  - deformation: Mesh field 4 = version, N, point count, 0, then N * points * Float32 XYZ.
+//  - deformation: Mesh field 6 = version, N, point count, 0, then N * points * Float32 XYZ.
 // Entities without a field have no motion. No SDK/STL types; explicit little-endian wire.
 namespace cinecycles::motion {
 constexpr unsigned kVersion=1,kMinSamples=3,kMaxSamples=15,kHeader=16;
-constexpr unsigned kObjectField=9,kParticleField=16,kGeometryField=17,kCameraField=7,kMeshField=4;
+constexpr unsigned kObjectField=9,kParticleField=16,kGeometryField=17,kCameraField=7,kMeshField=6; // Mesh 4/5 = material binding map/meta
 inline bool IsField(unsigned kind,unsigned field){
  return (kind==delta::Object&&field==kObjectField)||(kind==delta::Particle&&field==kParticleField)||
   ((kind==delta::Curves||kind==delta::Volumes)&&field==kGeometryField)||(kind==delta::Camera&&field==kCameraField)||
