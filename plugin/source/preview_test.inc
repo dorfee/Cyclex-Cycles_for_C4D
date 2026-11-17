@@ -1254,7 +1254,7 @@ class PreviewDialog final : public GeDialog
  Bool _histogramPending=false; // a throttled frame still needs its histogram
  BitmapButtonCustomGui* _panelToggle=nullptr; // Cinema owns this native menu-line control.
  SquareViewButton _playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
- FinalFrameThread _finalFrame;Bool _finalFrameRunning=false;
+ FinalFrameThread _finalFrame;Bool _finalFrameRunning=false,_finalShown=false; // _finalShown: the view shows the Final frame
  // Native Attribute Manager panels (owned by the dialog; slot 0 Color / Output, slot 1 AOV), the tab each
  // shows, and the node/document they currently show.
  DescriptionCustomGui* _attr[2]={nullptr,nullptr};Int32 _attrTab[2]={0,0};BaseDocument* _attrDocument=nullptr;BaseList2D* _attrNode=nullptr;
@@ -1772,6 +1772,14 @@ class PreviewDialog final : public GeDialog
     }
     // Copy the displayed frame (display-referred RGB, what the viewer shows) to the clipboard.
     Bool CopyImage() {
+        if(_finalShown && !_finalFrameRunning && _finalFrame.bitmap && _finalFrame.bitmap->GetBw()>0) {
+            // The Final frame as rendered, including its alpha channel when the render has one.
+            CopyToClipboard(_finalFrame.bitmap,kCinecyclesRenderViewTestCommandId);
+            const Bool alpha=_finalFrame.bitmap->GetInternalChannel()!=nullptr;
+            SetStatus(String("Copied ")+String::IntToString(_finalFrame.bitmap->GetBw())+String("x")+String::IntToString(_finalFrame.bitmap->GetBh())+
+                String(alpha?" Final frame (RGBA) to the clipboard.":" Final frame to the clipboard."));
+            return true;
+        }
         const auto frame=PublishedFrame();
         if(!_hasFrame || !frame){SetStatus("No preview frame to copy."_s);return false;}
         const Int32 w=Int32(frame->info.width),h=Int32(frame->info.height);
@@ -2064,6 +2072,13 @@ class PreviewDialog final : public GeDialog
 			BaseDocument::Free(clone);
 			return false;
 		}
+		// Film > Transparent: render and keep straight alpha (copied with the frame).
+		render::Settings film;
+		if (ReadDocumentRenderSettings(doc, false, film) && film.b(render::Transparent))
+		{
+			rdata.SetBool(RDATA_ALPHACHANNEL, true);
+			if (!_finalFrame.bitmap->AddChannel(true, true)) { BaseDocument::Free(clone); return false; }
+		}
 		_finalFrame.document = clone;
 		_finalFrame.rdata = rdata;
 		if (!_finalFrame.Start())
@@ -2090,6 +2105,7 @@ class PreviewDialog final : public GeDialog
 		_area.frame = nullptr; // the IPR frame is no longer what the view shows
 		if (_area.bitmap) _finalFrame.bitmap->CopyTo(_area.bitmap);
 		_area.bitmapLock.Unlock();
+		_finalShown = true;
 		_area.Redraw();
 		SetStatus("Final frame (Final settings, motion blur). Play restarts IPR; Shift+click renders to Picture Viewer."_s);
 	}
@@ -3254,8 +3270,9 @@ public:
         for(const auto& t:transport){t.button->SetGlyph(t.glyph);AddUserArea(t.id,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(*t.button,t.id);}
         {
             BaseContainer b;b.SetBool(BITMAPBUTTON_BUTTON,true);b.SetInt32(BITMAPBUTTON_ICONID1,12099);b.SetInt32(BITMAPBUTTON_FORCE_SIZE,20);
+            b.SetInt32(BITMAPBUTTON_BORDER,BORDER_NONE);b.SetBool(BITMAPBUTTON_NOBORDERDRAW,true); // no frame padding: keeps the toolbar height
             b.SetString(BITMAPBUTTON_TOOLTIP,"Render Final frame here (Final settings, motion blur)<br>Shift+click: render to Picture Viewer"_s);
-            AddCustomGui(kFinalFrame,CUSTOMGUI_BITMAPBUTTON,String(),BFH_LEFT|BFV_CENTER,28,28,b);
+            AddCustomGui(kFinalFrame,CUSTOMGUI_BITMAPBUTTON,String(),BFH_LEFT|BFV_CENTER,0,0,b);
         }
         GroupEnd();
         AddSeparatorV(20,BFV_CENTER);
@@ -3446,6 +3463,7 @@ public:
 	}
 	Bool Command(Int32 id, const BaseContainer&) override
 	{
+        if(id==kRender)_finalShown=false; // Play returns the view to IPR frames
         if(id==kFinalFrame)
         {
             BaseContainer state;
