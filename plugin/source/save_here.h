@@ -4,6 +4,7 @@
 #include "preview_display.h"
 #include "../res/description/vpcinecycles.h"
 #include "../../shared/aov.h"
+#include "../../shared/extra_passes.h"
 namespace cinecycles::save_here {
 using namespace cinema;
 // Save Here lives inside the Cyclex Render Settings node (first tab, CC_TAB_SAVEHERE):
@@ -23,8 +24,12 @@ constexpr Int32 Save=5000,File=5001,Format=5002,Depth=5003,Alpha=5004,Straight=5
  AovSetupMultiPass=5214, // retired button ID, reserved for scene compatibility
  // Per pass (connected catalog index i): AovPassBase + 4*i + {0 Output, 1 Format, 2 Depth}.
  AovPassBase=5300,
+ // Light Groups (one Combined pass per Light Group name found in Cyclex tags) and
+ // Puzzle Mattes (slot k: AovMatteBase + 4*k + {0 enabled, 1 Red, 2 Green, 3 Blue Pass Index}).
+ AovLightGroups=5560,AovMatteBase=5561,AovRefreshLayers=5594,
  // Description-only sub-category groups (filters) of the Save Here and AOV tabs.
  GroupFile=5800,GroupAlpha=5801,GroupColor=5802,GroupAov=5803,GroupInfo=5804,GroupAovMain=5805,GroupAovZ=5806,
+ GroupAovLightGroups=5807,GroupAovMattes=5808,
  GroupPassBase=6000, // + catalog index: one folding group per connected pass
  FirstId=5000,LastId=5599;
 // Z pass values: Distance (scene cm, raw), Normalized by Minimum/Maximum Depth, or Normalized by this
@@ -70,6 +75,19 @@ inline Bool ToMultiPass(Int32 o){return o!=PassOff;}
 // Stable native AOV sub-ID; catalog indices and saved parameter IDs never change.
 inline Int32 BufferId(UInt i){return Int32(i)+1;}
 inline UInt64 MultiPassMask(const BaseContainer& b){UInt64 m=0;if(AovActive(b))for(UInt i=0;i<aov::kCount;++i)if(ToMultiPass(PassOutput(b,i)))m|=UInt64(1)<<i;return m;}
+// Light Groups / Puzzle Mattes (extra planes after the catalog AOVs; see shared/extra_passes.h).
+constexpr UInt kMatteSlots=extra::kMaxMattes;
+inline Int32 MatteId(UInt k,UInt slot){return AovMatteBase+Int32(k)*4+Int32(slot);}
+inline Int32 MatteOf(Int32 id){return id>=AovMatteBase&&id<AovMatteBase+Int32(kMatteSlots)*4?(id-AovMatteBase)/4:-1;}
+inline Bool LightGroupsOn(const BaseContainer& b){return AovActive(b)&&b.GetBool(AovLightGroups,false);}
+inline UInt MatteIndex(const BaseContainer& b,UInt k,UInt channel){const Int32 v=b.GetInt32(MatteId(k,1+channel));return v>0&&v<=Int32(extra::kMaxPassId)?UInt(v):0;}
+inline Bool MatteOn(const BaseContainer& b,UInt k){return AovActive(b)&&b.GetBool(MatteId(k,0),false)&&(MatteIndex(b,k,0)||MatteIndex(b,k,1)||MatteIndex(b,k,2));}
+// Native Cinema AOV sub-IDs: catalog passes use 1..64, mattes 1001.., light groups 0x01xxxxxx (name hash).
+inline Int32 MatteBufferId(UInt k){return 1001+Int32(k);}
+inline Int32 LightGroupBufferId(UInt32 hash){return Int32(0x01000000u|(hash&0x00FFFFFFu));}
+inline Bool IsExtraBufferId(Int32 id){return (id>=MatteBufferId(0)&&id<MatteBufferId(kMatteSlots))||(UInt32(id)&0xFF000000u)==0x01000000u;}
+inline String MatteName(UInt k){return String("PuzzleMatte")+String::UIntToString(k+1);}
+inline String LightGroupLayerName(const String& group){return String("LG_")+group;}
 // Native layer label.
 inline String PassLabel(UInt i){return String(aov::Label(unsigned(i)));}
 // Name passed to Cinema Multi-Pass: the user's string, or the short default label if empty.
@@ -113,6 +131,8 @@ inline void Init(BaseContainer& b){
  b.SetInt32(AovMode,AovDisabled);b.SetFilename(AovFile,Filename(String("$prj_AOV")));b.SetBool(AovOverwrite,false);
  b.SetBool(AovMultiPart,false);b.SetBool(AovAutoCrop,false);b.SetInt32(AovCompression,0);b.SetInt32(AovStorage,0);
  for(UInt i=0;i<aov::kCount;++i)if(aov::Connected(unsigned(i))){b.SetString(PassNameId(i),PassShort(i));b.SetBool(PassEnabledId(i),false);}
+ b.SetBool(AovLightGroups,false);
+ for(UInt k=0;k<kMatteSlots;++k){b.SetBool(MatteId(k,0),false);for(UInt c=0;c<3;++c)b.SetInt32(MatteId(k,1+c),Int32(k*3+c+1));}
 }
 // Legacy beauty writer only. AOV pixels and files belong to Cinema's native pipeline.
 struct Job {

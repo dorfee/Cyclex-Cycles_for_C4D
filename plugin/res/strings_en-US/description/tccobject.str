@@ -24,7 +24,10 @@ STRINGTABLE tccobject
  CC_OBJECT_RESOURCE_OBJECT_DISPLACEMENT "[X] Subdivision / Displacement Override";
  CC_OBJECT_GROUP_ID "Object ID";
  CC_OBJECT_OVERRIDE_ID "Override Object ID";
- CC_OBJECT_PASS_ID "Pass Index (Object ID; AOV output pending)";
+ CC_OBJECT_PASS_ID "Pass Index (Puzzle Matte ID)";
+ CC_OBJECT_GROUP_LIGHTGROUP "Light Group";
+ CC_OBJECT_OVERRIDE_LIGHTGROUP "Override Light Group";
+ CC_OBJECT_LIGHT_GROUP "Light Group Name (emission + child lights)";
  CC_OBJECT_GROUP_MOTION "Motion Blur";
  CC_OBJECT_OVERRIDE_MOTION "[X] Override Motion Blur";
  CC_OBJECT_RESOURCE_OBJECT_DEFORMATION "[X] Deformation Motion Blur";

@@ -39,6 +39,7 @@
 #include "worker/pass_buffer.h"
 #include "worker/delta_scene.h"
 #include "worker/render_settings.h"
+#include "worker/extra_passes.h"
 #ifdef WITH_OCIO
 #include <OpenColorIO/OpenColorIO.h>
 #endif
@@ -165,6 +166,9 @@ struct Job {
   std::vector<std::unique_ptr<cinecycles::worker::PassBuffer>> aov_buffers;
   std::vector<unsigned> aov_index;
   std::uint64_t aov_mask=0,aov_created=0;
+  // Light Group / Puzzle Matte planes (after the catalog planes, aov_buffers[aov_index.size()+p]).
+  cinecycles::extra::Spec extra,extra_created;
+  cinecycles::worker::extra_passes::MatteLookup matte_lookup;
   bool collect_aux=false,want_depth=false,collect_depth=false; // want_depth: negotiated kDepthFeature (Final AOV planes)
   std::atomic<std::uint64_t> generation{0};
   std::atomic<unsigned> samples{0};
@@ -273,6 +277,31 @@ class FrameOutput final : public ccl::OutputDriver {
         for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*stride,plane.data()+size_t(h-1-row)*stride,stride*sizeof(float));
         if(!job.aov_buffers[k]->Update(x,y,w,h,flipped)){job.fail("AOV pass tile bounds");return false;}
       }
+      namespace xp=cinecycles::worker::extra_passes;
+      const size_t base=job.aov_index.size(),count=size_t(w)*h,stride=size_t(w)*3;
+      auto store=[&](size_t slot,const float* plane)->bool{
+        std::vector<float> flipped(count*3);
+        for(int row=0;row<h;++row)std::memcpy(flipped.data()+size_t(row)*stride,plane+size_t(h-1-row)*stride,stride*sizeof(float));
+        if(!job.aov_buffers[slot]->Update(x,y,w,h,flipped)){job.fail("Extra pass tile bounds");return false;}
+        return true;
+      };
+      for(unsigned g=0;g<job.extra.groups;++g){
+        std::vector<float> plane(count*3);
+        const std::string name=xp::LightGroupPassName(job.extra.group[g]);
+        if(!tile.get_pass_pixels(name,3,plane.data())){if(final){job.fail("Light Group pass unavailable: "+name);return false;}continue;}
+        if(!store(base+g,plane.data()))return false;
+      }
+      if(job.extra.mattes){
+        std::vector<std::vector<float>> ranks(cinecycles::extra::kCryptoLayers,std::vector<float>(count*4));
+        bool ok=true;
+        for(unsigned l=0;l<cinecycles::extra::kCryptoLayers&&ok;++l)ok=tile.get_pass_pixels(xp::CryptoPassName(l),4,ranks[l].data());
+        if(!ok){if(final){job.fail("Cryptomatte pass unavailable for Puzzle Matte");return false;}}
+        else{
+          std::vector<std::vector<float>> mattes;
+          xp::ResolveMattes(job.extra,job.matte_lookup,ranks,count,mattes);
+          for(unsigned m=0;m<job.extra.mattes;++m)if(!store(base+job.extra.groups+m,mattes[m].data()))return false;
+        }
+      }
     }
     if(!job.pass.Update(x,y,w,h,top)){job.fail("Pass buffer tile update failed");return false;}
     if(!job.progressive){auto image=job.pass.Snapshot();job.pixels.resize(image.pixels.size()*sizeof(float));std::memcpy(job.pixels.data(),image.pixels.data(),job.pixels.size());}
@@ -325,13 +354,28 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     if(job.collect_aux){if(!job.net_albedo.Reset(width,height,3)||!job.net_normal.Reset(width,height,3))throw std::bad_alloc();settings.values[cinecycles::render::Denoise]=0;}
     // AOV planes (frame format 3): local Final via the render job, IPR via kIprPassesField.
     job.aov_mask=job.want_depth && !job.collect_aux ? request.passes : 0;
-    job.collect_depth=job.aov_mask!=0;
+    // Light Group / Puzzle Matte planes (IPR and local Final), fixed per session like the AOV mask.
+    job.extra={};
+    if(job.want_depth && !job.collect_aux){
+      if(const auto* b=delta_model?delta_model->Get(d::Settings,1,cinecycles::extra::kField):nullptr){
+        if(!cinecycles::extra::Decode(b->data(),unsigned(b->size()),job.extra))throw std::runtime_error("Invalid Light Group / Puzzle Matte pass set");
+      }
+      else if(job.persistent&&job.session)job.extra=job.extra_created;
+    }
+    job.collect_depth=job.aov_mask!=0||!cinecycles::extra::Empty(job.extra);
+    if(d::U64(width)*height*(16ull+4ull*(cinecycles::aov::Channels(job.aov_mask)+cinecycles::extra::Channels(job.extra)))>cinecycles::render::kMaxFrameBytes)
+      throw std::runtime_error("AOV / Light Group / Puzzle Matte frame exceeds the transport limit; disable some passes or lower the resolution");
     if(job.aov_mask & ~cinecycles::aov::ConnectedMask())throw std::runtime_error("Requested AOV pass is not connected");
     job.aov_index.clear();job.aov_buffers.clear();
     for(unsigned i=0;i<cinecycles::aov::kCount;++i)if(job.aov_mask&(1ull<<i)){
       auto buffer=std::make_unique<cinecycles::worker::PassBuffer>();
       if(!buffer->Reset(width,height,int(cinecycles::aov::catalog[i].channels)))throw std::bad_alloc();
       job.aov_index.push_back(i);job.aov_buffers.push_back(std::move(buffer));
+    }
+    for(unsigned p=0;p<cinecycles::extra::Planes(job.extra);++p){
+      auto buffer=std::make_unique<cinecycles::worker::PassBuffer>();
+      if(!buffer->Reset(width,height,3))throw std::bad_alloc();
+      job.aov_buffers.push_back(std::move(buffer));
     }
     ccl::DeviceInfo denoise_device=devices.front();
 #if defined(__APPLE__)
@@ -465,6 +509,17 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
         aov->set_name(ccl::ustring(std::string("cx_")+cinecycles::aov::catalog[index].name));aov->set_type(type);
       }
       job.aov_created=job.aov_mask;
+    }
+    if(created)job.extra_created={};
+    if(!cinecycles::extra::Same(job.extra,job.extra_created)){
+      if(!created)throw std::runtime_error("Light Group / Puzzle Matte pass set changed on a reused session; restart the IPR");
+      cinecycles::worker::extra_passes::CreatePasses(*session.scene,job.extra);
+      job.extra_created=job.extra;
+    }
+    {
+      // Puzzle Mattes: Cryptomatte object ids of this revision's objects -> Pass Index.
+      const ccl::thread_scoped_lock scene_lock(session.scene->mutex);
+      cinecycles::worker::extra_passes::BuildLookup(*session.scene,job.extra,job.matte_lookup);
     }
     session.set_output_driver(ccl::make_unique<FrameOutput>(job, width, height));
     ccl::BufferParams buffer;

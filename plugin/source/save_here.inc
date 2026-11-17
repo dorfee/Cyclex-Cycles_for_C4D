@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native VideoPost/description/token/image encoder adapter. No private UI/codecs.
 #include "save_here.h"
+#include "extra_layout.h"
 #include "image_output.h"
 #include "../../shared/aov.h"
 #include "../../core/worker_client.h"
@@ -98,6 +99,27 @@ Bool BuildAov(Description* desc) {
    if(!aov::Connected(unsigned(i)))continue;
    if(!AddRow(desc,group,PassEnabledId(i),DTYPE_BOOL,PassLabel(i)))return false;
    if(!AddRow(desc,group,PassNameId(i),DTYPE_STRING,String("")))return false;
+  }
+ }
+ // Light Groups: one Combined pass per Light Group name of the Cyclex Light / Object tags.
+ if(!AddGroup(desc,GroupAovLightGroups,"Light Groups",tab,true))return false;
+ if(!AddRow(desc,GroupAovLightGroups,AovLightGroups,DTYPE_BOOL,String("Light Group passes (one per name in Cyclex tags, layer LG_<name>)")))return false;
+ {
+  BaseContainer button=GetCustomDataTypeDefault(DTYPE_BUTTON);button.SetString(DESC_NAME,String("Refresh Multi-Pass layers (after adding/renaming Light Groups)"));
+  if(!desc->SetParameter(DescID::Create(DescLevel(AovRefreshLayers,DTYPE_BUTTON,0)),button,DescID::Create(DescLevel(GroupAovLightGroups,DTYPE_GROUP,0))))return false;
+ }
+ // Puzzle Mattes: R/G/B = objects whose Cyclex Object tag Pass Index matches (antialiased, from Cryptomatte).
+ {
+  BaseContainer g=GetCustomDataTypeDefault(DTYPE_GROUP);g.SetString(DESC_NAME,String("Puzzle Matte (Pass Index from Cyclex Object tag; 0 = channel unused)"));
+  g.SetInt32(DESC_DEFAULT,1);g.SetInt32(DESC_COLUMNS,4);
+  if(!desc->SetParameter(DescID::Create(DescLevel(GroupAovMattes,DTYPE_GROUP,0)),g,DescID::Create(DescLevel(tab,DTYPE_GROUP,0))))return false;
+  for(UInt k=0;k<kMatteSlots;++k){
+   if(!AddRow(desc,GroupAovMattes,MatteId(k,0),DTYPE_BOOL,MatteName(k)))return false;
+   for(UInt c=0;c<3;++c){
+    BaseContainer p=GetCustomDataTypeDefault(DTYPE_LONG);p.SetString(DESC_NAME,String(c==0?"R":(c==1?"G":"B")));
+    p.SetInt32(DESC_MIN,0);p.SetInt32(DESC_MAX,Int32(extra::kMaxPassId));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+    if(!desc->SetParameter(DescID::Create(DescLevel(MatteId(k,1+c),DTYPE_LONG,0)),p,DescID::Create(DescLevel(GroupAovMattes,DTYPE_GROUP,0))))return false;
+   }
   }
  }
  // Interpretation of the native Z layer.
@@ -214,6 +236,8 @@ Bool Default(const BaseContainer& b,Int32 id,GeData& out) {
   return true;
  }
  if(b.GetDataPointer(id))return false;
+ if(id==AovLightGroups){out=GeData(false);return true;}
+ {const Int32 matte=MatteOf(id);if(matte>=0){const Int32 slot=(id-AovMatteBase)%4;out=slot?GeData(Int32(matte*3+slot)):GeData(false);return true;}}
  if(id==File){out=GeData(Filename());return true;}
  if(id==Format){out=GeData(Int32(FILTER_PNG));return true;}
  if(id==Depth){out=GeData(Int32(16));return true;}
@@ -235,6 +259,9 @@ Bool Enabling(const BaseContainer& b,Int32 key) {
  const Bool aovOn=AovActive(b);
  if(key==AovFile||key==AovOverwrite)return false; // retired custom AOV file settings
  {const Int32 pass=PassOf(key);if(pass>=0)return aovOn;}
+ if(key==AovLightGroups)return aovOn;
+ if(key==AovRefreshLayers)return aovOn&&b.GetBool(AovLightGroups,false);
+ {const Int32 matte=MatteOf(key);if(matte>=0)return aovOn&&((key-AovMatteBase)%4==0||b.GetBool(MatteId(UInt(matte),0),false));}
  const Bool zOn=aovOn&&PassOutput(b,0)!=PassOff;
  if(key==AovDepthMode)return zOn;
  if(key==AovDepthNear||key==AovDepthFar)return zOn&&b.GetInt32(AovDepthMode,DepthAuto)==DepthNormalized;
@@ -260,6 +287,9 @@ Bool SyncMultiPass(BaseVideoPost* renderer) {
  if(!owner)return true;
  const auto& settings=renderer->GetDataInstanceRef();
  const UInt64 mask=MultiPassMask(settings);
+ ExtraLayout extraLayout;
+ iferr(BuildExtra(settings,doc,extraLayout))return false;
+ const Bool extraOn=!extra::Empty(extraLayout.spec);
  MultipassObject* existing[aov::kCount]{};
  MultipassObject* pending[aov::kCount]{};
  finally {for(auto* mp:pending)if(mp){BaseList2D* owned=mp;BaseList2D::Free(owned);}};
@@ -279,7 +309,7 @@ Bool SyncMultiPass(BaseVideoPost* renderer) {
  // MSG_DESCRIPTION_POSTSETPARAMETER runs inside Cinema's parameter Undo block.
  // Add native list/flag changes there; do not start a second nested Undo block.
  auto& output=owner->GetDataInstanceRef();
- if(mask&&(!output.GetBool(RDATA_MULTIPASS_ENABLE)||!output.GetBool(RDATA_MULTIPASS_SUFFIX)||!output.GetBool(RDATA_MULTIPASS_USERNAMES))) {
+ if((mask||extraOn)&&(!output.GetBool(RDATA_MULTIPASS_ENABLE)||!output.GetBool(RDATA_MULTIPASS_SUFFIX)||!output.GetBool(RDATA_MULTIPASS_USERNAMES))) {
   doc->AddUndo(UNDOTYPE::CHANGE,owner);
   output.SetBool(RDATA_MULTIPASS_ENABLE,true);output.SetBool(RDATA_MULTIPASS_SUFFIX,true);output.SetBool(RDATA_MULTIPASS_USERNAMES,true);
  }
@@ -294,6 +324,31 @@ Bool SyncMultiPass(BaseVideoPost* renderer) {
   if(index<0||index>=Int32(aov::kCount)||!aov::Connected(unsigned(index)))continue;
   const Bool enabled=(mask&(UInt64(1)<<UInt(index)))!=0;
   const String name=PassName(settings,UInt(index));
+  if(mp->GetName()==name&&mp->GetBit(BIT_VPDISABLED)==!enabled)continue;
+  doc->AddUndo(UNDOTYPE::CHANGE,mp);
+  mp->SetName(name);if(enabled)mp->DelBit(BIT_VPDISABLED);else mp->SetBit(BIT_VPDISABLED);
+ }
+ // Light Group / Puzzle Matte layers: create missing entries, rename, disable the ones no longer requested.
+ for(Int plane=0;plane<extraLayout.buffers.GetCount();++plane) {
+  const Int32 buffer=extraLayout.buffers[plane];Bool found=false;
+  for(MultipassObject* mp=owner->GetFirstMultipass();mp&&!found;mp=mp->GetNext()) {
+   const auto& b=mp->GetDataInstanceRef();
+   found=b.GetInt32(MULTIPASSOBJECT_TYPE)==VPBUFFER_AOV&&b.GetInt32(MULTIPASSOBJECT_AOVBUFFER)==buffer;
+  }
+  if(found)continue;
+  auto* mp=static_cast<MultipassObject*>(MultipassObject::Alloc(Zmultipass));
+  if(!mp)return false;
+  auto& b=mp->GetDataInstanceRef();b.SetInt32(MULTIPASSOBJECT_TYPE,VPBUFFER_AOV);b.SetInt32(MULTIPASSOBJECT_AOVBUFFER,buffer);
+  mp->SetName(extraLayout.layers[plane]);owner->InsertMultipass(mp,nullptr);doc->AddUndo(UNDOTYPE::NEWOBJ,mp);
+ }
+ for(MultipassObject* mp=owner->GetFirstMultipass();mp;mp=mp->GetNext()) {
+  const auto& b=mp->GetDataInstanceRef();
+  if(b.GetInt32(MULTIPASSOBJECT_TYPE)!=VPBUFFER_AOV)continue;
+  const Int32 buffer=b.GetInt32(MULTIPASSOBJECT_AOVBUFFER);
+  if(!IsExtraBufferId(buffer))continue;
+  Int plane=-1;for(Int i=0;i<extraLayout.buffers.GetCount();++i)if(extraLayout.buffers[i]==buffer){plane=i;break;}
+  const Bool enabled=plane>=0;
+  const String name=enabled?extraLayout.layers[plane]:mp->GetName();
   if(mp->GetName()==name&&mp->GetBit(BIT_VPDISABLED)==!enabled)continue;
   doc->AddUndo(UNDOTYPE::CHANGE,mp);
   mp->SetName(name);if(enabled)mp->DelBit(BIT_VPDISABLED);else mp->SetBit(BIT_VPDISABLED);

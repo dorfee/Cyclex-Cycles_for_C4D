@@ -9,6 +9,7 @@
 #include "feedback.h"
 #include "build_version.h"
 #include "save_here.h"
+#include "extra_layout.h"
 #include "lux_parameter_access.h"
 #include "ddoc.h"
 #include "lib_net.h"
@@ -27,6 +28,8 @@ struct Output {
  render::Job request;maxon::BaseArray<Float32> line,alphaLine;
  // Cinema Multi-Pass layers of Cyclex AOVs (nullptr = not shown) and the passes they cover.
  VPBuffer* aovLayer[aov::kCount]{};UInt64 layerMask=0;Bool aovReceived=false;maxon::BaseArray<Float32> aovLine;
+ // Light Group / Puzzle Matte planes (after the catalog planes) and their native layers.
+ save_here::ExtraLayout extraLayout;VPBuffer* extraLayer[extra::kMaxLightGroups+extra::kMaxMattes]{};
  // Z interpretation selected in the AOV tab.
  Int32 zMode=save_here::DepthAuto;Float zNear=0,zFar=10000;Bool zInvert=false;
  ULONGLONG started=GetTickCount64(),firstFrame=0;unsigned samples=0,total=0;
@@ -66,7 +69,8 @@ Bool ValidateAlphaBuffers(Output& o) {
 bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
  iferr_scope_handler{return false;};auto& o=*static_cast<Output*>(p);
  const UInt64 mask=o.request.passes;
- if(!planes||!mask||width!=o.request.width||height!=o.request.height)return false;
+ const UInt extraPlanes=extra::Planes(o.extraLayout.spec);
+ if(!planes||(!mask&&!extraPlanes)||width!=o.request.width||height!=o.request.height)return false;
  const Int count=Int(width)*height;
  Int offset=0;
  for(UInt i=0;i<aov::kCount;++i){
@@ -97,6 +101,21 @@ bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
    }
   }
   offset+=count*channels;
+ }
+ // Extra planes: RGB (light group = linear colour, puzzle matte = R/G/B coverage), alpha 1.
+ for(UInt plane=0;plane<extraPlanes;++plane,offset+=count*3){
+  VPBuffer* layer=o.extraLayer[plane];
+  if(!layer)continue;
+  const Int32 cpp=layer->GetCpp();
+  if(cpp<1||cpp>4)return false;
+  o.aovLine.Resize(Int(width)*cpp) iferr_return;
+  for(UInt y=0;y<height;++y){
+   for(UInt x=0;x<width;++x){
+    const float* source=planes+offset+(Int(y)*width+x)*3;
+    for(Int32 c=0;c<cpp;++c)o.aovLine[Int(x)*cpp+c]=c<3?source[c]:1.0f;
+   }
+   if(!layer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.aovLine.GetFirst(),32,false))return false;
+  }
  }
  o.aovReceived=true;
  return true;
@@ -211,7 +230,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
    FeedbackDeferred(FeedbackLevel::Info,"render.color_path"_s,String("document=")+String(ocioDoc?"OCIO":"Basic")+String(" path=")+
     String(output.viewSnapshot?"Cyclex linear corrections; view/display supplied as PV profiles":output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform")+
     String(" | PV profiles: rendering=linear default, view/display=Cyclex Look"),output.context);}
-  return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending);
+  return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending,&output.extraLayout.spec);
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
  // Preparation errors (Save Here / AOV settings, colour setup) carry their own text: show it, not a generic timeout.
  iferr(captured=result){return Fail(output,"render.capture_context"_s,String("Final render preparation failed; no worker was started: ")+String(err.ToString()));}
@@ -262,6 +281,16 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
    }
    else{if(missing.IsPopulated())missing+=String(", ");missing+=save_here::PassLabel(i);}
   }
+  // Light Groups / Puzzle Mattes: same layout as Renderer::AllocateBuffers built from this document.
+  save_here::BuildExtra(node->GetDataInstanceRef(),vps->doc,output.extraLayout) iferr_return;
+  if(output.extraLayout.groupsTruncated)
+   FeedbackDeferred(FeedbackLevel::Warning,"render.light_groups"_s,String("More than ")+String::UIntToString(extra::kMaxLightGroups)+String(" Light Groups; the extra names get no pass."),output.context);
+  for(Int plane=0;plane<output.extraLayout.buffers.GetCount();++plane){
+   VPBuffer* layer=cinemaMultiPass?vps->render->GetBuffer(VPBUFFER_AOV,output.extraLayout.buffers[plane]):nullptr;
+   if(layer){reinterpret_cast<MultipassBitmap*>(layer)->SetName(output.extraLayout.layers[plane]);output.extraLayer[plane]=layer;}
+   else if(cinemaMultiPass){if(missing.IsPopulated())missing+=String(", ");missing+=output.extraLayout.layers[plane];}
+  }
+  if(!extra::Empty(output.extraLayout.spec)&&!cinemaMultiPass){Fail(output,"render.aov_layers"_s,"Cinema Multi-Pass is off. Enable it in Render Settings > Multi-Pass for Light Group / Puzzle Matte layers."_s);return RENDERRESULT::FAILED;}
   if(wanted&&!cinemaMultiPass){Fail(output,"render.aov_layers"_s,"Cinema Multi-Pass is off. Enable it in Render Settings > Multi-Pass, then configure Save > Multi-Pass Image."_s);return RENDERRESULT::FAILED;}
   if(missing.IsPopulated()){Fail(output,"render.aov_layers"_s,String("Cannot allocate native Cinema AOV buffers: ")+missing);return RENDERRESULT::FAILED;}
   if((wanted&1)&&output.zMode==save_here::DepthNormalized&&!(output.zFar>output.zNear)){
@@ -287,11 +316,11 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
- options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.request.passes){options.required_features|=render::kDepthFeature;options.depth=WritePasses;options.passes=output.request.passes;}options.timeout_ms=120000;
+ options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.request.passes||!extra::Empty(output.extraLayout.spec)){options.required_features|=render::kDepthFeature;options.depth=WritePasses;options.passes=output.request.passes;options.extra_channels=extra::Channels(output.extraLayout.spec);}options.timeout_ms=120000;
  options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;
  const client::Result result=client::Run(options);
  FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);
- if(result==client::Result::Ok&&!output.failed&&output.layerMask&&!output.aovReceived){Fail(output,"render.aov_missing"_s,"Worker completed without the requested AOV planes."_s);return RENDERRESULT::FAILED;}
+ if(result==client::Result::Ok&&!output.failed&&(output.layerMask||!extra::Empty(output.extraLayout.spec))&&!output.aovReceived){Fail(output,"render.aov_missing"_s,"Worker completed without the requested AOV planes."_s);return RENDERRESULT::FAILED;}
  if(result==client::Result::Ok&&!output.failed){iferr(save_here::Write(output.saver,Int32(output.request.width),Int32(output.request.height),vps->thread)){Fail(output,"save_here.error"_s,String(err.ToString()));return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;}auto* bitmap=reinterpret_cast<MultipassBitmap*>(output.buffer);bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(Float(1)));bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData("Cycles complete"_s));return RENDERRESULT::OK;}
  if(output.failed)return RENDERRESULT::FAILED;
  if(result==client::Result::Cancelled)return RENDERRESULT::USERBREAK;

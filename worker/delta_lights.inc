@@ -82,6 +82,7 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
  const unsigned type=d::R32(Data(model,d::Light,id,4));if(type==d::lighting::Dome)return;
  auto& h=lights[id];bool changed=!h.light;
  for(unsigned f=1;f<=d::lighting::kIes;++f)changed=changed||Changed(previous,model,d::Light,id,f);
+ changed=changed||Changed(previous,model,d::Light,id,cinecycles::extra::kLightField);
  if(!changed)return;
  if(!h.light || h.type!=type)
  {
@@ -92,6 +93,10 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
   else h.light=scene.create_node<ccl::PointLight>();
   if(!h.object){h.object=scene.create_node<ccl::Object>();h.object->name=ccl::ustring("CinecyclesLight:"+std::to_string(id));}
   h.object->set_geometry(h.light);h.type=type;if(old)scene.delete_node(old);
+ }
+ {
+  const auto *group=model.Get(d::Light,id,cinecycles::extra::kLightField);
+  h.object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(group?d::R32(group->data()):0)));
  }
  if(!h.shader || Changed(previous,model,d::Light,id,d::lighting::kField) ||
      Changed(previous,model,d::Light,id,d::lighting::kImage) || Changed(previous,model,d::Light,id,d::lighting::kIes))
@@ -200,7 +205,7 @@ void World(ccl::Scene& scene,const d::Model& model)
   if(key.kind==d::Light && !key.field && d::R32(value->data()) && d::R32(Data(model,d::Light,key.id,4))==d::lighting::Dome && !DarkDome(model,key.id))
   {
    ++count;unsigned char identity[8];d::W64(identity,key.id);hash=d::Hash(identity,8,hash);
-   for(unsigned f:{2u,5u,6u,7u,11u,d::lighting::kField,d::lighting::kImage,d::lighting::kSky})if(const auto *p=model.Get(d::Light,key.id,f))hash=d::Hash(p->data(),unsigned(p->size()),hash);
+   for(unsigned f:{2u,5u,6u,7u,11u,d::lighting::kField,d::lighting::kImage,d::lighting::kSky,cinecycles::extra::kLightField})if(const auto *p=model.Get(d::Light,key.id,f))hash=d::Hash(p->data(),unsigned(p->size()),hash);
   }
  if(!count)
  {
@@ -229,6 +234,12 @@ void World(ccl::Scene& scene,const d::Model& model)
   if(firstFlags==~0u){firstFlags=current;firstBounces=currentBounces;}
   else mixed=mixed||firstFlags!=current||firstBounces!=currentBounces;
   flags|=current;bounces=std::max(bounces,currentBounces);
+ }
+ {
+  // World Light Group: the first Dome that names one (Cycles has one background light group).
+  std::string group;
+  for(const auto& [id,nodes]:domes){(void)nodes;if(const auto *g=model.Get(d::Light,id,cinecycles::extra::kLightField);g&&d::R32(g->data())){group=cinecycles::worker::extra_passes::LightGroupName(d::R32(g->data()));break;}}
+  scene.background->set_lightgroup(ccl::ustring(group));worldObject->set_lightgroup(ccl::ustring(group));
  }
  worldLight->set_strength(ccl::make_float3(1,1,1));worldLight->set_use_mis((flags&d::lighting::Mis)!=0);
  worldLight->set_cast_shadow((flags&d::lighting::CastShadow)!=0);worldLight->set_use_caustics((flags&d::lighting::Caustics)!=0);

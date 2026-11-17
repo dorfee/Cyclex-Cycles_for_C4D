@@ -4,6 +4,8 @@ STRINGTABLE tcclight
  CC_LIGHT_TAG_ENABLED "Enable Cyclex Tag";
  CC_LIGHT_NOTE "Override OFF: read source light. Override ON: use this group. Hierarchy/layer visibility still applies.";
  CC_LIGHT_GROUP_EMISSION "Emission";
+ CC_LIGHT_GROUP_LIGHTGROUP "Light Group";
+ CC_LIGHT_LIGHT_GROUP "Light Group Name (empty = from Cyclex Object tag)";
  CC_LIGHT_OVERRIDE_EMISSION "Override";
  CC_LIGHT_UNITS "Intensity Units";
  CC_LIGHT_SPOT "Spot";

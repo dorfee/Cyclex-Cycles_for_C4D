@@ -13,7 +13,7 @@
 - On the first interactive activation, copy the group's native/inherited values
   into the tag in the same parameter edit. Later OFF/ON preserves authored values.
   Seed markers and values are BaseContainer data, copied with the tag.
-- Existing IDs, the camera 108-byte state, Light fields 0-11, Object fields 0-7,
+- Existing IDs, the camera 108-byte state, Light fields 0-11, Object fields 0-8 (8 = light group hash),
   envelope and MaterialDesc are unchanged. LightDesc1 adds fields12-14 and a
   named capability; plugin and worker must be updated together. New UI IDs are additive.
 - Old Camera projection and Light multiplier/radius/spread remain the legacy

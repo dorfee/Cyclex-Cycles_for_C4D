@@ -2,6 +2,7 @@
 #pragma once
 #include "scene_delta_wire.h"
 #include "aov.h"
+#include "extra_passes.h"
 // Explicit field encoding. No SDK, STL, host pointers or raw structure dumps.
 namespace cinecycles::render {
 constexpr unsigned kSettingsFeature=1u<<27, kFinalFeature=1u<<28, kWindowFeature=1u<<29;

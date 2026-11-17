@@ -38,6 +38,7 @@
 #include "team_render_server.inc"
 #include "../res/description/vpcinecycles.h"
 #include "../res/description/cc_future_ids.h"
+#include "extra_layout.h"
 #include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
 #if defined(__APPLE__)
 #include <stdio.h> // renamex_np
@@ -162,6 +163,13 @@ public:
       if(type==MSG_GETALLASSETS&&node&&data)return cinecycles::CollectRenderAssets(node->GetDocument(),static_cast<cinema::AssetData*>(data));
       if(type==MSG_DESCRIPTION_COMMAND && node && data){const auto* command=static_cast<cinema::DescriptionCommand*>(data);const cinema::Int32 id=command->_descId[0].id;
         if(id==cinecycles::kRenderPvButton)return cinecycles::RequestPictureViewer(node->GetDocument());
+        if(id==cinecycles::save_here::AovRefreshLayers) {
+          auto* post=static_cast<cinema::BaseVideoPost*>(node);auto* doc=post->GetDocument();if(!doc)return true;
+          if(!doc->StartUndo())return false;
+          const cinema::Bool synced=cinecycles::save_here::SyncMultiPass(post);doc->EndUndo();
+          if(!synced)cinecycles::FeedbackDeferred(cinecycles::FeedbackLevel::Error,"render.aov_sync"_s,"Cannot allocate native Light Group / Puzzle Matte entries."_s);
+          return true;
+        }
         if(id==cinecycles::kAdvancedButton){cinema::CallCommand(kCinecyclesAdvancedCommandId);return true;}
         if(id==cinecycles::kTeamButton)return cinecycles::RequestTeamRender(node->GetDocument());
         if(id==cinecycles::presentation::ConfigBrowse) {
@@ -181,7 +189,8 @@ public:
         if(const auto* post=static_cast<const cinema::DescriptionPostSetValue*>(data);post&&post->descid) {
           const cinema::Int32 changed=(*post->descid)[0].id;
           const cinema::Int32 pass=cinecycles::save_here::PassOf(changed);
-          if(changed==cinecycles::save_here::AovMode||(pass>=0&&(changed==cinecycles::save_here::PassNameId(cinema::UInt(pass))||changed==cinecycles::save_here::PassEnabledId(cinema::UInt(pass)))))
+          const cinema::Int32 matte=cinecycles::save_here::MatteOf(changed);
+          if(changed==cinecycles::save_here::AovMode||changed==cinecycles::save_here::AovLightGroups||(matte>=0&&changed==cinecycles::save_here::MatteId(cinema::UInt(matte),0))||(pass>=0&&(changed==cinecycles::save_here::PassNameId(cinema::UInt(pass))||changed==cinecycles::save_here::PassEnabledId(cinema::UInt(pass)))))
             if(!cinecycles::save_here::SyncMultiPass(static_cast<cinema::BaseVideoPost*>(node)))
               cinecycles::FeedbackDeferred(cinecycles::FeedbackLevel::Error,"render.aov_sync"_s,"Cannot allocate native AOV entries. Change the AOV setting again to retry."_s);
         }
@@ -245,7 +254,7 @@ public:
 	}
 
     cinema::VIDEOPOSTINFO GetRenderInfo(cinema::BaseVideoPost*) override{return cinema::VIDEOPOSTINFO::NETFRAME;}
-    void AllocateBuffers(cinema::BaseVideoPost* node,cinema::Render* render,cinema::BaseDocument*) override
+    void AllocateBuffers(cinema::BaseVideoPost* node,cinema::Render* render,cinema::BaseDocument* doc) override
     {
       for(auto& id:_aovLayers)id=NOTOK;
       if(!render)return;
@@ -254,9 +263,12 @@ public:
       // Use the effective render settings (takes/queue), never the active document RenderData.
       if(!node||!render->GetRenderData().GetBool(RDATA_MULTIPASS_ENABLE))return;
       const cinema::UInt64 mask=cinecycles::save_here::MultiPassMask(node->GetDataInstanceRef());
+      // Light Group / Puzzle Matte layers (same layout the final bridge resolves from this document).
+      cinecycles::save_here::ExtraLayout extraLayout;
+      iferr(cinecycles::save_here::BuildExtra(node->GetDataInstanceRef(),doc,extraLayout))extraLayout.buffers.Reset();
       // The render snapshot can predate UI synchronization (loaded scenes, queue, takes).
       // Configure native naming on the effective render, without modifying the document.
-      if(mask) {
+      if(mask||extraLayout.buffers.GetCount()) {
         cinema::BaseContainer output=render->GetRenderData();
         output.SetBool(RDATA_MULTIPASS_SUFFIX,true);
         output.SetBool(RDATA_MULTIPASS_USERNAMES,true);
@@ -266,6 +278,7 @@ public:
         const cinema::Int32 subid=cinecycles::save_here::BufferId(i);
         if(render->AllocateBuffer(VPBUFFER_AOV,subid,32,true))_aovLayers[i]=subid;
       }
+      for(const cinema::Int32 subid:extraLayout.buffers)render->AllocateBuffer(VPBUFFER_AOV,subid,32,true);
     }
 	cinema::RENDERRESULT Execute(cinema::BaseVideoPost *node, cinema::VideoPostStruct *vps) override
 	{

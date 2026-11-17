@@ -6,11 +6,13 @@
 namespace cinecycles::object_settings
 {
 constexpr unsigned kVersion = 2;
-enum Group : unsigned { Visibility = 1, Matte = 2, Geometry = 4, ObjectId = 8, Exclusion = 16 };
+enum Group : unsigned { Visibility = 1, Matte = 2, Geometry = 4, ObjectId = 8, Exclusion = 16, LightGroup = 32 };
 enum Ray : unsigned { Camera = 1, Diffuse = 2, Glossy = 4, Transmission = 8, Volume = 16, Shadow = 32, All = 63 };
 struct State
 {
 	unsigned rays = All, passId = 0;
+	unsigned lightGroup = 0; // extra::NameHash of the Light Group name, 0 = none
+
 	bool holdout = false, excluded = false;
 	float terminatorGeometry = 0.1f, terminatorShading = 0; // Pinned Cycles defaults.
 };
@@ -42,6 +44,7 @@ inline void Accumulate(State& state, unsigned& resolved, const Override& local)
 		state.terminatorShading = local.values.terminatorShading;
 	}
 	if (take & ObjectId) state.passId = local.values.passId;
+	if (take & LightGroup) state.lightGroup = local.values.lightGroup;
 	if (take & Exclusion) state.excluded = local.values.excluded;
 	resolved |= take;
 }

@@ -2,7 +2,7 @@
 // Included by scene_export.cpp next to the incremental exporter. One-shot uses
 // the same capture primitives, not its mailbox, observer or editor evaluation.
 Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
- const render::Job& job,Bytes& bytes,String& error,OcioConverter* ocio,void*& capture,Bool& pending){
+ const render::Job& job,Bytes& bytes,String& error,OcioConverter* ocio,void*& capture,Bool& pending,const extra::Spec* extraSpec){
  iferr_scope_handler {error=String(err.ToString());return false;};
  if(!document||!GeIsMainThreadAndNoDrawThread()||!render::Valid(settings)||!render::Valid(job)){
   error="Final capture requires the owned render document on the main/no-draw thread."_s;return false;}
@@ -13,6 +13,7 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
  auto& fresh=*static_cast<IncrementalScene*>(capture);
  if(initial){fresh.document=document;fresh.width=Int32(job.fullWidth);fresh.height=Int32(job.fullHeight);
  fresh.ocio=ocio;fresh.finalCamera=true;fresh.referenceOnly=false;fresh.offline=true;fresh.cycleStarted=GetTickCount64();
+ if(extraSpec&&extra::Valid(*extraSpec))fresh.extraSpec=*extraSpec;
  fresh.MaterialFields(nullptr,1) iferr_return;
  fresh.Word(delta::Settings,1,0,1) iferr_return;fresh.Word(delta::Settings,1,1,0) iferr_return;
  if(!fresh.Poll(true)){error=fresh.error.IsPopulated()?fresh.error:"Final scene capture failed."_s;return false;}

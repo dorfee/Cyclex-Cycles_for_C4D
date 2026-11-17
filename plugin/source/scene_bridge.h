@@ -46,7 +46,8 @@ ExportSnapshot(cinema::BaseDocument *document,
 							 Bytes& output,
 							 cinema::String& error,
 							 const ExportOptions& options = ExportOptions{});
-cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,const render::Job&,Bytes&,cinema::String&,cinema::OcioConverter*,void*&,cinema::Bool&);
+// extraSpec: Light Group / Puzzle Matte planes of the local final frame (null or empty = none).
+cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,const render::Job&,Bytes&,cinema::String&,cinema::OcioConverter*,void*&,cinema::Bool&,const extra::Spec* extraSpec=nullptr);
 void FreeFinalSceneCapture(void*);
 // N9 material preview. Job thread; takes ownership of the material clone. Renders
 // res/preview/Shaderball.c4d with it into scene-linear RGBA (associated alpha).

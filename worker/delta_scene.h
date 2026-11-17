@@ -7,6 +7,7 @@
 #include "shared/scene_delta_model.h"
 #include "worker/scene_builder.h"
 #include "shared/object_settings.h"
+#include "worker/extra_passes.h"
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
@@ -1123,13 +1124,14 @@ struct DeltaScene
 			++transformUpdates;
 		}
 		bool propertiesChanged = created;
-		for (unsigned field = 2; field <= 7; ++field)
+		for (unsigned field = 2; field <= cinecycles::extra::kObjectField; ++field)
 			propertiesChanged = propertiesChanged || Changed(previous, model, d::Object, id, field);
 		if (propertiesChanged)
 		{
 			h.object->set_visibility(ObjectVisibility(model, id));
 			h.object->set_use_holdout(ObjectWord(model, id, 4) != 0);
 			h.object->set_pass_id(int(ObjectWord(model, id, 5)));
+			h.object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(ObjectWord(model, id, cinecycles::extra::kObjectField))));
 			h.object->set_shadow_terminator_geometry_offset(ObjectFloat(model, id, 6, 0.1f));
 			h.object->set_shadow_terminator_shading_offset(ObjectFloat(model, id, 7));
 			objectChanged = true;

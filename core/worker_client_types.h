@@ -60,6 +60,7 @@ struct Options
 	AuxFrame auxiliary=nullptr;
 	DepthFrame depth=nullptr;
 	unsigned long long passes=0; // AOV mask sent in render::Job; defines the format-3 frame size
+	unsigned extra_channels=0; // Light Group / Puzzle Matte floats per pixel after the AOV planes (extra::Channels)
 	EndRevision end_revision=nullptr;
 	Finished finished=nullptr;
 	Applied applied = nullptr;

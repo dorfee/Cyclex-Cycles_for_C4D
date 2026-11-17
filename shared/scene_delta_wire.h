@@ -115,13 +115,13 @@ ScalarSize(unsigned kind, unsigned field)
  if(kind==Curves)return field==curves::Material?8:(field==curves::Transform?48:(field==curves::Properties?16:0));
  if(kind==Volumes)return field==volumes::Material?8:(field==volumes::Transform?48:((field==volumes::Properties||field==volumes::Settings)?16:0));
 	if (kind == Object)
-		return field == 1 ? 48 : (field >= 2 && field <= 7 ? 4 : 0);
+		return field == 1 ? 48 : (field >= 2 && field <= 8 ? 4 : 0); // 8: light group hash
 	if (kind == Camera)
 		return field==1?48:((field==2||field==3)?4:(field==4?24:(field==5?20:(field==6?8:0))));
 	if (kind == Material)
 		return field <= 9 ? ((field == 2 || field == 3) ? 12 : 4) : 0;
 	if (kind == Light)
-		return field <= 11 ? ((field == 1 || field == 2 || (field >= 5 && field <= 7)) ? 12 : 4) : 0;
+		return field == 16 ? 4 : (field <= 11 ? ((field == 1 || field == 2 || (field >= 5 && field <= 7)) ? 12 : 4) : 0); // 16: light group hash
 	if (kind == Particle)
         return field == particle::Material ? 8 : (field == particle::Transform ? 48 :
             (field == particle::Terminator ? 8 :
@@ -153,6 +153,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		if (key.field == 3) return R32(p) <= 63; // Portable ray categories, not Cycles bits.
 		if (key.field == 4) return R32(p) <= 1; // Holdout.
 		if (key.field == 5) return R32(p) <= 32767; // Pass index.
+		if (key.field == 8) return true; // Light group hash, any value (0 = none).
 		return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1; // Terminator geometry/shading.
 	}
 	if(key.kind==Camera && key.field==4)
@@ -164,6 +165,8 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		return R32(p) <= 1;
 	if (key.kind == Material && key.field == 1)
 		return R32(p) <= 1;
+	if (key.kind == Light && key.field == 16)
+		return true; // Light group hash, any value (0 = none).
 	if (key.kind == Light && (key.field == 4 || key.field == 11))
 		return R32(p) <= (key.field == 4 ? unsigned(lighting::Dome) : 1u);
 	if (key.kind == Particle)

@@ -25,6 +25,7 @@
 #include "render_settings.h"
 #include "preview_display.h"
 #include "save_here.h"
+#include "extra_layout.h"
 #include "build_version.h"
 #include "feedback.h"
 #include "diagnostic_file.h"
@@ -842,6 +843,7 @@ struct RawPreviewFrame {
  PreparedFrameInfo info;
  maxon::BaseArray<Float32> planes; // IPR AOV planes of `passes` in aov catalog order (worker format 3), top-down
  UInt64 passes=0;
+ UInt32 extraPlanes=0,extraGroups=0; // Light Group (first extraGroups) / Puzzle Matte planes after the AOV planes, 3 floats each
 };
 // Enabled Cyclex AOVs that the IPR can preview: fixed per IPR session (worker passes are per session).
 inline UInt64 IprAovMask(BaseDocument* doc){
@@ -849,6 +851,12 @@ inline UInt64 IprAovMask(BaseDocument* doc){
  return node?save_here::MultiPassMask(node->GetDataInstanceRef())&aov::ConnectedMask():0;
 }
 inline Int32 AovCount(UInt64 mask){Int32 n=0;for(UInt i=0;i<aov::kCount;++i)if(mask&(UInt64(1)<<i))++n;return n;}
+// Light Group / Puzzle Matte planes of the IPR session (same Render Settings node as IprAovMask).
+inline void IprExtra(BaseDocument* doc,save_here::ExtraLayout& out){
+ const BaseVideoPost* node=FindRenderSettings(doc);
+ if(!node){out.spec={};out.labels.Reset();out.layers.Reset();out.buffers.Reset();return;}
+ iferr(save_here::BuildExtra(node->GetDataInstanceRef(),doc,out)){out.spec={};out.labels.Reset();}
+}
 class DisplayPreparation
 {
 	cxplat::RwLock _inputLock, _outputLock;
@@ -942,9 +950,16 @@ class DisplayPreparation
 			// (Z/Position/Normal/Roughness/UV/denoising) skip the view transform; Z-like single channels are
 			// normalized by the frame maximum (background depth excluded) for display only.
 			const Float32* plane = nullptr; Int32 planeChannels = 0; Bool planeData = false; Float32 planeScale = 1;
-			if (view->channel >= 3 && raw->passes)
+			if (view->channel >= 3 && (raw->passes || raw->extraPlanes))
 			{
 				const Int32 wanted = view->channel - 3; Int32 slot = 0; Int offset = 0;
+				const Int32 extraSlot = wanted - AovCount(raw->passes);
+				if (extraSlot >= 0 && extraSlot < Int32(raw->extraPlanes))
+				{
+					const Int extraOffset = Int(pixels) * (Int(aov::Channels(raw->passes)) + Int(extraSlot) * 3);
+					if (raw->planes.GetCount() >= extraOffset + Int(pixels) * 3) { plane = raw->planes.GetFirst() + extraOffset; planeChannels = 3; planeData = UInt32(extraSlot) >= raw->extraGroups; }
+				}
+				else
 				for (UInt i = 0; i < aov::kCount; ++i)
 					if (raw->passes & (UInt64(1) << i))
 					{
@@ -1098,7 +1113,7 @@ public:
 		_started = true;
 		return true;
 	}
-	Bool Submit(const Float32 *pixels, const PreparedFrameInfo& info, const Float32* planes=nullptr, UInt64 passes=0)
+	Bool Submit(const Float32 *pixels, const PreparedFrameInfo& info, const Float32* planes=nullptr, UInt64 passes=0, UInt32 extraPlanes=0, UInt32 extraGroups=0)
 	{
 		iferr_scope_handler
 		{
@@ -1110,10 +1125,10 @@ public:
         replacement->pixels.Resize(Int(info.width)*info.height*4) iferr_return;
         replacement->info=info;
         CopyMem(pixels,replacement->pixels.GetFirst(),replacement->pixels.GetCount()*sizeof(Float32));
-        if(planes&&passes){
-            replacement->planes.Resize(Int(info.width)*info.height*Int(aov::Channels(passes))) iferr_return;
+        if(planes&&(passes||extraPlanes)){
+            replacement->planes.Resize(Int(info.width)*info.height*(Int(aov::Channels(passes))+3*Int(extraPlanes))) iferr_return;
             CopyMem(planes,replacement->planes.GetFirst(),replacement->planes.GetCount()*sizeof(Float32));
-            replacement->passes=passes;
+            replacement->passes=passes;replacement->extraPlanes=extraPlanes;replacement->extraGroups=extraGroups;
         }
 		_inputLock.Lock();
 		_input=replacement; _latest=replacement;
@@ -1229,6 +1244,7 @@ class PreviewDialog final : public GeDialog
  Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA, 3+k AOV k of _aovMask
  Bool _blackWhite=false;
  UInt64 _aovMask=0; // IPR AOV set of the running session (Render Settings > AOV, enabled passes)
+ save_here::ExtraLayout _extraLayout; // Light Group / Puzzle Matte planes of the running session (after the AOV planes)
  maxon::BaseArray<Float32> _pendingPlanes; // transport thread: planes of the frame delivered next
  Bool _pendingPlanesValid=false; UInt32 _pendingPlanesW=0,_pendingPlanesH=0;
  Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
@@ -1418,7 +1434,7 @@ class PreviewDialog final : public GeDialog
 		options.height = client::Get32(packet->data + 12);
 		options.revision = client::Get64(packet->data);
 		options.incremental = true;
- options.required_features=render::kSettingsFeature|(self._aovMask?render::kDepthFeature:0u);
+ options.required_features=render::kSettingsFeature|((self._aovMask||!extra::Empty(self._extraLayout.spec))?render::kDepthFeature:0u);
 		const UInt32 flags = client::Get32(packet->data + 28);
 		options.message_type = (flags & delta::kValidateFlag)
 														 ? delta::kValidate
@@ -1541,7 +1557,8 @@ class PreviewDialog final : public GeDialog
 		// AOV planes of this frame arrived just before it (client calls the depth callback first).
 		const Bool planes = self._pendingPlanesValid && self._pendingPlanesW == width && self._pendingPlanesH == height;
 		self._pendingPlanesValid = false;
-		return self._prepare.Submit(pixels, info, planes ? self._pendingPlanes.GetFirst() : nullptr, planes ? self._aovMask : 0);
+		return self._prepare.Submit(pixels, info, planes ? self._pendingPlanes.GetFirst() : nullptr, planes ? self._aovMask : 0,
+			planes ? extra::Planes(self._extraLayout.spec) : 0u, self._extraLayout.spec.groups);
 	}
 	// Transport thread: worker frame format 3 delivers the AOV planes of _aovMask before the RGBA callback.
 	static bool AovPlanes(void *context, const float *planes, unsigned width, unsigned height)
@@ -1549,8 +1566,8 @@ class PreviewDialog final : public GeDialog
 		auto& self = *static_cast<PreviewDialog *>(context);
 		if (!self.AcceptCallbacks()) return true;
 		self._pendingPlanesValid = false;
-		if (!planes || !self._aovMask) return true;
-		const Int count = Int(width) * height * Int(aov::Channels(self._aovMask));
+		if (!planes || (!self._aovMask && extra::Empty(self._extraLayout.spec))) return true;
+		const Int count = Int(width) * height * (Int(aov::Channels(self._aovMask)) + Int(extra::Channels(self._extraLayout.spec)));
 		iferr (self._pendingPlanes.Resize(count)) return false;
 		CopyMem(planes, self._pendingPlanes.GetFirst(), count * SIZEOF(Float32));
 		self._pendingPlanesW = width; self._pendingPlanesH = height; self._pendingPlanesValid = true;
@@ -1662,8 +1679,10 @@ class PreviewDialog final : public GeDialog
     // Items 3+ are the enabled IPR AOVs (Snapshot channel 3+k, same number as the menu item).
     static Int32 ChannelOfMenu(Int32 item){return item==1?0:(item==2?1:(item>=3?item:2));}
     static Int32 MenuOfChannel(Int32 channel){return channel==0?1:(channel==1?2:(channel>=3?channel:0));}
+    // Light Group names or Puzzle Matte slots changed: a new Cycles pass set needs a fresh IPR session.
+    Bool ExtraChanged(BaseDocument* doc){save_here::ExtraLayout now;IprExtra(doc,now);return !extra::Same(now.spec,_extraLayout.spec);}
     void SelectChannel(Int32 channel) {
-        _selectedChannel=ClampValue(channel,Int32(0),Int32(2+AovCount(_aovMask)));
+        _selectedChannel=ClampValue(channel,Int32(0),Int32(2+AovCount(_aovMask)+Int32(extra::Planes(_extraLayout.spec))));
         if(IsOpen())SetInt32(kChannelMode,MenuOfChannel(_selectedChannel));
     }
     void RebuildChannelMenu() {
@@ -1671,7 +1690,8 @@ class PreviewDialog final : public GeDialog
         AddChild(kChannelMode,0,"RGBA"_s);AddChild(kChannelMode,1,"RGB"_s);AddChild(kChannelMode,2,"Alpha"_s);
         Int32 item=3;
         for(UInt i=0;i<aov::kCount;++i)if(_aovMask&(UInt64(1)<<i))AddChild(kChannelMode,item++,String("AOV: ")+String(aov::Label(unsigned(i))));
-        if(_selectedChannel>2+AovCount(_aovMask))_selectedChannel=2;
+        for(const String& label:_extraLayout.labels)AddChild(kChannelMode,item++,label);
+        if(_selectedChannel>2+AovCount(_aovMask)+Int32(extra::Planes(_extraLayout.spec)))_selectedChannel=2;
         SetInt32(kChannelMode,MenuOfChannel(_selectedChannel));
     }
     void SetBlackWhite(Bool value) {
@@ -2505,9 +2525,10 @@ class PreviewDialog final : public GeDialog
 		String error;
 		_captureStage = "initial scene capture";
 		_aovMask = IprAovMask(active); // fixed for this session; Observe restarts the IPR when it changes
+		IprExtra(active, _extraLayout);
 		_pendingPlanesValid = false;
 		RebuildChannelMenu();
-		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _clay, _ocio, error, _aovMask);
+		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _clay, _ocio, error, _aovMask, &_extraLayout.spec);
 		if (!_incremental)
 		{
 			SetStatus(error);
@@ -2572,7 +2593,7 @@ class PreviewDialog final : public GeDialog
 				options.identity = WorkerIdentity;
                 options.diagnostic = WorkerDiagnostic;
                 options.pause_request = RequestedPause;options.pause_applied = AppliedPause;
-				if (_aovMask) { options.depth = AovPlanes; options.passes = _aovMask; } // IPR AOV preview (format 3 frames)
+				if (_aovMask || !extra::Empty(_extraLayout.spec)) { options.depth = AovPlanes; options.passes = _aovMask; options.extra_channels = extra::Channels(_extraLayout.spec); } // IPR AOV preview (format 3 frames)
 				options.context = this;
 				_result = client::Run(options);
 				return maxon::OK;
@@ -2683,7 +2704,7 @@ class PreviewDialog final : public GeDialog
 		}
 		if (_life.state == preview::State::ReloadRequired || _life.state == preview::State::Failed)
 			return;
-		if (!motionOnly && IprAovMask(active) != _aovMask)
+		if (!motionOnly && (IprAovMask(active) != _aovMask || ExtraChanged(active)))
 		{
 			// Cycles creates passes with the session: a new AOV set needs a fresh IPR session.
 			RequestStop(StopReason::Reload);

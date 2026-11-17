@@ -119,6 +119,16 @@ Image layer: Load/Clear, under/over, cover/contain/stretch, image/render visibil
 нормируются по максимуму кадра (фон глубины исключён); цветовые пассы идут через
 Look и view. AOV-канал показывается непрозрачным, без шахматки. Это только
 просмотр: экспорт AOV — Final/Save Here (R6). То же подключено в «Cyclex IPR» (`preview_legacy.inc`).
+
+**Light Groups / Puzzle Matte в IPR (source 2026-11-17, R10):** после AOV в меню
+добавляются «Light Group: <имя>» и «Puzzle Matte k: R a G b B c». Раскладка
+(`save_here::BuildExtra`) фиксируется на сессию и публикуется полем
+`Settings/extra::kField` (=5): version, groups, mattes, хеши групп (FNV-1a имени,
+по возрастанию), R/G/B ID маттов. Хеш группы идёт в Object field 8 и Light
+field 16; worker называет группу `lg<hex>`. Кадр формата 3: после AOV-плоскостей
+по 3 float на пиксель для каждой группы, затем каждого матта (`Options::extra_channels`).
+Матты — data (без view transform), группы — цвет через Look. Смена имён групп или
+слотов перезапускает IPR.
 Owned raw frame и immutable presentation snapshot переживают Stop; смена вида
 повторно готовит этот же frame на preparation thread с новым generation. Старый
 generation не публикуется, geometry/worker/revision не меняются. Закрытие

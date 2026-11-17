@@ -582,9 +582,9 @@ Run(const Options& initial)
 			const bool aux_frame=size>=40&&Get32(response+28)==2;
 			const bool depth_frame = size >= 40 && Get32(response + 28) == 3;
             // Format 3 = RGBA + the AOV planes of o.passes (aov catalog order): 16 + 4*channels bytes per pixel.
-            const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * (aux_frame ? 40 : (depth_frame ? 16ull + 4ull * aov::Channels(o.passes) : 16));
+            const unsigned long long expected = static_cast<unsigned long long>(o.width) * o.height * (aux_frame ? 40 : (depth_frame ? 16ull + 4ull * (aov::Channels(o.passes) + o.extra_channels) : 16));
             if(aux_frame&&(!(agreed&render::kAuxFeature)||!o.auxiliary))return Result::ProtocolFailed;
-			if (depth_frame && (!(agreed & render::kDepthFeature) || !o.depth || !o.passes)) return Result::ProtocolFailed;
+			if (depth_frame && (!(agreed & render::kDepthFeature) || !o.depth || (!o.passes && !o.extra_channels))) return Result::ProtocolFailed;
 			if (size < 54 || Get64(response) != o.revision || Get64(response + 8) != previous_sequence + 1 ||
 					Get32(response + 16) != o.width || Get32(response + 20) != o.height ||
 					Get32(response + 24) != o.width * 16 || Get32(response + 28) != (aux_frame ? 2u : (depth_frame ? 3u : 1u)) ||

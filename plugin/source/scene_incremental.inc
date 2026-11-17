@@ -47,7 +47,8 @@ struct IncrementalScene
 	};
 	struct LightState
 	{
-		Bool skipped = false, pending=false, haveLight=false;
+		Bool skipped = false, pending=false, haveLight=false, haveLightGroup=false;
+		UInt32 lightGroup = 0; // extra::NameHash, Light field 16
         PointLight captured;
         String image,ies;
         maxon::BaseArray<MaterialImagePath> paths;
@@ -144,6 +145,7 @@ struct IncrementalScene
 	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false, offline = false;
  UChar renderSettingsBytes[render::kBytes]{}; Bool haveRenderSettings=false;
  UInt64 iprPasses=0; Bool haveIprPasses=false; // IPR AOV mask: published once with the first revision, fixed per session
+ extra::Spec extraSpec; Bool haveExtraSpec=false; // Light Group / Puzzle Matte planes: published once, fixed per session
 	Int32 width = 0, height = 0;
 	UChar camera[kPreviewCameraBytes]{};
 	UInt64 cameraIdentity = 0;
@@ -1793,6 +1795,7 @@ struct IncrementalScene
 		Word(delta::Object, surface->id, 3, props.rays) iferr_return;
 		Word(delta::Object, surface->id, 4, props.holdout ? 1 : 0) iferr_return;
 		Word(delta::Object, surface->id, 5, props.passId) iferr_return;
+		Word(delta::Object, surface->id, extra::kObjectField, props.lightGroup) iferr_return; // emissive geometry light group
 		UChar value[4];
 		PutFloat(value, props.terminatorGeometry);
 		Add({ surface->id, delta::Object, 6 }, value, 4) iferr_return;
@@ -2057,6 +2060,18 @@ struct IncrementalScene
 				{ Add({ id, delta::Light, i + 1 }, record + offsets[i], size) iferr_return; }
 		}
 		if (previous) CopyMem(record, previous, sizeof(record));
+		if (!motionOnly)
+		{
+			// Light Group: the Cyclex Light tag name, else the nearest Cyclex Object tag override.
+			String groupName = settings ? settings->GetDataInstanceRef().GetString(CC_LIGHT_LIGHT_GROUP) : String();
+			if (!groupName.IsPopulated()) groupName = ResolveLightGroupName(light);
+			const UInt32 group = LightGroupHash(groupName);
+			if (!recordInitialized || !lightState.haveLightGroup || lightState.lightGroup != group)
+			{
+				Word(delta::Light, id, extra::kLightField, group) iferr_return;
+				lightState.lightGroup = group; lightState.haveLightGroup = true;
+			}
+		}
 		ResolveLightWarning(lightState);
 		return maxon::OK;
 	}
@@ -2428,6 +2443,10 @@ struct IncrementalScene
   // the first revision and never changes; the RenderView restarts the IPR when the AOV set changes.
   if(!offline&&iprPasses&&!haveIprPasses){UChar mask[8];delta::W32(mask,UInt32(iprPasses&0xffffffffu));delta::W32(mask+4,UInt32(iprPasses>>32));
    Add({1,delta::Settings,render::kIprPassesField},mask,sizeof(mask)) iferr_return;haveIprPasses=true;}
+  // Light Group / Puzzle Matte planes (IPR and local Final): fixed with the session like the AOV mask.
+  if(!extra::Empty(extraSpec)&&!haveExtraSpec){UChar spec[12+4*extra::kMaxLightGroups+12*extra::kMaxMattes];const UInt32 n=extra::Bytes(extraSpec);
+   if(!extra::Encode(extraSpec,spec,n))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid Light Group / Puzzle Matte pass set"_s);
+   Add({1,delta::Settings,extra::kField},spec,n) iferr_return;haveExtraSpec=true;}
   return maxon::OK;
  }
 	Bool Poll(Bool full)
@@ -2753,7 +2772,8 @@ CreateIncrementalScene(BaseDocument *document,
 											 Bool clay,
 											 OcioConverter *converter,
 											 String& error,
-											 UInt64 iprPasses)
+											 UInt64 iprPasses,
+											 const extra::Spec* extraSpec)
 {
 	if (!IncrementalNormalsGate(error))
 		return nullptr;
@@ -2781,6 +2801,7 @@ CreateIncrementalScene(BaseDocument *document,
 	state->ocio = converter;
 	state->clay = clay;
 	state->iprPasses = iprPasses & aov::ConnectedMask();
+	if (extraSpec && extra::Valid(*extraSpec)) state->extraSpec = *extraSpec;
 	state->cycleStarted = GetTickCount64();
 	state->MaterialFields(nullptr, 1) iferr_return;
 	state->Word(delta::Settings, 1, 0, 1) iferr_return;
