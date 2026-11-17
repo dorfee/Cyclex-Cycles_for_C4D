@@ -139,6 +139,8 @@ Bool CaptureFinalScene(BaseDocument* document,const render::Settings& settings,
  auto* node=FindRenderSettings(document);
  fresh.finalWidth=job.width;fresh.finalHeight=job.height;fresh.finalSamples=unsigned(settings.i(render::Samples));
  fresh.finalDevice=node?unsigned(node->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault))):cinecycles::backend::kDefault;
+ if(fresh.stats.skippedHidden)GePrint(String("Cyclex Final: skipped ")+String::UIntToString(fresh.stats.skippedHidden)+String(" hidden mesh visits (~")+
+  String::UIntToString(fresh.stats.skippedHiddenBytes/1048576)+String(" MiB of geometry); scene sent ")+String::IntToString(Int64(size/1048576))+String(" MiB"));
  fresh.finalOrder.Reset();fresh.finalCursor=0;
  for(const auto& e:latest){fresh.finalOrder.Append(e.GetValue()) iferr_return;}
  // Fits one buffer (or the caller cannot stage): exactly the previous single kFull message.

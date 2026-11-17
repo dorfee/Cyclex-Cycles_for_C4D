@@ -14,6 +14,7 @@ struct IncrementalStats
 	cinema::UInt64 checked = 0, geometry = 0, sweepMs = 0, polls = 0;
 	cinema::UInt64 motionPolls = 0, readBarriers = 0, materialCaptures = 0;
 	cinema::UInt64 cacheRebuilds = 0, retiredSurfaces = 0, topologyChanges = 0, pendingGeometry = 0, instancedSurfaces = 0;
+	cinema::UInt64 skippedHidden = 0, skippedHiddenBytes = 0; // Final only: hidden meshes not exported (bytes = rough estimate).
 	cinema::UInt64 skippedGeometry = 0; // Geometry() calls avoided because the mesh input hash was unchanged.
 	cinema::UInt64 placeholderMaterials = 0, deferredMaterials = 0, pendingImages = 0;
 	cinema::UInt64 deferredDynamic = 0; // Polls that ran out of time budget before visiting every animated/simulated root.

@@ -1805,6 +1805,20 @@ struct IncrementalScene
 			MotionBindings(*surface, mesh, matrix) iferr_return;
 			return maxon::OK;
 		}
+		// Final render only: a surface hidden for every ray (editor/render visibility, layer, Cyclex Exclusion;
+		// the same predicate as Object field 2) is not exported at all. Skipping happens before the prototype
+		// registration and before Geometry(), and no Object record is written, so the worker validates a scene
+		// without it. Ray-visibility subsets (camera off, shadows on) are NOT hidden and stay exported.
+		if (offline && !referenceOnly && !surface)
+		{
+			const auto hidden = ResolveObjectSettings(mesh, inheritance.objectProperties);
+			if (!inheritance.visible || inheritance.layerExcluded || hidden.excluded)
+			{
+				++stats.skippedHidden;
+				stats.skippedHiddenBytes += UInt64(16) + UInt64(mesh->GetPointCount()) * 12 + UInt64(mesh->GetPolygonCount()) * 60;
+				return maxon::OK;
+			}
+		}
 		if (!surface)
 		{
 			Surface& item = root.surfaces.Append() iferr_return;
