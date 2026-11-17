@@ -84,7 +84,7 @@ static maxon::Result<void> CaptureMotion(IncrementalScene& fresh,BaseDocument* d
   finally {DeleteObj(sample);};
   maxon::HashMap<UInt64,Int> found;
   const maxon::BaseArray<IncrementalScene::Update>* source=&fresh.updates;
-  if(useCentre)found.CopyFrom(latest) iferr_return;
+  if(useCentre){found.CopyFrom(latest) iferr_return;}
   else{
    const Float frames=Float(motion::SampleOffset(k,samples))*shutter+centreShift;
    document->SetTime(base+BaseTime(frames/fps));moved=true;
@@ -126,7 +126,7 @@ static maxon::Result<void> CaptureMotion(IncrementalScene& fresh,BaseDocument* d
  for(auto& track:tracks){
   if(!track.ok){++dropped;continue;}
   const Bool mesh=track.key.kind==delta::Mesh;
-  const auto* reference=latest.FindValue(Packed(track.key));
+  const Int* reference=latest.FindValue(Packed(track.key));
   const Int points=mesh?Int(delta::R32(fresh.updates[*reference].data.GetFirst())):0;
   if(track.centre.GetCount()){fresh.Add(track.key,track.centre.GetFirst(),track.centre.GetCount()) iferr_return;}
   if(Static(track,mesh?points*12:48,samples))continue;

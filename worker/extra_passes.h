@@ -93,8 +93,8 @@ inline void BuildLookup(const ccl::Scene& scene, const x::Spec& spec, MatteLooku
       for (unsigned c = 0; c < 3; ++c) wanted = wanted || spec.ids[m][c] == id;
     if (!wanted) continue;
     const std::string& name = object->name.string();
-    const std::uint32_t hash = util_murmur_hash3(name.c_str(), int(name.length()), 0);
-    lookup[Bits(util_hash_to_float(hash))] = id;
+    const std::uint32_t hash = ccl::util_murmur_hash3(name.c_str(), int(name.length()), 0);
+    lookup[Bits(ccl::util_hash_to_float(hash))] = id;
   }
 }
 // ranks: kCryptoLayers planes of 4 floats per pixel (id, weight, id, weight), count pixels each.

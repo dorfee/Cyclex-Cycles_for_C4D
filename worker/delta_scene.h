@@ -1256,7 +1256,7 @@ struct DeltaScene
 		}
 		if (created || Changed(previous, model, d::Object, id, cinecycles::motion::kObjectField))
 		{
-			h.object->set_motion(MotionTfm(model, d::Object, id, cinecycles::motion::kObjectField));
+			{ auto motion = MotionTfm(model, d::Object, id, cinecycles::motion::kObjectField); h.object->set_motion(motion); }
 			objectChanged = true;
 		}
 		bool propertiesChanged = created;
@@ -1361,12 +1361,12 @@ struct DeltaScene
             for (unsigned i = 0; i < count; ++i) pc->get_shader()[i] = 0;
         if (geometryChanged) { pc->tag_update(&scene, topology); ++pointcloudUploads; }
         bool objectChanged = created;
-        for (unsigned field : {f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator, f::LightGroup, cinecycles::motion::kParticleField})
+        for (unsigned field : std::initializer_list<unsigned>{f::Transform, f::Visible, f::Rays, f::Holdout, f::PassId, f::Terminator, f::LightGroup, cinecycles::motion::kParticleField})
             objectChanged = objectChanged || Changed(previous, model, d::Particle, id, field);
         if (objectChanged)
         {
             object->set_tfm(Tfm(Data(model, d::Particle, id, f::Transform)));
-            object->set_motion(MotionTfm(model, d::Particle, id, cinecycles::motion::kParticleField));
+            { auto motion = MotionTfm(model, d::Particle, id, cinecycles::motion::kParticleField); object->set_motion(motion); }
             object->set_visibility(d::R32(Data(model, d::Particle, id, f::Visible)) ?
                 RayVisibility(d::R32(Data(model, d::Particle, id, f::Rays))) : 0);
             object->set_use_holdout(d::R32(Data(model, d::Particle, id, f::Holdout)) != 0);
@@ -1470,7 +1470,7 @@ struct DeltaScene
 		if (Changed(previous, model, d::Camera, 1, 1))
 			scene.camera->set_matrix(Tfm(Data(model, d::Camera, 1, 1)));
 		if (Changed(previous, model, d::Camera, 1, cinecycles::motion::kCameraField))
-			scene.camera->set_motion(MotionTfm(model, d::Camera, 1, cinecycles::motion::kCameraField));
+			{ auto motion = MotionTfm(model, d::Camera, 1, cinecycles::motion::kCameraField); scene.camera->set_motion(motion); }
 		if (Changed(previous, model, d::Camera, 1, 2) || Changed(previous, model, d::Camera, 1, d::camera_lens::kFovMotionField))
 			ApplyCameraFov(*scene.camera, model);
 		if (Changed(previous, model, d::Camera, 1, 3) || Changed(previous, model, d::Camera, 1, d::camera_lens::kLensField))
