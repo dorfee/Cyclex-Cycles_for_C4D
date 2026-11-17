@@ -42,6 +42,8 @@ constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
 constexpr unsigned kHeader = 64, kOperation = 16;
 constexpr unsigned kFull = 1, kInteractive = 2, kValidateFlag = 4;
+// Final-render staging: a kFull|kPartial part is only stored by the worker; the part without kPartial completes the scene.
+constexpr unsigned kPartial = 8;
 enum Kind : unsigned
 {
 	Object = 1,

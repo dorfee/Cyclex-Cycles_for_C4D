@@ -47,7 +47,9 @@ ExportSnapshot(cinema::BaseDocument *document,
 							 cinema::String& error,
 							 const ExportOptions& options = ExportOptions{});
 // extraSpec: Light Group / Puzzle Matte planes of the local final frame (null or empty = none).
-cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,const render::Job&,Bytes&,cinema::String&,cinema::OcioConverter*,void*&,cinema::Bool&,const extra::Spec* extraSpec=nullptr);
+cinema::Bool CaptureFinalScene(cinema::BaseDocument*,const render::Settings&,const render::Job&,Bytes&,cinema::String&,cinema::OcioConverter*,void*&,cinema::Bool&,const extra::Spec* extraSpec=nullptr,cinema::Bool allowStaged=false);
+// Next part of a staged final scene (CaptureFinalScene with allowStaged); false when no part is left.
+cinema::Bool NextFinalSceneChunk(void* capture,const cinema::UChar** data,unsigned* size);
 void FreeFinalSceneCapture(void*);
 // N9 material preview. Job thread; takes ownership of the material clone. Renders
 // res/preview/Shaderball.c4d with it into scene-linear RGBA (associated alpha).

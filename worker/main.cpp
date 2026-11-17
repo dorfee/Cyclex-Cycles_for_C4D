@@ -631,6 +631,8 @@ int main(int argc, char** argv) {
     unsigned agreed_features=0;
     bool hello = false, started = false, notified = false, persistent = false, incremental = false, applied_notified = false;
     bool in_flight = false, multi_light = false, render_tags = false, shading = false, principled = false, mapped_scene = false, area_light = false, uv_attributes = false, material_graph = false, object_properties = false, material_bindings = false, material_images = false;
+    // Staged final scene (d::kPartial): parts are stored here and merged into one transaction by the last part.
+    d::Transaction staged;std::set<d::Key> staged_keys;bool staging=false;
     std::uint64_t frame_sequence = 0, sent_generation = 0;
     std::uint64_t session_id = 0, revision = 0;
     std::uint64_t control_epoch = 0, pause_notified = 0;
@@ -933,7 +935,35 @@ int main(int argc, char** argv) {
           d::Transaction transaction;std::string error;
           if(!d::Decode(reinterpret_cast<const unsigned char*>(combined.data()),unsigned(combined.size()),transaction,error,uv_attributes,material_graph,object_properties,material_bindings,material_images,(agreed_features & d::kFeatureParticle)!=0,true) ||
              (((h.type==p::MessageType::LoadScene || validation_request)!=bool(transaction.flags&d::kFull)) || (validation_request!=bool(transaction.flags&d::kValidateFlag)))) {
+            staging=false;staged=d::Transaction{};staged_keys.clear();
             send_error(pipe,session_id,h.request_id,4,error.empty()?"Full/delta command mismatch":error);continue;
+          }
+          // Staged load: only final LoadScene may be split, validation/deltas never.
+          if((transaction.flags&d::kPartial)||staging) {
+            const bool valid_stage=h.type==p::MessageType::LoadScene && !validation_request && (transaction.flags&d::kFull) &&
+              !(transaction.flags&(d::kValidateFlag|d::kInteractive)) && !started;
+            const bool same_header=!staging || (transaction.render==staged.render && transaction.epoch==staged.epoch &&
+              transaction.base==staged.base && transaction.scene==staged.scene && transaction.width==staged.width &&
+              transaction.height==staged.height && transaction.samples==staged.samples && transaction.device==staged.device);
+            bool duplicate=false;
+            if(valid_stage && same_header)
+              for(const auto& op:transaction.operations)
+                if(!staged_keys.insert(op.key).second){duplicate=true;break;}
+            if(!valid_stage || !same_header || duplicate) {
+              staging=false;staged=d::Transaction{};staged_keys.clear();
+              send_error(pipe,session_id,h.request_id,4,!valid_stage?"Staged scene part not allowed here":(!same_header?"Staged scene parts disagree":"Duplicate field across staged scene parts"));continue;
+            }
+            if(!staging){staged=transaction;staged.operations.clear();staging=true;}
+            staged.operations.insert(staged.operations.end(),transaction.operations.begin(),transaction.operations.end());
+            if(transaction.flags&d::kPartial) {
+              // Part stored (values were copied out of the mapping by Decode): acknowledge so the client can release it.
+              Bytes ack(24);p::WriteU64LE(transaction.epoch,ack,0);p::WriteU64LE(transaction.scene,ack,8);p::WriteU64LE(requested_revision,ack,16);
+              send(pipe,p::MessageType::SceneApplied,session_id,h.request_id,ack);
+              continue;
+            }
+            // Last part: render the merged scene exactly like a single-buffer LoadScene.
+            transaction.operations=std::move(staged.operations);
+            staging=false;staged=d::Transaction{};staged_keys.clear();
           }
           cinecycles::worker::FaultLog().Context(transaction.epoch,transaction.scene,requested_revision);
           std::string operations="base="+std::to_string(transaction.base)+" scene="+std::to_string(transaction.scene)+" flags="+std::to_string(transaction.flags);

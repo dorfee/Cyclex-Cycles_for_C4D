@@ -42,6 +42,7 @@ struct IncrementalScene
 		Bytes bindingMetadata, nativeUvs;
 		String uvAudit; // Owned capture facts; never source pointers or guessed UVs.
         UInt64 geometryHash = 0, publishedUvHash = 0;
+        UInt64 inputHash = 0; // Content hash of SDK mesh inputs taken before Exporter.Do; 0 = unknown.
         Bool uvPublished = false;
 		UInt32 warningFlags = 0;
 		// G1: owner surface id whose Mesh fields this surface instances (0 = owns its Mesh fields).
@@ -153,6 +154,8 @@ struct IncrementalScene
  UInt64 iprPasses=0; Bool haveIprPasses=false; // IPR AOV mask: published once with the first revision, fixed per session
  extra::Spec extraSpec; Bool haveExtraSpec=false; // Light Group / Puzzle Matte planes: published once, fixed per session
  Bool motionCaptured=false;
+ // Final scene staging (delta::kPartial): records of the last capture in send order; parts are built lazily.
+ maxon::BaseArray<Int> finalOrder; Int finalCursor=0; Bytes finalPart; UInt32 finalSamples=0,finalDevice=0,finalWidth=0,finalHeight=0;
  maxon::HashMap<UInt64,UInt32> motionFlags; // Final only: entity id -> 1 transform blur, 2 deformation blur (Cyclex Object tag)
 	Int32 width = 0, height = 0;
 	UChar camera[kPreviewCameraBytes]{};
@@ -792,6 +795,42 @@ struct IncrementalScene
 		flushFailures = 0;
 		updates.Reset();
 		return true;
+	}
+	// Content hash of everything Geometry()/Exporter.Do reads from a polygon object:
+	// points, polygons, every tag in the assignment chain (including UV/texture/selection
+	// tags, because material slots per face depend on them) and the inherited material.
+	// Conservative by design: any tag edit changes it. Returns 0 when it cannot be computed.
+	static UInt64 MeshInputHash(PolygonObject *mesh, BaseMaterial *inherited)
+	{
+		const Int points = mesh->GetPointCount(), faces = mesh->GetPolygonCount();
+		const Vector *pointData = mesh->GetPointR();
+		const CPolygon *polygonData = mesh->GetPolygonR();
+		const UInt64 pointBytes = UInt64(points) * sizeof(Vector), polygonBytes = UInt64(faces) * sizeof(CPolygon);
+		if ((points && !pointData) || (faces && !polygonData) || pointBytes > 0xFFFFFFFFull || polygonBytes > 0xFFFFFFFFull)
+			return 0;
+		UInt64 h = 14695981039346656037ull;
+		h = delta::Hash(reinterpret_cast<const unsigned char *>(&points), sizeof(points), h);
+		h = delta::Hash(reinterpret_cast<const unsigned char *>(&faces), sizeof(faces), h);
+		if (points) h = delta::Hash(reinterpret_cast<const unsigned char *>(pointData), unsigned(pointBytes), h);
+		if (faces) h = delta::Hash(reinterpret_cast<const unsigned char *>(polygonData), unsigned(polygonBytes), h);
+		const UInt64 material = reinterpret_cast<UInt64>(inherited);
+		h = delta::Hash(reinterpret_cast<const unsigned char *>(&material), sizeof(material), h);
+		const BaseSelect *breaks = mesh->GetPhongBreak();
+		if (breaks) { const UInt64 d = UInt64(breaks->GetDirty()); h = delta::Hash(reinterpret_cast<const unsigned char *>(&d), sizeof(d), h); }
+		for (BaseObject *parent = mesh; parent; parent = AssignmentParent(parent))
+			for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
+			{
+				const UInt64 fields[4] = { UInt64(tag->GetType()), reinterpret_cast<UInt64>(tag),
+					UInt64(tag->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::SELECT)), UInt64(tag->GetName().GetHashCode()) };
+				h = delta::Hash(reinterpret_cast<const unsigned char *>(fields), sizeof(fields), h);
+				if (tag->IsInstanceOf(Tpolygonselection))
+				{
+					const BaseSelect *selection = static_cast<SelectionTag *>(tag)->GetBaseSelect();
+					const UInt64 d = selection ? UInt64(selection->GetDirty()) : 0;
+					h = delta::Hash(reinterpret_cast<const unsigned char *>(&d), sizeof(d), h);
+				}
+			}
+		return h ? h : 1;
 	}
 	static UInt64 Tags(BaseObject *object)
 	{
@@ -1815,8 +1854,21 @@ struct IncrementalScene
 					tagStamp != surface->tags || mesh->GetPointCount() != surface->points ||
 					mesh->GetPolygonCount() != surface->faces)
 			{
-				Geometry(*surface, mesh, inheritance) iferr_return;
-				root.lastChange = GetTickCount64();
+				// Dirty counters are noisy (undo, regeneration, selection changes): if the real
+				// SDK inputs are byte-identical to the last successful capture, keep the published
+				// Mesh/UV/binding fields and skip Exporter.Do and the repack/resend entirely.
+				const UInt64 inputHash = MeshInputHash(mesh, inheritance.material);
+				const Bool unchanged = inputHash && surface->initialized && !wasInstance && !forceGeometry && mesh == surface->identity &&
+					surface->inputHash == inputHash && mesh->GetPointCount() == surface->points && mesh->GetPolygonCount() == surface->faces;
+				if (unchanged)
+					++stats.skippedGeometry;
+				else
+				{
+					surface->inputHash = 0;
+					Geometry(*surface, mesh, inheritance) iferr_return;
+					surface->inputHash = inputHash;
+					root.lastChange = GetTickCount64();
+				}
 			}
 			if (surface->renderable)
 			{

@@ -55,6 +55,8 @@ String PathText(const client::PathChar* path){
 void Identity(void* p,const client::PathChar* executable,const char* text,unsigned size,unsigned caps){auto& o=*static_cast<Output*>(p);
  FeedbackDeferred(FeedbackLevel::Info,"worker.identity"_s,Utf8Text(text,size)+String(" executable=")+PathText(executable)+String(" capabilities=")+String::UIntToString(caps),o.context);}
 void Diagnostic(void* p,const unsigned char* bytes,unsigned size){auto& o=*static_cast<Output*>(p);char name[1024]{};o.context.document.GetCString(name,sizeof(name),STRINGENCODING::UTF8);FeedbackWorkerDiagnostic(bytes,size,name);}
+// Staged final scene: next kPartial part after Options::payload (scenes above the 1 GiB single-buffer limit).
+bool FinalChunk(void* context,const unsigned char** data,unsigned* size){return NextFinalSceneChunk(static_cast<Output*>(context)->capture,data,size);}
 bool Applied(void*,unsigned long long epoch,unsigned long long scene,unsigned long long revision){return epoch==1&&scene==1&&revision==1;}
 Bool Fail(Output& output,const String& code,const String& text){output.failed=true;output.error=text;FeedbackDeferred(FeedbackLevel::Error,code,text,output.context);return false;}
 Bool ValidateAlphaBuffers(Output& o) {
@@ -230,7 +232,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
    FeedbackDeferred(FeedbackLevel::Info,"render.color_path"_s,String("document=")+String(ocioDoc?"OCIO":"Basic")+String(" path=")+
     String(output.viewSnapshot?"Cyclex linear corrections; view/display supplied as PV profiles":output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform")+
     String(" | PV profiles: rendering=linear default, view/display=Cyclex Look"),output.context);}
-  return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending,&output.extraLayout.spec);
+  return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending,&output.extraLayout.spec,!IsTeamSingleFrame(vps));
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
  // Preparation errors (Save Here / AOV settings, colour setup) carry their own text: show it, not a generic timeout.
  iferr(captured=result){return Fail(output,"render.capture_context"_s,String("Final render preparation failed; no worker was started: ")+String(err.ToString()));}
@@ -317,7 +319,7 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
  options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.request.passes||!extra::Empty(output.extraLayout.spec)){options.required_features|=render::kDepthFeature;options.depth=WritePasses;options.passes=output.request.passes;options.extra_channels=extra::Channels(output.extraLayout.spec);}options.timeout_ms=120000;
- options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;
+ options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;options.chunk=FinalChunk;
  const client::Result result=client::Run(options);
  FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);
  if(result==client::Result::Ok&&!output.failed&&(output.layerMask||!extra::Empty(output.extraLayout.spec))&&!output.aovReceived){Fail(output,"render.aov_missing"_s,"Worker completed without the requested AOV planes."_s);return RENDERRESULT::FAILED;}

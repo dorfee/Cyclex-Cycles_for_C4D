@@ -41,7 +41,7 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		return false;
 	};
 	if (!p || size < kHeader || size > scene_limits::kMaxSnapshotBytes || R32(p + 24) != kMagic ||
-			R32(p + 60) || (R32(p + 28) & ~7u))
+			R32(p + 60) || (R32(p + 28) & ~15u))
 		return fail("Invalid delta header");
 	Transaction t;
 	t.render = R64(p);

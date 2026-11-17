@@ -18,6 +18,9 @@ struct Options;
 // Called only on the transport thread. Returned payload stays alive until the next call.
 using Next = bool (*)(void *, Options&);
 using Changed = bool (*)(void *);
+// Staged final scene: returns the next part after Options::payload (each non-last part has delta::kPartial set).
+// The part stays valid until the next call. Transport thread only.
+using Chunk = bool (*)(void *, const unsigned char **, unsigned *);
 using RevisionFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long);
 using Applied = bool (*)(void *, unsigned long long, unsigned long long, unsigned long long);
 using SceneFrame = bool (*)(void *, const float *, unsigned, unsigned, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
@@ -52,6 +55,7 @@ struct Options
 	void *context = nullptr;
 	Next next = nullptr;
 	Changed changed = nullptr;
+	Chunk chunk = nullptr; // Only for final_scene LoadScene staged in several delta::kPartial parts.
 	RevisionFrame revision_frame = nullptr;
 	bool incremental = false;
 	unsigned message_type = 3;

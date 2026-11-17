@@ -468,67 +468,108 @@ Run(const Options& initial)
             return Result::UnsupportedFeature;
         }
 		deadline = GetTickCount64() + o.timeout_ms;
-		// Reuse the frame transport's Windows mapping + scoped handle ownership.
-		// Write once; worker maps read-only. Keep the handle alive through this revision.
-		Handle scene_mapping;
-		unsigned char descriptor[256]{};
-		const unsigned char *start_data = o.payload;
-		unsigned start_size = o.payload_size;
-		const bool map_revision =
-			o.payload_size > scene_limits::kInlinePayloadBytes ||
-			(!o.incremental && o.payload_size >= 180 && (Get32(o.payload + 172) > 1000000 || Get32(o.payload + 176) > 1000000));
-		if (map_revision)
+		// Sends one scene part: inline on the pipe, or through a Local\ mapping when large.
+		// Write once; worker maps read-only. The caller keeps scene_mapping alive until the worker is done with it.
+		auto SendPart = [&](const unsigned char *part_data, unsigned part_size, Handle& scene_mapping) -> Result
 		{
-			char name[128];
-			if (sprintf_s(name,
-										"Local\\cinecycles-scene-%lu-%llu-%ld",
-										GetCurrentProcessId(),
-										GetTickCount64(),
-										InterlockedIncrement(&sequence)) < 0)
-				return Result::TransportFailed;
-			const unsigned scene_size = o.payload_size - 24;
-			scene_mapping.h =
-				CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, scene_size, name);
-			if (!scene_mapping.h || GetLastError() == ERROR_ALREADY_EXISTS)
-				return Result::TransportFailed;
-			struct View
+			deadline = GetTickCount64() + o.timeout_ms;
+			unsigned char descriptor[256]{};
+			const unsigned char *start_data = part_data;
+			unsigned start_size = part_size;
+			const bool map_revision =
+				part_size > scene_limits::kInlinePayloadBytes ||
+				(!o.incremental && part_size >= 180 && (Get32(part_data + 172) > 1000000 || Get32(part_data + 176) > 1000000));
+			if (map_revision)
 			{
-				void *data;
-				~View()
+				char name[128];
+				if (sprintf_s(name,
+											"Local\\cinecycles-scene-%lu-%llu-%ld",
+											GetCurrentProcessId(),
+											GetTickCount64(),
+											InterlockedIncrement(&sequence)) < 0)
+					return Result::TransportFailed;
+				const unsigned scene_size = part_size - 24;
+				scene_mapping.h =
+					CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, scene_size, name);
+				if (!scene_mapping.h || GetLastError() == ERROR_ALREADY_EXISTS)
+					return Result::TransportFailed;
+				struct View
 				{
-					if (data)
-						UnmapViewOfFile(data);
+					void *data;
+					~View()
+					{
+						if (data)
+							UnmapViewOfFile(data);
+					}
+				} view{ MapViewOfFile(scene_mapping.h, FILE_MAP_WRITE, 0, 0, scene_size) };
+				if (!view.data)
+					return Result::TransportFailed;
+				for (unsigned offset = 0; offset < scene_size;)
+				{
+					if (Cancel(o))
+						return Result::Cancelled;
+					if (GetTickCount64() >= deadline)
+						return Result::Timeout;
+					const unsigned count =
+						scene_size - offset < 4u * 1024u * 1024u ? scene_size - offset : 4u * 1024u * 1024u;
+					CopyMemory(static_cast<unsigned char *>(view.data) + offset, part_data + 24 + offset, count);
+					offset += count;
 				}
-			} view{ MapViewOfFile(scene_mapping.h, FILE_MAP_WRITE, 0, 0, scene_size) };
-			if (!view.data)
-				return Result::TransportFailed;
-			for (unsigned offset = 0; offset < scene_size;)
+				unsigned name_size = 0;
+				while (name[name_size])
+					++name_size;
+				CopyMemory(descriptor, part_data, 24);
+				Put32(descriptor + 24, scene_limits::kMappedSchema);
+				Put32(descriptor + 28, scene_size);
+				Put32(descriptor + 32, name_size);
+				CopyMemory(descriptor + 36, name, name_size);
+				start_data = descriptor;
+				start_size = 36 + name_size;
+			}
+			if (o.transport_trace)
+				o.transport_trace(o.context, 1, o.revision);
+			if (!Send(pipe.h, o.message_type, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
+				return Cancel(o) ? Result::Cancelled
+												 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
+			return Result::Ok;
+		};
+		Handle scene_mapping;
+		{
+			const Result sent = SendPart(o.payload, o.payload_size, scene_mapping);
+			if (sent != Result::Ok)
+				return sent;
+		}
+		// Staged final scene (delta::kPartial): the worker only stores each part and acknowledges it;
+		// it renders after the part without kPartial. Each part is acknowledged before the next is built
+		// and before its mapping is released, so peak host memory is one part, not the whole scene.
+		for (const unsigned char *part = o.payload; part && (Get32(part + 28) & delta::kPartial);)
+		{
+			unsigned ack_size = 0;
+			if (!Receive(delta::kApplied, 2, ack_size))
 			{
 				if (Cancel(o))
 					return Result::Cancelled;
 				if (GetTickCount64() >= deadline)
 					return Result::Timeout;
-				const unsigned count =
-					scene_size - offset < 4u * 1024u * 1024u ? scene_size - offset : 4u * 1024u * 1024u;
-				CopyMemory(static_cast<unsigned char *>(view.data) + offset, o.payload + 24 + offset, count);
-				offset += count;
+				return received_packet && header[6] == 10 ? Result::WorkerFailed : Result::ProtocolFailed;
 			}
-			unsigned name_size = 0;
-			while (name[name_size])
-				++name_size;
-			CopyMemory(descriptor, o.payload, 24);
-			Put32(descriptor + 24, scene_limits::kMappedSchema);
-			Put32(descriptor + 28, scene_size);
-			Put32(descriptor + 32, name_size);
-			CopyMemory(descriptor + 36, name, name_size);
-			start_data = descriptor;
-			start_size = 36 + name_size;
+			if (ack_size != 24 || Get64(response + 16) != o.revision)
+				return Result::ProtocolFailed;
+			if (scene_mapping.h)
+			{
+				CloseHandle(scene_mapping.h);
+				scene_mapping.h = nullptr;
+			}
+			const unsigned char *next_data = nullptr;
+			unsigned next_size = 0;
+			if (!o.chunk || !o.chunk(o.context, &next_data, &next_size) || !next_data || next_size < delta::kHeader ||
+					Get64(next_data) != o.revision)
+				return Result::ProtocolFailed;
+			const Result sent = SendPart(next_data, next_size, scene_mapping);
+			if (sent != Result::Ok)
+				return sent;
+			part = next_data;
 		}
-		if (o.transport_trace)
-			o.transport_trace(o.context, 1, o.revision);
-		if (!Send(pipe.h, o.message_type, 2, const_cast<unsigned char *>(start_data), start_size, o, deadline))
-			return Cancel(o) ? Result::Cancelled
-											 : (GetTickCount64() >= deadline ? Result::Timeout : Result::TransportFailed);
 		if (o.transport_trace)
 			o.transport_trace(o.context, 2, o.revision);
 		cleanup.started = true;
