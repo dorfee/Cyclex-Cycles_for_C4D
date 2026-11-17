@@ -467,6 +467,14 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       const auto assignments_before=job.delta_scene.assignmentUpdates, metadata_before=job.delta_scene.bindingMetadataUpdates;
       job.delta_scene.Sync(*session.scene,*delta_model,job.delta_previous.get());
       job.delta_previous=delta_model;
+      if(!job.persistent){
+        // Non-persistent final render: Sync is done and no later delta can read geometry; drop the blobs.
+        const std::size_t before=delta_model->BlobBytes();
+        auto light=std::make_shared<const d::Model>(delta_model->WithoutGeometry());
+        delta_model=light; job.delta_previous=light;
+        const std::string detail=std::to_string(before)+" -> "+std::to_string(light->BlobBytes())+" bytes";
+        trace_timing("model_bytes",revision,0,detail.c_str());
+      }
       trace_timing(job.delta_scene.meshUploads!=mesh_before ? "delta_mesh_changed" : (job.delta_scene.curveUploads!=curves_before ? "delta_curves_changed" : "delta_geometry_retained"),revision);
       trace_timing("material_graphs_changed",revision,unsigned(job.delta_scene.materialStructures-graphs_before));
       trace_timing("material_sockets_changed",revision,unsigned(job.delta_scene.materialSocketUpdates-sockets_before));
@@ -1034,6 +1042,8 @@ int main(int argc, char** argv) {
       if(denoise_input){job.collect_aux=false;job.thread=std::thread(denoise_net_frame,std::ref(job),int(width),int(height),denoise_input,revision);continue;}
       job.thread = std::thread(render, std::ref(job), static_cast<int>(width), static_cast<int>(height),
         static_cast<int>(samples), device, argc == 7 ? std::string(argv[6]) : std::string(), snapshot, revision, delta_model, navigating);
+      // The thread owns its copy; a non-persistent loop must not keep the full Model alive.
+      if(!persistent) delta_model.reset();
     }
     job.cancel = true;
     if(!job.done.load()&&started)cinecycles::worker::FaultLog().Dump("Transport closing before render completion; cached pre-join snapshot",9,false);

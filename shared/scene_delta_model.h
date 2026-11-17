@@ -542,5 +542,26 @@ struct Model
 		output = std::move(candidate);
 		return true;
 	}
+	// Final non-persistent renders keep only scalar/camera/settings state after Sync.
+	Model WithoutGeometry() const
+	{
+		Model light = *this;
+		for (auto it = light.fields.begin(); it != light.fields.end();)
+		{
+			const unsigned kind = it->first.kind;
+			if (kind == Mesh || kind == Curves || kind == Volumes || kind == Particle)
+				it = light.fields.erase(it);
+			else
+				++it;
+		}
+		return light;
+	}
+	std::size_t BlobBytes() const
+	{
+		std::size_t bytes = 0;
+		for (const auto& [key, value] : fields)
+			if (value) bytes += value->size();
+		return bytes;
+	}
 };
 }
