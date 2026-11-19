@@ -2,6 +2,7 @@
 #pragma once
 #include "c4d.h"
 #include "../../shared/rgba.h"
+#include "exr_tag.h"
 namespace cinecycles::image_output {
 using namespace cinema;
 // Input is associated Float32, already in the requested output color space.

@@ -155,7 +155,7 @@ Bool BuildDescription(Description* desc) {
  if(!AddGroup(desc,GroupFile,"File",tab,true))return false;
  if(!AddRow(desc,GroupFile,Save,DTYPE_BOOL,String("Save Here (write a file after the final render)")))return false;
  {
-  BaseContainer file=GetCustomDataTypeDefault(DTYPE_FILENAME);file.SetString(DESC_NAME,String("File: ren/$prj -> ren/0001.exr (relative to project, folder created)"));
+  BaseContainer file=GetCustomDataTypeDefault(DTYPE_FILENAME);file.SetString(DESC_NAME,String("File"));
   file.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);file.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_FILENAME);
   file.SetBool(FILENAME_TOKENPOPUP,true);file.SetBool(FILENAME_SAVE,true);
   if(!desc->SetParameter(DescID::Create(DescLevel(File,DTYPE_FILENAME,0)),file,DescID::Create(DescLevel(GroupFile,DTYPE_GROUP,0))))return false;
@@ -166,6 +166,7 @@ Bool BuildDescription(Description* desc) {
   BaseContainer bits;bits.SetString(8,String("8 Bit/Channel"));bits.SetString(16,String("16 Bit/Channel"));bits.SetString(32,String("32 Bit Float/Channel"));
   if(!AddRow(desc,GroupFile,Depth,DTYPE_LONG,String("Depth (PNG 8/16, EXR 16/32)"),&bits))return false;
  }
+ if(!AddRow(desc,GroupFile,ExrTag,DTYPE_BOOL,String("Tag EXR with its color space (chromaticities)")))return false;
  if(!AddRow(desc,GroupFile,Overwrite,DTYPE_BOOL,String("Overwrite Existing Files")))return false;
  // Filter 2: alpha
  if(!AddGroup(desc,GroupAlpha,"Alpha",tab,true))return false;
@@ -249,7 +250,7 @@ Bool Default(const BaseContainer& b,Int32 id,GeData& out) {
  if(id==AovOverwrite||id==AovMultiPart||id==AovAutoCrop){out=GeData(false);return true;}
  if(id==AovDepthNear){out=GeData(Float(0));return true;}
  if(id==AovDepthFar){out=GeData(Float(10000));return true;}
- if(id==Alpha||id==Straight||(id>=StageExposure&&id<=StageDisplay)){out=GeData(true);return true;}
+ if(id==Alpha||id==Straight||id==ExrTag||(id>=StageExposure&&id<=StageDisplay)){out=GeData(true);return true;}
  if(id==Save||id==Separate||id==Dither||id==Overwrite||id==PostEffects||id==AovDepthInvert){out=GeData(false);return true;}
  return false;
 }
@@ -272,6 +273,7 @@ Bool Enabling(const BaseContainer& b,Int32 key) {
  if(!b.GetBool(Save,false))return false;
  // Straight also shapes the RGB file when only Separate Alpha is written.
  if(key==Straight)return (b.GetBool(Alpha,true)||b.GetBool(Separate,false))&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
+ if(key==ExrTag)return b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
  if(key>=StageExposure&&key<=StageDisplay&&OutputMode(b)!=OutputCustom)return false;
  if(key==StageTone)return b.GetBool(StageDisplay,true);
  return true;
@@ -390,14 +392,27 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
   // format extension. A literal name before the tokens ("beauty/shot") gives "shot_0001.exr";
   // a token-only name ("$prj") gives "0001.exr".
   const Filename converted=FilenameConvertTokens(authored,&data);
-  const String rawName=authored.GetFileString();
+  // Split the path text ourselves: Filename::GetDirectory() drops the folder of a relative path
+  // ("ren/shot/shot" must stay ren/shot/ + shot_0000.png, relative to the project).
+  const auto splitPath=[](const String& text,String& folderText,String& nameText) {
+   Int32 cut=-1;
+   for(Int32 i=text.GetLength()-1;i>=0;--i){const UInt32 c=UInt32(text[i]);if(c=='/'||c=='\\'){cut=i;break;}}
+   folderText=cut>=0?text.SubStr(0,cut+1):String(); // keeps the trailing separator
+   nameText=cut>=0?text.SubStr(cut+1,text.GetLength()-cut-1):text;
+  };
+  String authoredFolder,rawName,convertedFolder,convertedName;
+  splitPath(authored.GetString(),authoredFolder,rawName);
+  splitPath(converted.GetString(),convertedFolder,convertedName);
+  { // A typed extension ("shot.png") is not part of the frame name.
+   Int32 dot=-1;for(Int32 i=convertedName.GetLength()-1;i>0;--i)if(convertedName[i]=='.'){dot=i;break;}
+   if(dot>0&&convertedName.GetLength()-dot<=5)convertedName=convertedName.SubStr(0,dot);
+  }
   Int32 tokenAt=-1;
   const Bool tokenName=!rawName.IsPopulated()||(rawName.FindFirst(String("$"),&tokenAt)&&tokenAt==0);
-  const String prefix=tokenName?String():converted.GetFileString()+String("_");
-  Filename folder=converted.GetDirectory();
-  if(!folder.IsPopulated())folder=vps->doc->GetDocumentPath();
-  // Append to the directory. SetFile() would replace its last component (renhrere).
-  const Filename target=folder+(prefix+digits+(out.format==FILTER_PNG?String(".png"):String(".exr")));
+  const String prefix=tokenName?String():convertedName+String("_");
+  const String fileText=prefix+digits+(out.format==FILTER_PNG?String(".png"):String(".exr"));
+  // No folder typed: next to the project. Otherwise the typed folder, absolute or relative to the project.
+  const Filename target=convertedFolder.IsPopulated()?Filename(convertedFolder+fileText):vps->doc->GetDocumentPath()+fileText;
   out.file=Canonical(target,vps->doc->GetDocumentPath()) iferr_return;
   if(!GeFExist(out.file.GetDirectory(),true)&&!GeFCreateDirRec(out.file.GetDirectory()))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here: cannot create output folder: ")+out.file.GetDirectory().GetString());
   if(GeFExist(out.file)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output exists; enable Overwrite Existing Files explicitly."));
@@ -420,6 +435,7 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
    out.look=presentation::Make(vps->doc,options) iferr_return;
   }
   out.beauty=true;
+  out.tagExr=out.format==FILTER_EXR&&b.GetBool(ExrTag,true);
   FeedbackContext context;context.document=vps->doc->GetDocumentName().GetString();
   FeedbackDeferred(FeedbackLevel::Info,String("save_here.processing"),Chain(b)+
    String(" | resolved view=")+out.look->viewLabel+String(" display=")+out.look->displayLabel+String(" file=")+out.file.GetString(),context);
@@ -458,6 +474,14 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
   if(outputProfile&&!profileAttached)
    FeedbackDeferred(FeedbackLevel::Warning,String("save_here.profile"),String("The encoder did not accept the output color profile (")+job.look->displayLabel+
     String("); pixels are written in that space without an embedded profile: ")+job.file.GetString());
+  if(job.tagExr) {
+   // The pixels are in displayLabel's space (rendering space for Scene Linear, the display otherwise).
+   const auto primaries=exr_tag::PrimariesFor(job.look->displayLabel);
+   Bool tagged=false;
+   iferr(tagged=exr_tag::Tag(temporary,primaries))
+    FeedbackDeferred(FeedbackLevel::Warning,String("save_here.exr_tag"),String("EXR written without a chromaticities tag: ")+job.file.GetString());
+   if(tagged)FeedbackDeferred(FeedbackLevel::Info,String("save_here.exr_tag"),String("EXR tagged with ")+String(exr_tag::Name(primaries))+String(" chromaticities (")+job.look->displayLabel+String(")."));
+  }
   if(job.separate){ownAlpha=true;image_output::SaveAlpha(job.raw.GetFirst(),w,h,alphaTemporary,job.format,job.depth,thread) iferr_return;}
   if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
 #if defined(_WIN32)

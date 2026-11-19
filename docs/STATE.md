@@ -1,5 +1,22 @@
 # Текущее состояние — 2026-11-11
 
+## Save Here: путь File и тег EXR — 2026-11-19, собрано и установлено пользователем
+
+- Пользователь подтвердил: Save Here пишет правильный цвет. Тег EXR и путь с подпапками агентом не проверялись.
+
+- File: относительный путь с подпапками («ren/new-lines-test/new-lines-test») раскладывается по строке
+  (`splitPath`), а не `Filename::GetDirectory()`, терявшим папку: файл идёт в `<проект>/ren/new-lines-test/
+  new-lines-test_0000.png`. Подпись поля — просто «File». Набранное расширение отбрасывается.
+- Тег EXR переехал из Color / Output в Save Here → File: `save_here::ExrTag=5017` («Tag EXR with its
+  color space (chromaticities)», по умолчанию ON, активна при формате EXR). Кодировщик Cinema пишет EXR без тега
+  пространства; `exr_tag.h` после записи добавляет атрибут `chromaticities` (ACEScg→AP1, ACES2065→AP0,
+  Rec.2020, иначе Rec.709 по имени пространства пикселей) и сдвигает таблицу смещений; при любой
+  неожиданности файл не трогается. Только Save Here. Нативный Cinema Save плагин не пишет и не правит.
+- Наблюдение пользователя (Lines_0001_0000.exr/png): PNG непрозрачный, фон (34,22,54) + ICC sRGB, совпадает
+  с After Effects; Chaos Player светлее; EXR без chromaticities. IPR заметно темнее. Причина разницы IPR/файл
+  не установлена; подозрение — IPR по умолчанию берёт OCIO config «Cinema 4D / Redshift», а проект использует
+  ACES 2.0 SDR-video (см. Configure: имя вью, которого нет в конфиге, заменяется первым). Не проверено.
+
 ## Отдельная Triplanar — 2026-11-16, только исходники
 
 - Image Texture возвращена к прежним data/UI/локализациям; добавленные
@@ -1075,3 +1092,6 @@ MCP/host/render не запускались. Текущая пользовате
 - Ramp `org.cinecycles.node.ramp` = Gradient + Color Ramp в одной ноде, как RS Ramp. Группы Input (UV Context, Source Auto/UV Map/Alt, Alt Input, Mapping = 7 типов Gradient), Adjust (Exposure, Old/New Range Min/Max, Invert), Ramp (knots). Имя «Ramp (Gradient, Color Ramp) [Cyclex]» — находится поиском по всем трём словам. Захват `VisitRamp`: Gradient Texture/Alt → MULTIPLY_ADD (`a*f+b`, только не identity) → Color Ramp; новых типов wire нет, worker не меняется. Старые Gradient/Color Ramp оставлены для старых сцен, переименованы «(legacy, use Ramp)». Default knots — общий `SeedRampKnots`.
 - Не сделано из RS Ramp: Noise Amount/Frequency, Texture Space, Load/Save Preset, конвертер RS Ramp → Cyclex Ramp.
 - 2026-11-10 доп.: Alt Input у Ramp вынесен наверх ноды (виден в Node Editor, туда подключается текстура для перекраски). Строки интерполяции knots (Smooth/Cubic/Linear/Step/Blend/Cubic Bias) с иконками Cinema `&i<id>&` (id из SDK example.nodes). macOS: worker по умолчанию ищется в `<предки плагина>/build/cycles-install-macos` и `~/Dev/Cyclex-Cycles_for_C4D/build/cycles-install-macos`; устаревший `cinecycles.ini` больше не блокирует поиск. Шарик, не полученный после 3 попыток, ставится фоновой задачей с refresh — Material Manager обновится сам.
+- **Откачено 2026-11-19** (вместе с «Unload hidden objects»: после установки IPR непрерывно слал дельты в статичной сцене; после отката дёрганье пропало, по словам пользователя). Исходники обеих правок: `local/backup-uncommitted/ipr-unload-hidden-and-dome-grade-20261119.patch`. Описание ниже — что было в патче.
+- L4 RS-свет (исходники 2026-11-18, не собрано, не установлено, не проверено): RS Area/Portal Spread читается (`π·0..1`, `light_source.h`), RS Portal берёт `PORTAL_SIZEX/Y`; Color Mode Temperature → `KelvinToColor` (6500 K нейтрален); RS ray scale 0 → флаги `NoDiffuse/NoGlossy/NoTransmission/NoScatter` (kField биты 64..512, `LightVisibility` в worker, verify в `delta_scene.h`; маска `kKnownFlags=1023`); warnings для Bi-Directional/Opacity/Decay/Falloff Curve. Нужны plugin и worker вместе; Spread-калибровка по картинке не проведена. Legacy snapshot-путь не расширялся. Очередь: TODO L4/L5.
+- L4 Dome/warnings (исходники 2026-11-18, не собрано): LightDesc `kGrade` (Light field 17) несёт RS Dome Hue/Saturation/Gamma в worker `WorldGraph` (HSVNode/GammaNode только при не-нейтральных значениях; поле в hash World); Rotate on Horizon поворачивает u/normal Dome в плагине; warnings для Include/Exclude (RS/C4D, `LightListCount` через `InExcludeData` — не компилировалось), Back Plate, Sun Saturation/Red-Blue/Horizon. Light Linking, Tex1, Back Plate, Bi-Directional, меш-эмиттеры остаются в TODO L5.

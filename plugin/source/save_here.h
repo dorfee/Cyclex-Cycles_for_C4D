@@ -14,6 +14,7 @@ constexpr Int32 Save=5000,File=5001,Format=5002,Depth=5003,Alpha=5004,Straight=5
  // Colour stage masks: each stage runs only if the common Color tab stage is on AND this one.
  StageExposure=5010,StageGamma=5011,StageSaturation=5012,StageTone=5013,StageDisplay=5014,
  PostEffects=5015,Summary=5016,
+ ExrTag=5017, // EXR only: write `chromaticities` of the file's color space (default on)
  AovNotConnected=5100, // + catalog index: readonly rows of passes that are not connected yet
  // Z pass options (catalog index 0): 0 Distance in scene cm, 1 Normalized 0..1 by Near/Far.
  AovDepthMode=5201,AovDepthNear=5202,AovDepthFar=5203,AovDepthInvert=5204,
@@ -126,7 +127,7 @@ inline Bool StraightFor(const BaseContainer& b){return b.GetBool(Straight,true)&
 // New Render Settings: Save is OFF (no path yet), everything else at its useful default.
 inline void Init(BaseContainer& b){
  b.SetBool(Save,false);b.SetInt32(Format,FILTER_PNG);b.SetInt32(Depth,16);
- for(Int32 id:{Alpha,Straight,StageExposure,StageGamma,StageSaturation,StageTone,StageDisplay})b.SetBool(id,true);
+ for(Int32 id:{Alpha,Straight,ExrTag,StageExposure,StageGamma,StageSaturation,StageTone,StageDisplay})b.SetBool(id,true);
  b.SetInt32(Output,OutputMatch);b.SetBool(Overwrite,false);b.SetBool(Separate,false);
  b.SetInt32(AovDepthMode,DepthAuto);b.SetFloat(AovDepthNear,0);b.SetFloat(AovDepthFar,10000);b.SetBool(AovDepthInvert,false);
  b.SetInt32(AovMode,AovDisabled);b.SetFilename(AovFile,Filename(String("$prj_AOV")));b.SetBool(AovOverwrite,false);
@@ -139,6 +140,7 @@ inline void Init(BaseContainer& b){
 struct Job {
  Bool enabled=false,beauty=false,alpha=true,straight=true,overwrite=false,separate=false;
  Int32 format=FILTER_PNG,depth=16;
+ Bool tagExr=false; // Color / Output: write `chromaticities` into the finished EXR
  Filename file,alphaFile;
  maxon::StrongRef<presentation::Snapshot> look;
  maxon::BaseArray<Float32> raw;
