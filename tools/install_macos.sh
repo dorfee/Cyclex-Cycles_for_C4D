@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs the latest macOS package into the user plugins folder of Cinema 4D (B2.3 prep).
-# Layout (flat, as on Windows):  plugins/Cyclex/{Cyclex.xlib,res/,worker/{cinecycles_worker,lib/,source/}}
+# Layout (flat, as on Windows):  plugins/Cyclex/{Cyclex.xlib,res/,worker/{cyclex_worker,lib/,source/}}
 # RenderView finds worker/ beside the plugin without cinecycles.ini.
 # Safety: refuses while Cinema runs; moves an existing plugins/Cyclex into build/backups/;
 # never touches prefs files, other plugins or the Cinema application.
@@ -13,7 +13,7 @@ WORKER="$ROOT/build/cycles-install-macos"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 
 [ -n "$PACKAGE" ] && [ -f "$PACKAGE/Cyclex.xlib" ] && [ -d "$PACKAGE/res" ] || { echo "No plugin package (run build_plugin_macos.sh)"; exit 1; }
-[ -x "$WORKER/cinecycles_worker" ] && [ -d "$WORKER/lib" ] || { echo "No worker (run build_worker_macos.sh)"; exit 1; }
+[ -x "$WORKER/cyclex_worker" ] && [ -d "$WORKER/lib" ] || { echo "No worker (run build_worker_macos.sh)"; exit 1; }
 if pgrep -f "Maxon Cinema 4D $VERSION/Cinema 4D.app" >/dev/null; then echo "Close Cinema 4D $VERSION first."; exit 1; fi
 
 PREFS=()
@@ -40,6 +40,6 @@ xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
 {
   echo "installed=$STAMP target=$TARGET"
   echo "repo=$(git -C "$ROOT" rev-parse HEAD)"
-  shasum -a 256 "$TARGET/Cyclex.xlib" "$TARGET/worker/cinecycles_worker"
+  shasum -a 256 "$TARGET/Cyclex.xlib" "$TARGET/worker/cyclex_worker"
 } | tee "$ROOT/build/logs/macos-install-$STAMP.txt"
 echo "INSTALLED into Cinema 4D $VERSION: $TARGET (not started)."

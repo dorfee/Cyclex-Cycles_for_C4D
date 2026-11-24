@@ -105,7 +105,7 @@ static void CyclesVectorMath(UInt32 type,const Vector& a,const Vector& b,const V
 static Bool Enabled()
 {
 	Char value[8]{};
-	return GetEnvironmentVariableA("CINECYCLES_VIEWPORT_TEXTURES",value,8)==0 || value[0]!='0';
+	return GetEnvironmentVariableA("CYCLEX_VIEWPORT_TEXTURES",value,8)==0 || value[0]!='0';
 }
 static void Hash(UInt64& h,const void *bytes,Int count)
 {
@@ -206,7 +206,7 @@ static maxon::Result<maxon::DataDictionary> ConstantProgram(const Vector& fallba
 	constant.Set(kDynamic,false) iferr_return;HashVector(hash,fallback);return constant;
 }
 static maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode& surface,
-	const char *port,UInt32 socket,const Vector& fallback,UInt64& hash,Bool enabled,BaseDocument *document)
+	const char *port,UInt32 socket,const Vector& fallback,UInt64& hash,Bool enabled,BaseDocument *document,Bool& sequence)
 {
 	iferr_scope_handler
 	{
@@ -222,6 +222,7 @@ static maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode&
 	if(!enabled) return constant;
 	MaterialGraphData data;GraphCapture capture(data);capture.viewport=true;
 	capture.document=document;
+	if(!document) viewportdiag43::PreviewFrame(capture.documentFrame,capture.documentFps);
 	capture.global=capture.EffectiveContext(surface,maxon::GraphNode()) iferr_return;
 	const auto input=surface.GetInputs().FindChild(maxon::Id(port)) iferr_return;
 	const auto source=ImageSource(input,&data.inputRejected) iferr_return;
@@ -231,6 +232,7 @@ static maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode&
 	if(type==Wire::Scalar) { capture.Scalar(root,socket,fallback.x) iferr_return; }
 	else { capture.VectorValue(root,socket,fallback,type) iferr_return; }
 	capture.Input(surface,port,root,socket,type,socket==1||socket==2?1:2,capture.global) iferr_return;
+	sequence=sequence||data.timeDependent; // the plan shows one frame of an image sequence
 	// Input also resolves SDK constant/math nodes through its established
 	// effective-value path. Keep those values instead of stale stored defaults.
 	Vector effective=fallback;
@@ -317,7 +319,15 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 		return defaults("unsupported bundle or missing end/solo");
 	const Bool enabled=v::Enabled();
 	const auto subject=_graph.GetNode(_solo.IsPopulated()?_solo:_end);
+	BaseDocument *document=nullptr;BaseMaterial *owner=nullptr;
+	if(GeIsMainThreadAndNoDrawThread())
+	{
+		owner=NodeMaterial::GetMaterial(_graph);if(owner) document=owner->GetDocument();
+	}
 	MaterialGraphData query;GraphCapture inspect(query);inspect.viewport=true;
+	inspect.document=document;
+	if(!document) viewportdiag43::PreviewFrame(inspect.documentFrame,inspect.documentFps);
+	Bool sequence=false;
 	const auto asset=inspect.Asset(subject) iferr_return;
 	maxon::GraphNode surface=subject;
 	if(asset==kMaterialOutput)
@@ -394,17 +404,12 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 			FeedbackDeferred(FeedbackLevel::Info,"viewport.closure.approximation"_s,
 				"Viewport shows an approximation of this BSDF (color, roughness, metal/transmission); Cycles IPR/Final render it exactly."_s,_diagnosticContext);
 		}
-		BaseDocument *document=nullptr;
-		if(GeIsMainThreadAndNoDrawThread())
-		{
-			auto *owner=NodeMaterial::GetMaterial(_graph);if(owner) document=owner->GetDocument();
-		}
 		v::Hash(hash,&value.specular,sizeof(value.specular));
 		// BSDF nodes: only their own ports are sampled; the rest are constants.
 		const auto input=[&](const char *port,UInt32 socket,const Vector& fallback,Bool bsdfPort)->maxon::Result<maxon::DataDictionary>
 		{
 			if(approximate && !bsdfPort) return v::ConstantProgram(fallback,hash);
-			return v::SurfaceInput(surface,port,socket,fallback,hash,enabled,document);
+			return v::SurfaceInput(surface,port,socket,fallback,hash,enabled,document,sequence);
 		};
 		const Bool hasRoughness=bsdf==delta::material::Glass || bsdf==delta::material::Metallic;
 		const auto base=input(approximate?"color":"base_color",1,value.color,true) iferr_return;
@@ -452,6 +457,7 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 	// Copy-on-write dictionaries pin a complete generation, never mutable graph
 	// nodes. Configure may be called from another thread after this publication.
 	_planLock.Lock();_plan=plan;_planLock.Unlock();
+	viewportdiag43::MarkSequenceMaterial(owner,sequence||query.timeDependent);
 	if(viewportdiag43::Enabled())viewportdiag43::ParametersSnapshot(_diagnosticId,parameters,plan.stamp,_diagnosticContext);
 	return parameters;
 }
@@ -971,7 +977,7 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	namespace v=viewport39;
 	namespace m=delta::material;
 	if(!subject.IsValid()) return false;
-	if(!v::Enabled()) {FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,"Node previews are off: CINECYCLES_VIEWPORT_TEXTURES=0."_s);return false;}
+	if(!v::Enabled()) {FeedbackDeferred(FeedbackLevel::Info,"preview.node"_s,"Node previews are off: CYCLEX_VIEWPORT_TEXTURES=0."_s);return false;}
 	// SDK: SUBJECT is either the node itself or directly its output (sampling) port.
 	// Node Editor/Attribute Manager thumbnails pass the port; preview exactly that output.
 	maxon::GraphNode node=subject;
@@ -994,7 +1000,7 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	// Relative image paths need the document folder; read it only on the main thread,
 	// otherwise use the folder the main-thread timer cached.
 	if(GeIsMainThreadAndNoDrawThread()) capture.document=GetActiveDocument();
-	else capture.documentDirectory=viewportdiag43::PreviewDocumentDirectory();
+	else {capture.documentDirectory=viewportdiag43::PreviewDocumentDirectory();viewportdiag43::PreviewFrame(capture.documentFrame,capture.documentFps);}
 	const auto asset=capture.Asset(node) iferr_return;
 	const UInt32 type=GraphCapture::NodeType(asset);
 	const Bool supported=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||

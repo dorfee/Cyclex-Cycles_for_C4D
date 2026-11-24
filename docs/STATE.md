@@ -1,5 +1,45 @@
 # Текущее состояние — 2026-11-11
 
+## Падение Cinema по кнопке Project Color Management; имена Cyclex — 2026-11-19
+
+- Сборка local-20261119-093529-304 (установлена пользователем): ACCESS_VIOLATION в c4d_base, главный поток,
+  глубокая рекурсия GUI, кадров Cyclex нет; последний журнал — IPR применил профиль CyclexV2.c4d. Вероятная причина
+  (не доказана): `ActiveObjectManager_SetObject(DOCUMENT, …)` из MSG_DESCRIPTION_COMMAND самого AM — SDK запрещает
+  SetObject для режимов с hook. Теперь кнопка ставит в очередь главного потока только `ActiveObjectManager_SetMode(DOCUMENT)`.
+- Видимые имена без «Cinecycles»: воркер `cyclex_worker(.exe)` (CMake OUTPUT_NAME, цель cinecycles_worker сохранена),
+  журналы Temp `Cyclex-Feedback/IPR/state/reference/preview-*`, переменные `CYCLEX_WORKER_DIR`, `CYCLEX_VIEWPORT_TEXTURES`,
+  ресурс описания `vpcyclex` (.h/.res/.str). Технические ID org.cinecycles.*, plugin IDs, namespace, макросы
+  CINECYCLES_*, имена pipe/shared memory не менялись.
+
+## Воркер только из папки плагина, пакет Cyclex-<версия> — 2026-11-19
+
+- `ResolveWorkerFolder` (Windows/macOS): CINECYCLES_WORKER_DIR → `<плагин>/worker` → папка плагина (macOS ещё
+  dev-раскладки checkout). Чтение/запись cinecycles.ini (`RememberWorkerFolder`) удалены; поле «Worker folder» и
+  кнопка «...» убраны из Cyclex IPR и Cycles IPR (test); сообщения об отсутствии воркера просят переустановить папку.
+- manual_build.ps1: пакет `build/manual/<run>/Cyclex-<yyyy.MM.dd-HHmm>/` с worker/ (runtime build/cycles-install +
+  новый exe + openvdb.dll) и VERSION.txt. Синтаксис проверен разбором; сборка не запускалась.
+- Текущая установка `…/Maxon Cinema 4D 2027_C7F976AA/plugins/Cyclex` воркера внутри не имеет (брала путь из ini):
+  после установки нового плагина её нужно заменить папкой из пакета All.
+
+## Шейдербол: относительные картинки — 2026-11-19, только исходники, не собрано
+
+- Симптом (CyclexV2.c4d, материал BG): шар пурпурный. Image-ноды `relative:///bg_test_v04.png`, файлы лежат в
+  `<проект>/tex/`. Шар рендерит клон материала внутри `res/preview/Shaderball.c4d`, и `ResolveImagePath` искал
+  относительный путь от папки плагина. В IPR путь идёт от документа сцены, там всё было верно.
+- Исправление: `SetBallImageDirectory()` на время `CaptureFinalScene` шара (worker_bridge.cpp, `CaptureBall`) передаёт
+  папку документа-владельца (`task.Document()`); `ResolveImagePath` при неудаче от Shaderball.c4d пробует
+  `GenerateTexturePath` от неё (папка проекта, `tex/`, пути текстур Cinema). Папка владельца входит в ключ кэша путей.
+  Старый одиночный `RenderMaterialBall` не тронут (владелец там неизвестен).
+
+## Look по умолчанию = Document — 2026-11-19, только исходники, не собрано
+
+- Наблюдение: IPR писал в журнал `config=Redshift…config.ocio | view=ACES 1.0 SDR-video`, а проект — ACES 2.0
+  SDR-video; штатный Save печёт вид проекта, отсюда разный тон IPR и файла.
+- `presentation::Defaults()` теперь пустой config = Document (Project Settings); `SourceOf()` без значения → 0;
+  DESC_DEFAULT меню OCIO config = 0. Сохранённые Render Settings с явным выбором (1 = Cinema/Redshift) не меняются.
+- Кнопка «Project Color Management...» (`presentation::DocumentSettings=3917`) рядом с OCIO config, активна при
+  Document: `ActiveObjectManager_SetObject(DOCUMENT, doc, OPEN, DOCUMENT_COLOR_MANAGEMENT)`.
+
 ## Save Here: путь File и тег EXR — 2026-11-19, собрано и установлено пользователем
 
 - Пользователь подтвердил: Save Here пишет правильный цвет. Тег EXR и путь с подпапками агентом не проверялись.

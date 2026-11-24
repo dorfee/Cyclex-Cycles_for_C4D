@@ -9,6 +9,17 @@ class Dialog final : public GeDialog
  enum { Family=1000,Scope,Mode,Strict,TextureNames,Analyze,Run,Close,Report,ApplyGuessed,RereadSource,DocumentLabel,LightTags,CameraTags,SwitchRenderer,
   ColorPolicy,ResultNote,ColorNote,AdvancedToggle,AdvancedBody,FormScroll,ReportTabs,Summary,Audit,AuditNote,LiveStatus,ObjectTags,RenderMode,ReportToggle,ReportBody };
  enum { ColMaterial=1,ColTexture,ColSource,ColTarget,ColDecision };
+ // A hidden/shown group must be re-laid out through its own parent (1301), then
+ // the root, before redraw; LayoutChanged on the scroll group alone repaints the
+ // old and new positions at once (the doubled Advanced/Report section).
+ void Relayout()
+ {
+  LayoutChanged(1301);LayoutChanged(1300);
+ }
+ void Toggle(Int32 body,Int32 button,Bool open,const String& title)
+ {
+  HideElement(body,!open);SetString(button,(open?String("▼ "):String("▶ "))+title);Relayout();
+ }
  void ResultLabels()
  {
   Int32 mode=0;GetInt32(Mode,mode);
@@ -18,12 +29,12 @@ class Dialog final : public GeDialog
  }
  void RefreshSummary()
  {
-  Int32 family=0,scope=1,mode=Int32(Action::AddSpace),policy=0;
+  Int32 family=0,scope=1,mode=Int32(Action::AddSpace),policy=Int32(TextureColorPolicy::Auto);
   Bool lights=true,cameras=true,renderer=true;
   GetInt32(Family,family);GetInt32(Scope,scope);GetInt32(Mode,mode);GetInt32(ColorPolicy,policy);
   GetBool(LightTags,lights);GetBool(CameraTags,cameras);GetBool(SwitchRenderer,renderer);
   String text=String("Target: ")+String(family?"Cycles (Blender names)":"Cyclex")+String("\nMaterials: ")+String(scope?"All in this document":"Selected in Material Manager")+
-   String("\nResult: ")+ResultName(Action(mode),family==0)+String("\nImage texture profile: ")+String(policy?"Auto; data maps Non-Color":"From source node; missing -> Auto; data maps Non-Color")+
+   String("\nResult: ")+ResultName(Action(mode),family==0)+String("\nImage texture profile: ")+String(policy==Int32(TextureColorPolicy::Auto)?"Auto; data maps Non-Color":"From source node; missing -> Auto; data maps Non-Color")+
    String("\nLights: ")+String(lights?"add missing tags, Override OFF":"unchanged")+String("; Cameras: ")+String(cameras?"add missing tags, Override OFF":"unchanged")+
    String("\nRenderer: ")+String(renderer?"switch to Cyclex on Convert":"unchanged")+String("\n");
   if(_lastSummary.IsPopulated())text+=String(_reportValid?"\nLast run:\n":"\nLast run (may be out of date; Analyze again):\n")+_lastSummary;
@@ -101,7 +112,7 @@ public:
   row(1307,"Renderer"_s);GroupBegin(1308,BFH_SCALEFIT|BFV_TOP,1,0,""_s,0);
   AddCheckbox(SwitchRenderer,BFH_LEFT,0,0,"Switch to Cyclex"_s);
   AddRadioGroup(RenderMode,BFH_LEFT,2);AddChild(RenderMode,0,"Current settings"_s);AddChild(RenderMode,1,"Copy + activate"_s);GroupEnd();GroupEnd();
-  row(1309,"Image texture profile"_s);AddRadioGroup(ColorPolicy,BFH_LEFT,2);AddChild(ColorPolicy,0,"From source"_s);AddChild(ColorPolicy,1,"Auto"_s);GroupEnd();
+  row(1309,"Image texture profile"_s);AddRadioGroup(ColorPolicy,BFH_LEFT,2);AddChild(ColorPolicy,Int32(TextureColorPolicy::Auto),"Auto"_s);AddChild(ColorPolicy,Int32(TextureColorPolicy::Source),"From source"_s);GroupEnd();
   AddSeparatorH(0,BFH_SCALEFIT);
   AddButton(AdvancedToggle,BFH_LEFT,0,0,"▶ Advanced"_s);
   GroupBegin(AdvancedBody,BFH_SCALEFIT|BFV_TOP,1,0,""_s,0);GroupBorderSpace(12,2,0,4);GroupSpace(0,3);
@@ -147,9 +158,8 @@ public:
  {
   if(_busy)return true;
   if(id==Close){GeDialog::Close();return true;}
-  if(id==ReportToggle){_reportOpen=!_reportOpen;HideElement(ReportBody,!_reportOpen);SetString(ReportToggle,_reportOpen?"▼ Report"_s:"▶ Report"_s);LayoutChanged(FormScroll);return true;}
-  if(id==AdvancedToggle)
-  {_advanced=!_advanced;HideElement(AdvancedBody,!_advanced);SetString(AdvancedToggle,_advanced?"▼ Advanced"_s:"▶ Advanced"_s);LayoutChanged(FormScroll);return true;}
+  if(id==ReportToggle){_reportOpen=!_reportOpen;Toggle(ReportBody,ReportToggle,_reportOpen,"Report"_s);return true;}
+  if(id==AdvancedToggle){_advanced=!_advanced;Toggle(AdvancedBody,AdvancedToggle,_advanced,"Advanced"_s);return true;}
   if(id==Family || id==Scope || id==Mode || id==ColorPolicy || id==Strict || id==TextureNames || id==ApplyGuessed || id==RereadSource || id==LightTags || id==CameraTags || id==SwitchRenderer || id==ObjectTags || id==RenderMode)
   {if(id==Family)ResultLabels();RefreshOptions();InvalidateReport();return true;}
   if(id!=Analyze && id!=Run)return true;
@@ -173,7 +183,7 @@ public:
   GetBool(Strict,options.strict);GetBool(TextureNames,options.textureNames);GetBool(ApplyGuessed,options.applyGuessed);GetBool(RereadSource,options.rereadSource);
   GetBool(LightTags,options.lightTags);GetBool(CameraTags,options.cameraTags);GetBool(SwitchRenderer,options.switchRenderer);GetBool(ObjectTags,options.objectTags);Int32 renderMode=1;GetInt32(RenderMode,renderMode);options.copyRenderSettings=renderMode==1;
   options.rereadSource=options.rereadSource && options.action!=Action::AddSpace;options.applyGuessed=options.textureNames && options.applyGuessed;
-  _reportOpen=true;HideElement(ReportBody,false);SetString(ReportToggle,"▼ Report"_s);LayoutChanged(FormScroll);
+  if(!_reportOpen){_reportOpen=true;Toggle(ReportBody,ReportToggle,true,"Report"_s);}
   Busy(true);finally {Busy(false);};
   const String documentName=doc->GetDocumentName().GetString();
   String report;ConversionReport result;Bool failed=false;

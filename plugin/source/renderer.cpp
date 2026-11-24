@@ -28,6 +28,8 @@
 #include "c4d.h"
 #include "c4d_videopostdata.h"
 #include "c4d_tools.h"
+#include "maxon/job.h"
+#include "lib_activeobjectmanager.h"
 #include "drendersettings.h"
 #include "zmultipass.h"
 #include "plugin_ids.h"
@@ -36,7 +38,7 @@
 #include "material_nodes.h"
 #include "render_commands.inc"
 #include "team_render_server.inc"
-#include "../res/description/vpcinecycles.h"
+#include "../res/description/vpcyclex.h"
 #include "../res/description/cc_future_ids.h"
 #include "extra_layout.h"
 #include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
@@ -116,6 +118,7 @@ public:
         if(parameter==cinecycles::presentation::ConfigSource)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true);
         if(parameter==cinecycles::presentation::ConfigFile)return false; // Keep the full path stored; display its basename below.
         if(parameter==cinecycles::presentation::ConfigFileName||parameter==cinecycles::presentation::ConfigBrowse)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&cinecycles::presentation::SourceOf(bc)==3;
+        if(parameter==cinecycles::presentation::DocumentSettings)return cinecycles::presentation::SourceOf(bc)==0;
         const auto* doc=node->GetDocument();
         const cinema::Bool ocio=cinecycles::presentation::Read(&bc).config.IsPopulated() ||
           (doc && doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO);
@@ -172,6 +175,15 @@ public:
         }
         if(id==cinecycles::kAdvancedButton){cinema::CallCommand(kCinecyclesAdvancedCommandId);return true;}
         if(id==cinecycles::kTeamButton)return cinecycles::RequestTeamRender(node->GetDocument());
+        if(id==cinecycles::presentation::DocumentSettings) {
+          // Project Settings in the Attribute Manager. Never switch the manager from inside its own
+          // description command (re-entrant layout crashed Cinema), and never SetObject a hooked mode:
+          // after this message, only switch the mode; the Project mode hook supplies the document.
+          iferr(auto job=maxon::JobRef::Create([]()->maxon::Result<void>{
+            cinema::ActiveObjectManager_SetMode(cinema::ACTIVEOBJECTMODE::DOCUMENT,true);return maxon::OK;})){}
+          else job.Enqueue(maxon::JobQueueRef::GetMainThreadQueue());
+          return true;
+        }
         if(id==cinecycles::presentation::ConfigBrowse) {
           auto* post=static_cast<cinema::BaseVideoPost*>(node);auto* doc=post->GetDocument();if(!doc)return true;
           cinema::Filename file=post->GetDataInstanceRef().GetFilename(cinecycles::presentation::ConfigFile);
@@ -322,7 +334,7 @@ RegisterCinecyclesRenderer()
 																				 "Cyclex"_s,
 																				 PLUGINFLAG_VIDEOPOST_ISRENDERER | PLUGINFLAG_VIDEOPOST_ISRENDERER_NET,
 																				 CinecyclesRenderer::Alloc,
-																				 "vpcinecycles"_s,
+																				 "vpcyclex"_s,
 																				 1,
 																				 0);
 }

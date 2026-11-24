@@ -62,7 +62,7 @@ BINARY="$(find "$BUILD" -path '*Release*' -name 'plugin.xlib' -type f | head -1)
 # Development layout: Cinema can load the plugin straight from the SDK output folder
 # (Preferences > Plugins > search path). Link the built worker beside it so RenderView
 # finds worker/ without cinecycles.ini.
-if [ -x "$ROOT/build/cycles-install-macos/cinecycles_worker" ]; then
+if [ -x "$ROOT/build/cycles-install-macos/cyclex_worker" ]; then
   ln -sfn ../../../../../cycles-install-macos "$(dirname "$BINARY")/worker"
 fi
 [ -n "$BINARY" ] || { echo "plugin.xlib not found under $BUILD"; exit 1; }

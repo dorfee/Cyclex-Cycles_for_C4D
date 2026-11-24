@@ -171,6 +171,7 @@ static maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool s
    normalOutput=bumpNode.GetOutputs().FindChild(maxon::Id("normal")) iferr_return;
   }
   if (normalOutput.IsValid()) { Connect(normalOutput,surface,"normal") iferr_return; }
+  if (plan.subsurfaceRadiusSet) { Set(surface,"subsurface_radius",plan.subsurfaceRadius) iferr_return; }
   // Preserve ambiguous/discarded source chains as connected recovery islands.
   // They are deliberately not attached to a guessed Surface input. Portable
   // starts only from plan.fields, so these images never enter the worker.
@@ -228,7 +229,7 @@ struct Options
  Bool standard=true,all=true,strict=false,textureNames=true,applyGuessed=true,rereadSource=false;
  Bool lightTags=true,cameraTags=true,switchRenderer=true,objectTags=false,copyRenderSettings=true;
  Action action=Action::AddSpace;
- TextureColorPolicy colorPolicy=TextureColorPolicy::Source;
+ TextureColorPolicy colorPolicy=TextureColorPolicy::Auto;
 };
 struct Assignment { TextureTag *tag=nullptr;BaseMaterial *oldMaterial=nullptr,*replacement=nullptr; };
 static Bool AppliesShading(const Plan& plan) {return !plan.imagesOnly || (plan.textureSet && plan.applyTextureSet); }

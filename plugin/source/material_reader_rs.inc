@@ -377,7 +377,11 @@ static maxon::Result<void> ReadRsSurfaceFields(Plan& p,const maxon::GraphNode& s
   {"transmission","refr_weight","transmission_weight"},{"alpha","opacity_color","geometry_opacity"},
   {"emission_color","emission_color","emission_color"},{"emission_strength","emission_weight","emission_luminance"},
   {"coat","coat_weight","coat_weight"},{"coat_color","coat_color","coat_color"},{"coat_roughness","coat_roughness","coat_roughness"},
-  {"coat_ior","coat_ior","coat_ior"},{"sheen","sheen_weight","fuzz_weight"},{"sheen_color","sheen_color","fuzz_color"},{"sheen_roughness","sheen_roughness","fuzz_roughness"}};
+  {"coat_ior","coat_ior","coat_ior"},{"sheen","sheen_weight","fuzz_weight"},{"sheen_color","sheen_color","fuzz_color"},{"sheen_roughness","sheen_roughness","fuzz_roughness"},
+  {"diffuse_roughness","diffuse_roughness","base_diffuse_roughness"},{"specular_tint","refl_color","specular_color"},
+  {"anisotropy","refl_aniso","specular_roughness_anisotropy"},
+  {"thin_film_thickness","thinfilm_thickness","thin_film_thickness"},{"thin_film_ior","thinfilm_ior","thin_film_ior"},
+  {"subsurface","ms_amount","subsurface_weight"},{"subsurface_anisotropy","ms_phase","subsurface_scatter_anisotropy"}};
  for(const auto& m:ports){ for(auto& f:p.fields){ if(String(f.port)==String(m.target))
   { ReadRsInput(p,surface,asset,f,open?m.open:m.standard) iferr_return; } } }
  auto *base = Target(p, ss::BASE_COLOR.GetId());
@@ -394,14 +398,56 @@ static maxon::Result<void> ReadRsSurfaceFields(Plan& p,const maxon::GraphNode& s
  }
  const auto normal=RsPort(surface,asset,open?"geometry_normal":"bump_input") iferr_return;
  ReadRsNormal(p,normal,p.source->GetName()+String(" / Normal")) iferr_return;
- const auto subsurfacePort=RsPort(surface,asset,open?"subsurface_weight":"ms_amount") iferr_return;
- const auto subsurface=RsConstant(subsurfacePort,Vector(0)) iferr_return;
- if(subsurface.x>0)Issue(p,String("Active subsurface is not translated by the PBR adapter."));
+ // Anisotropy: RS Standard uses -1..1 (negative = 90 degrees rotated); Cycles 0..1.
+ if(auto *aniso=FieldByPort(p,"anisotropy"))
+ {
+  if(aniso->value.x<0){aniso->value=Vector(-aniso->value.x);Issue(p,String("Negative RS anisotropy mapped to its magnitude; direction is not rotated."));}
+  if(open && (aniso->value.x>0 || aniso->expression>=0))Issue(p,String("OpenPBR roughness anisotropy approximated by Cycles anisotropy."));
+  if(!open)
+  {
+   const auto rotationPort=RsPort(surface,asset,"refl_aniso_rotation") iferr_return;const auto rotation=RsConstant(rotationPort,Vector(0)) iferr_return;
+   if(rotation.x!=0)Issue(p,String("RS anisotropy rotation is not translated; Cycles tangent rotation stays 0."));
+  }
+ }
+ // Thin film: RS Standard thickness in nm; OpenPBR in micrometres and gated by thin_film_weight.
+ if(auto *film=FieldByPort(p,"thin_film_thickness"))
+ {
+  if(open)
+  {
+   ScaleField(*film,1000);
+   const auto weightPort=RsPort(surface,asset,"thin_film_weight") iferr_return;const auto weight=RsConstant(weightPort,Vector(0)) iferr_return;
+   if(weight.x<=0){film->value=Vector(0);film->expression=-1;film->image=maxon::Url();}
+   else if(weight.x<1)Issue(p,String("Partial OpenPBR thin film weight is applied as full thin film."));
+  }
+ }
+ // Subsurface: Cycles scatters Base Color with radius * scale (metres).
+ {
+  const auto radiusPort=RsPort(surface,asset,open?"subsurface_radius_scale":"ms_radius") iferr_return;
+  const auto scalePort=RsPort(surface,asset,open?"subsurface_radius":"ms_radius_scale") iferr_return;
+  if(radiusPort.IsValid())
+  {
+   p.subsurfaceRadius=RsConstant(radiusPort,Vector(1)) iferr_return;p.subsurfaceRadiusSet=true;
+  }
+  auto *scale=FieldByPort(p,"subsurface_scale");
+  if(scale && scalePort.IsValid())
+  {
+   const auto value=RsConstant(scalePort,Vector(1)) iferr_return;
+   scale->value=Vector(value.x*.01);scale->expression=-1;scale->image=maxon::Url();
+  }
+  auto *weight=FieldByPort(p,"subsurface");
+  if(weight && (weight->value.x>0 || weight->expression>=0))
+  {
+   const auto colorPort=RsPort(surface,asset,open?"subsurface_color":"ms_color") iferr_return;const auto color=RsConstant(colorPort,Vector(1)) iferr_return;
+   auto *baseField=FieldByPort(p,"base_color");
+   if(baseField && color!=baseField->value)Issue(p,String("Subsurface color differs from Base Color; Cycles scatters with Base Color."));
+   if(!open)Issue(p,String("RS Standard multiple scattering mapped to Cycles random-walk subsurface (approximate)."));
+  }
+ }
  trans=Target(p,ss::TRANSMISSION.GetId());
  const auto thinPort=RsPort(surface,asset,open?"geometry_thin_walled":"refr_thin_walled") iferr_return;
  const auto thin=RsConstant(thinPort,Vector(0)) iferr_return;
  if(trans && thin.x && (trans->value.x>0 || trans->expression>=0))Issue(p,String("Thin-walled transmission is approximated by Principled transmission."));
- for(const char *port:{open?"specular_color":"refl_color",open?"transmission_color":"refr_color"})
+ for(const char *port:{open?"transmission_color":"refr_color"})
  {
   const auto colorPort=RsPort(surface,asset,port) iferr_return;const auto color=RsConstant(colorPort,Vector(1)) iferr_return;
   if(color!=Vector(1))Issue(p,String(port)+String(" tint is not translated; weight/roughness/IOR are retained."));
@@ -517,7 +563,8 @@ static maxon::Result<Bool> AuditRsGraph(Plan& p)
   if(kind!=maxon::Id("com.redshift3d.redshift4c4d.nodes.core.openpbrmaterial") && kind!=maxon::Id("com.redshift3d.redshift4c4d.nodes.core.standardmaterial"))
   {Issue(p,alternate.path+String(" non-PBR alternate retained in the original RS graph/image inventory."));continue;}
   auto mainFields=static_cast<maxon::BaseArray<Field>&&>(p.fields);
-  finally{p.fields=static_cast<maxon::BaseArray<Field>&&>(mainFields);};
+  const Vector mainRadius=p.subsurfaceRadius;const Bool mainRadiusSet=p.subsurfaceRadiusSet;
+  finally{p.fields=static_cast<maxon::BaseArray<Field>&&>(mainFields);p.subsurfaceRadius=mainRadius;p.subsurfaceRadiusSet=mainRadiusSet;};
   p.fields.Reset();DefaultFields(p) iferr_return;
   iferr(ReadRsSurfaceFields(p,alternate.source,kind,kind==maxon::Id("com.redshift3d.redshift4c4d.nodes.core.openpbrmaterial")))
   {

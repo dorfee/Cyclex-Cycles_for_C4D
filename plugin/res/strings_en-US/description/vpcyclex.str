@@ -1,6 +1,6 @@
-STRINGTABLE vpcinecycles
+STRINGTABLE vpcyclex
 {
-	vpcinecycles "Cyclex";
+	vpcyclex "Cyclex";
 	CC_GROUP_SAMPLING "Cycles settings";
 	CC_STATUS "Render Settings v1. New routes require host acceptance.";
 	CC_DEVICE "Device";

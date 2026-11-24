@@ -5,7 +5,7 @@
 #include "preview_display.h"
 #include "../../shared/render_settings.h"
 #include "../../shared/gpu_backend.h"
-#include "../res/description/vpcinecycles.h"
+#include "../res/description/vpcyclex.h"
 #include "drendersettings.h"
 #include "save_here.h"
 namespace cinecycles {

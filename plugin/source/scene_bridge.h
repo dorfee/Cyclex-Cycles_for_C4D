@@ -80,6 +80,9 @@ void ShutdownMaterialBallSession();
 // Soft yield owned by the preview providers: false while CPU-ball requests are still
 // arriving (150 ms quiet), so the instant round stays ahead of Cycles. Never blocks.
 cinema::Bool MaterialBallsMayRender();
+// Main thread, shader ball capture only: owner document folder for the clone's relative images
+// (empty Filename clears it).
+void SetBallImageDirectory(const cinema::Filename& directory);
 cinema::Bool RenderMaterialBall(cinema::BaseMaterial* material,cinema::Int32 width,cinema::Int32 height,
 	cinema::Bool (*cancelled)(void*),void* owner,maxon::BaseArray<cinema::Float32>& rgba,cinema::String& error,
 	cinema::Int32 maxSamples=0); // 0: 32/64 by size; >0: quick pass cap

@@ -96,7 +96,7 @@ void Log(Entry& e,const String& action)
   wchar_t temp[MAX_PATH]{};
   if (GetTempPathW(MAX_PATH,temp))
   {
-   swprintf_s(journalPath,L"%sCinecycles-Feedback-%lu-%llu.jsonl",temp,GetCurrentProcessId(),GetTickCount64());
+   swprintf_s(journalPath,L"%sCyclex-Feedback-%lu-%llu.jsonl",temp,GetCurrentProcessId(),GetTickCount64());
    journal=CreateFileW(journalPath,FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
   }
   if (journal==INVALID_HANDLE_VALUE) GePrint(String("Cyclex Feedback: cannot create JSONL journal in Temp."));
@@ -109,7 +109,7 @@ void Log(Entry& e,const String& action)
   const String temp=diagnostics::TempDirectory();
   if (temp.IsPopulated())
   {
-   journalPath=temp+String("Cinecycles-Feedback-")+String::IntToString(Int64(GetCurrentProcessId()))+String("-")+String::IntToString(Int64(GetTickCount64()))+String(".jsonl");
+   journalPath=temp+String("Cyclex-Feedback-")+String::IntToString(Int64(GetCurrentProcessId()))+String("-")+String::IntToString(Int64(GetTickCount64()))+String(".jsonl");
    if (!journal.Open(journalPath,true)) journalPath=String(" "); // Do not retry every entry.
   }
   if (!journal.IsOpen()) GePrint(String("Cyclex Feedback: cannot create JSONL journal in Temp."));

@@ -73,6 +73,7 @@ S1–S4 и I2-gate по-прежнему блокируют приёмку со�
 | I8 P2 | Принять один профиль Render Settings + IPR only (установлено) | Вкладки без Final/IPR; IPR-only группа; Final quality даёт IPR = Final и блокирует IPR-поля; правка controls не пишет Final в IPR; Final/PV/Team не изменились; старые сцены — документированное изменение IPR без потери значений; source 2026-11-16: Denoise OFF→ON→OFF→ON до и во время IPR с Follow scene edits ON/OFF (Combined переключается между NOISY/DENOISED в persistent session), Pause→Denoise→Resume, busy mailbox, Undo/Redo; IPR Denoise не меняет Final-профиль. Settings-only delta не обновляет геометрию при отключённом слежении; сборка/runtime этой правки не проверены |
 | M5 P1 | Принять фикс чёрного нового материала (worker tag_used) | Add → Cyclex Material на выделенный куб в живом IPR сразу даёт серый 0.8 без Reload/правки; то же для Particle/pointcloud; нет лишних рекомпиляций |
 | A3 P2 | Принять Add-кнопки, вкладки тегов, слайдеры нодов | Add: Material (+назначение, Undo), Camera из вида, Area/Dome RS и native fallback с Cyclex tag, Converter; вкладки Emission/Shape/… в тегах, старые значения сохранены; слайдеры 0.001 и пределы; новый материал без UV Context, UV по умолчанию |
+| A4 P2 | Секвенции в Image Texture (группа Animation) | **Собрано 20261119-160237-972-all (не установлено, не проверено в Cinema).** Порты как у RS Texture: Mode Off/Once/Loop/Ping-Pong, Timing Frame/Time/Range, Range Start/End, Loops, Start/End Frame, Frame Rate, Start Offset; Start=End — автоопределение диапазона по папке ([node-authoring](reference/node-authoring.md)). Приёмка: секвенция `name_00000.png` Loop в IPR меняется при скрабе таймлайна; Final анимации — каждый кадр свой файл; Once держит последний кадр, Ping-Pong обратно; Time при Frame Rate ≠ fps проекта; Range + Loops; Start Offset; пропущенный файл — адресное предупреждение; Off — статичный файл; Asset Browser — предупреждение; вьюпорт Cinema (Viewport Texture Preview) меняет кадр при скрабе и Play без ручного обновления материала, другие материалы не перерисовываются |
 | L2 P2 | Проверить RS Dome с HDRI | Обычная уличная HDRI (не студийная) видна в фоне и освещает; rotation/flip/mirror ball; asset:// URL и локальный EXR; при отказе — адресная диагностика worker |
 | I5 P2 | Принять подготовленный Pause/resume Test | Native pause + latest request/ACK, тот же worker/Session/samples, current work boundary и безопасный Stop; сценарии ниже |
 | M4 P2 | Материалы/проекции/C4D Layers | Livery/Monstera/Office, nested shaders, projected Normal/Bump, selection/tag-stack и native↔converted parity |
@@ -310,7 +311,7 @@ Host/render запуски согласуются отдельно:
 - A1: PNG/JPEG/EXR Explorer→canvas/совместимые Color/value ports, URL/options/links;
   несколько unrelated stills, в том числе numbered names, пробелы/кириллица и Undo.
   Asset Browser ready/downloading, viewport/IPR сразу без постороннего объекта/Reload;
-  unconnected images не уходят worker. Явный sequence/UDIM — warning+constant,
+  unconnected images не уходят worker. UDIM — warning+constant; секвенции — A4,
   не ложная поддержка. Cyclex category/поиск/EN/RU/оба семейства и старая .47 сцена
   после save/reopen: IDs, links, assignments, custom names без изменений.
 - A2: Cyclex/All/inside-source, guessing+guessed PBR ON, strict/reconvert OFF и

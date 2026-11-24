@@ -160,7 +160,7 @@ def png_preview(path, pixels, width, height):
 def main():
     parser = argparse.ArgumentParser()
     repo = Path(__file__).resolve().parents[1]
-    parser.add_argument('--worker', type=Path, default=repo/'build/cycles-install/cinecycles_worker.exe')
+    parser.add_argument('--worker', type=Path, default=repo/'build/cycles-install/cyclex_worker.exe')
     parser.add_argument('--resources', type=Path, default=repo/'build/cycles-install')
     parser.add_argument('--scene', type=Path, default=repo/'third_party/cycles/examples/scene_monkey.xml')
     parser.add_argument('--output-dir', type=Path, required=True)

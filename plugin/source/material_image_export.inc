@@ -27,6 +27,111 @@ maxon::Result<UInt32> ImageOption(const maxon::GraphNode& node, const char *port
  for (UInt32 i = 0; i < count; ++i) if (value == maxon::Id(choices[i])) return i;
  return RejectMaterialInput(rejected, "Unsupported node option."_s);
 }
+// Image sequences (Image Texture "Animation" group). Ports and modes mirror the
+// Redshift Texture file bundle: Mode off/once/loop/pingpong, Timing frame/time/range.
+// The frame number lives in the file name: an explicit token (<FRAME>, $F/$F4,
+// %d/%04d, ####) or else the last digit run before the extension.
+struct FramePattern { Int start = -1, length = 0, width = 0; Bool token = false; };
+FramePattern FindFramePattern(const String& name)
+{
+ FramePattern p;
+ const Int count = name.GetLength();
+ Int32 at = 0;
+ for (const char *token : {"<FRAME>", "<frame>", "<Frame>"})
+  if (name.FindFirst(String(token), &at)) { p.start = at; p.length = String(token).GetLength(); p.width = 1; p.token = true; return p; }
+ if (name.FindFirst("$F"_s, &at))
+ {
+  Int end = at + 2, width = 1;
+  if (end < count && name[end] >= '1' && name[end] <= '9') { width = name[end] - '0'; ++end; }
+  p.start = at; p.length = end - at; p.width = width; p.token = true; return p;
+ }
+ if (name.FindFirst("%"_s, &at))
+ {
+  Int end = at + 1, width = 1;
+  if (end + 1 < count && name[end] == '0' && name[end + 1] >= '1' && name[end + 1] <= '9') { width = name[end + 1] - '0'; end += 2; }
+  if (end < count && name[end] == 'd') { p.start = at; p.length = end + 1 - at; p.width = width; p.token = true; return p; }
+ }
+ if (name.FindFirst("#"_s, &at))
+ {
+  Int end = at; while (end < count && name[end] == '#') ++end;
+  p.start = at; p.length = end - at; p.width = end - at; p.token = true; return p;
+ }
+ Int32 dot = Int32(count);
+ if (!name.FindLast("."_s, &dot)) dot = Int32(count);
+ Int end = dot; while (end > 0 && !(name[end - 1] >= '0' && name[end - 1] <= '9')) --end;
+ if (end == 0) return p;
+ Int begin = end; while (begin > 0 && name[begin - 1] >= '0' && name[begin - 1] <= '9') --begin;
+ p.start = begin; p.length = end - begin; p.width = end - begin;
+ return p;
+}
+String FrameName(const String& name, const FramePattern& p, Int frame)
+{
+ String digits = String::IntToString(Int64(frame < 0 ? -frame : frame));
+ while (digits.GetLength() < p.width) digits = String("0") + digits;
+ if (frame < 0) digits = String("-") + digits;
+ return name.Left(p.start) + digits + name.SubStr(p.start + p.length, name.GetLength() - p.start - p.length);
+}
+Int WrapIndex(Int value, Int count) { const Int r = value % count; return r < 0 ? r + count : r; }
+// Sequence index 0..count-1 for a document frame. Start Offset shifts the first image.
+Int SequenceIndex(Int mode, Int timing, Int frame, Float fps, Int rangeStart, Int rangeEnd, Int loops,
+ Int count, Float rate, Int offset)
+{
+ Float position = Float(frame);
+ if (timing == 2)
+ {
+  const Int span = rangeEnd >= rangeStart ? rangeEnd - rangeStart + 1 : 1;
+  const Int local = maxon::ClampValue(frame, rangeStart, rangeStart + span - 1) - rangeStart;
+  position = Float(local) / Float(span) * Float(maxon::Max(loops, Int(1)) * count);
+ }
+ else if (timing == 1) position = Float(frame) / (fps > 0 ? fps : 30.0) * rate;
+ const Int index = Int(maxon::Floor(position + 1e-6)) + offset;
+ if (mode == 1) return maxon::ClampValue(index, Int(0), count - 1);
+ if (mode == 2 || count == 1) return WrapIndex(index, count);
+ const Int period = 2 * count - 2, m = WrapIndex(index, period);
+ return m < count ? m : period - m;
+}
+// Main thread only: first/last frame on disk for a pattern, cached for 3 s.
+struct SequenceRange { String key; Int first = 0, last = -1; UInt64 tick = 0; };
+maxon::BaseArray<SequenceRange> g_sequenceRanges;
+maxon::Result<Bool> DetectSequenceRange(const Filename& file, const FramePattern& p, Int& first, Int& last)
+{
+ iferr_scope;
+ const String name = file.GetFileString();
+ const String prefix = name.Left(p.start), suffix = name.SubStr(p.start + p.length, name.GetLength() - p.start - p.length);
+ const Filename directory = file.GetDirectory();
+ const String key = directory.GetString() + String("|") + prefix + String("|") + suffix;
+ const UInt64 now = UInt64(maxon::TimeValue::GetTime().GetMilliseconds());
+ for (const auto& item : g_sequenceRanges)
+  if (item.key == key && now - item.tick < 3000) { first = item.first; last = item.last; return item.last >= item.first; }
+ Bool found = false; first = 0; last = -1;
+ const maxon::Url folder = cinema::MaxonConvert(directory, MAXONCONVERTMODE::NONE);
+ for (const auto& it : folder.GetBrowseIterator(maxon::GETBROWSEITERATORFLAGS::NOERRORONOPEN))
+ {
+  // Missing/unreadable folder: no range.
+  iferr (const maxon::IoBrowseRef& ref = (it)) { break; }
+  const String child(ref.GetCurrentPath().GetName());
+  const Int digits = child.GetLength() - prefix.GetLength() - suffix.GetLength();
+  if (digits <= 0 || digits > 9 || child.Left(prefix.GetLength()) != prefix || child.Right(suffix.GetLength()) != suffix) continue;
+  const String number = child.SubStr(prefix.GetLength(), digits);
+  Bool numeric = true;
+  for (Int i = 0; i < digits; ++i) numeric = numeric && ((number[i] >= '0' && number[i] <= '9') || (i == 0 && number[i] == '-' && digits > 1));
+  if (!numeric) continue;
+  const Int value = number.ParseToInt32();
+  if (!found || value < first) first = value;
+  if (!found || value > last) last = value;
+  found = true;
+ }
+ SequenceRange* slot = nullptr;
+ for (auto& item : g_sequenceRanges) if (item.key == key) slot = &item;
+ if (!slot)
+ {
+  if (g_sequenceRanges.GetCount() >= 64) { g_sequenceRanges.Erase(0) iferr_return; }
+  auto& created = g_sequenceRanges.Append() iferr_return;
+  slot = &created;
+ }
+ slot->key = key; slot->first = found ? first : 0; slot->last = found ? last : -1; slot->tick = now;
+ return found;
+}
 struct GraphCapture
 {
  struct Spec { UInt32 id = 0, type = 0; };
@@ -44,6 +149,7 @@ struct GraphCapture
  BaseDocument *document = nullptr;
  Bool viewport = false; // Snapshot URLs; no IPR resource jobs or OIIO row conversion.
  Filename documentDirectory; // Viewport off the main thread: cached active document folder for relative images.
+ Int documentFrame = 0; Float documentFps = 30; // Without a document: cached active document frame for image sequences.
  maxon::BaseArray<MaterialImagePath> *paths = nullptr;
  maxon::GraphNode global;
  maxon::BaseArray<Spec> nodes;
@@ -269,6 +375,78 @@ struct GraphCapture
   }
   return ready;
  }
+ // Addressed image warning; only this input keeps its constant, other materials render.
+ maxon::Result<Spec> ImageIssue(const maxon::GraphNode& node, const String& source, const String& detail)
+ {
+  iferr_scope;
+  auto& issue = result.imageIssues.Append() iferr_return;
+  issue.source = source; issue.path = String(node.GetPath().ToString()); issue.detail = detail;
+  if (viewport)
+  {
+   FeedbackContext context;
+   context.path = issue.path;
+   if (GeIsMainThreadAndNoDrawThread() && document) context.document = document->GetDocumentName().GetString();
+   // Owned strings only; viewport evaluation can run outside the main thread.
+   // Viewport-only status is historical, not an unmanaged active warning.
+   // The owned IPR reader publishes/reconciles the actionable Warning.
+   FeedbackDeferred(FeedbackLevel::Info,"viewport.image.unsupported"_s,detail + String(" | ") + source,context);
+  }
+  return Spec{};
+ }
+ // Animation group: rewrite url to this document frame's file. False drops the
+ // sampler with an addressed warning. Without a document (viewport jobs) the
+ // cached active document frame/fps fields are used.
+ maxon::Result<Bool> SequenceUrl(const maxon::GraphNode& node, maxon::Url& url, Bool& sequence)
+ {
+  iferr_scope;
+  sequence = false;
+  const char *modes[]={"off","once","loop","pingpong"}, *timings[]={"frame","time","range"};
+  const UInt32 mode = ImageOption(node,"animation",modes,4,&result.inputRejected) iferr_return;
+  const String name(url.GetName());
+  const FramePattern pattern = FindFramePattern(name);
+  Int first = Value<maxon::Int>(node,"sequence_start",true,&result.inputRejected) iferr_return;
+  Int last = Value<maxon::Int>(node,"sequence_end",true,&result.inputRejected) iferr_return;
+  if (mode == 0)
+  {
+   // Off: a plain file stays as authored; a frame token shows Start Frame.
+   if (pattern.token) { url.SetName(FrameName(name,pattern,first)) iferr_return; }
+   return true;
+  }
+  const String source(url.GetUrl());
+  if (pattern.start < 0)
+  { ImageIssue(node,source,"[X] Image sequence: the file name has no frame number or frame token."_s) iferr_return; return false; }
+  if (url.GetScheme() != maxon::URLSCHEME_FILESYSTEM && url.GetScheme() != maxon::URLSCHEME_RELATIVE)
+  { ImageIssue(node,source,"[X] Image sequences need files on disk; Asset Browser sequences are not supported."_s) iferr_return; return false; }
+  if (first == last && document && GeIsMainThreadAndNoDrawThread())
+  {
+   // Start Frame = End Frame: detect the range on disk (Redshift "Detect Frames").
+   String local;
+   const Bool ready = ImagePath(node,url,local) iferr_return;
+   if (!ready || local.IsEmpty()) return ready;
+   const Filename file(local);
+   const FramePattern localPattern = FindFramePattern(file.GetFileString());
+   Int detectedFirst = 0, detectedLast = -1;
+   Bool found = false;
+   if (localPattern.start >= 0) { found = DetectSequenceRange(file,localPattern,detectedFirst,detectedLast) iferr_return; }
+   if (!found)
+   { ImageIssue(node,local,"[X] Image sequence: no numbered frames found next to this file. Set Start Frame and End Frame."_s) iferr_return; return false; }
+   first = detectedFirst; last = detectedLast;
+  }
+  const UInt32 timing = ImageOption(node,"timing",timings,3,&result.inputRejected) iferr_return;
+  const Int rangeStart = Value<maxon::Int>(node,"range_start",true,&result.inputRejected) iferr_return;
+  const Int rangeEnd = Value<maxon::Int>(node,"range_end",true,&result.inputRejected) iferr_return;
+  const Int loops = Value<maxon::Int>(node,"loops",true,&result.inputRejected) iferr_return;
+  const Float rate = Value<Float>(node,"frame_rate",true,&result.inputRejected) iferr_return;
+  const Int offset = Value<maxon::Int>(node,"start_offset",true,&result.inputRejected) iferr_return;
+  const Float fps = document ? Float(document->GetFps()) : documentFps;
+  const Int frame = document ? Int(document->GetTime().GetFrame(document->GetFps())) : documentFrame;
+  const Int count = (last >= first ? last - first : first - last) + 1; // End < Start plays backwards.
+  const Int index = SequenceIndex(mode,timing,frame,fps,rangeStart,rangeEnd,loops,count,rate,offset);
+  url.SetName(FrameName(name,pattern,last >= first ? first + index : first - index)) iferr_return;
+  sequence = true;
+  result.timeDependent = true;
+  return true;
+ }
  maxon::Result<void> Input(const maxon::GraphNode& node, const char *port, UInt32 id, UInt32 socket,
   UInt32 expected, UInt32 role, const maxon::GraphNode& context, Float multiplier = 1)
  {
@@ -360,39 +538,13 @@ struct GraphCapture
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);
   if (type == delta::material::ImageTexture)
   {
-   // Old saved nodes have no sequence ports. Read them optionally; no migration
-   // or graph write is needed. Never silently render a sequence's first frame.
    const auto url = Value<maxon::Url>(node,"filename",false,&result.inputRejected) iferr_return;
-   const auto start = OptionalValue<maxon::Int>(node,"sequence_start",maxon::Int(0),true,&result.inputRejected) iferr_return;
-   const auto end = OptionalValue<maxon::Int>(node,"sequence_end",maxon::Int(0),true,&result.inputRejected) iferr_return;
    const String source(url.GetUrl());
-   String unsupported;
    for (const char *marker : {"<UDIM>","<udim>","<UVTILE>","<uvtile>","$UDIM","%(UDIM)d","%3CUDIM%3E"})
    {
     Int32 found = 0;
-    if (source.FindFirst(String(marker),&found)) unsupported = "[X] UDIM / tiled image sequences are not implemented."_s;
-   }
-   for (const char *marker : {"<FRAME>","<frame>","$F","####","%04d","%d"})
-   {
-    Int32 found = 0;
-    if (source.FindFirst(String(marker),&found)) unsupported = "[X] Image sequences are not implemented."_s;
-   }
-   if (start != end) unsupported = "[X] Image sequences are not implemented; the dropped frame range was retained in the node."_s;
-   if (unsupported.IsPopulated())
-   {
-    auto& issue = result.imageIssues.Append() iferr_return;
-    issue.source = source; issue.path = String(node.GetPath().ToString()); issue.detail = unsupported;
-    if (viewport)
-    {
-     FeedbackContext context;
-     context.path = issue.path;
-     if (GeIsMainThreadAndNoDrawThread() && document) context.document = document->GetDocumentName().GetString();
-     // Owned strings only; viewport evaluation can run outside the main thread.
-     // Viewport-only status is historical, not an unmanaged active warning.
-     // The owned IPR reader publishes/reconciles the actionable Warning.
-     FeedbackDeferred(FeedbackLevel::Info,"viewport.image.unsupported"_s,unsupported + String(" | ") + source,context);
-    }
-    return Spec{}; // Only this input keeps its constant; other materials render.
+    if (source.FindFirst(String(marker),&found))
+     return ImageIssue(node,source,"[X] UDIM / tiled image sequences are not implemented."_s);
    }
   }
   maxon::GraphNode context = inherited;
@@ -462,8 +614,10 @@ struct GraphCapture
    else { if (type == delta::material::ImageTexture)
    {
     String filename;
-    const auto url = Value<maxon::Url>(node,"filename",false,&result.inputRejected) iferr_return;
-    Bool ready = true;
+    auto url = Value<maxon::Url>(node,"filename",false,&result.inputRejected) iferr_return;
+    Bool ready = true, sequence = false;
+    const Bool playable = SequenceUrl(node,url,sequence) iferr_return;
+    if (!playable) { nodes.Erase(nodes.GetCount()-1) iferr_return; entries.Erase(entries.GetCount()-1) iferr_return; return Spec{}; }
     if (viewport)
     {
      if (url.GetScheme() == maxon::URLSCHEME_RELATIVE)
@@ -487,6 +641,12 @@ struct GraphCapture
     }
     else { ready = ImagePath(node,url,filename) iferr_return; }
     if (!ready) { result.pendingImages = true; return Spec{}; }
+    if (sequence && !viewport && filename.IsPopulated() && !GeFExist(Filename(filename)))
+    {
+     // A gap in the sequence: say which frame, keep this input's constant.
+     nodes.Erase(nodes.GetCount()-1) iferr_return; entries.Erase(entries.GetCount()-1) iferr_return;
+     return ImageIssue(node,filename,"[X] Image sequence frame is missing on disk."_s);
+    }
     if (filename.IsEmpty()) { nodes.Erase(nodes.GetCount()-1) iferr_return; entries.Erase(entries.GetCount()-1) iferr_return; return Spec{}; } // Empty image leaves the input constant.
     entries[index].image = result.images.GetCount();
     auto& image = result.images.Append() iferr_return; image.id = id; image.filename = filename;

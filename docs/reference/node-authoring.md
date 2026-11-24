@@ -16,12 +16,33 @@ Source/resource review не заменяет host-приёмку.
 - Existing typed URL resolver, Asset Browser URL/cache handling, worker image
   nodes and viewport provider are reused. No filesystem copy, filename-based
   PBR guessing, custom drop dispatcher or manual event pumping was added.
-- Explicit sequence ranges or UDIM/frame tokens produce an addressed warning
-  and keep that input's stored constant. Other inputs/materials continue.
-  Viewport publishes owned Info status through FeedbackDeferred (no stale active
-  warning counter after edits); IPR publishes Warning and uses
-  the existing imageIssues snapshot/recovery. Plain numbered still filenames
-  are not guessed to be animation or UDIM.
+- Image sequences: group **Animation** (closed by default) mirrors the Redshift
+  Texture file bundle (read from `Redshift/res/nodes/...module.db.json`,
+  `portbundle.file`): `animation` Mode off/once/loop/pingpong, `timing`
+  frame/time/range, `range_start`/`range_end` (document frames; RS uses time),
+  `loops`, `sequence_start`/`sequence_end` (Start/End Frame, still the
+  IMAGENODEPORTS pair), `frame_rate`, `start_offset`. All are constant,
+  hidden in the node graph. Ports are written by `tools/nodes_image_animation.py`
+  (idempotent, edits only the image node blocks).
+  Capture (`SequenceUrl` in `material_image_export.inc`) replaces the frame
+  number in the URL name: token `<FRAME>`, `$F`/`$F4`, `%d`/`%04d`, `####`, else
+  the last digit run before the extension (padding kept). Index: Frame =
+  document frame, Time = seconds × Frame Rate, Range = Loops × length fitted to
+  Range Start..End (clamped outside); + Start Offset; Once clamps, Loop wraps,
+  Ping-Pong reflects; End < Start plays backwards. Start = End means "detect":
+  the folder is scanned (main thread, cached 3 s) for the min/max frame.
+  Mode Off keeps a plain file as authored; a token shows Start Frame.
+  IPR re-captures a material whose graph plays a sequence when the document
+  frame changes (`MaterialSource::timeDependent`); Final captures per frame.
+  Viewport: GetMaterialParameters marks owners whose plan plays a sequence
+  (`viewportdiag43::MarkSequenceMaterial`); the main-thread Pump
+  (`RefreshSequenceFrames`) sends MSG_UPDATE + Update(false,true) to exactly
+  those materials of the active document when its frame changes. Jobs off the
+  main thread use the cached active document frame/fps.
+  Addressed warnings (input keeps its constant): no frame number in the name,
+  Asset Browser sequence, nothing found by detection, missing frame file, UDIM
+  tokens (UDIM still unsupported). Viewport publishes owned Info status
+  through FeedbackDeferred; IPR publishes Warning via imageIssues.
 - Categories (N1) are built-in CategoryAssets from BuiltinAssetLoadersNew
   (`material_node_authoring.inc`): `org.cinecycles.assetcategory.cyclex` "Cyclex"
   under Cinema's Nodes category (`category@52d8f01357834200aa0dc28f0e61bbb3`) and

@@ -48,6 +48,9 @@ struct Plan
  maxon::Error diagnosticFailure;
  maxon::Id space;
  Int issues = 0, imageCount = 0, imageFailures = 0;
+ // Subsurface radius is a vector port (per-channel mean free path); not a Field.
+ Vector subsurfaceRadius = Vector(1);
+ Bool subsurfaceRadiusSet = false;
  maxon::BaseArray<Int32> nativeImageSlots;
  Bool supported = false, inserted = false, sourceEdited = false, imagesOnly = false, textureSet = false, applyTextureSet = false;
 };
@@ -215,6 +218,16 @@ static maxon::Result<void> ReadField(const mx::MaterialExchangeData& data, Plan&
  Instructions(data,field,plan) iferr_return;
  return maxon::OK;
 }
+// Unit/range conversion for a constant and its texture multiplier/offset chain.
+static void ScaleField(Field& f, Float scale)
+{
+ f.value*=scale;f.multiplier*=scale;f.offset*=scale;
+}
+static Field *FieldByPort(Plan& p, const char *port)
+{
+ for (auto& f:p.fields) if (f.port && strcmp(f.port,port)==0) return &f;
+ return nullptr;
+}
 static maxon::Result<void> UnsupportedWeight(const mx::MaterialExchangeData& data, Plan& p, const maxon::Id& id, const String& label, Float inactive=0)
 {
  iferr_scope;
@@ -306,8 +319,6 @@ static maxon::Result<void> ReadExchange(Plan& p)
  if (baseValue && !baseValue->_isConstant) Issue(p,"Textured Base weight is not a constant color multiplier."_s);
  // Standard Surface specular weight 1 corresponds to Cycles IOR Level .5.
  p.fields[4].value*=.5;p.fields[4].multiplier*=.5;p.fields[4].offset*=.5;
- UnsupportedWeight(data,p,ss::DIFFUSE_ROUGHNESS.GetId(),"Diffuse roughness is not reflection roughness and is not copied into it."_s) iferr_return;
- UnsupportedWeight(data,p,ss::SUBSURFACE.GetId(),"Subsurface is outside the current Cyclex material inputs."_s) iferr_return;
  ReadField(data,p,"coat",ss::COAT.GetId(),Vector(0),false) iferr_return;
  ReadField(data,p,"coat_color",ss::COAT_COLOR.GetId(),Vector(1),true) iferr_return;
  ReadField(data,p,"coat_roughness",ss::COAT_ROUGHNESS.GetId(),Vector(.03),false) iferr_return;
@@ -315,14 +326,32 @@ static maxon::Result<void> ReadExchange(Plan& p)
  ReadField(data,p,"sheen",ss::SHEEN.GetId(),Vector(0),false) iferr_return;
  ReadField(data,p,"sheen_color",ss::SHEEN_COLOR.GetId(),Vector(1),true) iferr_return;
  ReadField(data,p,"sheen_roughness",ss::SHEEN_ROUGHNESS.GetId(),Vector(.5),false) iferr_return;
-
- UnsupportedWeight(data,p,ss::SPECULAR_ANISOTROPY.GetId(),"Specular anisotropy is not translated."_s) iferr_return;
+ // Extended Standard Surface lobes; Cyclex Standard Surface / Principled carry them natively.
+ ReadField(data,p,"diffuse_roughness",ss::DIFFUSE_ROUGHNESS.GetId(),Vector(0),false) iferr_return;
+ ReadField(data,p,"specular_tint",ss::SPECULAR_COLOR.GetId(),Vector(1),true) iferr_return;
+ ReadField(data,p,"anisotropy",ss::SPECULAR_ANISOTROPY.GetId(),Vector(0),false) iferr_return;
+ // Standard Surface rotation 1 = 180 degrees; Cycles rotation 1 = 360 degrees.
+ ReadField(data,p,"anisotropy_rotation",ss::SPECULAR_ROTATION.GetId(),Vector(0),false) iferr_return;
+ ScaleField(p.fields[p.fields.GetCount()-1],.5);
+ ReadField(data,p,"thin_film_thickness",ss::THIN_FILM_THICKNESS.GetId(),Vector(0),false) iferr_return; // nm in both.
+ ReadField(data,p,"thin_film_ior",ss::THIN_FILM_IOR.GetId(),Vector(1.5),false) iferr_return;
+ ReadField(data,p,"subsurface",ss::SUBSURFACE.GetId(),Vector(0),false) iferr_return;
+ ReadField(data,p,"subsurface_anisotropy",ss::SUBSURFACE_ANISOTROPY.GetId(),Vector(0),false) iferr_return;
+ // Scene units are Cinema centimetres; worker units are metres.
+ ReadField(data,p,"subsurface_scale",ss::SUBSURFACE_SCALE.GetId(),Vector(1),false) iferr_return;
+ ScaleField(p.fields[p.fields.GetCount()-1],.01);
+ {
+  p.subsurfaceRadius=Color(data,ss::SUBSURFACE_RADIUS.GetId(),Vector(1)) iferr_return;
+  p.subsurfaceRadiusSet=true;
+  if (data._textures.Find(ss::SUBSURFACE_RADIUS.GetId())) Issue(p,"Textured subsurface radius uses its constant value."_s);
+  const Float weight=Number(data,ss::SUBSURFACE.GetId(),0) iferr_return;
+  const Vector tint=Color(data,ss::SUBSURFACE_COLOR.GetId(),Vector(1)) iferr_return;
+  if ((weight>0 || data._textures.Find(ss::SUBSURFACE.GetId())) && tint!=p.fields[0].value)
+   Issue(p,"Subsurface color differs from Base Color; Cycles scatters with Base Color."_s);
+ }
  UnsupportedWeight(data,p,ss::TRANSMISSION_DEPTH.GetId(),"Transmission depth/absorption is not translated."_s) iferr_return;
  UnsupportedWeight(data,p,ss::TRANSMISSION_EXTRA_ROUGHNESS.GetId(),"Separate transmission roughness is not translated."_s) iferr_return;
- UnsupportedWeight(data,p,ss::THIN_FILM_THICKNESS.GetId(),"Thin film is not translated."_s) iferr_return;
- const Vector specularTint=Color(data,ss::SPECULAR_COLOR.GetId(),Vector(1)) iferr_return;
  const Vector transmissionTint=Color(data,ss::TRANSMISSION_COLOR.GetId(),Vector(1)) iferr_return;
- if ((p.fields[4].value.x>0 || p.fields[4].image.IsPopulated()) && specularTint!=Vector(1)) Issue(p,"Specular tint is not translated."_s);
  if ((p.fields[5].value.x>0 || p.fields[5].image.IsPopulated()) && transmissionTint!=Vector(1)) Issue(p,"Transmission tint is not translated."_s);
  const auto *thin=FindParameter(data,ss::THIN_WALLED.GetId()) iferr_return;
  if (thin && (p.fields[5].value.x>0 || p.fields[5].image.IsPopulated()))

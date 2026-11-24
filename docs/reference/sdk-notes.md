@@ -76,7 +76,7 @@
   links, transactions/Undo выполняет native editor; service ports generic Int=0.
 - CategoryAsset через BuiltinAssetLoadersNew, UI Menu Category на всех own assets.
   NODE::BASE::CATEGORY не заменяет Asset Browser category. Global Uncategorized
-  metadata/user databases не менять. Range/UDIM/sequence сейчас Warning+constant.
+  metadata/user databases не менять. Секвенции — группа Animation (node-authoring); UDIM — Warning+constant.
 
 ## Reader / UV / ресурсы
 - В RS Int64-enum надо читать фактический GeData datatype; GetInt32 не заменяет

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef VPCINECYCLES_H__
-#define VPCINECYCLES_H__
+#ifndef VPCYCLEX_H__
+#define VPCYCLEX_H__
 enum
 {
 	CC_GROUP_SAMPLING = 1000,

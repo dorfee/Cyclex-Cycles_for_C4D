@@ -212,12 +212,59 @@ static void RefreshPreviewDocumentDirectory()
  const Filename directory = document ? document->GetDocumentPath() : Filename();
  previewDirectoryLock.Lock();previewDirectory=directory;previewDirectoryLock.Unlock();
 }
+// Image sequences: a viewport plan is a snapshot of one document frame, and
+// Cinema does not re-query a material's exchange when only the time changes.
+// GetMaterialParameters marks owners whose plan plays a sequence; on a frame
+// change the main thread updates exactly those materials of the active document.
+// Pointers are only compared with the live material list, never dereferenced.
+maxon::Spinlock sequenceLock;
+maxon::HashSet<BaseMaterial*> sequenceMaterials;
+Int previewFrame = 0, sequenceFrame = 0;
+Float previewFps = 30;
+BaseDocument *sequenceDocument = nullptr;
+static void PreviewFrame(Int& frame, Float& fps)
+{
+ sequenceLock.Lock();frame=previewFrame;fps=previewFps;sequenceLock.Unlock();
+}
+static void MarkSequenceMaterial(BaseMaterial *material, Bool sequence)
+{
+ if (!material || !GeIsMainThreadAndNoDrawThread()) return;
+ sequenceLock.Lock();
+ if (sequence) { iferr(sequenceMaterials.Insert(material)) {} }
+ else sequenceMaterials.Erase(material);
+ sequenceLock.Unlock();
+}
+static void RefreshSequenceFrames()
+{
+ if (!GeIsMainThreadAndNoDrawThread()) return;
+ BaseDocument *document = GetActiveDocument();
+ if (!document) return;
+ const Float fps = Float(document->GetFps());
+ const Int frame = Int(document->GetTime().GetFrame(document->GetFps()));
+ sequenceLock.Lock();
+ previewFrame = frame; previewFps = fps;
+ const Bool changed = document != sequenceDocument || frame != sequenceFrame;
+ sequenceDocument = document; sequenceFrame = frame;
+ const Bool any = !sequenceMaterials.IsEmpty();
+ sequenceLock.Unlock();
+ if (!changed || !any) return;
+ Bool updated = false;
+ for (BaseMaterial *material = document->GetFirstMaterial(); material; material = material->GetNext())
+ {
+  sequenceLock.Lock();const Bool marked = sequenceMaterials.Contains(material);sequenceLock.Unlock();
+  if (!marked) continue;
+  // Same notification as a new material: the viewport asks the exchange again.
+  material->Message(MSG_UPDATE); material->Update(false, true); updated = true;
+ }
+ if (updated) EventAdd();
+}
 class Pump final : public MessageData
 {
  Int32 GetTimer() override { return 500; }
  Bool CoreMessage(Int32, const BaseContainer&) override
  {
   RefreshPreviewDocumentDirectory();
+  RefreshSequenceFrames();
   if (Enabled() && GetTickCount64() >= deadline) Stop("Observation window completed"_s);
   return true;
  }

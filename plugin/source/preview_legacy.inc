@@ -62,8 +62,7 @@ constexpr Int32 kDevice = 2002;
 constexpr Int32 kSamples = 2003;
 constexpr Int32 kImage = 2005;
 constexpr Int32 kStatus = 2006;
-constexpr Int32 kWorker = 2007;
-constexpr Int32 kBrowse = 2008;
+// 2007/2008: retired worker-folder field and browse button (the worker ships in Cyclex/worker).
 constexpr Int32 kLive = 2009;
 constexpr Int32 kScale = 2010;
 constexpr Int32 kClay = 2011;
@@ -382,7 +381,7 @@ SaveTrace()
 	const String temp = diagnostics::TempDirectory();
 	if (temp.IsEmpty())
 		return;
-	const String stem = temp + String("Cinecycles-IPR-") + String::IntToString(Int64(cxplat::CurrentProcessId())) +
+	const String stem = temp + String("Cyclex-IPR-") + String::IntToString(Int64(cxplat::CurrentProcessId())) +
 		String("-") + String::IntToString(Int64(cxplat::NowMilliseconds()));
 	const String path = stem + String(".csv");
 	diagnostics::File file;
@@ -2085,8 +2084,6 @@ class PreviewDialog final : public GeDialog
 		Enable(kScale, !stopping);
 		Enable(kClay, !stopping && !held && !cxplat::CompareExchange(&_workerFault, 0, 0));
 		Enable(kCameraMode, !stopping);
-		Enable(kWorker, !busy && !stopping);
-		Enable(kBrowse, !busy && !stopping);
 		Enable(CC_FUTURE_PREVIEW_DENOISE, false);
 		Enable(CC_FUTURE_PREVIEW_NOISE, false);
 		Enable(CC_FUTURE_PREVIEW_BOUNCES, false);
@@ -2392,33 +2389,18 @@ class PreviewDialog final : public GeDialog
 			return false;
 		}
 		{
-			String folder;
-			GetString(kWorker, folder);
+			// The worker ships inside the plugin folder (Cyclex/worker); nothing to choose here.
 #if defined(_WIN32)
-			maxon::Utf16CharBuffer wide;
-			folder.GetUtf16(wide) iferr_return;
-			if (wide.GetCount() >= 16000)
-				return false;
-			for (Int i = 0; i < wide.GetCount(); ++i)
-				_directory[i] = wchar_t(wide[i]);
-			_directory[wide.GetCount()] = 0;
-			if (!_directory[0] || swprintf_s(_executable, L"%s\\cinecycles_worker.exe", _directory) < 0 ||
-					GetFileAttributesW(_executable) == INVALID_FILE_ATTRIBUTES)
+			if (!runtime::ResolveWorkerFolder(_directory, 16000) ||
+					swprintf_s(_executable, L"%s\\cyclex_worker.exe", _directory) < 0)
 #else
-			const Int32 utf8 = folder.GetCString(_directory, sizeof(_directory), STRINGENCODING::UTF8);
-			if (utf8 <= 0 || utf8 >= Int32(sizeof(_directory)) - 1 || !runtime::HasWorker(_directory) ||
+			if (!runtime::ResolveWorkerFolder(_directory, sizeof(_directory)) ||
 					!runtime::WorkerExecutablePath(_directory, _executable, sizeof(_executable)))
 #endif
 			{
-#if defined(_WIN32)
-				SetStatus("Select the folder containing cinecycles_worker.exe."_s);
-#else
-				SetStatus("Select the folder containing cinecycles_worker."_s);
-#endif
+				SetStatus("Cyclex worker not found: the plugin folder must contain worker/. Reinstall the complete Cyclex folder."_s);
 				return false;
 			}
-			if (!runtime::RememberWorkerFolder(_directory))
-				GePrint("Cyclex: could not save the worker folder to Cinecycles/cinecycles.ini. This IPR run still uses the selected folder."_s);
 		}
 		SyncRenderControls(active);
 		Int32 samples = 1024, device = 1, divisor = 2;
@@ -2929,8 +2911,7 @@ class PreviewDialog final : public GeDialog
 			failure.epoch = _life.epoch;
 			Int32 chosenDevice = -1;
 			GetInt32(kDevice, chosenDevice);
-			String workerFolder;
-			GetString(kWorker, workerFolder);
+			const String workerFolder = PathText(_directory);
 			Feedback(FeedbackLevel::Error, "capture.error"_s, String(_captureStage) + String(": ") + reason +
 				String(" | device=") + String::IntToString(chosenDevice) + String(" worker folder=") + (workerFolder.IsEmpty() ? String("(empty)") : workerFolder) +
 				String(" render settings=") + (FindRenderSettings(GetActiveDocument()) ? String("Cyclex") : String("none (Cyclex is not the active renderer)")), failure);
@@ -2995,7 +2976,7 @@ public:
 		const String pid = String::IntToString(Int64(cxplat::CurrentProcessId()));
 		if (subid == 5)
 		{
-			const String path = folder + String("Cinecycles-preview-") + pid + String(".png");
+			const String path = folder + String("Cyclex-preview-") + pid + String(".png");
             return _hasFrame && SavePreparedPng(PublishedFrame(),Filename(path));
 		}
 		if (subid == 6)
@@ -3017,7 +2998,7 @@ public:
 			for (Int32 i = 0; i < 2; ++i)
 			{
 				const Bytes& data = i ? local : legacy;
-				const String path = folder + String("Cinecycles-reference-") + pid + String(i ? "-local.bin" : "-baked.bin");
+				const String path = folder + String("Cyclex-reference-") + pid + String(i ? "-local.bin" : "-baked.bin");
 				diagnostics::File file;
 				if (!file.Open(path, false) || !file.Write(data.GetFirst(), Int(data.GetCount())))
 					return false;
@@ -3026,7 +3007,7 @@ public:
 		}
 		if (subid == 7)
 		{
-			const String path = folder + String("Cinecycles-state-") + pid + String(".txt");
+			const String path = folder + String("Cyclex-state-") + pid + String(".txt");
 			diagnostics::File file;
 			if (!file.Open(path, false))
 				return false;
@@ -3292,12 +3273,6 @@ public:
         AddStaticText(kSaveHereInfo,BFH_SCALEFIT,0,0,String(),0);
         AddButton(kAddSaveHere,BFH_LEFT,0,0,"Enable Save Here"_s);
         GroupEnd();
-        rows(175);
-        label(104,"Worker folder"_s);
-        GroupBegin(168,BFH_SCALEFIT,2,1,String(),0);GroupSpace(4,0);
-        AddEditText(kWorker,BFH_SCALEFIT,120,0);AddButton(kBrowse,BFH_RIGHT,0,0,"..."_s);
-        GroupEnd();
-        GroupEnd();
         AddSeparatorH(0,BFH_SCALEFIT);
         GroupBegin(133,BFH_SCALEFIT,1,0,String(),0);GroupBorderSpace(6,4,6,6);GroupSpace(0,4);
         AddStaticText(kCameraSource,BFH_SCALEFIT,0,0,String(),0);AddStaticText(kSync,BFH_SCALEFIT,0,0,String(),0);
@@ -3354,9 +3329,6 @@ public:
         SyncChips();_panelLayoutPending=true;SetTimer(20); // apply the section visibility after the first layout
         UpdateFeedbackButton();
 
-		client::PathChar directory[16000]{};
-		if (runtime::ResolveWorkerFolder(directory, 16000))
-			SetString(kWorker, PathText(directory));
 		Controls(_pending);
 		ShowState();
 		SetStatus("Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
@@ -3430,12 +3402,6 @@ public:
         }
         if(id==kCorrections || id==kSavePreview || id==kChannel || id==kZoomMode || id==kZoom ||
            (id>=kDisplayEnabled && id<=kDocumentConfig) || (id>=kLoadImage && id<=kImageName) || id==kImageSplit || id==kSnapshot || id==kConfigSource)return PresentationCommand(id);
-		if (id == kBrowse && !_pending)
-		{
-			Filename folder;
-			if (folder.FileSelect(FILESELECTTYPE::ANYTHING, FILESELECT::DIRECTORY, "Select Cycles worker folder"_s))
-				SetString(kWorker, folder.GetString());
-		}
 		if (id == kRender || id == kReload)
 		{
 			if (_capturing || _reloadRequested || _stopRequested || (id == kRender && _pending))

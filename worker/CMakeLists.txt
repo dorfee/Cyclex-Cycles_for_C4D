@@ -18,5 +18,6 @@ if(WITH_CYCLES_OPENVDB AND WITH_CYCLES_NANOVDB)
   target_link_libraries(cinecycles_worker PRIVATE bf::dependencies::optional::openvdb bf::dependencies::optional::nanovdb)
 endif()
 set_target_properties(cinecycles_worker PROPERTIES
+  OUTPUT_NAME cyclex_worker
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cinecycles-worker")
 install(TARGETS cinecycles_worker DESTINATION "${CMAKE_INSTALL_PREFIX}")

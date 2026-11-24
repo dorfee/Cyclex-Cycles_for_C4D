@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
+#include "maxon/iobrowse.h"
 #include "maxon/datadescription_nodes.h"
 #include "maxon/application.h"
 #include "maxon/thread.h"
@@ -155,7 +156,9 @@ Value(const maxon::GraphNode& node, const char *id, Bool defaults = false, Bool 
 	iferr_scope;
 	const maxon::GraphNode port = node.GetInputs().FindChild(maxon::Id(id)) iferr_return;
 	if (!port.IsValid())
-		return RejectMaterialInput(rejected, "Missing Cyclex material port."_s);
+		return RejectMaterialInput(rejected, String("Missing Cyclex material port '") + String(id) +
+			String("' on ") + String(node.GetId().ToString()) +
+			String(". If the plugin was just updated, restart Cinema 4D (stale node description cache)."));
 	if (defaults)
 	{
 		const auto stored = port.GetPortValue<T>() iferr_return;
@@ -1314,6 +1317,7 @@ MAXON_DECLARATION_REGISTER(maxon::DescriptionProcessors, "org.cinecycles.nodes.d
 				g_nodeClass);
 		});
 }
+#include "description_cache.inc"
 static maxon::Result<void>
 InitNodeSpace()
 {
@@ -1339,6 +1343,7 @@ InitNodeSpace()
 	g_spaceInitStep = "resource directory";
 	const auto resource = maxon::g_maxon.GetUrl().GetDirectory().Append("res"_s).Append("nodes"_s) iferr_return;
 	g_spaceInitStep = "node description database";
+	PurgeStaleDescriptionCache();
 	maxon::DataDescriptionDefinitionDatabaseInterface::RegisterDatabaseWithUrl(kDatabase, resource)
 		iferr_return;
 	g_databaseRegistered = true;

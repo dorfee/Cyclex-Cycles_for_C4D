@@ -21,9 +21,14 @@
 - tools/build_worker.ps1, в отличие от manual_build, копирует EXE в
   build/cycles-install. Его запуск включает изменение runtime и требует
   соответствующего поручения. Не подменять им «только собрать».
-- Результат: build/manual/<run>/build-info.json, plugin/Cyclex и worker;
-  logs в build/logs/manual. Worker EXE не является полным Cycles runtime:
-  библиотеки/ядра build/cycles-install должны оставаться доступными.
+- Результат: build/manual/<run>/build-info.json и одна папка плагина
+  `Cyclex-<yyyy.MM.dd-HHmm>` (Cyclex.xdl64, res, VERSION.txt, worker); logs в build/logs/manual.
+  При All папка самодостаточна: worker/ = runtime из build/cycles-install (без старых
+  cinecycles_worker*.exe и .pdb) + новый cyclex_worker.exe + openvdb.dll. Её копируют в любую
+  папку плагинов Cinema (Program Files, AppData, custom) или передают. Plugin-only сборка даёт
+  папку без worker/ (копировать поверх установленного Cyclex); Worker-only — build/manual/<run>/worker.
+- Плагин ищет воркер только в своей папке: CYCLEX_WORKER_DIR (разработка) → `<плагин>/worker` →
+  папка плагина. cinecycles.ini и поле «Worker folder» в IPR удалены (2026-11-19).
 - Source-only доработка B1: до компиляции source.zip + source-manifest.json
   фиксируют собственные plugin/source/res/project, core/shared/worker/tools/licenses
   и корневые build files. Сохраняются новые untracked source files; .git/local,

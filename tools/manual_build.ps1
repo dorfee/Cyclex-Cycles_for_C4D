@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Uses the existing configured SDK/Cycles builds. Never installs or starts Cinema.
+# Uses the existing configured SDK/Cycles builds. Never starts Cinema.
+# Builds into build\manual\<run>\Cyclex-<version>; never installs.
+# -InstallLatest (INSTALL_LATEST.bat) copies build\manual\latest.json's plugin folder
+# into the Cinema 4D 2027 user plugins folder, replacing the installed Cyclex.
 [CmdletBinding()]
 param(
     [ValidateSet('All', 'Plugin', 'Worker')][string]$Target = 'All',
     [ValidateRange(1, 64)][int]$Jobs = 4,
     [string]$Repo = '',
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$InstallLatest,
+    # Cinema 4D user folder (…\Maxon\Maxon Cinema 4D 2027_XXXXXXXX). Default: the only 2027 folder in %APPDATA%\Maxon.
+    [string]$CinemaPrefs = ''
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -145,6 +151,48 @@ function Read-GitHead([string]$Root) {
     if ($LASTEXITCODE -ne 0 -or @($head).Count -ne 1 -or $head -notmatch '^[0-9a-f]{40}$') { throw "Cannot read Git HEAD: $Root" }
     return [string]$head
 }
+function Find-CinemaPrefs {
+    if (![string]::IsNullOrWhiteSpace($CinemaPrefs)) { return (Resolve-Path -LiteralPath $CinemaPrefs).Path.TrimEnd('\') }
+    $candidates = @(Get-ChildItem -LiteralPath (Join-Path $env:APPDATA 'Maxon') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^Maxon Cinema 4D 2027_[0-9A-Fa-f]{8}$' })
+    if ($candidates.Count -ne 1) { throw "Expected exactly one Cinema 4D 2027 user folder in $env:APPDATA\Maxon (found $($candidates.Count)). Pass -CinemaPrefs." }
+    return $candidates[0].FullName
+}
+# Replaces every installed Cyclex folder (Cyclex, Cyclex-*) with $Source under its own
+# name (Cyclex-<version>). Old installs are deleted; their packages stay in build\manual.
+# File times are refreshed and Cyclex's compiled description cache is removed: Cinema
+# revalidates that cache by file time only, so a copied package with older times would
+# keep stale node ports (magenta "Missing Cyclex material port").
+function Install-Cyclex([string]$Source) {
+    Require-File (Join-Path $Source 'Cyclex.xdl64')
+    Require-File (Join-Path $Source 'worker\cyclex_worker.exe')
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        ($_.ProcessName -eq 'Cinema 4D' -and $_.Path -and $_.Path -match 'Cinema 4D 2027') -or $_.ProcessName -eq 'cyclex_worker' })
+    if ($running.Count) {
+        Write-Host "`nNOT INSTALLED: Cinema 4D 2027 (or cyclex_worker) is running and locks the plugin files." -ForegroundColor Yellow
+        Write-Host 'Close Cinema 4D 2027, then run INSTALL_LATEST.bat.' -ForegroundColor Yellow
+        return $false
+    }
+    $root = Find-CinemaPrefs
+    $plugins = Join-Path $root 'plugins'
+    New-Item -ItemType Directory -Path $plugins -Force | Out-Null
+    foreach ($old in @(Get-ChildItem -LiteralPath $plugins -Directory | Where-Object { $_.Name -eq 'Cyclex' -or $_.Name -like 'Cyclex-*' })) {
+        # Only a Cyclex install (has Cyclex.xdl64) is removed; anything else is left alone.
+        if (!(Test-Path -LiteralPath (Join-Path $old.FullName 'Cyclex.xdl64') -PathType Leaf)) { continue }
+        Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop
+        Write-Host "Removed previous install: $($old.FullName)"
+    }
+    $installed = Join-Path $plugins (Split-Path -Leaf $Source)
+    Copy-Item -LiteralPath $Source -Destination $installed -Recurse -ErrorAction Stop
+    $now = Get-Date
+    foreach ($file in Get-ChildItem -LiteralPath $installed -Recurse -File) { $file.LastWriteTime = $now }
+    $cache = Join-Path $root 'description.db'
+    if (Test-Path -LiteralPath $cache -PathType Container) {
+        Get-ChildItem -LiteralPath $cache -File | Where-Object { $_.Name -like 'org.cinecycles.*' } | Remove-Item -Force -ErrorAction Stop
+    }
+    Write-Host "INSTALLED: $installed" -ForegroundColor Green
+    return $true
+}
 function Assert-CyclesPin([string]$Root, [string]$Expected) {
     $head = Read-GitHead $Root
     if ($head -ne $Expected) { throw "Configured Cycles checkout does not match pinned SHA: $head != $Expected" }
@@ -159,7 +207,15 @@ try {
         $Repo = Split-Path -Parent $scriptDirectory
     }
     $Repo = (Resolve-Path -LiteralPath $Repo).Path.TrimEnd('\', '/')
-    $git = (Get-Command git.exe -ErrorAction Stop).Source
+    if ($InstallLatest) {
+        $latestFile = Join-Path $Repo 'build\manual\latest.json'
+        Require-File $latestFile
+        $latest = Get-Content -LiteralPath $latestFile -Raw | ConvertFrom-Json
+        if (!$latest.complete -or !$latest.plugin_folder -or !$latest.worker_build_id) { throw "latest.json is not a complete plugin+worker build: $latestFile" }
+        $installedOk = Install-Cyclex (Join-Path $latest.package $latest.plugin_folder)
+        exit $(if ($installedOk) { 0 } else { 1 })
+    }
+    $git =(Get-Command git.exe -ErrorAction Stop).Source
     $repoHead = Read-GitHead $Repo
     $identityFile = Join-Path $Repo 'shared\build_identity.h'
     Require-File $identityFile
@@ -274,29 +330,49 @@ try {
             # Build ID is generated before the source snapshot; other configurations must remain stable.
             if ($record.sha256 -ne (Get-FileHash -LiteralPath $record.file -Algorithm SHA256).Hash) { throw "Configuration changed before build: $($record.file)" }
         }
+        # One self-contained plugin folder, Cyclex-<version>, to copy into any Cinema plugins folder
+        # (Program Files, AppData or a custom path) or hand to someone: Cyclex.xdl64, res\ and worker\.
+        # The plugin finds the worker only in its own worker\ subfolder (no ini, no path setting).
+        $version = $stamp.Substring(0, 4) + '.' + $stamp.Substring(4, 2) + '.' + $stamp.Substring(6, 2) + '-' + $stamp.Substring(9, 4)
+        $pluginPackage = Join-Path $package "Cyclex-$version"
+        $workerPackage = if ($buildPlugin) { Join-Path $pluginPackage 'worker' } else { Join-Path $package 'worker' }
         if ($buildPlugin) {
             Invoke-Build $pluginBuild 'plugin' (Join-Path $logDir 'plugin.log')
             $binary = Join-Path $pluginBuild 'bin\Release\plugins\plugin\plugin.xdl64'
             Require-File $binary
-            $pluginPackage = Join-Path $package 'plugin\Cyclex'
             New-Item -ItemType Directory -Path $pluginPackage -Force | Out-Null
             Copy-Item -LiteralPath $binary -Destination (Join-Path $pluginPackage 'Cyclex.xdl64')
             Copy-Resources (Join-Path $Repo 'plugin\res') (Join-Path $pluginPackage 'res')
-            $outputs += Get-ChildItem -LiteralPath $pluginPackage -Recurse -File
         }
         if ($buildWorker) {
             Invoke-Build $workerBuild 'cinecycles_worker' (Join-Path $logDir 'worker.log')
-            $binary = Join-Path $workerBuild 'cinecycles-worker\Release\cinecycles_worker.exe'
+            $binary = Join-Path $workerBuild 'cinecycles-worker\Release\cyclex_worker.exe'
             Require-File $binary
-            $workerPackage = Join-Path $package 'worker'
-            New-Item -ItemType Directory -Path $workerPackage -Force | Out-Null
-            Copy-Item -LiteralPath $binary -Destination (Join-Path $workerPackage 'cinecycles_worker.exe')
-            $outputs += Get-Item -LiteralPath (Join-Path $workerPackage 'cinecycles_worker.exe')
-            # The worker now links OpenVDB; ship its runtime next to the executable (MPL-2.0, pinned deps).
+            # Cycles runtime (DLLs, lib\ kernels, source\ for runtime-compiled kernels, licenses) from the
+            # configured install; old/experimental worker copies and debug symbols are not shipped.
+            $runtime = Join-Path $Repo 'build\cycles-install'
+            Require-File (Join-Path $runtime 'OpenImageIO.dll')
+            $runtimeRoot = [IO.Path]::GetFullPath($runtime).TrimEnd('\')
+            foreach ($file in Get-ChildItem -LiteralPath $runtimeRoot -Recurse -File -Force) {
+                if ($file.Name -like 'cinecycles_worker*.exe' -or $file.Name -like 'cyclex_worker*.exe' -or $file.Extension -in @('.pdb', '.ilk')) { continue }
+                $relative = $file.FullName.Substring($runtimeRoot.Length).TrimStart('\')
+                $targetPath = Join-Path $workerPackage $relative
+                New-Item -ItemType Directory -Path (Split-Path -Parent $targetPath) -Force | Out-Null
+                Copy-Item -LiteralPath $file.FullName -Destination $targetPath -ErrorAction Stop
+            }
+            Copy-Item -LiteralPath $binary -Destination (Join-Path $workerPackage 'cyclex_worker.exe')
+            # The worker links OpenVDB; ship its runtime next to the executable (MPL-2.0, pinned deps).
             $openvdb = Join-Path $Repo 'build\deps\windows_x64\openvdb\bin\openvdb.dll'
             Require-File $openvdb
-            Copy-Item -LiteralPath $openvdb -Destination (Join-Path $workerPackage 'openvdb.dll')
-            $outputs += Get-Item -LiteralPath (Join-Path $workerPackage 'openvdb.dll')
+            Copy-Item -LiteralPath $openvdb -Destination (Join-Path $workerPackage 'openvdb.dll') -Force
+        }
+        if ($buildPlugin) {
+            $about = "Cyclex $version`r`nplugin build: $pluginId`r`nworker build: $(if ($workerId) { $workerId } else { 'not included (copy over an installed Cyclex folder that has worker\)' })`r`n" +
+                "Install: copy this folder into a Cinema 4D plugins folder (rename it to Cyclex to replace an older install).`r`n"
+            [IO.File]::WriteAllText((Join-Path $pluginPackage 'VERSION.txt'), $about, $utf8)
+            $outputs += Get-ChildItem -LiteralPath $pluginPackage -Recurse -File
+        } elseif ($buildWorker) {
+            $outputs += Get-ChildItem -LiteralPath $workerPackage -Recurse -File
         }
         Assert-InputsUnchanged $Repo $sourceBefore
         if ($sourceArchiveHash -ne (Get-FileHash -LiteralPath (Join-Path $package 'source.zip') -Algorithm SHA256).Hash -or
@@ -322,7 +398,8 @@ try {
             cycles_expected_sha = $pin.Groups[1].Value; cycles_observed_sha = $cyclesHead
             worker_build_id = $workerId
             sdk_source = $sdk; configuration_inputs = $configurationBefore
-            worker_package_kind = $(if ($buildWorker) { 'executable-only; requires separate compatible Cycles runtime' } else { $null })
+            version = $version; plugin_folder = $(if ($buildPlugin) { "Cyclex-$version" } else { $null })
+            worker_package_kind = $(if ($buildWorker) { 'self-contained: build\cycles-install runtime + this worker + openvdb.dll' } else { $null })
             package = $package; logs = $logDir; files = $files
             installed = $false; render_tested = $false
         }
@@ -331,8 +408,10 @@ try {
         Write-Receipt (Join-Path $Repo 'build\manual\latest.json') $manifestJson
         Write-Host "`nBUILD OK ($Target). Not installed; render tests were not run." -ForegroundColor Green
         Write-Host "RESULT: $package"
+        if ($buildPlugin) { Write-Host "PLUGIN FOLDER: $pluginPackage$(if (!$buildWorker) { ' (no worker\: plugin-only build)' })" }
         Write-Host "LOGS:   $logDir"
         if ($pluginId) { Write-Host "PREVIEW TITLE: Build $pluginId" }
+        if ($buildPlugin -and $buildWorker) { Write-Host 'Install: close Cinema 4D 2027, then run INSTALL_LATEST.bat.' }
     }
 } catch {
     $failureMessage = $_.Exception.Message

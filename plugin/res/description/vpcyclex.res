@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-CONTAINER vpcinecycles
+CONTAINER vpcyclex
 {
- NAME vpcinecycles;
+ NAME vpcyclex;
  INCLUDE VPbase;
  GROUP CC_TAB_SAVEHERE { }
  GROUP CC_TAB_AOV { }

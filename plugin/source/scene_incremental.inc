@@ -108,6 +108,8 @@ struct IncrementalScene
 		UInt32 dirty = 0;
 		Bool hasGraph = false;
 		Bool initialized = false, active = true, placeholder = false, deferred = false, imagePending = false;
+		Bool timeDependent = false; // Image sequence: re-capture when the document frame changes.
+		Int frame = 0;
 		String warning;
 	};
 	BaseDocument *document = nullptr;
@@ -128,6 +130,8 @@ struct IncrementalScene
 	UInt64 materialPass = 0, materialImageRevision = 0;
 	Bool pollingMaterials = false;
 	Int sweepTranslations = 0; // Recovery-sweep re-translations in the current material pass.
+	Bool captureTimeDependent = false; // Last BuildMaterialFields graph plays an image sequence.
+	Int DocumentFrame() const { return document ? Int(document->GetTime().GetFrame(document->GetFps())) : 0; }
 	UInt32 hierarchyDirty = 0;
 	UChar policyGeometry = 0, policyInstances = 0, policyMaterials = 0; // 0 Live, 1 On Release, 2 Manual
 	Bool interacting = false;
@@ -320,7 +324,9 @@ struct IncrementalScene
 		controls.ocio = ocio;
 		controls.renderInit.Init(document);
 		controls.stableSlots = true;
+		captureTimeDependent = false;
 		Bool ownGraph = ReadCinecyclesGraph(source, document, authored, reason, &imagePaths) iferr_return;
+		captureTimeDependent = authored.timeDependent;
         const Bool cinecyclesGraph=ownGraph;
 		if(!ownGraph) { ownGraph=ReadForeignMaterialGraph(source,document,authored,reason,&imagePaths,id,mailbox?mailbox->Epoch():(offline?1:0),referenceOnly) iferr_return; }
 		if (authored.pendingImages) { pending = true; return maxon::OK; }
@@ -515,6 +521,8 @@ struct IncrementalScene
 		}
 		maxon::BaseArray<Update> draft;
 		Bool placeholder = false, rejected = false, pending = false;
+		captureTimeDependent = false;
+		finally { if (item) { item->timeDependent = captureTimeDependent; item->frame = DocumentFrame(); } };
 		iferr (BuildMaterialFields(source, id, draft, reason, rejected, pending))
 		{
 			if (reason.IsEmpty()) reason = String(err.ToString());
@@ -615,7 +623,7 @@ struct IncrementalScene
 		const UInt32 dirty = source->GetDirty(DIRTYFLAGS::DATA);
 		const Bool wasInactive = !item.active;
 		const Bool changed = force || wasInactive || !item.initialized || dirty != item.dirty || hasGraph != item.hasGraph ||
-			stamp != item.graphStamp;
+			stamp != item.graphStamp || (item.timeDependent && item.frame != DocumentFrame());
 		// At most one pure recovery-sweep translation per pass (image completions are
 		// not capped); a skipped one stays due and is retried on the next pass.
 		Bool sweep = !changed && MaterialRetryDue(item, now, prioritized);
@@ -654,6 +662,14 @@ struct IncrementalScene
 			const UInt64 id = MaterialId(material) iferr_return;
 			(void)id;
 			if (Int *index = materialLookup.FindValue(material)) { CheckMaterial(material, materials[*index], now, full, true) iferr_return; }
+		}
+		// Image sequences follow the timeline outside the bounded rotating slice.
+		const Int frame = DocumentFrame();
+		for (auto& item : materials)
+		{
+			if (!item.active || !item.timeDependent || item.frame == frame || item.checkedPass == materialPass) continue;
+			if (auto *material = static_cast<BaseMaterial *>(item.link->GetLink(document)))
+				{ CheckMaterial(material, item, now, false, true) iferr_return; }
 		}
 		Int visited = 0, backgroundChecked = 0;
 		// A slow selected capture must not starve the rotating registry forever.

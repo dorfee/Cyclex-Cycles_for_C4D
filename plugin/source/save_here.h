@@ -2,7 +2,7 @@
 #pragma once
 #include "c4d.h"
 #include "preview_display.h"
-#include "../res/description/vpcinecycles.h"
+#include "../res/description/vpcyclex.h"
 #include "../../shared/aov.h"
 #include "../../shared/extra_passes.h"
 namespace cinecycles::save_here {

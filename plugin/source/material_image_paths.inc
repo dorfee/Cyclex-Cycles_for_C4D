@@ -10,6 +10,9 @@ struct MaterialImageJob
 	maxon::StrongRef<MaterialImageResolution> result;
 };
 maxon::BaseArray<MaterialImageJob> g_imageJobs; // Main-thread submission/shutdown.
+// Shader ball capture only (main thread): the material is a clone inside res/preview/Shaderball.c4d,
+// so its relative images ("relative:///tex.png") are searched from the owner document as well.
+Filename g_ballImageDirectory;
 
 maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *document,
 	maxon::BaseArray<MaterialImagePath> *paths, String& filename, Bool *rejected)
@@ -24,17 +27,20 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
  Bool netMissing=false;
 	const String key(url.GetUrl());
 	const Filename directory = document ? document->GetDocumentPath() : Filename();
+	// The owner directory is part of the cache key: balls of different projects share one capture.
+	const String documentKey = g_ballImageDirectory.IsPopulated() ?
+		directory.GetString() + String("|") + g_ballImageDirectory.GetString() : directory.GetString();
 	MaterialImagePath *entry = nullptr;
 	if (paths)
 	{
 		for (auto& item : *paths)
-			if (item.source == key && item.document == directory.GetString()) { entry = &item; break; }
+			if (item.source == key && item.document == documentKey) { entry = &item; break; }
 		if (!entry)
 		{
 			auto& created = paths->Append() iferr_return;
 			entry = &created;
 			entry->source = key;
-			entry->document = directory.GetString();
+			entry->document = documentKey;
 			entry->relative = relative;
 		}
 	}
@@ -45,6 +51,8 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
 		if (source.GetString().IsEmpty()) return true;
 		Filename resolved;
 		if (GenerateTexturePath(directory, source, Filename(), &resolved)) filename = resolved.GetString();
+		else if (relative && g_ballImageDirectory.IsPopulated() &&
+			GenerateTexturePath(g_ballImageDirectory, source, Filename(), &resolved)) filename = resolved.GetString();
 		else if (!relative) filename = source.GetString();
 		else if (directory.IsPopulated()) filename = (directory + source).GetString();
 		else return RejectMaterialInput(rejected, "Cannot resolve relative image in an unsaved document. Choose an absolute file path."_s);
@@ -153,3 +161,4 @@ void StopImagePathJobs()
 	g_imageJobs.Reset();
 }
 }
+void SetBallImageDirectory(const Filename& directory) { g_ballImageDirectory = directory; }

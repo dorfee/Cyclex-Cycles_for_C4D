@@ -252,6 +252,15 @@ static maxon::Result<void> DefaultFields(Plan& p)
  AddField(p,"sheen",ss::SHEEN.GetId(),Vector(0)) iferr_return;
  AddField(p,"sheen_color",ss::SHEEN_COLOR.GetId(),Vector(1),true) iferr_return;
  AddField(p,"sheen_roughness",ss::SHEEN_ROUGHNESS.GetId(),Vector(.5)) iferr_return;
+ // Extended lobes, neutral unless a direct reader (RS Standard/OpenPBR) fills them.
+ AddField(p,"diffuse_roughness",ss::DIFFUSE_ROUGHNESS.GetId(),Vector(0)) iferr_return;
+ AddField(p,"specular_tint",ss::SPECULAR_COLOR.GetId(),Vector(1),true) iferr_return;
+ AddField(p,"anisotropy",ss::SPECULAR_ANISOTROPY.GetId(),Vector(0)) iferr_return;
+ AddField(p,"thin_film_thickness",ss::THIN_FILM_THICKNESS.GetId(),Vector(0)) iferr_return;
+ AddField(p,"thin_film_ior",ss::THIN_FILM_IOR.GetId(),Vector(1.5)) iferr_return;
+ AddField(p,"subsurface",ss::SUBSURFACE.GetId(),Vector(0)) iferr_return;
+ AddField(p,"subsurface_anisotropy",ss::SUBSURFACE_ANISOTROPY.GetId(),Vector(0)) iferr_return;
+ AddField(p,"subsurface_scale",ss::SUBSURFACE_SCALE.GetId(),Vector(.01)) iferr_return; // 1 cm in metres.
  return maxon::OK;
 }
 static maxon::Result<void> ColorSlot(Plan& p,Field& f,Int32 texture,Int32 color,Int32 brightness,Int32 mode,Int32 strength,const String& path)

@@ -52,7 +52,7 @@ try:
             cache.mkdir(exist_ok=True)
             symbol_path += ''.join(';' + str(p.parent) for p in cache.rglob('*.pdb'))
         commands = ['.symopt+ 0x80200', '.sympath ' + symbol_path,
-                    '.reload /f Cinecycles.xdl64', '.reload /f cinecycles_worker.exe', 'lm m Cinecycles']
+                    '.reload /f Cinecycles.xdl64', '.reload /f cyclex_worker.exe', 'lm m Cinecycles']
         if system_symbols:
             commands.extend('.reload /f ' + name for name in
                             ('user32.dll', 'win32u.dll', 'dxgi.dll', 'ntdll.dll'))

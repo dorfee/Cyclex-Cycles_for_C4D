@@ -1,7 +1,7 @@
 #!/bin/bash
 # macOS arm64 counterpart of tools/build_cycles.ps1 + tools/build_worker.ps1 (B2.2 CPU, B2.4 Metal, B2.5 OIDN).
 # Configures the pinned official Cycles with Blender's precompiled lib/macos_arm64 and the
-# unmodified upstream CMake, adds cinecycles_worker through worker/cmake-hook.cmake and
+# unmodified upstream CMake, adds cyclex_worker through worker/cmake-hook.cmake and
 # installs both into build/cycles-install-macos. Never touches Cinema, prefs or plugins.
 # Usage (macOS Terminal, repository root):  bash tools/build_worker_macos.sh [jobs]
 set -euo pipefail
@@ -68,7 +68,7 @@ if [ "$BUILD_STATUS" -ne 0 ]; then
   grep -E 'error:|undefined symbol|ld: ' "$LOG" | sort -u | head -40; echo "BUILD FAILED (full log: $LOG)"; exit 1
 fi
 echo "==> Built and installed into $INSTALL ($((SECONDS))s total)"
-WORKER="$INSTALL/cinecycles_worker"
+WORKER="$INSTALL/cyclex_worker"
 [ -x "$WORKER" ] || { echo "Worker missing after install: $WORKER"; exit 1; }
 { echo "# result"; file "$WORKER"; shasum -a 256 "$WORKER"; otool -L "$WORKER"; } >>"$LOG" 2>&1
 file "$WORKER"

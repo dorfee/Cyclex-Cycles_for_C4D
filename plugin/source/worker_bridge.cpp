@@ -308,11 +308,11 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  client::PathChar directory[16000]{},executable[16384]{};
  Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
 #if defined(_WIN32)
- workerFound=workerFound&&swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)>=0;
+ workerFound=workerFound&&swprintf_s(executable,L"%s\\cyclex_worker.exe",directory)>=0;
 #else
  workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
 #endif
- if(!workerFound){Fail(output,"render.worker"_s,"Worker folder is not configured. Choose it in Preview."_s);return RENDERRESULT::FAILED;}
+ if(!workerFound){Fail(output,"render.worker"_s,"Cyclex worker not found: the plugin folder must contain worker/. Reinstall the complete Cyclex folder."_s);return RENDERRESULT::FAILED;}
  Bytes payload;
  if(!Prepare(output,node,payload))return (Cancelled(&output)||maxon::JobInterface::IsCurrentJobCancelled())?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
  if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
@@ -372,11 +372,11 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
  client::PathChar directory[16000]{},executable[16384]{};
  Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
 #if defined(_WIN32)
- workerFound=workerFound&&swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)>=0;
+ workerFound=workerFound&&swprintf_s(executable,L"%s\\cyclex_worker.exe",directory)>=0;
 #else
  workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
 #endif
- if(!workerFound){error="Worker folder is not configured."_s;return false;}
+ if(!workerFound){error="Cyclex worker not found in the plugin folder (worker/)."_s;return false;}
  render::Settings settings;render::Job job;job.route=render::PictureViewer;
  job.fullWidth=job.width=unsigned(width);job.fullHeight=job.height=unsigned(height);
  Bytes payload;Bool pending=true;
@@ -680,6 +680,8 @@ Bool CaptureBall(BallSession& s,MaterialBallTask& task)
    settings.values[render::Samples]=Float32(Min(settings.f(render::Samples),task.width*task.height<=128*128?16.0f:32.0f));
    // A 90-512 px ball never needs full-resolution maps: Cycles downsizes on load (VRAM, upload).
    settings.values[render::TextureLimit]=256;
+   {const BaseDocument* ownerDocument=task.Document();SetBallImageDirectory(ownerDocument?ownerDocument->GetDocumentPath():Filename());}
+   finally {SetBallImageDirectory(Filename());};
    return CaptureFinalScene(s.doc,settings,job,capture,error,s.ocio,s.capture,pending);
   },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(30));
   Bool ok=false;
@@ -785,7 +787,7 @@ void RunBallSession()
   client::PathChar directory[16000]{},executable[16384]{};
   Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
 #if defined(_WIN32)
-  workerFound=workerFound&&swprintf_s(executable,L"%s\\cinecycles_worker.exe",directory)>=0;
+  workerFound=workerFound&&swprintf_s(executable,L"%s\\cyclex_worker.exe",directory)>=0;
 #else
   workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
 #endif
@@ -794,7 +796,7 @@ void RunBallSession()
   // Let the instant CPU round go first (150 ms quiet); never blocks for long.
   while(workerFound && !g_balls.shutdown.Load() && !MaterialBallsMayRender()) GeSleep(20);
   if(!workerFound)
-   FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,"Shader ball: worker folder is not configured."_s);
+   FeedbackDeferred(FeedbackLevel::Info,"preview.material"_s,"Shader ball: Cyclex worker not found in the plugin folder (worker/)."_s);
   else if(SessionNext(&s,options))
   {
    const Float64 started=GeGetMilliSeconds();

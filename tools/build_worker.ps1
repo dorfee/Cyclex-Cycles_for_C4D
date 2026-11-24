@@ -1,5 +1,5 @@
-param([int]$Jobs = 4, [string]$ExecutableName = 'cinecycles_worker.exe')
-if ($ExecutableName -notmatch '^cinecycles_worker(?:_[a-z0-9-]+)?\.exe$') { throw 'Invalid worker executable name.' }
+param([int]$Jobs = 4, [string]$ExecutableName = 'cyclex_worker.exe')
+if ($ExecutableName -notmatch '^cyclex_worker(?:_[a-z0-9-]+)?\.exe$') { throw 'Invalid worker executable name.' }
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $repo 'build/cycles-optix'
@@ -14,7 +14,7 @@ $hook = (Join-Path $repo 'worker/cmake-hook.cmake').Replace('\','/')
 if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 35; exit 1 }
 & cmake --build $build --config Release --target cinecycles_worker --parallel $Jobs *>> $log
 if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 40; exit 1 }
-$exe = Join-Path $build 'cinecycles-worker/Release/cinecycles_worker.exe'
+$exe = Join-Path $build 'cinecycles-worker/Release/cyclex_worker.exe'
 Copy-Item -LiteralPath $exe -Destination (Join-Path $repo "build/cycles-install/$ExecutableName")
 Get-Content $log -Tail 8
 Write-Output 'BUILT worker. IPC/render tests are separate.'

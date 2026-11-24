@@ -45,6 +45,8 @@ struct MaterialGraphData
 {
 	// Set only by explicit allowlist/input rejection, never by an SDK failure.
 	cinema::Bool inputRejected = false, pendingImages = false;
+	// An Image Texture plays a sequence: the capture depends on the document frame.
+	cinema::Bool timeDependent = false;
 	MaterialValues uniform;
 	maxon::BaseArray<MaterialSurface> surfaces;
 	maxon::BaseArray<cinema::UChar> structure;
