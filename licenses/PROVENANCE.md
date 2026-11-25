@@ -1105,8 +1105,16 @@ a456b761034dda42c32eef9f4aae0fa5a5c9f604): `kernel/svm/noise.h` and
 `fractal_noise.h` (BSD-3-Clause, adapted by Blender from Open Shading Language;
 Sony Pictures Imageworks Inc. et al., Blender Foundation), `kernel/svm/noisetex.h`,
 `voronoi.h` and `util/hash.h` (Apache-2.0, Blender Foundation; Jenkins lookup3 hash
-public domain, PCG 3D hash after Jarzynski & Olano). Only Perlin 3D, fBM, distortion
-and Voronoi 3D F1 Euclidean paths are ported; notices kept in the file header. Both
+public domain, PCG 2D/3D/4D hashes after Jarzynski & Olano). 2026-11-25 (MaterialNodes=11):
+extended to Perlin 1D–4D with all fractal types (fBM, Multifractal, Hybrid, Ridged,
+Hetero Terrain), all Voronoi features/metrics/dimensions (smooth F1 and distance to
+edge after Inigo Quilez, MIT, as credited in voronoi.h), and `checker.h`, `wave.h`,
+`magic.h`, `brick.h`, `white_noise.h`, `gabor.h` (Apache-2.0, Blender Foundation; Gabor
+after Lagae et al. 2009, Tavernier et al. 2019, Tricard et al. 2019) from
+third_party/cycles at the same commit. One generic N-dimensional template replaces the
+per-dimension kernel copies with identical hashes, loop orders and formulas; notices
+kept in the file header. `tools/nodes_procedural_textures.py` only writes Cyclex node
+descriptions (own code). Both
 licenses are GPL-3.0 compatible. Row-parallel evaluation glue uses the public Maxon
 ParallelFor API. ACEScg→linear Rec.709 matrix (worker OCIO space and viewport) is the
 published ACES AP1→sRGB/Rec.709 Bradford matrix. Source only, not built.

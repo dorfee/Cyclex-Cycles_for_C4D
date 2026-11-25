@@ -159,8 +159,8 @@ asset/port IDs не меняются. Новые `org.cinecycles.node.*` assets 
 | 24 | glass: Color, Roughness, IOR, Normal, Film thickness/IOR | GlassBsdfNode |
 | 25 | metallic: Base/Edge, Roughness, Anisotropy/Rotation, Normal/Tangent, Film, eta/k, Fresnel model | MetallicBsdfNode, F82/physical conductor |
 | 26 | toon: Color, Size, Smooth, Normal, Diffuse/Glossy | ToonBsdfNode |
-| 27 | noise: Vector, Scale, Detail, Roughness, Lacunarity, Distortion, Normalize | NoiseTextureNode, только3D fBM |
-| 28 | voronoi: Vector, Scale, Detail, Roughness, Lacunarity, Randomness | VoronoiTextureNode, только3D F1 Euclidean |
+| 27 | noise: Vector, Scale, Detail, Roughness, Lacunarity, Distortion, Normalize, Dimensions, Type, W, Offset, Gain (MaterialNodes=11) | NoiseTextureNode, 1D–4D, fBM/Multifractal/Hybrid/Ridged/Hetero Terrain |
+| 28 | voronoi: Vector, Scale, Detail, Roughness, Lacunarity, Randomness, Dimensions, Feature, Metric, Normalize, W, Smoothness, Exponent; outputs Distance/Color/Position/W/Radius (MaterialNodes=11) | VoronoiTextureNode, 1D–4D, F1/F2/Smooth F1/Distance to Edge/N-Sphere Radius, Euclidean/Manhattan/Chebychev/Minkowski |
 | 29 | color_ramp: Fac, RGBA table, Interpolate; outputs Color/Alpha | RGBRampNode |
 
 Extended Principled параметры1–17 имеют прежние names/types/defaults. Дополнение:
@@ -202,8 +202,30 @@ Noise/Voronoi/Gradient Vector без связи (N4, MaterialNodes=2) получ
 Подключённый Vector используется как есть; Generated Cycles по умолчанию больше не
 применяется. UV Context не перезаписывает UV тега: passthrough берёт UV, которые
 даёт тег (UVW или проекция), и применяет scale/offset/rotation/tiling поверх;
-режим uv_map выбирает UVW-тег по имени. Dimensions/type/metric кроме указанных
-presets не выведены. Ядро и SVM не менялись.
+режим uv_map выбирает UVW-тег по имени. Ядро и SVM не менялись.
+
+### Процедурные текстуры MaterialNodes=11
+
+Все — native Cycles nodes, своего ядра нет; вход Vector без связи получает
+UV тега/проекции + UV Context, как Noise (IsProceduralTexture). Word-сокеты —
+enum в порядке UI Cyclex, worker отображает в enum Cycles. Порядок сокетов wire
+(1 — Vector):
+
+| Wire ID | Asset (`org.cinecycles.node.*`) / сокеты | Выходы |
+|---|---|---|
+| 54 | checker: Vector, Color1, Color2, Scale | Color, Fac |
+| 55 | wave: Vector, Scale, Distortion, Detail, Detail Scale, Detail Roughness, Phase Offset; words Type (Bands/Rings), Bands Direction (X/Y/Z/Diagonal), Rings Direction (X/Y/Z/Spherical), Profile (Sine/Saw/Triangle) | Color, Fac |
+| 56 | magic: Vector, Scale, Distortion; word Depth 0..10 | Color, Fac |
+| 57 | brick: Vector, Color1, Color2, Mortar, Scale, Mortar Size, Mortar Smooth, Bias, Brick Width, Row Height, Offset*, word Offset Frequency 1..99, Squash*, word Squash Frequency 1..99 | Color, Fac |
+| 58 | white_noise: Vector, W; word Dimensions | Value, Color |
+| 59 | gabor: Vector, Scale, Frequency, Anisotropy, Orientation 2D (рад; в ноде градусы), Orientation 3D; word Type 2D/3D | Value, Phase, Intensity |
+
+\* Brick Offset/Squash — свойства ноды Cycles, не входные сокеты: InputType
+Invalid, связь не принимается, worker ставит их set_offset/set_squash. Noise 8–9 и
+Voronoi 7–10 — words (Dimensions 0=1D..3=4D, Type, Feature, Metric, Normalize).
+Порт Voronoi Distance сохраняет id `factor`, W-выход — `out_w`. Ресурсы нод
+создаёт `tools/nodes_procedural_textures.py` (идемпотентно, клон блока Voronoi).
+Старый worker (<11) эти типы и Noise/Voronoi нового формата не получает.
 
 Gradient Texture (N4) — native Cycles GradientTextureNode: Linear, Quadratic,
 Easing, Diagonal, Spherical, Quadratic Sphere, Radial (wire Word 0..6 в порядке UI
@@ -223,7 +245,8 @@ worker и отклоняет граф до вычислений адресной
 
 Native viewport умеет Ramp через owned table и прежний image/provider путь, а
 также Gradient (формулы kernel/svm/gradient.h по u,v или подключённому вектору).
-Noise/Voronoi там не вычисляются: constant fallback с Feedback.
+Noise/Voronoi и текстуры MaterialNodes=11 считает CPU-порт ядер Cycles
+(`material_viewport_noise.inc`, N8; см. «Процедурные текстуры MaterialNodes=11»).
 Glass/Metallic/Toon/Translucent на end-пути (N5) приближаются Principled exchange:
 color, roughness (Glass/Metallic), Metallic→metal, Glass→transmission/IOR, с Info
 `viewport.closure.approximation`. Solo BSDF и extras Principled (SSS/anisotropy/

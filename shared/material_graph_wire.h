@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped, CheckerTexture, WaveTexture, MagicTexture, BrickTexture, WhiteNoiseTexture, GaborTexture };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
 inline bool IsImageTexture(unsigned type) { return type == ImageTexture || type == ImageTextureProjected; }
@@ -105,6 +105,7 @@ inline unsigned InputType(unsigned type, unsigned socket)
  if(type==ImageTextureProjected)return socket==8?Vector3:Invalid;
  if(type==MappingTyped)return ((socket>=1&&socket<=3)||socket==5)?Vector3:Invalid;
  if(type==TextureCoordinate)return Invalid;
+ if(type==BrickTexture && (socket==11 || socket==13))return Invalid; // Offset/Squash are node properties in Cycles.
  if(IsNewNode(type)) {
   const unsigned t=ParameterType(type,socket);
   return t==Word || t==FloatTable ? Invalid : t;
@@ -140,7 +141,12 @@ inline const char *InputName(unsigned type, unsigned socket)
 inline unsigned OutputType(unsigned type, unsigned output = 0)
 {
  if(type==ColorRamp)return output==0?Color3:(output==1?Scalar:Invalid);
- if(type==NoiseTexture || type==VoronoiTexture)return output==0?Scalar:(output==1?Color3:Invalid);
+ if(type==NoiseTexture)return output==0?Scalar:(output==1?Color3:Invalid);
+ // Voronoi: Distance, Color, Position, W, Radius (pinned Cycles output order).
+ if(type==VoronoiTexture)return output==0||output==3||output==4?Scalar:(output==1?Color3:(output==2?Vector3:Invalid));
+ if(type==CheckerTexture || type==WaveTexture || type==MagicTexture || type==BrickTexture)return output==0?Color3:(output==1?Scalar:Invalid);
+ if(type==WhiteNoiseTexture)return output==0?Scalar:(output==1?Color3:Invalid);
+ if(type==GaborTexture)return output<3?Scalar:Invalid;
  if(type==GradientTexture)return output==0?Color3:(output==1?Scalar:Invalid);
  if(type==Displacement)return output==0?Vector3:Invalid;
  if(type==ScalarMath)return output==0?Scalar:Invalid;
@@ -179,7 +185,10 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
 {
  if(type==ColorRamp)return output==1?"Alpha":"Color";
  if(type==NoiseTexture)return output==1?"Color":"Fac";
- if(type==VoronoiTexture)return output==1?"Color":"Distance";
+ if(type==VoronoiTexture){const char *n[]={"Distance","Color","Position","W","Radius"};return output<5?n[output]:"";}
+ if(type==CheckerTexture || type==WaveTexture || type==MagicTexture || type==BrickTexture)return output==1?"Fac":"Color";
+ if(type==WhiteNoiseTexture)return output==1?"Color":"Value";
+ if(type==GaborTexture){const char *n[]={"Value","Phase","Intensity"};return output<3?n[output]:"";}
  if(type==GradientTexture)return output==1?"Fac":"Color";
  if(type==Displacement)return "Displacement";
  if(type==ScalarMath)return "Value";

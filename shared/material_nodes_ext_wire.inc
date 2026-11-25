@@ -3,13 +3,16 @@
 // adapters only; no new closure, noise kernel or renderer implementation.
 constexpr unsigned kNodesExtension = 1, kRampSamples = 256, kRampBytes = kRampSamples * 16;
 inline bool IsPrincipled(unsigned type) { return type == Principled || type == PrincipledExtended; }
-inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= MappingTyped; }
+inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= GaborTexture; }
+// Procedural textures whose unconnected Vector takes the UV/projection coordinates.
+inline bool IsProceduralTexture(unsigned type) { return type==NoiseTexture || type==VoronoiTexture || type==GradientTexture || (type>=CheckerTexture && type<=GaborTexture); }
 // MaterialNodes=2 adds Gradient Texture; =3 the Displacement root with its method
 // word (Bump/True/Both); =4 Math and Vector Math;
 // =5 utility nodes; =6 volumes; =8 hair; =9 Volume Attribute; =10 projected image,
-// Vector Transform, Texture Coordinate, Separate/Combine XYZ, and typed Mapping. A worker
+// Vector Transform, Texture Coordinate, Separate/Combine XYZ, and typed Mapping; =11 Checker,
+// Wave, Magic, Brick, White Noise, Gabor and the full Noise/Voronoi parameter set. A worker
 // reports its highest supported level; newer node types are never sent to older workers.
-inline unsigned NodesLevel(unsigned type) { return type>=ImageTextureProjected && type<=MappingTyped ? 10u : type==VolumeAttribute ? 9u : type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
+inline unsigned NodesLevel(unsigned type) { return (type>=CheckerTexture && type<=GaborTexture) || type==NoiseTexture || type==VoronoiTexture ? 11u : type>=ImageTextureProjected && type<=MappingTyped ? 10u : type==VolumeAttribute ? 9u : type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : type==Displacement ? 3u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
 inline unsigned NodesCapability(const char *p, unsigned n)
 {
  const char token[] = "MaterialNodes=";
@@ -36,8 +39,14 @@ inline unsigned NewParameterCount(unsigned type)
   case Glass:return 6;
   case Metallic:return 12;
   case Toon:return 5;
-  case NoiseTexture:return 7;
-  case VoronoiTexture:return 6;
+  case NoiseTexture:return 12;   // Vector, Scale, Detail, Roughness, Lacunarity, Distortion, Normalize, Dimensions, Type, W, Offset, Gain
+  case VoronoiTexture:return 13; // Vector, Scale, Detail, Roughness, Lacunarity, Randomness, Dimensions, Feature, Metric, Normalize, W, Smoothness, Exponent
+  case CheckerTexture:return 4;  // Vector, Color1, Color2, Scale
+  case WaveTexture:return 11;    // Vector, Scale, Distortion, Detail, Detail Scale, Detail Roughness, Phase Offset; Type, Bands/Rings Direction, Profile words
+  case MagicTexture:return 4;    // Vector, Scale, Distortion, Depth word
+  case BrickTexture:return 14;   // Vector, Color1, Color2, Mortar, Scale, Mortar Size/Smooth, Bias, Brick Width, Row Height, Offset, Offset Frequency, Squash, Squash Frequency
+  case WhiteNoiseTexture:return 3; // Vector, W, Dimensions word
+  case GaborTexture:return 7;    // Vector, Scale, Frequency, Anisotropy, Orientation 2D (radians), Orientation 3D, Type word
   case ColorRamp:return 3;
   case GradientTexture:return 2; // vector, gradient type
   case Displacement:return 4;    // height, midlevel, scale (object space), method word 0 Bump / 1 True / 2 Both
@@ -81,8 +90,14 @@ inline unsigned NewParameterType(unsigned type,unsigned socket)
  }
  if(type==Toon)return socket==1?Color3:(socket==4?Vector3:(socket==5?Word:Scalar));
  if(type==ColorRamp)return socket==2?FloatTable:(socket==3?Word:Scalar);
- if(type==NoiseTexture)return socket==1?Vector3:(socket==7?Word:Scalar);
- if(type==VoronoiTexture)return socket==1?Vector3:Scalar;
+ if(type==NoiseTexture)return socket==1?Vector3:(socket>=7&&socket<=9?Word:Scalar);
+ if(type==VoronoiTexture)return socket==1?Vector3:(socket>=7&&socket<=10?Word:Scalar);
+ if(type==CheckerTexture)return socket==1?Vector3:(socket<=3?Color3:Scalar);
+ if(type==WaveTexture)return socket==1?Vector3:(socket>=8?Word:Scalar);
+ if(type==MagicTexture)return socket==1?Vector3:(socket==4?Word:Scalar);
+ if(type==BrickTexture)return socket==1?Vector3:(socket<=4?Color3:(socket==12||socket==14?Word:Scalar));
+ if(type==WhiteNoiseTexture)return socket==1?Vector3:(socket==3?Word:Scalar);
+ if(type==GaborTexture)return socket==1||socket==6?Vector3:(socket==7?Word:Scalar);
  if(type==GradientTexture)return socket==1?Vector3:Word;
  if(type==Displacement)return socket==4?Word:Scalar;
  if(type==ScalarMath)return socket>=4?Word:Scalar;
@@ -114,8 +129,14 @@ inline const char *NewParameterName(unsigned type,unsigned socket)
  if(type==Glass){const char *names[]={"Color","Roughness","IOR","Normal","Thin Film Thickness","Thin Film IOR"};return names[socket-1];}
  if(type==Metallic){const char *names[]={"Base Color","Edge Tint","Roughness","Anisotropy","Rotation","Normal","Tangent","Thin Film Thickness","Thin Film IOR","IOR","Extinction","fresnel_type"};return names[socket-1];}
  if(type==Toon){const char *names[]={"Color","Size","Smooth","Normal","Component"};return names[socket-1];}
- if(type==NoiseTexture){const char *names[]={"Vector","Scale","Detail","Roughness","Lacunarity","Distortion","Normalize"};return names[socket-1];}
- if(type==VoronoiTexture){const char *names[]={"Vector","Scale","Detail","Roughness","Lacunarity","Randomness"};return names[socket-1];}
+ if(type==NoiseTexture){const char *names[]={"Vector","Scale","Detail","Roughness","Lacunarity","Distortion","Normalize","Dimensions","Type","W","Offset","Gain"};return names[socket-1];}
+ if(type==VoronoiTexture){const char *names[]={"Vector","Scale","Detail","Roughness","Lacunarity","Randomness","Dimensions","Feature","Distance Metric","Normalize","W","Smoothness","Exponent"};return names[socket-1];}
+ if(type==CheckerTexture){const char *names[]={"Vector","Color1","Color2","Scale"};return names[socket-1];}
+ if(type==WaveTexture){const char *names[]={"Vector","Scale","Distortion","Detail","Detail Scale","Detail Roughness","Phase Offset","Type","Bands Direction","Rings Direction","Profile"};return names[socket-1];}
+ if(type==MagicTexture){const char *names[]={"Vector","Scale","Distortion","Depth"};return names[socket-1];}
+ if(type==BrickTexture){const char *names[]={"Vector","Color1","Color2","Mortar","Scale","Mortar Size","Mortar Smooth","Bias","Brick Width","Row Height","Offset","Offset Frequency","Squash","Squash Frequency"};return names[socket-1];}
+ if(type==WhiteNoiseTexture){const char *names[]={"Vector","W","Dimensions"};return names[socket-1];}
+ if(type==GaborTexture){const char *names[]={"Vector","Scale","Frequency","Anisotropy","Orientation 2D","Orientation 3D","Type"};return names[socket-1];}
  if(type==ColorRamp){const char *names[]={"Fac","Ramp","Interpolate"};return names[socket-1];}
  if(type==GradientTexture){const char *names[]={"Vector","gradient_type"};return names[socket-1];}
  if(type==Displacement){const char *names[]={"Height","Midlevel","Scale","displacement_method"};return names[socket-1];}
@@ -144,7 +165,8 @@ inline bool NewColorParameter(unsigned type,unsigned socket)
   (type==Metallic && socket<=2) ||
   (type==PrincipledVolume && (socket==1 || socket==4 || socket==6 || socket==8)) ||
   ((type==VolumeScatter || type==VolumeAbsorption) && socket==1) ||
-  (type==PrincipledHair && (socket==1 || socket==4)) || (type==HairBsdf && socket==1);
+  (type==PrincipledHair && (socket==1 || socket==4)) || (type==HairBsdf && socket==1) ||
+  (type==CheckerTexture && (socket==2 || socket==3)) || (type==BrickTexture && socket>=2 && socket<=4);
 }
 inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char *p,unsigned n)
 {
@@ -166,6 +188,13 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   if(type==VectorTransform&&socket==1)return v<=2;
   if(type==VectorTransform&&(socket==2||socket==3))return v<=2;
   if(type==MappingTyped&&socket==4)return v<=3;
+  if(type==NoiseTexture)return v<=(socket==7?1u:(socket==8?3u:4u));   // normalize; 1D..4D; fBM, Multifractal, Hybrid, Ridged, Hetero Terrain
+  if(type==VoronoiTexture)return v<=(socket==8?4u:(socket==10?1u:3u)); // 1D..4D; F1..N-Sphere Radius; Euclidean..Minkowski; normalize
+  if(type==WaveTexture)return v<=(socket==8?1u:(socket==11?2u:3u));    // Bands/Rings; directions; Sine/Saw/Triangle
+  if(type==MagicTexture)return v<=10;                                  // Depth
+  if(type==BrickTexture)return v>=1 && v<=99;                          // Offset/Squash Frequency
+  if(type==WhiteNoiseTexture)return v<=3;                              // 1D..4D
+  if(type==GaborTexture)return v<=1;                                   // 2D/3D
   return v<=(type==PrincipledExtended?3u:(type==GradientTexture?6u:(type==Displacement?2u:(type==ScalarMath&&socket==4?40u:(type==VectorMath?29u:(type==PrincipledHair&&socket==17?2u:(type==VolumeAttribute?5u:1u)))))));}
  for(unsigned i=kValueHeader;i<n;i+=4) {
   const float v=RF(p+i);if(!Finite(v))return false;
@@ -206,6 +235,31 @@ inline bool ValidNewParameter(unsigned type,unsigned socket,const unsigned char 
   else if(type==ImageTextureProjected && socket==7) {if(v<0 || v>1)return false;}
   else if(type==CombineXYZ) {if(v < -1.0e9f || v > 1.0e9f)return false;}
   else if(type==MappingTyped && socket==3) {if(v==0)return false;}
+  else if(type==NoiseTexture && socket>=10) {if(socket==12?(v<0 || v>1e6f):(v < -1e9f || v>1e9f))return false;} // W, Offset; Gain >= 0
+  else if(type==VoronoiTexture && socket>=11) {
+   if(socket==11){if(v < -1e9f || v>1e9f)return false;}
+   else if(socket==12){if(v<0 || v>1)return false;}
+   else if(v<0 || v>32)return false; // Minkowski exponent
+  }
+  else if(type==CheckerTexture || type==MagicTexture) {if(v < -1e6f || v>1e6f)return false;}
+  else if(type==WaveTexture) {
+   if(socket==4){if(v<0 || v>15)return false;}
+   else if(socket==6){if(v<0 || v>1)return false;}
+   else if(v < -1e6f || v>1e6f)return false;
+  }
+  else if(type==BrickTexture) {
+   if(socket==6){if(v<0 || v>.125f)return false;}
+   else if(socket==7 || socket==11){if(v<0 || v>1)return false;}
+   else if(socket==8){if(v<-1 || v>1)return false;}
+   else if(socket==9 || socket==10){if(v<.01f || v>100)return false;}
+   else if(socket==13){if(v<0 || v>99)return false;}
+   else if(v < -1e6f || v>1e6f)return false;
+  }
+  else if(type==WhiteNoiseTexture) {if(v < -1e9f || v>1e9f)return false;}
+  else if(type==GaborTexture) {
+   if(socket==4){if(v<0 || v>1)return false;}
+   else if(v < -1e6f || v>1e6f)return false;
+  }
   else if(type==NoiseTexture || type==VoronoiTexture) {
    if(v<0 || v>1e6f)return false;
    if(socket==3&&v>15)return false;

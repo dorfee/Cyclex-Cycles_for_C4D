@@ -656,7 +656,7 @@ MaterialNodeSpace::ConfigurePreview(maxon::DataDictionaryObjectRef request)
         const UInt32 type=GraphCapture::NodeType(asset);
         const Bool texture=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
             type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
-            type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture || type==m::ScalarMath || type==m::VectorMath;
+            type==m::RgbSplit || type==m::NormalMap || type==m::Bump || m::IsProceduralTexture(type) || type==m::ScalarMath || type==m::VectorMath;
         Bool ball=asset==kMaterialOutput || IsCinecyclesSurface(asset);
         for(const Char* id:{"org.cinecycles.node.glass","org.cinecycles.node.metallic","org.cinecycles.node.toon",
             "org.cinecycles.node.translucent","org.cinecycles.node.transparent","org.cinecycles.node.mix_shader"})
@@ -716,7 +716,7 @@ static maxon::Result<maxon::GraphNode> SquareSurfaceSource(const maxon::GraphNod
 	namespace m=delta::material;
 	const UInt32 type=GraphCapture::NodeType(source.Get<0>());
 	const Bool texture=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp || type==m::MixColor ||
-		type==m::ColorAdjust || type==m::MaskMultiply || type==m::NoiseTexture || type==m::VoronoiTexture;
+		type==m::ColorAdjust || type==m::MaskMultiply || m::IsProceduralTexture(type);
 	return texture?node:maxon::GraphNode();
 }
 // N9: which preview subjects render the shader ball (whole material) instead of a swatch.
@@ -1469,7 +1469,7 @@ public:
 		}
 		if (!added)
 		{
-			MessageDialog("No selected node has a free UV Context input (Image, Noise, Voronoi, Gradient, BSDF/Output)."_s);
+			MessageDialog("No selected node has a free UV Context input (Image, procedural textures, BSDF/Output)."_s);
 			return false;
 		}
 		EventAdd();

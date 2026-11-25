@@ -37,6 +37,12 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::SeparateXYZ:return graph.create_node<ccl::SeparateXYZNode>();
   case d::material::CombineXYZ:return graph.create_node<ccl::CombineXYZNode>();
   case d::material::MappingTyped:return graph.create_node<ccl::MappingNode>();
+  case d::material::CheckerTexture:return graph.create_node<ccl::CheckerTextureNode>();
+  case d::material::WaveTexture:return graph.create_node<ccl::WaveTextureNode>();
+  case d::material::MagicTexture:return graph.create_node<ccl::MagicTextureNode>();
+  case d::material::BrickTexture:return graph.create_node<ccl::BrickTextureNode>();
+  case d::material::WhiteNoiseTexture:return graph.create_node<ccl::WhiteNoiseTextureNode>();
+  case d::material::GaborTexture:return graph.create_node<ccl::GaborTextureNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -75,12 +81,50 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::SeparateXYZ:return node->type==ccl::SeparateXYZNode::get_node_type();
   case d::material::CombineXYZ:return node->type==ccl::CombineXYZNode::get_node_type();
   case d::material::MappingTyped:return node->type==ccl::MappingNode::get_node_type();
+  case d::material::CheckerTexture:return node->type==ccl::CheckerTextureNode::get_node_type();
+  case d::material::WaveTexture:return node->type==ccl::WaveTextureNode::get_node_type();
+  case d::material::MagicTexture:return node->type==ccl::MagicTextureNode::get_node_type();
+  case d::material::BrickTexture:return node->type==ccl::BrickTextureNode::get_node_type();
+  case d::material::WhiteNoiseTexture:return node->type==ccl::WhiteNoiseTextureNode::get_node_type();
+  case d::material::GaborTexture:return node->type==ccl::GaborTextureNode::get_node_type();
   default:return false;
  }
 }
 // Wire order follows the Blender UI (Linear..Radial), not the Cycles enum order.
 static constexpr ccl::NodeGradientType kGradientTypes[]={ccl::NODE_BLEND_LINEAR,ccl::NODE_BLEND_QUADRATIC,ccl::NODE_BLEND_EASING,
  ccl::NODE_BLEND_DIAGONAL,ccl::NODE_BLEND_SPHERICAL,ccl::NODE_BLEND_QUADRATIC_SPHERE,ccl::NODE_BLEND_RADIAL};
+// Wire orders of the procedural enums (material_nodes_ext_wire.inc); fBM first as in Cyclex UI.
+static constexpr ccl::NodeNoiseType kNoiseTypes[]={ccl::NODE_NOISE_FBM,ccl::NODE_NOISE_MULTIFRACTAL,ccl::NODE_NOISE_HYBRID_MULTIFRACTAL,
+ ccl::NODE_NOISE_RIDGED_MULTIFRACTAL,ccl::NODE_NOISE_HETERO_TERRAIN};
+static constexpr ccl::NodeVoronoiFeature kVoronoiFeatures[]={ccl::NODE_VORONOI_F1,ccl::NODE_VORONOI_F2,ccl::NODE_VORONOI_SMOOTH_F1,
+ ccl::NODE_VORONOI_DISTANCE_TO_EDGE,ccl::NODE_VORONOI_N_SPHERE_RADIUS};
+static constexpr ccl::NodeVoronoiDistanceMetric kVoronoiMetrics[]={ccl::NODE_VORONOI_EUCLIDEAN,ccl::NODE_VORONOI_MANHATTAN,
+ ccl::NODE_VORONOI_CHEBYCHEV,ccl::NODE_VORONOI_MINKOWSKI};
+static constexpr ccl::NodeWaveBandsDirection kWaveBands[]={ccl::NODE_WAVE_BANDS_DIRECTION_X,ccl::NODE_WAVE_BANDS_DIRECTION_Y,
+ ccl::NODE_WAVE_BANDS_DIRECTION_Z,ccl::NODE_WAVE_BANDS_DIRECTION_DIAGONAL};
+static constexpr ccl::NodeWaveRingsDirection kWaveRings[]={ccl::NODE_WAVE_RINGS_DIRECTION_X,ccl::NODE_WAVE_RINGS_DIRECTION_Y,
+ ccl::NODE_WAVE_RINGS_DIRECTION_Z,ccl::NODE_WAVE_RINGS_DIRECTION_SPHERICAL};
+static constexpr ccl::NodeWaveProfile kWaveProfiles[]={ccl::NODE_WAVE_PROFILE_SIN,ccl::NODE_WAVE_PROFILE_SAW,ccl::NODE_WAVE_PROFILE_TRI};
+template<class T,unsigned N> static unsigned EnumIndex(const T (&values)[N],T value)
+{
+ for(unsigned i=0;i<N;++i)if(values[i]==value)return i;
+ throw std::runtime_error("Unexpected native procedural texture option");
+}
+// Brick Offset/Squash are float node properties, not input sockets (InputType Invalid).
+static bool SetExtraProperty(ccl::ShaderNode *node,unsigned type,unsigned socket,float value)
+{
+ if(type!=d::material::BrickTexture || (socket!=11 && socket!=13))return false;
+ auto *brick=static_cast<ccl::BrickTextureNode*>(node);
+ if(socket==11)brick->set_offset(value);else brick->set_squash(value);
+ return true;
+}
+static bool GetExtraProperty(ccl::ShaderNode *node,unsigned type,unsigned socket,float& value)
+{
+ if(type!=d::material::BrickTexture || (socket!=11 && socket!=13))return false;
+ const auto *brick=static_cast<const ccl::BrickTextureNode*>(node);
+ value=socket==11?brick->get_offset():brick->get_squash();
+ return true;
+}
 // Displacement method is a ccl::Shader property, not a DisplacementNode socket. The
 // canonical (editable) node keeps the authored word here; submitted clones do not need it.
 static std::unordered_map<const ccl::ShaderNode*,unsigned>& DisplacementMethods(){static std::unordered_map<const ccl::ShaderNode*,unsigned> m;return m;}
@@ -112,7 +156,18 @@ static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,uns
  if(type==d::material::HairBsdf){static_cast<ccl::HairBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID:ccl::CLOSURE_BSDF_HAIR_REFLECTION_ID);return;}
  if(type==d::material::Toon){static_cast<ccl::ToonBsdfNode*>(node)->set_component(value?ccl::CLOSURE_BSDF_GLOSSY_TOON_ID:ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);return;}
  if(type==d::material::Metallic){static_cast<ccl::MetallicBsdfNode*>(node)->set_fresnel_type(value?ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR:ccl::CLOSURE_BSDF_F82_CONDUCTOR);return;}
- if(type==d::material::NoiseTexture){static_cast<ccl::NoiseTextureNode*>(node)->set_use_normalize(value!=0);return;}
+ if(type==d::material::NoiseTexture){auto *noise=static_cast<ccl::NoiseTextureNode*>(node);
+  if(socket==7)noise->set_use_normalize(value!=0);else if(socket==8)noise->set_dimensions(int(value)+1);else noise->set_type(kNoiseTypes[value]);return;}
+ if(type==d::material::VoronoiTexture){auto *voronoi=static_cast<ccl::VoronoiTextureNode*>(node);
+  if(socket==7)voronoi->set_dimensions(int(value)+1);else if(socket==8)voronoi->set_feature(kVoronoiFeatures[value]);
+  else if(socket==9)voronoi->set_metric(kVoronoiMetrics[value]);else voronoi->set_use_normalize(value!=0);return;}
+ if(type==d::material::WaveTexture){auto *wave=static_cast<ccl::WaveTextureNode*>(node);
+  if(socket==8)wave->set_wave_type(value?ccl::NODE_WAVE_RINGS:ccl::NODE_WAVE_BANDS);else if(socket==9)wave->set_bands_direction(kWaveBands[value]);
+  else if(socket==10)wave->set_rings_direction(kWaveRings[value]);else wave->set_profile(kWaveProfiles[value]);return;}
+ if(type==d::material::MagicTexture){static_cast<ccl::MagicTextureNode*>(node)->set_depth(int(value));return;}
+ if(type==d::material::BrickTexture){auto *brick=static_cast<ccl::BrickTextureNode*>(node);if(socket==12)brick->set_offset_frequency(int(value));else brick->set_squash_frequency(int(value));return;}
+ if(type==d::material::WhiteNoiseTexture){static_cast<ccl::WhiteNoiseTextureNode*>(node)->set_dimensions(int(value)+1);return;}
+ if(type==d::material::GaborTexture){static_cast<ccl::GaborTextureNode*>(node)->set_type(value?ccl::NODE_GABOR_TYPE_3D:ccl::NODE_GABOR_TYPE_2D);return;}
  if(type==d::material::ColorRamp){static_cast<ccl::RGBRampNode*>(node)->set_interpolate(value!=0);return;}
  if(type==d::material::GradientTexture){static_cast<ccl::GradientTextureNode*>(node)->set_gradient_type(kGradientTypes[value]);return;}
  if(type==d::material::Displacement&&socket==4){DisplacementMethods()[node]=value;return;}
@@ -141,7 +196,18 @@ static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket
  if(type==d::material::HairBsdf)return static_cast<ccl::HairBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_HAIR_TRANSMISSION_ID?1u:0u;
  if(type==d::material::Toon)return static_cast<ccl::ToonBsdfNode*>(node)->get_component()==ccl::CLOSURE_BSDF_GLOSSY_TOON_ID?1:0;
  if(type==d::material::Metallic)return static_cast<ccl::MetallicBsdfNode*>(node)->get_fresnel_type()==ccl::CLOSURE_BSDF_PHYSICAL_CONDUCTOR?1:0;
- if(type==d::material::NoiseTexture)return static_cast<ccl::NoiseTextureNode*>(node)->get_use_normalize()?1:0;
+ if(type==d::material::NoiseTexture){const auto *noise=static_cast<const ccl::NoiseTextureNode*>(node);
+  if(socket==7)return noise->get_use_normalize()?1:0;if(socket==8)return unsigned(noise->get_dimensions()-1);return EnumIndex(kNoiseTypes,noise->get_type());}
+ if(type==d::material::VoronoiTexture){const auto *voronoi=static_cast<const ccl::VoronoiTextureNode*>(node);
+  if(socket==7)return unsigned(voronoi->get_dimensions()-1);if(socket==8)return EnumIndex(kVoronoiFeatures,voronoi->get_feature());
+  if(socket==9)return EnumIndex(kVoronoiMetrics,voronoi->get_metric());return voronoi->get_use_normalize()?1:0;}
+ if(type==d::material::WaveTexture){const auto *wave=static_cast<const ccl::WaveTextureNode*>(node);
+  if(socket==8)return wave->get_wave_type()==ccl::NODE_WAVE_RINGS?1:0;if(socket==9)return EnumIndex(kWaveBands,wave->get_bands_direction());
+  if(socket==10)return EnumIndex(kWaveRings,wave->get_rings_direction());return EnumIndex(kWaveProfiles,wave->get_profile());}
+ if(type==d::material::MagicTexture)return unsigned(static_cast<const ccl::MagicTextureNode*>(node)->get_depth());
+ if(type==d::material::BrickTexture){const auto *brick=static_cast<const ccl::BrickTextureNode*>(node);return unsigned(socket==12?brick->get_offset_frequency():brick->get_squash_frequency());}
+ if(type==d::material::WhiteNoiseTexture)return unsigned(static_cast<const ccl::WhiteNoiseTextureNode*>(node)->get_dimensions()-1);
+ if(type==d::material::GaborTexture)return static_cast<const ccl::GaborTextureNode*>(node)->get_type()==ccl::NODE_GABOR_TYPE_3D?1:0;
  if(type==d::material::ColorRamp)return static_cast<ccl::RGBRampNode*>(node)->get_interpolate()?1:0;
  if(type==d::material::GradientTexture){const auto value=static_cast<ccl::GradientTextureNode*>(node)->get_gradient_type();for(unsigned i=0;i<7;++i)if(kGradientTypes[i]==value)return i;throw std::runtime_error("Unexpected native gradient type");}
  if(type==d::material::Displacement&&socket==4){const auto found=DisplacementMethods().find(node);return found==DisplacementMethods().end()?0u:found->second;}

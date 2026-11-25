@@ -178,6 +178,12 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.toon"))return delta::material::Toon;
   if(asset==maxon::Id("org.cinecycles.node.noise"))return delta::material::NoiseTexture;
   if(asset==maxon::Id("org.cinecycles.node.voronoi"))return delta::material::VoronoiTexture;
+  if(asset==maxon::Id("org.cinecycles.node.checker"))return delta::material::CheckerTexture;
+  if(asset==maxon::Id("org.cinecycles.node.wave"))return delta::material::WaveTexture;
+  if(asset==maxon::Id("org.cinecycles.node.magic"))return delta::material::MagicTexture;
+  if(asset==maxon::Id("org.cinecycles.node.brick"))return delta::material::BrickTexture;
+  if(asset==maxon::Id("org.cinecycles.node.white_noise"))return delta::material::WhiteNoiseTexture;
+  if(asset==maxon::Id("org.cinecycles.node.gabor"))return delta::material::GaborTexture;
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
   // Ramp (Gradient + Color Ramp in one node, like Redshift Ramp) is captured by VisitRamp
   // as a small Cycles chain; for preview/texture classification it behaves as a ramp.
@@ -548,8 +554,7 @@ struct GraphCapture
    }
   }
   maxon::GraphNode context = inherited;
-  if (type == delta::material::ImageTexture || delta::material::IsPrincipled(type) || type == delta::material::NoiseTexture ||
-      type == delta::material::VoronoiTexture || type == delta::material::GradientTexture)
+  if (type == delta::material::ImageTexture || delta::material::IsPrincipled(type) || delta::material::IsProceduralTexture(type))
    { context = EffectiveContext(node, inherited) iferr_return; }
   const UInt32 usage = type == delta::material::ImageTexture && outputId == maxon::Id("alpha") ? 0u : role;
   Int index = 0;
@@ -734,9 +739,24 @@ struct GraphCapture
    for(UInt32 i=0;i<count;++i) if(outputId==maxon::Id(names[i])) return Spec{id,i};
    return RejectMaterialInput(&result.inputRejected,"Unsupported utility node output."_s);
   }
-  if(type==delta::material::NoiseTexture || type==delta::material::VoronoiTexture || type==delta::material::ColorRamp ||
+  if(type>=delta::material::CheckerTexture && type<=delta::material::GaborTexture) {
+   // Wire output order (material_graph_wire.h OutputName): Checker/Wave/Magic/Brick Color,Fac;
+   // White Noise Value,Color; Gabor Value,Phase,Intensity.
+   static const char *const colorFac[]={"color","factor"},*const white[]={"value","color"},*const gabor[]={"value","phase","intensity"};
+   const char *const *names=type==delta::material::WhiteNoiseTexture?white:(type==delta::material::GaborTexture?gabor:colorFac);
+   const UInt32 count=type==delta::material::GaborTexture?3:2;
+   for(UInt32 i=0;i<count;++i) if(outputId==maxon::Id(names[i])) return Spec{id,i};
+   return RejectMaterialInput(&result.inputRejected,"Unsupported procedural texture output."_s);
+  }
+  if(type==delta::material::VoronoiTexture) {
+   // Distance (port "factor"), Color, Position, W, Radius.
+   static const char *const voronoi[]={"factor","color","position","out_w","radius"};
+   for(UInt32 i=0;i<5;++i) if(outputId==maxon::Id(voronoi[i])) return Spec{id,i};
+   return RejectMaterialInput(&result.inputRejected,"Unsupported Voronoi output."_s);
+  }
+  if(type==delta::material::NoiseTexture || type==delta::material::ColorRamp ||
      type==delta::material::GradientTexture) {
-   // Wire output order: Noise/Voronoi Fac,Color; Ramp Color,Alpha; Gradient Color,Fac.
+   // Wire output order: Noise Fac,Color; Ramp Color,Alpha; Gradient Color,Fac.
    const Bool colorFirst=type==delta::material::ColorRamp || type==delta::material::GradientTexture;
    const char *second=type==delta::material::ColorRamp?"alpha":(colorFirst?"factor":"color");
    if(outputId==maxon::Id(colorFirst?"color":"factor"))out=0;

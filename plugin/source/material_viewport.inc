@@ -777,20 +777,86 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 		if(!(f>=0)) f=0; else if(f>1) f=1;
 		return q::Pixel(Vector(f));
 	}
-	if(n.type==m::NoiseTexture || n.type==m::VoronoiTexture)
+	if(m::IsProceduralTexture(n.type) && n.type!=m::GradientTexture)
 	{
-		// Wire sockets: 1 vector, 2 scale, 3 detail, 4 roughness, 5 lacunarity,
-		// 6 distortion (Noise) / randomness (Voronoi), 7 normalize (Noise word).
+		// CPU port of the Cycles kernels (material_viewport_noise.inc). Wire socket
+		// layouts: material_nodes_ext_wire.inc; words are stored in values[socket].x.
 		const auto c=n.from[1]?Input(p,id,1,u,v,depth,cache):q::Sample(Float32(u),Float32(v),0,1);
 		auto scalar=[&](UInt32 socket)->float {return float(q::Grey(Input(p,id,socket,u,v,depth,cache)));};
+		auto color=[&](UInt32 socket)->cyclesnoise::F3 {const auto s=Input(p,id,socket,u,v,depth,cache);return {float(s.x),float(s.y),float(s.z)};};
+		auto word=[&](UInt32 socket)->Int32 {return Int32(n.values[socket].x);};
+		auto rgb=[](const cyclesnoise::F3& r){return q::Sample(r.x,r.y,r.z,1);};
+		auto grey=[](float f){return q::Pixel(Vector(f));};
 		const cyclesnoise::F3 co{c.x,c.y,c.z};
-		if(n.type==m::NoiseTexture)
+		switch(n.type)
 		{
-			const auto r=cyclesnoise::NoiseTexture(co,scalar(2),scalar(3),scalar(4),scalar(5),scalar(6),n.values[7].x!=0,output==1);
-			return output==1?q::Sample(r.x,r.y,r.z,1):q::Pixel(Vector(r.x));
+			case m::NoiseTexture:
+			{
+				// 1 vector, 2 scale, 3 detail, 4 roughness, 5 lacunarity, 6 distortion, 7 normalize,
+				// 8 dimensions (0 = 1D), 9 type, 10 W, 11 offset, 12 gain.
+				cyclesnoise::NoiseParams k;
+				k.scale=scalar(2);k.detail=scalar(3);k.roughness=scalar(4);k.lacunarity=scalar(5);k.distortion=scalar(6);
+				k.normalize=word(7)!=0;k.dimensions=word(8)+1;k.type=word(9);k.w=scalar(10);k.offset=scalar(11);k.gain=scalar(12);
+				const auto r=cyclesnoise::NoiseTexture(co,k,output==1);
+				return output==1?rgb(r):grey(r.x);
+			}
+			case m::VoronoiTexture:
+			{
+				// 1 vector, 2 scale, 3 detail, 4 roughness, 5 lacunarity, 6 randomness, 7 dimensions,
+				// 8 feature, 9 metric, 10 normalize, 11 W, 12 smoothness, 13 exponent.
+				cyclesnoise::VoronoiParams k;
+				k.scale=scalar(2);k.detail=scalar(3);k.roughness=scalar(4);k.lacunarity=scalar(5);k.randomness=scalar(6);
+				k.feature=word(8);k.metric=word(9);k.normalize=word(10)!=0;k.smoothness=scalar(12);k.exponent=scalar(13);
+				const auto r=cyclesnoise::VoronoiTexture(co,scalar(11),word(7)+1,k);
+				switch(output)
+				{
+					case 1:return rgb(r.color);
+					case 2:return q::Sample(r.position[0],r.position[1],r.position[2],1);
+					case 3:return grey(r.position[3]);
+					case 4:return grey(r.radius);
+					default:return grey(r.distance);
+				}
+			}
+			case m::CheckerTexture:
+			{
+				const float f=cyclesnoise::Checker(cyclesnoise::Mul(co,scalar(4)));
+				return output==1?grey(f):rgb(color(f==1.0f?2:3));
+			}
+			case m::WaveTexture:
+			{
+				const float f=cyclesnoise::Wave(word(8),word(9),word(10),word(11),cyclesnoise::Mul(co,scalar(2)),scalar(3),
+					cyclesnoise::Clamp(scalar(4),0.0f,15.0f),scalar(5),scalar(6),scalar(7));
+				return grey(f);
+			}
+			case m::MagicTexture:
+			{
+				const auto r=cyclesnoise::Magic(co,scalar(2),word(4),scalar(3));
+				return output==1?grey((r.x+r.y+r.z)/3.0f):rgb(r);
+			}
+			case m::BrickTexture:
+			{
+				// 11 offset and 13 squash are node properties (no input link).
+				const auto f=cyclesnoise::Brick(cyclesnoise::Mul(co,scalar(5)),scalar(6),scalar(7),scalar(8),scalar(9),scalar(10),
+					float(n.values[11].x),word(12),float(n.values[13].x),word(14));
+				if(output==1) return grey(f.y);
+				cyclesnoise::F3 base=color(2);
+				if(f.y!=1.0f) {const auto c2=color(3);base={(1.0f-f.x)*base.x+f.x*c2.x,(1.0f-f.x)*base.y+f.x*c2.y,(1.0f-f.x)*base.z+f.x*c2.z};}
+				const auto mortar=color(4);
+				return rgb({base.x*(1.0f-f.y)+mortar.x*f.y,base.y*(1.0f-f.y)+mortar.y*f.y,base.z*(1.0f-f.y)+mortar.z*f.y});
+			}
+			case m::WhiteNoiseTexture:
+			{
+				const Int32 dimensions=word(3)+1;
+				return output==1?rgb(cyclesnoise::WhiteNoiseColor(dimensions,co,scalar(2))):grey(cyclesnoise::WhiteNoiseValue(dimensions,co,scalar(2)));
+			}
+			case m::GaborTexture:
+			{
+				// Orientation 2D arrives in radians (plugin converts the authored degrees).
+				const auto r=cyclesnoise::Gabor(co,scalar(2),scalar(3),scalar(4),scalar(5),color(6),word(7));
+				return grey(output==2?r.z:(output==1?r.y:r.x));
+			}
+			default:break;
 		}
-		const auto r=cyclesnoise::VoronoiTexture(co,scalar(2),scalar(3),scalar(4),scalar(5),scalar(6));
-		return output==1?q::Sample(r.color.x,r.color.y,r.color.z,1):q::Pixel(Vector(r.distance));
 	}
 	if(n.type==m::UvMap) return q::Sample(Float32(u),Float32(v),0,1);
 	if(n.type==m::Mapping)
@@ -1005,7 +1071,7 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	const UInt32 type=GraphCapture::NodeType(asset);
 	const Bool supported=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
 		type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
-		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || type==m::NoiseTexture || type==m::VoronoiTexture || type==m::ScalarMath || type==m::VectorMath;
+		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || m::IsProceduralTexture(type) || type==m::ScalarMath || type==m::VectorMath;
 	if(!supported)
 	{
 		// Closures keep the swatch by design; only report assets we do not recognise at all.

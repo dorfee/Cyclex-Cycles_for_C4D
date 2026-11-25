@@ -1,5 +1,24 @@
 # Текущее состояние — 2026-11-11
 
+## Процедурные текстуры Cycles (MaterialNodes=11) — 2026-11-25, только исходники, не собрано
+
+- Новые ноды категории Texture: Checker, Wave, Magic, Brick, White Noise, Gabor Texture [Cyclex]
+  (`org.cinecycles.node.checker/wave/magic/brick/white_noise/gabor`, wire 54–59) → native
+  `ccl::*TextureNode` закреплённого Cycles. Noise и Voronoi получили полный набор Blender: Noise —
+  1D–4D, W, Type (fBM/Multifractal/Hybrid/Ridged/Hetero Terrain), Offset, Gain; Voronoi — 1D–4D, W,
+  Feature (F1/F2/Smooth F1/Distance to Edge/N-Sphere Radius), Metric (+Exponent), Smoothness,
+  Normalize, выходы Position/W/Radius. Порты ресурса создаёт `tools/nodes_procedural_textures.py`
+  (3 node DB JSON; блоки Noise/Voronoi переписаны, остальные ноды байт-в-байт; бэкап
+  build/backups/procedural-textures). Названия нод: «Noise Texture [Cyclex]», «Voronoi Texture [Cyclex]».
+- Wire: Noise 12, Voronoi 13 сокетов (старые индексы сохранены), уровень 11 для всех восьми; worker
+  объявляет `MaterialNodes=11`, старый worker эти графы не получает. Brick Offset/Squash — свойства
+  ноды (не связываются), Gabor Orientation 2D в ноде в градусах, в wire радианы. Vector без связи —
+  UV тега + UV Context, как у Noise.
+- Вьюпорт и превью нод: CPU-порт ядер (`material_viewport_noise.inc`) расширен на все режимы и
+  новые ноды (обобщённый N-мерный шаблон с теми же хешами/формулами). Совпадение с IPR не проверено.
+- Shared-тесты дополнены (`MaterialNodesLevel11Contract`), не запускались. Сборки, установки и
+  проверки в Cinema не было.
+
 ## Падение Cinema по кнопке Project Color Management; имена Cyclex — 2026-11-19
 
 - Сборка local-20261119-093529-304 (установлена пользователем): ACCESS_VIOLATION в c4d_base, главный поток,

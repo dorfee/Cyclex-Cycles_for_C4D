@@ -463,6 +463,7 @@ struct DeltaScene
             return;
         }
         if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){SetExtraWord(node,type,socket,d::R32(p));return;}
+        if(d::material::IsNewNode(type) && SetExtraProperty(node,type,socket,d::RF(p)))return;
 		if (d::material::IsImageTexture(type))
 		{
 			auto *image = static_cast<ccl::ImageTextureNode *>(node);
@@ -529,6 +530,7 @@ struct DeltaScene
             d::Bytes bytes(4);d::W32(bytes.data(),value);return bytes;
         }
         if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){d::Bytes bytes(4);d::W32(bytes.data(),GetExtraWord(node,type,socket));return bytes;}
+        {float property=0;if(d::material::IsNewNode(type) && GetExtraProperty(node,type,socket,property)){d::Bytes bytes(4);d::WF(bytes.data(),property);return bytes;}}
 		if (d::material::IsImageTexture(type))
 		{
 			const auto *image = static_cast<ccl::ImageTextureNode *>(node);

@@ -51,8 +51,8 @@ static void MaterialNodesLevel2Contract()
  // Displacement is the second root; it feeds only the shader output.
  auto alone=Graph({m::Principled,m::Displacement},{});
  Require(m::ValidGraph(alone.data(),unsigned(alone.size())) && m::DisplacementRoot(alone.data())==2,"Displacement root rejected");
- auto driven=Graph({m::Principled,m::Displacement,m::NoiseTexture},{{3,0,2,1}});
- Require(m::ValidGraph(driven.data(),unsigned(driven.size())),"Noise Fac -> Displacement Height rejected");
+ auto driven=Graph({m::Principled,m::Displacement,m::GradientTexture},{{3,1,2,1}});
+ Require(m::ValidGraph(driven.data(),unsigned(driven.size())),"Gradient Fac -> Displacement Height rejected");
  auto disp=NodePacket(driven);Require(m::RequiredNodesLevel(disp.data(),unsigned(disp.size()))==3,"Displacement does not require level 3");
  auto two_roots=Graph({m::Principled,m::Displacement,m::Displacement},{});
  Require(!m::ValidGraph(two_roots.data(),unsigned(two_roots.size())),"two Displacement roots accepted");
@@ -107,6 +107,34 @@ static void MaterialNodesLevel2Contract()
  Require(m::ValidParameter(m::VolumeAttribute,1,grid,20,generation),"Volume Attribute velocity grid rejected");
  d::W32(grid+16,6);Require(!m::ValidParameter(m::VolumeAttribute,1,grid,20,generation),"Volume Attribute grid word 6 accepted");
 }
+// MaterialNodes=11: Checker, Wave, Magic, Brick, White Noise, Gabor; full Noise/Voronoi.
+static void MaterialNodesLevel11Contract()
+{
+ namespace m=d::material;
+ for(unsigned type:{m::NoiseTexture,m::VoronoiTexture,m::CheckerTexture,m::WaveTexture,m::MagicTexture,m::BrickTexture,m::WhiteNoiseTexture,m::GaborTexture}) {
+  Require(m::NodesLevel(type)==11 && m::IsNewNode(type) && m::IsProceduralTexture(type),"procedural texture level changed");
+  Require(m::InputType(type,1)==m::Vector3 && std::string(m::InputName(type,1))=="Vector","procedural Vector input changed");
+  auto graph=NodeGraph(m::Principled,type,0);Require(m::ValidGraph(graph.data(),unsigned(graph.size())),"procedural first output rejected");
+  auto packet=NodePacket(graph);Require(m::RequiredNodesLevel(packet.data(),unsigned(packet.size()))==11,"procedural texture does not require level 11");
+ }
+ Require(m::ParameterCount(m::NoiseTexture)==12 && m::ParameterCount(m::VoronoiTexture)==13 && m::ParameterCount(m::CheckerTexture)==4 &&
+  m::ParameterCount(m::WaveTexture)==11 && m::ParameterCount(m::MagicTexture)==4 && m::ParameterCount(m::BrickTexture)==14 &&
+  m::ParameterCount(m::WhiteNoiseTexture)==3 && m::ParameterCount(m::GaborTexture)==7,"procedural parameter counts changed");
+ Require(m::OutputType(m::VoronoiTexture,2)==m::Vector3 && std::string(m::OutputName(m::VoronoiTexture,4))=="Radius" && m::OutputType(m::VoronoiTexture,5)==m::Invalid,"Voronoi outputs changed");
+ Require(m::OutputType(m::GaborTexture,2)==m::Scalar && m::OutputType(m::GaborTexture,3)==m::Invalid && m::OutputType(m::CheckerTexture,0)==m::Color3,"texture outputs changed");
+ Require(m::InputType(m::BrickTexture,11)==m::Invalid && m::InputType(m::BrickTexture,13)==m::Invalid && m::InputType(m::BrickTexture,10)==m::Scalar,"Brick property sockets linkable");
+ Require(m::InputType(m::NoiseTexture,8)==m::Invalid && m::InputType(m::NoiseTexture,10)==m::Scalar && std::string(m::InputName(m::NoiseTexture,10))=="W","Noise W/word sockets changed");
+ Require(m::NewColorParameter(m::BrickTexture,4) && !m::NewColorParameter(m::BrickTexture,5),"Brick color sockets changed");
+ const d::U64 generation=11;unsigned char word[20]{};d::W64(word,generation);d::W32(word+8,m::Word);
+ d::W32(word+16,4);Require(m::ValidParameter(m::NoiseTexture,9,word,20,generation),"Hetero Terrain rejected");
+ d::W32(word+16,5);Require(!m::ValidParameter(m::NoiseTexture,9,word,20,generation),"unknown noise type accepted");
+ d::W32(word+16,4);Require(m::ValidParameter(m::VoronoiTexture,8,word,20,generation) && !m::ValidParameter(m::VoronoiTexture,9,word,20,generation),"Voronoi feature/metric range changed");
+ d::W32(word+16,0);Require(!m::ValidParameter(m::BrickTexture,12,word,20,generation),"Brick frequency 0 accepted");
+ d::W32(word+16,11);Require(!m::ValidParameter(m::MagicTexture,4,word,20,generation),"Magic depth 11 accepted");
+ unsigned char scalar[20]{};d::W64(scalar,generation);d::W32(scalar+8,m::Scalar);
+ d::WF(scalar+16,.2f);Require(!m::ValidParameter(m::BrickTexture,6,scalar,20,generation),"Brick mortar size above 0.125 accepted");
+ d::WF(scalar+16,-3);Require(m::ValidParameter(m::NoiseTexture,10,scalar,20,generation),"negative Noise W rejected");
+}
 static void MaterialNodesContract()
 {
  MaterialNodesLevel2Contract();
@@ -129,8 +157,9 @@ static void MaterialNodesContract()
  for(unsigned type:{m::NoiseTexture,m::VoronoiTexture,m::ColorRamp}) for(unsigned output=0;output<2;++output) {
   auto graph=NodeGraph(m::Principled,type,output);
   Require(m::ValidGraph(graph.data(),unsigned(graph.size())),"procedural Color/Fac or Ramp Alpha link rejected");
-  auto bad=NodeGraph(m::Principled,type,2);Require(!m::ValidGraph(bad.data(),unsigned(bad.size())),"unknown procedural output accepted");
+  auto bad=NodeGraph(m::Principled,type,type==m::VoronoiTexture?5:2);Require(!m::ValidGraph(bad.data(),unsigned(bad.size())),"unknown procedural output accepted");
  }
+ MaterialNodesLevel11Contract();
  auto bad=NodeGraph(m::PrincipledExtended,m::Color,0,31);
  Require(!m::ValidGraph(bad.data(),unsigned(bad.size())),"color silently connected as coat normal");
  auto legacy=NodePacket(NodeGraph(m::Principled));Require(!m::RequiresNodesExtension(legacy.data(),unsigned(legacy.size())),"old graph requires new worker");

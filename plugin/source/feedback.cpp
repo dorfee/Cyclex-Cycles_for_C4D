@@ -41,6 +41,8 @@ struct Pending { char text[65536]{}; char document[4096]{}; UInt64 epoch=0; Bool
  Bool local=false;FeedbackLevel localLevel=FeedbackLevel::Info;
  char localCode[128]{};char localPath[1024]{};UInt64 localEntity=0;Int32 localLayer=0,localParameter=0; };
 Pending pending[128],overflowScratch; UInt32 first=0,count=0,lost=0;
+char lostCode[128]{}; // Code of the first dropped item since the last drain step.
+void NoteLost(const char *code) { if(!lost++)strncpy_s(lostCode,code,_TRUNCATE); }
 String diagnosticDocument;
 UInt64 diagnosticEpoch=0;
 maxon::HashMap<UInt64,String> diagnosticEntities;
@@ -284,7 +286,14 @@ void FeedbackDeferred(FeedbackLevel level,const String& code,const String& text,
   auto& tail=pending[(first+count-1)%128];
   if(tail.occurrences!=~UInt32(0) && SameLocal(tail,p)){++tail.occurrences;merged=true;}
  }
- if(!merged){if(count<128)++count;else ++lost;}
+ // Full ring: fold into any identical queued item instead of dropping it.
+ // Order is already lost at this point; keeping the count is more useful.
+ for(UInt32 i=count;!merged && count==128 && i-->0;)
+ {
+  auto& q=pending[(first+i)%128];
+  if(q.occurrences!=~UInt32(0) && SameLocal(q,p)){++q.occurrences;merged=true;}
+ }
+ if(!merged){if(count<128)++count;else NoteLost(p.localCode);}
  ReleaseSRWLockExclusive(&queueLock);
  if(wake)SpecialEventAdd(kCinecyclesFeedbackEventId);
 }
@@ -297,7 +306,7 @@ void FeedbackWorker(const char *text,unsigned size,UInt64 epoch,bool error,const
   auto& p=pending[(first+count)%128];p.occurrences=1;const unsigned n=size<sizeof(p.text)-1?size:unsigned(sizeof(p.text)-1);
   p.local=false;p.observationSize=0;memcpy(p.text,text,n);p.text[n]=0;p.document[0]=0;if(document)strncpy_s(p.document,document,_TRUNCATE);p.epoch=epoch;p.error=error;++count;
  }
- else ++lost;
+ else NoteLost(error?"worker.error":"worker.identity");
  ReleaseSRWLockExclusive(&queueLock);
  if(wake)SpecialEventAdd(kCinecyclesFeedbackEventId);
 }
@@ -322,7 +331,7 @@ void FeedbackWorkerDiagnostic(const unsigned char *data,unsigned size,const char
   auto& p=pending[(first+count)%128];p.occurrences=1;p.local=false;p.observationSize=size;memcpy(p.observation,data,size);
   p.document[0]=0;if(document)strncpy_s(p.document,document,_TRUNCATE);++count;
  }
- else ++lost;
+ else NoteLost("worker.diagnostic");
  ReleaseSRWLockExclusive(&queueLock);if(wake)SpecialEventAdd(kCinecyclesFeedbackEventId);
 }
 static void DrainFeedback(Bool force)
@@ -342,12 +351,14 @@ static void DrainFeedback(Bool force)
  for (UInt32 drained=0;drained<limit;++drained)
  {
   if(!force && drained && GetTickCount64()-started>=kDrainSliceMs)break;
-  Pending p; UInt32 dropped=0;
+  Pending p; UInt32 dropped=0; char droppedCode[128]{};
   AcquireSRWLockExclusive(&queueLock);
   const Bool ready=count!=0;
   if (ready) { p=pending[first];first=(first+1)%128;--count; }
-  dropped=lost;lost=0;ReleaseSRWLockExclusive(&queueLock);
-  if (dropped) Feedback(FeedbackLevel::Error,String("feedback.overflow"),String("Diagnostic queue overflow: ")+String::IntToString(Int64(dropped)));
+  dropped=lost;lost=0;if(dropped)memcpy(droppedCode,lostCode,sizeof(droppedCode));ReleaseSRWLockExclusive(&queueLock);
+  // Lost diagnostics never affect rendering; do not pop the window open for them.
+  if (dropped) Feedback(FeedbackLevel::Warning,String("feedback.overflow"),String("Diagnostic queue full: ")+String::IntToString(Int64(dropped))+
+   String(" diagnostic message(s) dropped, first code '")+String(droppedCode,STRINGENCODING::UTF8)+String("'. Rendering is not affected."));
   if (!ready) break;
   if(p.local)
   {
