@@ -7,7 +7,7 @@ class Dialog final : public GeDialog
  String _lastSummary;
  SimpleListView _audit;
  enum { Family=1000,Scope,Mode,Strict,TextureNames,Analyze,Run,Close,Report,ApplyGuessed,RereadSource,DocumentLabel,LightTags,CameraTags,SwitchRenderer,
-  ColorPolicy,ResultNote,ColorNote,AdvancedToggle,AdvancedBody,FormScroll,ReportTabs,Summary,Audit,AuditNote,LiveStatus,ObjectTags,RenderMode,ReportToggle,ReportBody };
+  ColorPolicy,ResultNote,ColorNote,AdvancedToggle,AdvancedBody,FormScroll,ReportTabs,Summary,Audit,AuditNote,LiveStatus,ObjectTags,RenderMode,ReportToggle,ReportBody,DisplacementTags };
  enum { ColMaterial=1,ColTexture,ColSource,ColTarget,ColDecision };
  // A hidden/shown group must be re-laid out through its own parent (1301), then
  // the root, before redraw; LayoutChanged on the scroll group alone repaints the
@@ -39,8 +39,9 @@ class Dialog final : public GeDialog
    String("\nRenderer: ")+String(renderer?"switch to Cyclex on Convert":"unchanged")+String("\n");
   if(_lastSummary.IsPopulated())text+=String(_reportValid?"\nLast run:\n":"\nLast run (may be out of date; Analyze again):\n")+_lastSummary;
   else text+="\nAnalyze reads the current document without publishing changes. Convert scene uses one Undo.\n"_s;
-  Bool objects=false;Int32 renderMode=1;GetBool(ObjectTags,objects);GetInt32(RenderMode,renderMode);
+  Bool objects=false,displaced=true;Int32 renderMode=1;GetBool(ObjectTags,objects);GetBool(DisplacementTags,displaced);GetInt32(RenderMode,renderMode);
   text+=String("\nRS Object tags: ")+String(objects?"map supported overrides; retain source":"unchanged")+
+   String("\nDisplacement objects: ")+String(displaced?"Cyclex Object tag with Linear subdivision":"unchanged")+
    String("\nRender Settings: ")+String(!renderer?"unchanged":(renderMode?"copy + activate":"current"));
   SetString(Summary,text);
  }
@@ -70,7 +71,7 @@ class Dialog final : public GeDialog
  void Busy(Bool value)
  {
   _busy=value;
-  for(Int32 id:{Family,Scope,Mode,Strict,TextureNames,Close,LightTags,CameraTags,SwitchRenderer,ColorPolicy,AdvancedToggle,ObjectTags,ReportToggle})Enable(id,!value);
+  for(Int32 id:{Family,Scope,Mode,Strict,TextureNames,Close,LightTags,CameraTags,SwitchRenderer,ColorPolicy,AdvancedToggle,ObjectTags,DisplacementTags,ReportToggle})Enable(id,!value);
   RefreshOptions();RefreshDocument();
  }
  Bool PopulateAudit(const ConversionReport& result)
@@ -107,8 +108,9 @@ public:
   row(1303,"Materials"_s);AddRadioGroup(Scope,BFH_LEFT,2);AddChild(Scope,1,"All in document"_s);AddChild(Scope,0,"Selected"_s);GroupEnd();
   row(1304,"Result"_s);AddRadioGroup(Mode,BFH_LEFT,1);AddChild(Mode,0,"Graph inside source"_s);AddChild(Mode,1,"Copies · no reassign"_s);AddChild(Mode,2,"Copies + reassign Material Tags"_s);GroupEnd();
   AddSeparatorH(0,BFH_SCALEFIT);
-  row(1305,"Scene"_s);GroupBegin(1306,BFH_LEFT,3,1,""_s,0);GroupSpace(10,0);
-  AddCheckbox(LightTags,BFH_LEFT,0,0,"Lights"_s);AddCheckbox(CameraTags,BFH_LEFT,0,0,"Cameras"_s);AddCheckbox(ObjectTags,BFH_LEFT,0,0,"RS Object tags"_s);GroupEnd();GroupEnd();
+  row(1305,"Scene"_s);GroupBegin(1306,BFH_LEFT,2,2,""_s,0);GroupSpace(10,2);
+  AddCheckbox(LightTags,BFH_LEFT,0,0,"Lights"_s);AddCheckbox(CameraTags,BFH_LEFT,0,0,"Cameras"_s);AddCheckbox(ObjectTags,BFH_LEFT,0,0,"RS Object tags"_s);
+  AddCheckbox(DisplacementTags,BFH_LEFT,0,0,"Subdivide displacement objects"_s);GroupEnd();GroupEnd();
   row(1307,"Renderer"_s);GroupBegin(1308,BFH_SCALEFIT|BFV_TOP,1,0,""_s,0);
   AddCheckbox(SwitchRenderer,BFH_LEFT,0,0,"Switch to Cyclex"_s);
   AddRadioGroup(RenderMode,BFH_LEFT,2);AddChild(RenderMode,0,"Current settings"_s);AddChild(RenderMode,1,"Copy + activate"_s);GroupEnd();GroupEnd();
@@ -140,7 +142,7 @@ public:
   const Options defaults;
   SetInt32(Family,defaults.standard?0:1);SetInt32(Scope,defaults.all?1:0);SetInt32(Mode,Int32(defaults.action));SetInt32(ColorPolicy,Int32(defaults.colorPolicy));ResultLabels();
   SetBool(Strict,defaults.strict);SetBool(RereadSource,defaults.rereadSource);SetBool(TextureNames,defaults.textureNames);SetBool(ApplyGuessed,defaults.applyGuessed);
-  SetBool(LightTags,defaults.lightTags);SetBool(CameraTags,defaults.cameraTags);SetBool(SwitchRenderer,defaults.switchRenderer);SetBool(ObjectTags,defaults.objectTags);SetInt32(RenderMode,defaults.copyRenderSettings?1:0);
+  SetBool(LightTags,defaults.lightTags);SetBool(CameraTags,defaults.cameraTags);SetBool(SwitchRenderer,defaults.switchRenderer);SetBool(ObjectTags,defaults.objectTags);SetBool(DisplacementTags,defaults.displacementTags);SetInt32(RenderMode,defaults.copyRenderSettings?1:0);
   HideElement(ReportBody,!_reportOpen);SetString(ReportToggle,_reportOpen?"▼ Report"_s:"▶ Report"_s);
   HideElement(AdvancedBody,!_advanced);SetString(AdvancedToggle,_advanced?"▼ Advanced"_s:"▶ Advanced"_s);
   SetString(Report,"Analyze reads the active document. Convert scene preserves original graphs and uses one Undo. Reports contain actual captured inputs; no pixels are baked."_s);
@@ -160,7 +162,7 @@ public:
   if(id==Close){GeDialog::Close();return true;}
   if(id==ReportToggle){_reportOpen=!_reportOpen;Toggle(ReportBody,ReportToggle,_reportOpen,"Report"_s);return true;}
   if(id==AdvancedToggle){_advanced=!_advanced;Toggle(AdvancedBody,AdvancedToggle,_advanced,"Advanced"_s);return true;}
-  if(id==Family || id==Scope || id==Mode || id==ColorPolicy || id==Strict || id==TextureNames || id==ApplyGuessed || id==RereadSource || id==LightTags || id==CameraTags || id==SwitchRenderer || id==ObjectTags || id==RenderMode)
+  if(id==Family || id==Scope || id==Mode || id==ColorPolicy || id==Strict || id==TextureNames || id==ApplyGuessed || id==RereadSource || id==LightTags || id==CameraTags || id==SwitchRenderer || id==ObjectTags || id==DisplacementTags || id==RenderMode)
   {if(id==Family)ResultLabels();RefreshOptions();InvalidateReport();return true;}
   if(id!=Analyze && id!=Run)return true;
   if(!GeIsMainThreadAndNoDrawThread())return true;
@@ -181,7 +183,7 @@ public:
   if(checkedRenderMode!=0 && checkedRenderMode!=1){SetString(LiveStatus,"Choose a valid Render Settings mode."_s);return true;}
   options.standard=family==0;options.all=scope==1;options.colorPolicy=TextureColorPolicy(policy);
   GetBool(Strict,options.strict);GetBool(TextureNames,options.textureNames);GetBool(ApplyGuessed,options.applyGuessed);GetBool(RereadSource,options.rereadSource);
-  GetBool(LightTags,options.lightTags);GetBool(CameraTags,options.cameraTags);GetBool(SwitchRenderer,options.switchRenderer);GetBool(ObjectTags,options.objectTags);Int32 renderMode=1;GetInt32(RenderMode,renderMode);options.copyRenderSettings=renderMode==1;
+  GetBool(LightTags,options.lightTags);GetBool(CameraTags,options.cameraTags);GetBool(SwitchRenderer,options.switchRenderer);GetBool(ObjectTags,options.objectTags);GetBool(DisplacementTags,options.displacementTags);Int32 renderMode=1;GetInt32(RenderMode,renderMode);options.copyRenderSettings=renderMode==1;
   options.rereadSource=options.rereadSource && options.action!=Action::AddSpace;options.applyGuessed=options.textureNames && options.applyGuessed;
   if(!_reportOpen){_reportOpen=true;Toggle(ReportBody,ReportToggle,true,"Report"_s);}
   Busy(true);finally {Busy(false);};

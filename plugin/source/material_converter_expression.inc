@@ -24,6 +24,22 @@ static maxon::Result<maxon::GraphNode> ExpressionOutput(const maxon::nodes::Node
   Set(node,"multiplier",maxon::Color(1)) iferr_return;Set(node,"offset",maxon::Color(0)) iferr_return;
   return node.GetOutputs().FindChild(maxon::Id("color"));
  }
+ if(e.kind==10)
+ {
+  const auto node=Add(graph,"org.cinecycles.node.triplanar","Triplanar") iferr_return;
+  Set(node,"same_image",e.tri.same) iferr_return;
+  Set(node,"blend_amount",e.tri.blend) iferr_return;Set(node,"blend_curve",e.tri.curve) iferr_return;
+  Set(node,"world_space_unit",e.tri.unit) iferr_return;
+  Set(node,"scale",e.tri.scale) iferr_return;Set(node,"offset",e.tri.offset) iferr_return;Set(node,"rotation",e.tri.rotation) iferr_return;
+  Option(node,"projection_space",e.tri.space==0?"world":"object") iferr_return;
+  const char *ports[]={"image_x","image_y","image_z"};const Int inputs[]={e.a,e.b,e.mask};
+  for(Int axis=0;axis<(e.tri.same?1:3);++axis)
+  {
+   const auto source=ExpressionOutput(graph,plan,inputs[axis],images,outputs,depth+1) iferr_return;
+   if(source.IsValid()){Connect(source,node,ports[axis]) iferr_return;}
+  }
+  return node.GetOutputs().FindChild(maxon::Id("color"));
+ }
  const auto a=ExpressionOutput(graph,plan,e.a,images,outputs,depth+1) iferr_return;
  if(!a.IsValid()) return maxon::GraphNode();
  if(e.kind==4)

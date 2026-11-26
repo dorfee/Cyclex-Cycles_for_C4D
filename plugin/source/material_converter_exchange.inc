@@ -25,7 +25,9 @@ struct Field
  Float normalStrength = 1;
  Int expression=-1;
 };
-struct Expression { Int kind=0,a=-1,b=-1,mask=-1; Field image;Vector value=Vector(0),multiplier=Vector(1);Float factor=1; String label; };
+// Triplanar (kind 10): a/b/mask are the X/Y/Z inputs (only a when same). Units/space as the Cyclex node.
+struct TriplanarSettings { Bool same=true; Float blend=.1,curve=2,unit=1; Vector scale=Vector(.01),offset=Vector(0),rotation=Vector(0); Int space=1; };
+struct Expression { Int kind=0,a=-1,b=-1,mask=-1; Field image;Vector value=Vector(0),multiplier=Vector(1);Float factor=1; String label; TriplanarSettings tri; };
 struct RetainedBranch { Int expression=-1; String path; };
 struct ReaderNotice { Bool warning=false;Int32 layer=0,parameter=0;String path,text; };
 struct SourceImage
@@ -51,6 +53,9 @@ struct Plan
  // Subsurface radius is a vector port (per-channel mean free path); not a Field.
  Vector subsurfaceRadius = Vector(1);
  Bool subsurfaceRadiusSet = false;
+ // Height displacement: expression -> Displacement(height, midlevel, scale cm), method Both.
+ Int displacement = -1;
+ Float displacementScale = 0, displacementMidlevel = 0;
  maxon::BaseArray<Int32> nativeImageSlots;
  Bool supported = false, inserted = false, sourceEdited = false, imagesOnly = false, textureSet = false, applyTextureSet = false;
 };
@@ -412,6 +417,7 @@ static maxon::Result<void> NormalizeMaterial(Plan& p)
  }
  Bool used[256]{};
  for(const auto& f:p.fields)if(f.expression>=0 && f.expression<256)used[f.expression]=true;
+ if(p.displacement>=0 && p.displacement<256)used[p.displacement]=true;
  for(Int pass=0;pass<p.expressions.GetCount();++pass)for(Int i=0;i<p.expressions.GetCount();++i)if(used[i])for(Int child:{p.expressions[i].a,p.expressions[i].b,p.expressions[i].mask})if(child>=0 && child<256)used[child]=true;
  for(Int i=0;i<p.expressions.GetCount();++i){ if(used[i] && p.expressions[i].kind==1)
  {++p.imageCount;RememberImage(p,p.expressions[i].image.image,String("Connected expression / ")+String(p.expressions[i].image.port)) iferr_return;} }
@@ -439,7 +445,7 @@ static maxon::Result<void> ReadMaterial(Plan& p)
   const Bool direct=AuditRsGraph(p) iferr_return;
   if(!direct)
   {
-   p.fields.Reset();p.expressions.Reset();p.retainedBranches.Reset();ReadExchange(p) iferr_return;
+   p.fields.Reset();p.expressions.Reset();p.retainedBranches.Reset();p.displacement=-1;ReadExchange(p) iferr_return;
   }
  }
  else {ReadExchange(p) iferr_return;} }

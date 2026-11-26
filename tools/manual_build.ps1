@@ -166,8 +166,28 @@ function Find-CinemaPrefs {
 function Install-Cyclex([string]$Source) {
     Require-File (Join-Path $Source 'Cyclex.xdl64')
     Require-File (Join-Path $Source 'worker\cyclex_worker.exe')
-    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        ($_.ProcessName -eq 'Cinema 4D' -and $_.Path -and $_.Path -match 'Cinema 4D 2027') -or $_.ProcessName -eq 'cyclex_worker' })
+    $findRunning = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        ($_.ProcessName -eq 'Cinema 4D' -and $_.Path -and $_.Path -match 'Cinema 4D 2027') -or $_.ProcessName -eq 'cyclex_worker' }) }
+    $running = @(& $findRunning)
+    if ($running.Count) {
+        # Windowless Cinema 2027 (a hung leftover) and workers are killed silently. A Cinema
+        # with a window may hold unsaved work, so it is killed only after an explicit Y.
+        $windowed = @($running | Where-Object { $_.ProcessName -eq 'Cinema 4D' -and $_.MainWindowHandle -ne [IntPtr]::Zero })
+        $kill = $true
+        if ($windowed.Count) {
+            foreach ($p in $windowed) { Write-Host "Running: PID $($p.Id) '$($p.MainWindowTitle)'" -ForegroundColor Yellow }
+            $answer = Read-Host 'Kill Cinema 4D 2027 now? Unsaved changes are lost [y/N]'
+            $kill = $answer -match '^(y|yes)$'
+        }
+        if ($kill) {
+            foreach ($p in $running) {
+                Write-Host "Killing $($p.ProcessName) PID $($p.Id)"
+                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            }
+            foreach ($p in $running) { try { $p.WaitForExit(15000) | Out-Null } catch {} }
+            $running = @(& $findRunning)
+        }
+    }
     if ($running.Count) {
         Write-Host "`nNOT INSTALLED: Cinema 4D 2027 (or cyclex_worker) is running and locks the plugin files." -ForegroundColor Yellow
         Write-Host 'Close Cinema 4D 2027, then run INSTALL_LATEST.bat.' -ForegroundColor Yellow
@@ -266,12 +286,14 @@ try {
         $cyclesHead = Assert-CyclesPin $cycles $pin.Groups[1].Value
         # V2 volume grids (VolumeDesc=1) need Cycles with OpenVDB + NanoVDB. An older cache is
         # switched once here, before configuration hashes; this rebuilds Cycles and its kernels.
-        $vdbOn = (Read-CacheValue $workerCache 'WITH_CYCLES_OPENVDB') -eq 'ON' -and (Read-CacheValue $workerCache 'WITH_CYCLES_NANOVDB') -eq 'ON'
-        if (!$vdbOn -and $CheckOnly) { Write-Host 'Worker cache has OpenVDB/NanoVDB OFF; a real build reconfigures it ON (long Cycles/kernel rebuild).' -ForegroundColor Yellow }
+        # G3b Catmull-Clark subdivision needs OpenSubdiv (static osdCPU, pinned deps) in the same pass.
+        $vdbOn = (Read-CacheValue $workerCache 'WITH_CYCLES_OPENVDB') -eq 'ON' -and (Read-CacheValue $workerCache 'WITH_CYCLES_NANOVDB') -eq 'ON' -and
+            (Read-CacheValue $workerCache 'WITH_CYCLES_OPENSUBDIV') -eq 'ON'
+        if (!$vdbOn -and $CheckOnly) { Write-Host 'Worker cache has OpenVDB/NanoVDB/OpenSubdiv OFF; a real build reconfigures it ON (long Cycles/kernel rebuild).' -ForegroundColor Yellow }
         elseif (!$vdbOn) {
-            Write-Host 'Reconfiguring Cycles worker cache with OpenVDB/NanoVDB ON (V2 volumes)...'
-            & $cmake -S $cycles -B $workerBuild "-DCMAKE_PROJECT_Cycles_INCLUDE=$hook" -DWITH_CYCLES_OPENVDB=ON -DWITH_CYCLES_NANOVDB=ON | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'Cycles reconfigure with OpenVDB/NanoVDB failed.' }
+            Write-Host 'Reconfiguring Cycles worker cache with OpenVDB/NanoVDB/OpenSubdiv ON (V2 volumes, G3b subdivision)...'
+            & $cmake -S $cycles -B $workerBuild "-DCMAKE_PROJECT_Cycles_INCLUDE=$hook" -DWITH_CYCLES_OPENVDB=ON -DWITH_CYCLES_NANOVDB=ON -DWITH_CYCLES_OPENSUBDIV=ON | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Cycles reconfigure with OpenVDB/NanoVDB/OpenSubdiv failed.' }
         }
         $checkedBuilds += $workerCache
         $configurationFiles += $hook

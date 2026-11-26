@@ -72,6 +72,24 @@ struct Portable
   if(e.kind==1) return Image(e.image);
   if(e.kind==3)
   { const UInt32 id=graph.AddNode(delta::material::Color) iferr_return;graph.VectorValue(id,1,e.value,delta::material::Color3) iferr_return;return GraphCapture::Spec{id,0}; }
+  if(e.kind==10)
+  {
+   UInt32 positionMap=0,normalMap=0;
+   return graph.TriplanarCore(e.tri.blend,e.tri.curve,e.tri.unit,e.tri.scale,e.tri.offset,e.tri.rotation,UInt32(e.tri.space),nullptr,true,positionMap,normalMap,
+    [&](UInt32 axis)->maxon::Result<GraphCapture::Spec>
+    {
+     iferr_scope;
+     const Int child=(e.tri.same || axis==0)?e.a:(axis==1?e.b:e.mask);
+     if(child<0)
+     {const UInt32 id=graph.AddNode(delta::material::Color) iferr_return;graph.VectorValue(id,1,Vector(.8),delta::material::Color3) iferr_return;return GraphCapture::Spec{id,0};}
+     // Every axis samples with its own coordinates: build the input without the shared cache.
+     maxon::BaseArray<GraphCapture::Spec> saved;saved.CopyFrom(expressionOutputs) iferr_return;
+     for(auto& output:expressionOutputs)output=GraphCapture::Spec{};
+     const auto color=Expr(child,depth+1) iferr_return;
+     expressionOutputs.CopyFrom(saved) iferr_return;
+     return color;
+    });
+  }
   const auto a=Expr(e.a,depth+1) iferr_return;
   if(graph.result.pendingImages || !a.id) return GraphCapture::Spec{};
   if(e.kind==4)
@@ -174,7 +192,25 @@ struct Portable
   }
   if(bump) {if(normal.id){ graph.LinkTo(normal.id,0,bump,6) iferr_return; }normal={bump,0};}
   if(normal.id){ graph.LinkTo(normal.id,0,surface,10) iferr_return; }
-  return graph.Finish(surface);
+  UInt32 displacementOutput=0;
+  if(plan.displacement>=0)
+  {
+   namespace m=delta::material;
+   const auto height=Expr(plan.displacement) iferr_return;
+   if(graph.result.pendingImages) return maxon::OK;
+   if(height.id)
+   {
+    const UInt32 node=graph.AddNode(m::Displacement) iferr_return;
+    graph.Scalar(node,1,0) iferr_return;graph.Scalar(node,2,plan.displacementMidlevel) iferr_return;
+    graph.Scalar(node,3,plan.displacementScale*GraphCapture::kDisplacementUnit) iferr_return;
+    graph.VectorValue(node,4,Vector(0)) iferr_return;graph.Word(node,5,0) iferr_return;
+    graph.LinkTo(height.id,height.type,node,1) iferr_return;
+    displacementOutput=graph.AddNode(m::DisplacementOutput) iferr_return;
+    graph.VectorValue(displacementOutput,1,Vector(0)) iferr_return;graph.Word(displacementOutput,2,2) iferr_return; // Both
+    graph.LinkTo(node,0,displacementOutput,1) iferr_return;
+   }
+  }
+  return graph.Finish(surface,displacementOutput);
  }
 };
 }
@@ -189,7 +225,7 @@ maxon::Result<Bool> ReadForeignMaterialGraph(BaseMaterial *source,BaseDocument *
  {
   if(err.IsInstanceOf<maxon::OutOfMemoryError>()) return err;
   if(!err.IsInstanceOf<maxon::IllegalArgumentError>() && !err.IsInstanceOf<maxon::IllegalStateError>()) return err;
-  p.fields.Reset();p.expressions.Reset();p.retainedBranches.Reset();convert::DefaultFields(p) iferr_return;p.supported=true;
+  p.fields.Reset();p.expressions.Reset();p.retainedBranches.Reset();p.displacement=-1;convert::DefaultFields(p) iferr_return;p.supported=true;
   convert::Issue(p,String("Source reader approximation: ")+String(err.ToString()));
  }
  if(!p.supported) return false;
@@ -208,6 +244,7 @@ maxon::Result<Bool> ReadForeignMaterialGraph(BaseMaterial *source,BaseDocument *
  // Identify only reachable expression images. Discarded Fusion branches stay inventory-only.
  Bool usedExpressions[256]{};
  for(const auto& field:p.fields)if(field.expression>=0 && field.expression<256)usedExpressions[field.expression]=true;
+ if(p.displacement>=0 && p.displacement<256)usedExpressions[p.displacement]=true;
  for(Int pass=0;pass<p.expressions.GetCount();++pass)
   for(Int i=0;i<p.expressions.GetCount();++i)if(usedExpressions[i])
    for(Int child:{p.expressions[i].a,p.expressions[i].b,p.expressions[i].mask})if(child>=0 && child<256)usedExpressions[child]=true;

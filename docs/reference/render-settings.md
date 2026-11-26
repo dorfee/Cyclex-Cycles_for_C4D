@@ -64,6 +64,9 @@
 | VolumeMaxSteps | 1024 | 2..65536 | Integrator.volume_max_steps | no |
 | VolumeBiased | 0 | 0..1 | Integrator.volume_ray_marching (Biased) | no |
 | UseDefaultLight | 1 | 0..1 | plugin only (не Cycles): OFF снимает камерный default light (worker light id 1, Present=0); в worker не передаётся как параметр Cycles | no |
+| DicingRate | 1 (IPR 8) | 0.1..1000 | Mesh.subd_dicing_rate = rate × Object Tag Dicing Scale (Pixel space); IPR-only поле | no |
+| OffscreenDicing | 4 | 1..1000 | Camera.offscreen_dicing_scale (камера и dicing camera) | no |
+| MaxSubdivisions | 12 | 0..16 | Mesh.subd_max_level | no |
 
 Samples default is IPR 1024 / Final 4096 for new documents. Denoise device changes can recreate Session.
 

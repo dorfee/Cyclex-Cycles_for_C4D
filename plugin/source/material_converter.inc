@@ -172,6 +172,23 @@ static maxon::Result<void> Fill(BaseMaterial *material, const Plan& plan, Bool s
   }
   if (normalOutput.IsValid()) { Connect(normalOutput,surface,"normal") iferr_return; }
   if (plan.subsurfaceRadiusSet) { Set(surface,"subsurface_radius",plan.subsurfaceRadius) iferr_return; }
+  if (plan.displacement>=0)
+  {
+   const auto height=ExpressionOutput(graph,plan,plan.displacement,images,expressionOutputs) iferr_return;
+   maxon::GraphNode output;
+   maxon::GraphModelHelper::FindNodesByAssetId(graph,maxon::Id("org.cinecycles.node.material_output"),true,
+    [&](const maxon::GraphNode& node)->Bool {output=node;return false;}) iferr_return;
+   if (height.IsValid() && output.IsValid())
+   {
+    const auto displacement=Add(graph,"org.cinecycles.node.displacement","Displacement") iferr_return;
+    Set(displacement,"scale",plan.displacementScale) iferr_return;
+    Set(displacement,"midlevel",plan.displacementMidlevel) iferr_return;
+    Connect(height,displacement,"height") iferr_return;
+    const auto vector=displacement.GetOutputs().FindChild(maxon::Id("displacement")) iferr_return;
+    Connect(vector,output,"displacement") iferr_return;
+    Option(output,"displacement_method","both") iferr_return;
+   }
+  }
   // Preserve ambiguous/discarded source chains as connected recovery islands.
   // They are deliberately not attached to a guessed Surface input. Portable
   // starts only from plan.fields, so these images never enter the worker.
@@ -228,6 +245,7 @@ struct Options
 {
  Bool standard=true,all=true,strict=false,textureNames=true,applyGuessed=true,rereadSource=false;
  Bool lightTags=true,cameraTags=true,switchRenderer=true,objectTags=false,copyRenderSettings=true;
+ Bool displacementTags=true; // Subdivide objects that use a converted material with displacement.
  Action action=Action::AddSpace;
  TextureColorPolicy colorPolicy=TextureColorPolicy::Auto;
 };
@@ -258,7 +276,7 @@ struct SceneTagPlan
  BaseObject *host=nullptr;
  BaseTag *rsSource=nullptr,*prepared=nullptr;
  Int32 type=0;
- Bool inserted=false;
+ Bool inserted=false,subdivide=false;
 };
 struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0; };
 static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
@@ -295,6 +313,45 @@ static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& opt
    }
   }
   GatherSceneTags(object->GetDown(),options,tags,counts,report,depth+1) iferr_return;
+ }
+ return maxon::OK;
+}
+// True displacement needs Cycles subdivision on the object. For each authored object whose
+// Material Tag uses a converted material with displacement: add a Cyclex Object tag with
+// Linear subdivision (pixel dicing), or enable Linear on an existing tag whose subdivision is
+// None. Linear keeps the authored shape (RS Smooth Subdivision is off by default as well).
+static maxon::Result<void> GatherDisplacementTags(BaseObject *object,const maxon::BaseArray<Plan>& plans,
+ maxon::BaseArray<SceneTagPlan>& tags,maxon::BaseArray<BaseTag*>& existing,Int& added,String& report,UInt32 depth=0)
+{
+ iferr_scope;
+ if(depth>1024)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Object hierarchy too deep for displacement tags."_s);
+ for(;object;object=object->GetNext())
+ {
+  Bool displaced=false;
+  for(BaseTag *tag=object->GetFirstTag();tag && !displaced;tag=tag->GetNext())
+  {
+   if(!tag->IsInstanceOf(Ttexture))continue;
+   const BaseMaterial *material=static_cast<TextureTag*>(tag)->GetMaterial();
+   for(const auto& plan:plans)if(plan.supported && plan.displacement>=0 && plan.source==material){displaced=true;break;}
+  }
+  if(displaced && !object->IsInstanceOf(Ocamera) && !IsSceneLight(object))
+  {
+   BaseTag *current=object->GetTag(kCinecyclesObjectTagId);
+   SceneTagPlan *pending=nullptr;
+   for(auto& plan:tags)if(plan.host==object && plan.type==kCinecyclesObjectTagId){pending=&plan;break;}
+   if(current)
+   {
+    if(current->GetDataInstanceRef().GetInt32(CC_OBJECT_SUBD_TYPE,CC_OBJECT_SUBD_TYPE_NONE)==CC_OBJECT_SUBD_TYPE_NONE)
+    {existing.Append(current) iferr_return;report+=object->GetName()+String(" [DISPLACEMENT] existing Cyclex Object tag: Subdivision None -> Linear.\n");}
+   }
+   else if(pending){pending->subdivide=true;report+=object->GetName()+String(" [DISPLACEMENT] mapped RS Object tag keeps its tessellation, else Linear.\n");}
+   else
+   {
+    auto& plan=tags.Append() iferr_return;plan.host=object;plan.type=kCinecyclesObjectTagId;plan.subdivide=true;++added;
+    report+=object->GetName()+String(" [DISPLACEMENT] new Cyclex Object tag, Subdivision Linear, pixel dicing 1.\n");
+   }
+  }
+  GatherDisplacementTags(object->GetDown(),plans,tags,existing,added,report,depth+1) iferr_return;
  }
  return maxon::OK;
 }
@@ -341,7 +398,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
  if(materialsChosen && !g_spaceReady) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,
      String("Cyclex node space initialization failed at ")+String(g_spaceInitStep)+String(": ")+String(g_spaceInitError)+
      String(". Check the installed res/nodes database; source materials and assignments were not changed."));
- report="Cyclex Scene Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. Volume/Displacement/AOVs and animation are not transferred; Take/XRef overrides are not rewritten.\n"_s;
+ report="Cyclex Scene Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. RS height displacement is transferred (method Both); Volume/AOVs and animation are not; Take/XRef overrides are not rewritten.\n"_s;
  report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender names)")+
   String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action,options.standard)+
   String(" strict=")+String::IntToString(options.strict?1:0)+String(" filename_guess=")+String::IntToString(options.textureNames?1:0)+
@@ -453,16 +510,30 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
   plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender names)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
+ maxon::BaseArray<BaseTag*> subdivideExisting;Int displacementTags=0;
+ if(options.displacementTags)
+ {
+  GatherDisplacementTags(doc->GetFirstObject(),plans,sceneTags,subdivideExisting,displacementTags,report) iferr_return;
+  report+=String("Displacement objects: new Cyclex Object tags=")+String::IntToString(displacementTags)+
+   String("; existing tags switched to Linear=")+String::IntToString(subdivideExisting.GetCount())+
+   String(". Detail: Cyclex Object > Subdivision > Dicing Scale (px, smaller = finer); limits in Render Settings > Performance.\n");
+ }
  result.summary+=String("Ready materials: ")+String::IntToString(ready)+String("; skipped: ")+String::IntToString(skipped)+
   String("\nMissing Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; Light/Camera Override groups OFF.\nRS Object tags ready: ")+String::IntToString(sceneTagCounts.objectReady)+String("\n");
- if (!apply || (!ready && sceneTags.IsEmpty() && !rendererWork))
+ if (!apply || (!ready && sceneTags.IsEmpty() && subdivideExisting.IsEmpty() && !rendererWork))
  {report+=String("Ready materials: ")+String::IntToString(ready)+String("; ready new tags: ")+String::IntToString(sceneTags.GetCount())+
    String("; skipped materials: ")+String::IntToString(skipped)+String("; scene unchanged.\n");return maxon::OK;}
  for(auto& plan:sceneTags)
  {
   if(!plan.prepared)plan.prepared=BaseTag::Alloc(plan.type); // RS imports were prepared during Analyze-compatible preflight.
   if(!plan.prepared)return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+  if(plan.subdivide)
+  {
+   auto& data=plan.prepared->GetDataInstanceRef();
+   if(data.GetInt32(CC_OBJECT_SUBD_TYPE,CC_OBJECT_SUBD_TYPE_NONE)==CC_OBJECT_SUBD_TYPE_NONE)
+    data.SetInt32(CC_OBJECT_SUBD_TYPE,CC_OBJECT_SUBD_TYPE_LINEAR);
+  }
  }
  if(createSettings)
  {
@@ -518,6 +589,12 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
   {
    if (!doc->AddUndo(UNDOTYPE::CHANGE,item.tag)) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
    ++undoCount;item.tag->SetMaterial(item.replacement);item.tag->Message(MSG_UPDATE);
+  }
+  for(BaseTag *tag:subdivideExisting)
+  {
+   if(!doc->AddUndo(UNDOTYPE::CHANGE_SMALL,tag))return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+   ++undoCount;changed=true;
+   tag->GetDataInstanceRef().SetInt32(CC_OBJECT_SUBD_TYPE,CC_OBJECT_SUBD_TYPE_LINEAR);tag->Message(MSG_UPDATE);
   }
   for(auto& plan:sceneTags)
   {

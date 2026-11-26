@@ -232,15 +232,53 @@ Easing, Diagonal, Spherical, Quadratic Sphere, Radial (wire Word 0..6 в пор�
 Blender, worker отображает в enum Cycles), выходы Color/Fac (saturate). Тип
 GradientTexture=30 требует MaterialNodes=2.
 
-Bump displacement (N6): Material Output имеет `displacement` (height),
-`displacement_midlevel` (0.5) и `displacement_scale` (0.1). Только при подключённом
-height capture добавляет native DisplacementNode (Displacement=31, object space) —
-второй корень графа: ValidGraph допускает один такой нод, его выход ничему не
-подключается, worker связывает его с output Displacement; метод Shader по
-умолчанию Bump. True displacement/subdivision — ROADMAP.
+Displacement (G3/G3b, MaterialNodes=12, source only 2026-11-26). Как в Blender:
+Material Output `displacement` — векторный вход, `displacement_method` Bump/True/Both
+(ccl::Shader displacement_method). Ноды категории Vector:
+- **Displacement [Cyclex]** (`org.cinecycles.node.displacement`, wire Displacement=31):
+  Height, Midlevel (0.5), Scale, Normal (не подключён — нормаль шейдинга), Space
+  Object/World → native DisplacementNode, выход `displacement`;
+- **Vector Displacement [Cyclex]** (`org.cinecycles.node.vector_displacement`,
+  VectorDisplacement=60): Vector (цветовой сокет Cycles, данные — роль data, без
+  цветового преобразования), Midlevel (0), Scale, Space Tangent/Object/World → native
+  VectorDisplacementNode; Tangent берёт касательные UV по умолчанию (первый UVW).
+Scale задаётся в сантиметрах C4D (по умолчанию 10 см) и переводится в метры worker
+(×0.01, как Bump Distance); подключённый к Scale сигнал не пересчитывается.
+Корень DisplacementOutput=61 (VectorMath ADD, Vector1 → output Displacement) несёт
+слово метода: ValidGraph допускает один такой нод, он ничему не подаётся. Высота
+(value/colour), подключённая прямо в Material Output, получает Displacement по
+умолчанию (Midlevel 0.5, Scale 10 см). Порты Material Output
+`displacement_midlevel`/`displacement_scale` удалены (`tools/nodes_displacement.py`).
+True/Both двигают вершины: плотность — меш C4D или адаптивное подразбиение Cycles
+(Object Tag → Subdivision, см. geometry.md «Subdivision»).
+
+Wireframe (MaterialNodes=13, source only 2026-11-26). **Wireframe [Cyclex]**
+(`org.cinecycles.node.wireframe`, категория Input, wire Wireframe=62) → native
+WireframeNode: Size (см C4D → метры worker ×0.01; с Pixel Size — пиксели без
+пересчёта), Pixel Size (слово `use_pixel_size`), выход `factor` = Fac. На адаптивно
+подразбитом меше показывает треугольники после dicing. Ресурсы — `tools/nodes_wireframe.py`.
+
+MaterialNodes=13 (source only 2026-11-26, не собрано). Новые wire-типы 63..75:
+HueSaturation, BrightContrast, GammaNode, InvertNode, MapRange, ClampNode, SeparateColor,
+CombineColor, AmbientOcclusion, Bevel, DiffuseBsdf, GlossyBsdf, Holdout → native
+HSVNode, BrightContrastNode, GammaNode, InvertNode, MapRangeNode, ClampNode,
+SeparateColorNode, CombineColorNode, AmbientOcclusionNode, BevelNode, DiffuseBsdfNode,
+GlossyBsdfNode, HoldoutNode. UI-ноды для существующих wire-типов MaterialNodes=10:
+Texture Coordinate, Separate/Combine XYZ, Vector Transform, Mapping (Vector не
+подключён — UV тега, как у процедурных текстур); UV Map (UvMap, имя тега UVW, пусто —
+UV назначения Material Tag); Emission и Add Shader (исходные типы Emission/AddClosure,
+Add Shader требует оба входа). Выходы, совпадающие по id со входом, названы
+`out_color` (HSV, Bright/Contrast, Gamma, Invert, AO), `out_vector` (Vector Transform,
+Mapping), `out_normal` (Bevel); Map Range/Clamp — `result`.
+Единицы: AO Distance и Bevel Radius — сантиметры C4D → метры worker ×0.01; Mapping
+Rotation — градусы → радианы; Mapping Location и Texture Coordinate Object/Generated —
+метры worker (1 = 100 см). Категории: Input (Texture Coordinate, UV Map, AO, Bevel,
+Wireframe), Color (HSV, Bright/Contrast, Gamma, Invert, Separate/Combine Color), Vector
+(Map Range, Clamp, Separate/Combine XYZ, Vector Transform, Mapping), Shader (Diffuse,
+Glossy, Emission, Add Shader, Holdout). Ресурсы — `tools/nodes_batch13.py`.
 
 Capability: worker сообщает `MaterialNodes=2`; клиент сравнивает уровень графа
-(RequiredNodesLevel: 1 — прежние новые ноды, 2 — Gradient/Displacement) с уровнем
+(RequiredNodesLevel: 1 — прежние новые ноды, 2 — Gradient, 12 — Displacement/Vector Displacement/DisplacementOutput) с уровнем
 worker и отклоняет граф до вычислений адресной ошибкой.
 
 Native viewport умеет Ramp через owned table и прежний image/provider путь, а

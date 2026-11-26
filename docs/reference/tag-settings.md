@@ -71,8 +71,9 @@ Working inherited groups: six ray categories, Matte/Holdout, both shadow
 terminator offsets, pass ID, Exclusion; local Particle Group mode/radius controls
 remain unchanged. OFF values now display the inherited state; first activation
 of a new tag copies the inherited group. Old authored tag values are retained.
-Motion/deformation blur, shadow catcher, subdivision/displacement, light linking
-and unfinished particle prototype modes retain explicit [X] disabled controls.
+Motion/deformation blur, shadow catcher, light linking and unfinished particle
+prototype modes retain explicit [X] disabled controls. Subdivision (G3b, IDs
+3300–3307, source only) is a local, non-inherited group: see geometry.md.
 
 ## Icons
 

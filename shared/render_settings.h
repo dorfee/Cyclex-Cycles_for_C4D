@@ -16,7 +16,7 @@ constexpr unsigned kDepthFeature=1u<<16;
 constexpr unsigned long long kMaxFrameBytes=4ull<<30;
 constexpr unsigned kSettingsField=2, kJobField=3, kIprPassesField=4, kVersion=1; // kIprPassesField: 8-byte AOV mask (U64 LE) for the persistent IPR session
 static_assert(sizeof(float)==4&&sizeof(unsigned)==4&&sizeof(delta::U64)==8,"Render wire requires 32-bit floats/words and 64-bit IDs");
-enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, CurveSubdivisions, VolumeBounce, VolumeStepRate, VolumeMaxSteps, VolumeBiased, UseDefaultLight, MotionBlur, MotionPosition, ShutterTime, MotionSteps, DeformationBlur, CameraBlur, RollingShutter, RollingDuration, Count };
+enum Field : unsigned { Samples, Adaptive, Noise, MinSamples, TimeLimit, Seed, AnimatedSeed, Pattern, Scrambling, Subset, SubsetOffset, SubsetLength, MinBounce, TransparentMin, MaxBounce, DiffuseBounce, GlossyBounce, TransmissionBounce, TransparentBounce, ClampDirect, ClampIndirect, FilterGlossy, ReflectCaustics, RefractCaustics, LightTree, LightThreshold, Direct, Indirect, Diffuse, Glossy, Transmission, Emission, AoBounces, AoFactor, AoDistance, AoAdditive, Denoise, DenoiseStart, DenoiseInputs, Exposure, Filter, FilterWidth, Transparent, TransparentGlass, TransparentRoughness, Threads, AutoTile, TileSize, TextureResolution, TextureLimit, TextureCache, SpatialSplit, CompactBvh, UnalignedBvh, CurveSubdivisions, VolumeBounce, VolumeStepRate, VolumeMaxSteps, VolumeBiased, UseDefaultLight, MotionBlur, MotionPosition, ShutterTime, MotionSteps, DeformationBlur, CameraBlur, RollingShutter, RollingDuration, DicingRate, OffscreenDicing, MaxSubdivisions, Count };
 enum ValueType { B, I, F };
 struct Definition {ValueType type; float initial, minimum, maximum; const char* name; const char* group;};
 inline constexpr Definition definitions[Count]={
@@ -88,6 +88,10 @@ inline constexpr Definition definitions[Count]={
 {B,1.0f,0.0f,1.0f,"Camera Motion Blur","Motion Blur"},
 {I,0.0f,0.0f,1.0f,"Rolling Shutter","Motion Blur"},
 {F,0.1f,0.0f,1.0f,"Rolling Shutter Duration","Motion Blur"},
+// G3b adaptive subdivision (Blender Render Properties > Subdivision); IPR keeps its own Dicing Rate.
+{F,1.0f,0.1f,1000.0f,"Dicing Rate (pixels)","Subdivision"},
+{F,4.0f,1.0f,1000.0f,"Offscreen Dicing Scale","Subdivision"},
+{I,12.0f,0.0f,16.0f,"Max Subdivisions","Subdivision"},
 };
 constexpr unsigned kBytes=12+4*Count;
 struct Settings {float values[Count]{}; Settings(){for(unsigned i=0;i<Count;++i)values[i]=definitions[i].initial;} float f(Field k) const{return values[k];} int i(Field k) const{return int(values[k]);} bool b(Field k) const{return values[k]!=0;} };

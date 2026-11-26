@@ -1,5 +1,88 @@
 # Текущее состояние — 2026-11-11
 
+## Конвертер RS: группы, Triplanar, Displacement, Invert/Range — 2026-11-26, только исходники, не собрано
+- Повод: ассеты Maxon (Untitled 2: Soap, Sandstonewall) — ноды в группах
+  `triplanar mix 2.2`/`settings`; ридер не входил в группы → `ambiguous/no linked input`,
+  base_color константа, картинки висят отдельно.
+- `material_reader_rs.inc`: `RsResolve/RsSource` проходят выход группы → нода внутри,
+  вход группы → нода снаружи, `net.maxon.node.type`/`reroute` насквозь; несоединённый
+  вход группы = её значение (`RsConstant`). `RsNumber` сворачивает константные
+  div/mul/add/sub/inv/range (Scale = 1/Size, радианы → градусы в группе settings).
+- Новые ноды: `rscolormix` (Mix; 0/1 выбирает вход), `rsmathinv` (1−x),
+  `rsmathrange` (Multiply/Offset; clamp вне 0..1 — предупреждение), RS TriPlanar →
+  Cyclex Triplanar (expression kind 10: same/blend/curve/scale/offset/rotation,
+  World/Object; Reference → Object и явный World Space Unit — предупреждение).
+- RS Output.Displacement (Height Field) → Cyclex Displacement: remap свёрнут в
+  Midlevel/Scale, method Both; Vector-карта — предупреждение. Portable (IPR без
+  конвертации) строит то же: `TriplanarCore` вынесен из `VisitTriplanar`.
+- RS Object tag: Geometry override + Tessellation → Cyclex Subdivision (Smooth →
+  Catmull-Clark, Screen Space → pixel dicing = Min Edge Length, иначе object rate).
+- Сборка 1943 (установлена пользователем), Untitled 2 переконвертирован: группы,
+  Triplanar и Displacement (method Both) подключены. Aixterior Rock → маджента
+  `Material exceeds 255 translated nodes` (5 Triplanar × ~55 нод). Исправление
+  (не собрано): `TriplanarCore` переиспользует проекцию с одинаковыми настройками
+  (`GraphCapture::triplanarFrames`), каждая Triplanar добавляет лишь картинки осей и 2 Mix.
+  Soap: displacement 0.06 см на сфере R=100 см — визуально незаметен (так задано в ассете).
+  Агент через MCP: тестовая сфера с Subdivision + Displacement 20 см рендерится с рельефом.
+- Конвертер: галочка «Subdivide displacement objects» (Scene, по умолчанию ON). Объектам,
+  у которых Material Tag ссылается на сконвертированный материал с displacement:
+  новый Cyclex Object tag с Subdivision Linear (pixel dicing 1); существующий тег с
+  Subdivision None → Linear (в той же Undo); RS-тег с тесселяцией сохраняет свою.
+  Только исходники, не собрано.
+- Нода Wireframe [Cyclex] (Input, MaterialNodes=13, worker сообщает 13): native
+  WireframeNode, Size в см (или px), Pixel Size, выход Fac. Только исходники, не собрано.
+- Партия MaterialNodes=13 (только исходники, не собрано): HSV, Bright/Contrast, Gamma,
+  Invert, Map Range, Clamp, Separate/Combine Color, AO, Bevel, Diffuse, Glossy, Holdout
+  (wire 63..75) + UI-ноды для существующих типов: Texture Coordinate, Separate/Combine
+  XYZ, Vector Transform, Mapping, UV Map, Emission, Add Shader. Выходы с тем же id, что
+  и вход, названы `out_color`/`out_vector`/`out_normal`. JSON — `tools/nodes_batch13.py`
+  (Haiku), контракт — reference/materials.md; остальные ноды — TODO N14. Attribute /
+  Color Attribute отложены: плагин не экспортирует vertex color / vertex map.
+- Triplanar 1:1 с RS **не проверен**: RS в C4D 2027 не рендерит (лог: Maxon App
+  2024.1.1 < 2024.5, `No devices available`). Сцена сравнения:
+  `local/triplanar-compare/TriplanarCompare.c4d` (куб+сфера, `tri_uv.png`, CamA/CamB);
+  Cyclex-рендер CamA сделан агентом, RS — нет.
+
+## G3b: маджента на подразбиваемом меше с UV — 2026-11-26, только исходники, не собрано
+- Пользователь: `Sponge 1 Blue - 12 cm Disp 1 mm` на Extrude с Cyclex Object
+  (Subdivision Linear) — маджента. Журнал: `MissingUv`, `attribute_absent`,
+  при этом `attributes=[cinecycles_uv_0]`.
+- Причина: у подразбиваемого меша UV лежат в `subd_attributes`, а проверка
+  привязки (`delta_scene.h`) искала только в `mesh->attributes`.
+- Исправление: `HasUv` смотрит в оба набора. Подсказка Cyclex Object разбита на 3 строки.
+
+## Сборка local-20261126-170959-161 (All) — 2026-11-26, установлено агентом, не проверено
+- Включает фикс пустого генератора (ниже) и G3b. Прошлая сборка падала на LNK1107:
+  `opensubdiv/*.lib` были LFS-указателями; скачаны `git lfs pull`, `prepare_cycles.ps1`
+  теперь тянет `openvdb/**` и `opensubdiv/**`.
+
+## Final: пустой генератор вешал Preparing — 2026-11-26, собрано, не установлено
+- Наблюдение пользователя (Lines_0002.c4d): Final висит на Preparing ~120 с, затем
+  `render.capture_timeout`, `geometry=1 path=Connect.1`; IPR рендерит нормально.
+  Агент через MCP: `Connect.1` — Connect без детей, `GetCache()==None`.
+- Причина: в `CheckRoot` offline-генератор без кэша держал `waitingCache` бесконечно,
+  а render-копию между срезами захвата никто не пересчитывает — кэш не появится.
+- Исправление (`scene_incremental.inc`): в Final после 1 с без кэша объект считается
+  пустым, предупреждение `render.empty_generator`; IPR-путь (250 мс) без изменений.
+
+## Ноды смещения и адаптивное подразбиение Cycles (G3b, MaterialNodes=12) — 2026-11-26, только исходники, не собрано
+
+- Ноды категории Vector: Displacement [Cyclex] (Height, Midlevel, Scale см, Normal, Space Object/World) и
+  Vector Displacement [Cyclex] (Vector, Midlevel, Scale см, Space Tangent/Object/World) → native
+  `ccl::DisplacementNode`/`VectorDisplacementNode`. Material Output `displacement` стал векторным входом,
+  порты Midlevel/Scale удалены; метод Bump/True/Both остался на Material Output и уходит в корень
+  DisplacementOutput=61. Высота, подключённая прямо, получает Displacement по умолчанию. JSON нод —
+  `tools/nodes_displacement.py` (бэкап build/backups/displacement-nodes). Worker объявляет `MaterialNodes=12`.
+- Подразбиение: Object Tag → Subdivision (None/Simple/Catmull-Clark, Pixel/Object, Dicing Scale, Dicing Rate,
+  Boundary/UV Smooth); Render Settings → Performance → Subdivision (Dicing Rate Final 1 / IPR 8 px,
+  Offscreen Dicing Scale, Max Subdivisions). Wire Mesh field 7 (`shared/subdivision_wire.h`), worker
+  `subdivision_scene.inc` собирает subd faces Cycles из треугольников; dicing camera = камера рендера.
+  Подразбитый меш пересобирается при любом изменении своих входов и при правках материалов.
+- Скрипты сборки Windows включают `WITH_CYCLES_OPENSUBDIV=ON` (рабочий кэш worker переконфигурируется один
+  раз — долгая пересборка Cycles). macOS worker пока без OpenSubdiv.
+- Shared-тесты Displacement переписаны под DisplacementOutput, не запускались. Сборки, установки и проверки
+  в Cinema не было; Object Tag `[X] Subdivision / Displacement Override` убран.
+
 ## Процедурные текстуры Cycles (MaterialNodes=11) — 2026-11-25, только исходники, не собрано
 
 - Новые ноды категории Texture: Checker, Wave, Magic, Brick, White Noise, Gabor Texture [Cyclex]

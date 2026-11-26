@@ -46,6 +46,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  };
  for(Int32 i=0;i<kTabCount;++i)if(!addGroup(tabs[i],String(tabNames[i]),ConstDescIDLevel(0),true))return false;
  const auto tabFor=[](render::Field f)->Int32 {
+  if(f>=render::DicingRate)return 6; // Performance > Subdivision (Blender: Render Properties > Subdivision)
   if(f>=render::MotionBlur)return 4; // Motion Blur tab (Blender: Render Properties > Motion Blur)
   if(f>=render::VolumeBounce)return 1; // Light Paths > Volumes (Blender: Light Paths + Volumes panels)
   if(f<=render::SubsetLength)return 0;
@@ -69,7 +70,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(field==render::Denoise)label="Denoise (OpenImageDenoise)"_s; // same toggle; the macOS worker runs OIDN on Metal/CPU
 #endif
   BaseContainer p=GetCustomDataTypeDefault(type);p.SetString(DESC_NAME,label);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
-  if(d.type==render::F){p.SetFloat(DESC_MIN,d.minimum);p.SetFloat(DESC_MAX,d.maximum);p.SetFloat(DESC_STEP,.01);p.SetFloat(DESC_DEFAULT,d.initial);}
+  if(d.type==render::F){p.SetFloat(DESC_MIN,d.minimum);p.SetFloat(DESC_MAX,d.maximum);p.SetFloat(DESC_STEP,.01);p.SetFloat(DESC_DEFAULT,field==render::DicingRate&&ipr?8:d.initial);}
   else if(d.type==render::B)p.SetBool(DESC_DEFAULT,d.initial!=0);
   else{p.SetInt32(DESC_MIN,Int32(d.minimum));p.SetInt32(DESC_MAX,Int32(d.maximum));p.SetInt32(DESC_STEP,1);p.SetInt32(DESC_DEFAULT,field==render::Samples?(ipr?1024:4096):Int32(d.initial));}
   if(field==render::Pattern||field==render::Filter||field==render::DenoiseInputs||field==render::MotionPosition||field==render::RollingShutter){

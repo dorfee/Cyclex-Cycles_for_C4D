@@ -21,7 +21,6 @@ STRINGTABLE tccobject
  CC_OBJECT_TERMINATOR_SHADING "Shadow Terminator Shading Offset";
  CC_OBJECT_RESOURCE_OBJECT_CAUSTICS_CAST "[X] Cast Shadow Caustics: integrator settings pending";
  CC_OBJECT_RESOURCE_OBJECT_CAUSTICS_RECEIVE "[X] Receive Shadow Caustics: integrator settings pending";
- CC_OBJECT_RESOURCE_OBJECT_DISPLACEMENT "[X] Subdivision / Displacement Override";
  CC_OBJECT_GROUP_ID "Object ID";
  CC_OBJECT_OVERRIDE_ID "Override Object ID";
  CC_OBJECT_PASS_ID "Pass Index (Puzzle Matte ID)";
@@ -77,4 +76,27 @@ STRINGTABLE tccobject
  CC_OBJECT_VOLUME_PRECISION_HALF "Half (FP16)";
  CC_OBJECT_VOLUME_PRECISION_FULL "Full (Float)";
  CC_OBJECT_VOLUME_NOTE "Grids: Volume Attribute node";
+ CC_OBJECT_GROUP_SUBDIVISION "Subdivision";
+ CC_OBJECT_SUBD_TYPE "Subdivision";
+ CC_OBJECT_SUBD_TYPE_NONE "None";
+ CC_OBJECT_SUBD_TYPE_LINEAR "Simple";
+ CC_OBJECT_SUBD_TYPE_CATMULL_CLARK "Catmull-Clark";
+ CC_OBJECT_SUBD_SPACE "Adaptive Space";
+ CC_OBJECT_SUBD_SPACE_PIXEL "Pixel";
+ CC_OBJECT_SUBD_SPACE_OBJECT "Object";
+ CC_OBJECT_SUBD_DICING_SCALE "Dicing Scale (x Render Dicing Rate)";
+ CC_OBJECT_SUBD_OBJECT_RATE "Dicing Rate (object edge length)";
+ CC_OBJECT_SUBD_BOUNDARY "Boundary Smooth";
+ CC_OBJECT_SUBD_BOUNDARY_KEEP_CORNERS "Keep Corners";
+ CC_OBJECT_SUBD_BOUNDARY_ALL "All";
+ CC_OBJECT_SUBD_UV_SMOOTH "UV Smooth";
+ CC_OBJECT_SUBD_UV_NONE "None";
+ CC_OBJECT_SUBD_UV_CORNERS "Keep Corners";
+ CC_OBJECT_SUBD_UV_JUNCTIONS "Keep Corners, Junctions";
+ CC_OBJECT_SUBD_UV_CONCAVE "Keep Corners, Junctions, Concave";
+ CC_OBJECT_SUBD_UV_BOUNDARIES "Keep Boundaries";
+ CC_OBJECT_SUBD_UV_ALL "All";
+ CC_OBJECT_SUBD_NOTE "Displacement: Material Output > Displacement";
+ CC_OBJECT_SUBD_NOTE2 "Method: True or Both";
+ CC_OBJECT_SUBD_NOTE3 "Dicing: Render Settings > Performance";
 }

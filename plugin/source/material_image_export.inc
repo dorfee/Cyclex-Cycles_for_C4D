@@ -158,6 +158,14 @@ struct GraphCapture
  maxon::BaseArray<ContextEntry> contexts;
  UInt32 coordinateOverride = 0;
  maxon::BaseArray<maxon::GraphNode> triplanarStack;
+ // Triplanar projections with identical settings share one coordinate/weight graph
+ // (about 50 Cycles nodes); each triplanar then adds only its axis images and two mixes.
+ struct TriplanarFrame
+ {
+  Float blend=0,curve=0,unit=0;Vector scale,offset,rotation;UInt32 space=0;
+  UInt32 positionMap=0,normalMap=0,uv[3]{};Spec factors[2];
+ };
+ maxon::BaseArray<TriplanarFrame> triplanarFrames;
  explicit GraphCapture(MaterialGraphData& value) : result(value) {}
  static UInt32 NodeType(const maxon::Id& asset)
  {
@@ -184,6 +192,8 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.brick"))return delta::material::BrickTexture;
   if(asset==maxon::Id("org.cinecycles.node.white_noise"))return delta::material::WhiteNoiseTexture;
   if(asset==maxon::Id("org.cinecycles.node.gabor"))return delta::material::GaborTexture;
+  if(asset==maxon::Id("org.cinecycles.node.displacement"))return delta::material::Displacement;
+  if(asset==maxon::Id("org.cinecycles.node.vector_displacement"))return delta::material::VectorDisplacement;
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
   // Ramp (Gradient + Color Ramp in one node, like Redshift Ramp) is captured by VisitRamp
   // as a small Cycles chain; for preview/texture classification it behaves as a ramp.
@@ -193,6 +203,7 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.vector_math"))return delta::material::VectorMath;
   if(asset==maxon::Id("org.cinecycles.node.fresnel"))return delta::material::Fresnel;
   if(asset==maxon::Id("org.cinecycles.node.layer_weight"))return delta::material::LayerWeight;
+  if(asset==maxon::Id("org.cinecycles.node.wireframe"))return delta::material::Wireframe;
   if(asset==maxon::Id("org.cinecycles.node.light_path"))return delta::material::LightPath;
   if(asset==maxon::Id("org.cinecycles.node.geometry"))return delta::material::GeometryInfo;
   if(asset==maxon::Id("org.cinecycles.node.object_info"))return delta::material::ObjectInfo;
@@ -204,6 +215,21 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.strand_color"))return delta::material::StrandColor;
   if(asset==maxon::Id("org.cinecycles.node.hair_bsdf"))return delta::material::HairBsdf;
   if(asset==maxon::Id("org.cinecycles.node.volume_attribute"))return delta::material::VolumeAttribute;
+  // MaterialNodes=13 batch and UI nodes for existing wire types (native Cycles nodes).
+  struct Asset { const char *id; UInt32 type; };
+  static const Asset assets[]={
+   {"org.cinecycles.node.texture_coordinate",delta::material::TextureCoordinate},{"org.cinecycles.node.separate_xyz",delta::material::SeparateXYZ},
+   {"org.cinecycles.node.combine_xyz",delta::material::CombineXYZ},{"org.cinecycles.node.vector_transform",delta::material::VectorTransform},
+   {"org.cinecycles.node.mapping",delta::material::MappingTyped},{"org.cinecycles.node.uv_map",delta::material::UvMap},
+   {"org.cinecycles.node.emission",delta::material::Emission},{"org.cinecycles.node.add_shader",delta::material::AddClosure},
+   {"org.cinecycles.node.hue_saturation",delta::material::HueSaturation},{"org.cinecycles.node.bright_contrast",delta::material::BrightContrast},
+   {"org.cinecycles.node.gamma",delta::material::GammaNode},{"org.cinecycles.node.invert",delta::material::InvertNode},
+   {"org.cinecycles.node.map_range",delta::material::MapRange},{"org.cinecycles.node.clamp",delta::material::ClampNode},
+   {"org.cinecycles.node.separate_color",delta::material::SeparateColor},{"org.cinecycles.node.combine_color",delta::material::CombineColor},
+   {"org.cinecycles.node.ambient_occlusion",delta::material::AmbientOcclusion},{"org.cinecycles.node.bevel",delta::material::Bevel},
+   {"org.cinecycles.node.diffuse_bsdf",delta::material::DiffuseBsdf},{"org.cinecycles.node.glossy_bsdf",delta::material::GlossyBsdf},
+   {"org.cinecycles.node.holdout",delta::material::Holdout}};
+  for(const auto& entry:assets)if(asset==maxon::Id(entry.id))return entry.type;
   return 0;
  }
  maxon::Result<UInt32> AddNode(UInt32 type)
@@ -587,6 +613,32 @@ struct GraphCapture
    else if (delta::material::IsPrincipled(type))
    { Surface(node,id,context) iferr_return;if(type==delta::material::PrincipledExtended){ExtraParameters(node,id,type,context) iferr_return;} }
    else if(delta::material::IsNewNode(type)) {ExtraParameters(node,id,type,context) iferr_return;}
+   else if(type==delta::material::Emission)
+   {
+    const auto color=Value<maxon::Color>(node,"color",true,&result.inputRejected) iferr_return;
+    const Float strength=Value<Float>(node,"strength",true,&result.inputRejected) iferr_return;
+    VectorValue(id,1,Vector(color.r,color.g,color.b),delta::material::Color3) iferr_return;Scalar(id,2,strength) iferr_return;
+    Input(node,"color",id,1,delta::material::Color3,1,context) iferr_return;
+    Input(node,"strength",id,2,delta::material::Scalar,2,context) iferr_return;
+   }
+   else if(type==delta::material::AddClosure)
+   {
+    for(UInt32 socket=1;socket<=2;++socket)
+    {
+     const auto input=node.GetInputs().FindChild(maxon::Id(socket==1?"shader1":"shader2")) iferr_return;
+     const auto wire=ImageSource(input,&result.inputRejected) iferr_return;
+     if(!wire.IsValid())return RejectMaterialInput(&result.inputRejected,"Add Shader needs both Shader inputs."_s);
+     const auto from=Visit(wire,context,1) iferr_return;
+     if(result.pendingImages)return Spec{};
+     if(from.id){LinkTo(from.id,from.type,id,socket) iferr_return;}
+    }
+   }
+   else if(type==delta::material::UvMap)
+   {
+    // UVW tag name; empty = the first UV map (the worker resolves names per object).
+    const auto name=OptionalValue<maxon::String>(node,"uv_map",maxon::String(),false,&result.inputRejected) iferr_return;
+    Text(id,1,String(name)) iferr_return;
+   }
    else { if (type == delta::material::MixColor || type == delta::material::MaskMultiply ||
     type == delta::material::MixClosure || type == delta::material::Transparent)
    {
@@ -724,6 +776,44 @@ struct GraphCapture
    return RejectMaterialInput(&result.inputRejected,"Unsupported Hair Info output."_s);
   }
   if(type==delta::material::ScalarMath)return Spec{id,0}; // single Value output ("result")
+  if(type==delta::material::Wireframe)
+  {
+   if(outputId!=maxon::Id("factor"))return RejectMaterialInput(&result.inputRejected,"Unsupported Wireframe output."_s);
+   return Spec{id,0};
+  }
+  {
+   // MaterialNodes=13 batch / UI nodes of existing types: port id -> wire output (OutputName order).
+   namespace m=delta::material;
+   const char *const *names=nullptr;UInt32 count=0;
+   static const char *const coords[]={"generated","normal","uv","object","camera","window","reflection"},*const uv[]={"uv"},
+    *const ao[]={"out_color","ao"},*const outNormal[]={"out_normal"},*const outColor[]={"out_color"},*const color[]={"color"},
+    *const rgb[]={"red","green","blue"},*const mapped[]={"result"},*const xyz[]={"x","y","z"},*const vector[]={"vector"},*const outVector[]={"out_vector"};
+   switch(type)
+   {
+    case m::TextureCoordinate:names=coords;count=7;break;
+    case m::UvMap:names=uv;count=1;break;
+    case m::AmbientOcclusion:names=ao;count=2;break;
+    case m::Bevel:names=outNormal;count=1;break;
+    case m::HueSaturation:case m::BrightContrast:case m::GammaNode:case m::InvertNode:names=outColor;count=1;break;
+    case m::CombineColor:names=color;count=1;break;
+    case m::SeparateColor:names=rgb;count=3;break;
+    case m::MapRange:case m::ClampNode:names=mapped;count=1;break;
+    case m::SeparateXYZ:names=xyz;count=3;break;
+    case m::CombineXYZ:names=vector;count=1;break;
+    case m::VectorTransform:case m::MappingTyped:names=outVector;count=1;break;
+    default:break;
+   }
+   if(names)
+   {
+    for(UInt32 i=0;i<count;++i)if(outputId==maxon::Id(names[i]))return Spec{id,i};
+    return RejectMaterialInput(&result.inputRejected,"Unsupported node output."_s);
+   }
+  }
+  if(type==delta::material::Displacement || type==delta::material::VectorDisplacement)
+  {
+   if(outputId!=maxon::Id("displacement"))return RejectMaterialInput(&result.inputRejected,"Unsupported Displacement output."_s);
+   return Spec{id,0};
+  }
   if(type==delta::material::VectorMath)return Spec{id,outputId==maxon::Id("value")?1u:0u}; // "vector" | "value"
   if(type>=delta::material::PrincipledVolume && type<=delta::material::VolumeAbsorption)return Spec{id,0}; // "volume" closure
   if(type>=delta::material::Fresnel && type<=delta::material::ObjectInfo)
@@ -805,7 +895,8 @@ struct GraphCapture
    }
    else if (outputId!=maxon::Id("color")) return RejectMaterialInput(&result.inputRejected,"Unsupported image output."_s); } }
   }
-  else if (type==delta::material::MixClosure || type==delta::material::Transparent || delta::material::IsPrincipled(type) || (delta::material::IsNewNode(type) && delta::material::OutputType(type)==delta::material::Closure))
+  else if (type==delta::material::MixClosure || type==delta::material::Transparent || type==delta::material::Emission ||
+           type==delta::material::AddClosure || delta::material::IsPrincipled(type) || (delta::material::IsNewNode(type) && delta::material::OutputType(type)==delta::material::Closure))
   { if (outputId!=maxon::Id("shader")) return RejectMaterialInput(&result.inputRejected,"Expected Shader output."_s); }
   else if (type==delta::material::MaskMultiply)
   { if (outputId!=maxon::Id("value")) return RejectMaterialInput(&result.inputRejected,"Expected Mask Multiply Value output."_s); }
@@ -833,7 +924,7 @@ struct GraphCapture
     type==delta::material::MaskMultiply || (type==delta::material::MixColor && link.socket==1) ||
     (type==delta::material::MixClosure && link.socket==1))?2:
     (delta::material::IsPrincipled(type)?((link.socket<=2 || link.socket==12 || link.socket==16 || link.socket==29)?1:2):
-     (delta::material::IsNewNode(type)?(delta::material::ParameterType(type,link.socket)==delta::material::Color3?1:2):role));
+     (delta::material::IsNewNode(type)?((delta::material::ParameterType(type,link.socket)==delta::material::Color3 && type!=delta::material::VectorDisplacement)?1:2):role));
    MarkRole(link.from,link.output,inputRole,visited);
   }
  }
@@ -990,25 +1081,38 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
    volume=capture.AddNode(delta::material::VolumeOutput) iferr_return;
    capture.LinkTo(from.id,from.type,volume,1) iferr_return;
   }
-  // N6/G3: Displacement height -> native Displacement node (Bump/True/Both), only when connected.
-  const auto heightPort=end.GetInputs().FindChild(maxon::Id("displacement")) iferr_return;
-  maxon::GraphNode heightWire;
-  if (heightPort.IsValid()) { heightWire=ImageSource(heightPort,&result.inputRejected) iferr_return; }
-  if (heightWire.IsValid())
+  // MaterialNodes=12: Material Output Displacement takes the vector of a Displacement /
+  // Vector Displacement node (any vector output works, as in Blender). A height (value or
+  // colour) wired straight in gets a default Displacement node: Midlevel 0.5, Scale 10 cm.
+  // The DisplacementOutput root carries the Shader method Bump/True/Both.
+  const auto displacementPort=end.GetInputs().FindChild(maxon::Id("displacement")) iferr_return;
+  maxon::GraphNode displacementWire;
+  if (displacementPort.IsValid()) { displacementWire=ImageSource(displacementPort,&result.inputRejected) iferr_return; }
+  if (displacementWire.IsValid())
   {
    namespace m=delta::material;
-   displacement=capture.AddNode(m::Displacement) iferr_return;
-   const Float mid=OptionalValue<Float>(end,"displacement_midlevel",0.5,true,&result.inputRejected) iferr_return;
-   const Float scale=OptionalValue<Float>(end,"displacement_scale",0.1,true,&result.inputRejected) iferr_return;
-   capture.Scalar(displacement,1,0) iferr_return;
-   capture.Scalar(displacement,2,mid) iferr_return;
-   capture.Scalar(displacement,3,scale) iferr_return;
-   // G3: Shader displacement method; a node created before the port existed reads Bump.
+   const auto from=capture.Visit(displacementWire,capture.global,2) iferr_return;
+   if (result.pendingImages) return true;
+   const UInt32 kind=from.id?m::OutputType(capture.nodes[from.id-1].type,from.type):UInt32(m::Invalid);
+   UInt32 vector=from.id,vectorOutput=from.type;
+   if (kind==m::Scalar || kind==m::Color3)
+   {
+    vector=capture.AddNode(m::Displacement) iferr_return; vectorOutput=0;
+    capture.Scalar(vector,1,0) iferr_return;
+    capture.Scalar(vector,2,0.5) iferr_return;
+    capture.Scalar(vector,3,10.0*GraphCapture::kDisplacementUnit) iferr_return;
+    capture.VectorValue(vector,4,Vector(0)) iferr_return;
+    capture.Word(vector,5,0) iferr_return;
+    capture.LinkTo(from.id,from.type,vector,1) iferr_return;
+   }
+   else if (kind!=m::Vector3)
+    return RejectMaterialInput(&result.inputRejected,"Connect a Displacement or Vector Displacement node (or a height value) to Material Output Displacement."_s);
    const maxon::InternedId method=OptionalValue<maxon::InternedId>(end,"displacement_method",maxon::InternedId(),false,&result.inputRejected) iferr_return;
    const UInt32 methodWord=method==maxon::Id("true")?1u:(method==maxon::Id("both")?2u:0u);
-   capture.Word(displacement,4,methodWord) iferr_return;
-   capture.Input(end,"displacement",displacement,1,m::Scalar,2,capture.global) iferr_return;
-   if (result.pendingImages) return true;
+   displacement=capture.AddNode(m::DisplacementOutput) iferr_return;
+   capture.VectorValue(displacement,1,Vector(0)) iferr_return;
+   capture.Word(displacement,2,methodWord) iferr_return;
+   capture.LinkTo(vector,vectorOutput,displacement,1) iferr_return;
   }
  }
  else

@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped, CheckerTexture, WaveTexture, MagicTexture, BrickTexture, WhiteNoiseTexture, GaborTexture };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped, CheckerTexture, WaveTexture, MagicTexture, BrickTexture, WhiteNoiseTexture, GaborTexture, VectorDisplacement, DisplacementOutput, Wireframe, HueSaturation, BrightContrast, GammaNode, InvertNode, MapRange, ClampNode, SeparateColor, CombineColor, AmbientOcclusion, Bevel, DiffuseBsdf, GlossyBsdf, Holdout };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
 inline bool IsImageTexture(unsigned type) { return type == ImageTexture || type == ImageTextureProjected; }
@@ -102,6 +102,7 @@ inline unsigned InputType(unsigned type, unsigned socket)
 {
  if(type==PrincipledExtended && socket<=17)return InputType(Principled,socket);
  if(type==VolumeOutput)return socket==1?Closure:Invalid;
+ if(type==DisplacementOutput)return socket==1?Vector3:Invalid;
  if(type==ImageTextureProjected)return socket==8?Vector3:Invalid;
  if(type==MappingTyped)return ((socket>=1&&socket<=3)||socket==5)?Vector3:Invalid;
  if(type==TextureCoordinate)return Invalid;
@@ -148,7 +149,7 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
  if(type==WhiteNoiseTexture)return output==0?Scalar:(output==1?Color3:Invalid);
  if(type==GaborTexture)return output<3?Scalar:Invalid;
  if(type==GradientTexture)return output==0?Color3:(output==1?Scalar:Invalid);
- if(type==Displacement)return output==0?Vector3:Invalid;
+ if(type==Displacement || type==VectorDisplacement || type==DisplacementOutput)return output==0?Vector3:Invalid;
  if(type==ScalarMath)return output==0?Scalar:Invalid;
  if(type==VectorMath)return output==0?Vector3:(output==1?Scalar:Invalid);
  if(type==Fresnel)return output==0?Scalar:Invalid;
@@ -166,6 +167,12 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
  if(type==TextureCoordinate)return output<7?Vector3:Invalid;
  if(type==SeparateXYZ)return output<3?Scalar:Invalid;
  if(type==CombineXYZ)return output==0?Vector3:Invalid;
+ if(type==Wireframe)return output==0?Scalar:Invalid;
+ if(type==HueSaturation || type==BrightContrast || type==GammaNode || type==InvertNode || type==CombineColor)return output==0?Color3:Invalid;
+ if(type==MapRange || type==ClampNode)return output==0?Scalar:Invalid;
+ if(type==SeparateColor)return output<3?Scalar:Invalid;
+ if(type==AmbientOcclusion)return output==0?Color3:(output==1?Scalar:Invalid);
+ if(type==Bevel)return output==0?Vector3:Invalid;
  if(IsNewNode(type))return output==0?Closure:Invalid;
 	if (type == ImageTexture) return output == 0 ? Color3 : (output == 1 ? Scalar : Invalid);
 	if (type == RgbSplit) return output < 3 ? Scalar : Invalid;
@@ -190,7 +197,8 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==WhiteNoiseTexture)return output==1?"Color":"Value";
  if(type==GaborTexture){const char *n[]={"Value","Phase","Intensity"};return output<3?n[output]:"";}
  if(type==GradientTexture)return output==1?"Fac":"Color";
- if(type==Displacement)return "Displacement";
+ if(type==Displacement || type==VectorDisplacement)return "Displacement";
+ if(type==DisplacementOutput)return "Vector";
  if(type==ScalarMath)return "Value";
  if(type==VectorMath)return output==1?"Value":"Vector";
  if(type==Fresnel)return "Fac";
@@ -208,6 +216,13 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==VectorTransform || type==MappingTyped || type==CombineXYZ)return "Vector";
  if(type==TextureCoordinate){const char *n[]={"Generated","Normal","UV","Object","Camera","Window","Reflection"};return output<7?n[output]:nullptr;}
  if(type==SeparateXYZ){const char *n[]={"X","Y","Z"};return output<3?n[output]:nullptr;}
+ if(type==Wireframe)return "Fac";
+ if(type==HueSaturation || type==BrightContrast || type==GammaNode || type==InvertNode || type==CombineColor)return "Color";
+ if(type==MapRange || type==ClampNode)return "Result";
+ if(type==SeparateColor){const char *n[]={"Red","Green","Blue"};return output<3?n[output]:nullptr;}
+ if(type==AmbientOcclusion)return output==1?"AO":"Color";
+ if(type==Bevel)return "Normal";
+ if(type==Holdout)return "Holdout";
  if(IsNewNode(type))return "BSDF";
 	if (type == ImageTexture || type == ImageTextureProjected) return output == 1 ? "Alpha" : "Color";
 	if (type == MixColor) return "Color";
@@ -235,13 +250,13 @@ inline U64 StructureHash(const unsigned char *p, unsigned n)
 {
 	return Hash(p + kHeader, n - kHeader, Hash(p, 16));
 }
-// The one optional Displacement node is the second graph root (shader output
-// Displacement). 0: none; ~0u: more than one (invalid).
+// The one optional DisplacementOutput node is the second graph root (shader output
+// Displacement, MaterialNodes=12). 0: none; ~0u: more than one (invalid).
 inline unsigned DisplacementRoot(const unsigned char *p)
 {
 	unsigned found = 0;
 	for (unsigned i = 0; i < R32(p + 4); ++i)
-		if (R32(p + kHeader + i * kNode + 4) == Displacement) { if (found) return ~0u; found = R32(p + kHeader + i * kNode); }
+		if (R32(p + kHeader + i * kNode + 4) == DisplacementOutput) { if (found) return ~0u; found = R32(p + kHeader + i * kNode); }
 	return found;
 }
 // V1: the one optional VolumeOutput node is the third graph root (shader output Volume).
@@ -295,11 +310,12 @@ inline bool ValidGraph(const unsigned char *p, unsigned n)
 		if (!from || !to || from > kMaxId || to > kMaxId || from == to ||
 				!socket || socket >= kSocketStride) return false;
 		if(R32(p)==5 && TypeOf(p,to)==Principled && socket>10)return false;
-		if(TypeOf(p,from)==Displacement)return false; // Only the shader output consumes it.
+		if(TypeOf(p,from)==DisplacementOutput)return false; // Only the shader output consumes it.
 		if(TypeOf(p,from)==VolumeOutput)return false; // Only the shader output consumes it.
 		const unsigned input = InputType(TypeOf(p, to), socket), target = Field(to, socket);
 		const unsigned output = OutputType(TypeOf(p, from), R32(link + 4));
-		const bool numeric = (input == Scalar || input == Color3) && (output == Scalar || output == Color3);
+		const bool numeric = ((input == Scalar || input == Color3) && (output == Scalar || output == Color3)) ||
+			(TypeOf(p, to) == VectorDisplacement && input == Color3 && output == Vector3); // Cycles converts vector -> colour
 		if (!input || !output || (input != output && !numeric) || target <= previousTarget) return false;
 		previousTarget = target; // Canonical order also rejects duplicate connected inputs.
 	}

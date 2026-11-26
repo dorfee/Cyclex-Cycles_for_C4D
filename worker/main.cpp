@@ -499,6 +499,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     session.scene->camera->set_full_height(int(request.fullHeight));
     session.scene->camera->compute_auto_viewplane();
     if(delta_model) cinecycles::worker::ApplyCameraViewplane(*session.scene->camera,*delta_model);
+    cinecycles::worker::SubdivisionCamera(settings,*session.scene);
     if (created) {
       auto* pass = session.scene->create_node<ccl::Pass>();
       pass->set_name(ccl::ustring("combined")); pass->set_type(ccl::PASS_COMBINED);
@@ -813,7 +814,7 @@ int main(int argc, char** argv) {
         if(job.report_diagnostics)p::WriteU32LE(p::ReadU32LE(ack,4)|cinecycles::diagnostic::kFeature,ack,4);
         send(pipe,p::MessageType::HelloAck,session_id,h.request_id,Bytes(ack.begin(),ack.end()));
         if (report_identity) {
-          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=11 CurveDesc=2";
+          std::string info="worker=" CINECYCLES_WORKER_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 LightDesc=1 PreviewControl=1 MaterialNodes=13 CurveDesc=2 Subdivision=1";
 #if defined(WITH_OPENVDB) && defined(WITH_NANOVDB)
           info+=" VolumeDesc=1"; // V2 grids need Cycles built with OpenVDB + NanoVDB.
 #endif

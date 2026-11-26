@@ -35,6 +35,8 @@ struct IncrementalScene
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
 		Bool uvInitialized = false;
+		UInt64 subdivisionStamp = 0; // G3b: Mesh field 7 settings + topology last published
+		Bool subdivisionInitialized = false, subdivisionPublished = false;
 		UInt64 validUvs = 0, assignmentStamp = 0, metadataHash = 0;
 		Bool assignmentsInitialized = false, metadataInitialized = false;
 		maxon::BaseArray<BindingIdentity> assignments;
@@ -997,6 +999,63 @@ struct IncrementalScene
 		surface.uvInitialized = true;
 		return maxon::OK;
 	}
+	// G3b: Cyclex Object Tag Subdivision of the object itself or the generator whose cache it is.
+	static const BaseTag *SubdivisionTag(BaseObject *object)
+	{
+		for (; object; object = object->GetCacheParent())
+			if (const BaseTag *tag = object->GetTag(kCinecyclesObjectTagId))
+				if (tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED, true)) return tag;
+		return nullptr;
+	}
+	// Mesh field 7: the source polygon of every triangle, so the worker rebuilds Cycles
+	// subdivision faces. Off publishes the tombstone once (fields cannot be deleted).
+	maxon::Result<void> SubdivisionField(Surface& surface, PolygonObject *mesh)
+	{
+		iferr_scope;
+		namespace s = delta::subdivision;
+		const BaseTag *tag = SubdivisionTag(mesh);
+		const BaseContainer empty;
+		const BaseContainer& d = tag ? tag->GetDataInstanceRef() : empty;
+		const UInt32 type = UInt32(ClampValue(d.GetInt32(CC_OBJECT_SUBD_TYPE, CC_OBJECT_SUBD_TYPE_NONE), Int32(0), Int32(2)));
+		UChar header[s::kHeader]{};
+		Put32(header, s::kVersion);
+		if (type)
+		{
+			Put32(header + 4, UInt32(surface.triangleSources.GetCount()));
+			Put32(header + 8, type);
+			Put32(header + 12, d.GetInt32(CC_OBJECT_SUBD_SPACE, CC_OBJECT_SUBD_SPACE_PIXEL) == CC_OBJECT_SUBD_SPACE_OBJECT ? 1 : 0);
+			Put32(header + 16, d.GetInt32(CC_OBJECT_SUBD_BOUNDARY, CC_OBJECT_SUBD_BOUNDARY_ALL) == CC_OBJECT_SUBD_BOUNDARY_KEEP_CORNERS ? 0 : 1);
+			Put32(header + 20, UInt32(ClampValue(d.GetInt32(CC_OBJECT_SUBD_UV_SMOOTH, CC_OBJECT_SUBD_UV_BOUNDARIES), Int32(0), Int32(5))));
+			PutFloat(header + 24, ClampValue(d.GetFloat(CC_OBJECT_SUBD_DICING_SCALE, 1), Float(0.01), Float(1000)));
+			// Edge length authored in C4D centimetres; worker object space is metres.
+			PutFloat(header + 28, ClampValue(d.GetFloat(CC_OBJECT_SUBD_OBJECT_RATE, 1) * kScale, Float(1.0e-6), Float(1.0e6)));
+		}
+		const UInt64 stamp = delta::Hash(header, s::kHeader, surface.topology ^ UInt64(surface.triangleSources.GetCount()));
+		if (surface.subdivisionInitialized && surface.subdivisionStamp == stamp) return maxon::OK;
+		if (!type && !surface.subdivisionPublished)
+		{
+			surface.subdivisionStamp = stamp; surface.subdivisionInitialized = true;
+			return maxon::OK; // never published: nothing to retire
+		}
+		Bytes bytes;
+		const Int count = type ? surface.triangleSources.GetCount() : 0;
+		bytes.Resize(s::kHeader + count * s::kRecord) iferr_return;
+		CopyMem(header, bytes.GetFirst(), s::kHeader);
+		for (Int t = 0; t < count; ++t)
+		{
+			UChar *record = bytes.GetFirst() + s::kHeader + t * s::kRecord;
+			const auto& source = surface.triangleSources[t];
+			Put32(record, source.polygon);
+			record[4] = source.corners[0]; record[5] = source.corners[1]; record[6] = source.corners[2]; record[7] = 0;
+		}
+		if (!s::Valid(bytes.GetFirst(), unsigned(bytes.GetCount())))
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid captured subdivision map."_s);
+		Add({ surface.id, delta::Mesh, s::kField }, bytes.GetFirst(), bytes.GetCount()) iferr_return;
+		surface.subdivisionStamp = stamp;
+		surface.subdivisionInitialized = true;
+		surface.subdivisionPublished = type != 0;
+		return maxon::OK;
+	}
 	static UInt64 AssignmentStamp(PolygonObject *mesh)
 	{
 		UInt64 h = 14695981039346656037ull;
@@ -1502,6 +1561,7 @@ struct IncrementalScene
 			surface.uvInitialized = false;
 			surface.assignmentsInitialized = false;
 			surface.metadataInitialized = false;
+			surface.subdivisionInitialized = false; surface.subdivisionPublished = false;
 			Word(delta::Object, surface.id, 0, 0) iferr_return;
 			return maxon::OK;
 		}
@@ -1546,6 +1606,7 @@ struct IncrementalScene
 		for (const auto& source : exporter.triangleSources)
 			{ surface.triangleSources.Append(source) iferr_return; }
 		surface.uvInitialized = false;
+		surface.subdivisionInitialized = false; // the triangle map follows every geometry capture
 		surface.assignmentsInitialized = false;
 		surface.bindings.Reset();
 		for (UInt64 id : slots)
@@ -1756,6 +1817,7 @@ struct IncrementalScene
             Word(delta::Object,surface.id,0,0) iferr_return;
             surface.renderable=false;surface.initialized=false;
             surface.uvInitialized=false;surface.assignmentsInitialized=false;surface.metadataInitialized=false;
+            surface.subdivisionInitialized=false;surface.subdivisionPublished=false;
             surface.transformUnavailable=true;
         }
         if((!valid || surface.transformUnavailable) && !referenceOnly && GeIsMainThreadAndNoDrawThread())
@@ -1903,6 +1965,7 @@ struct IncrementalScene
 			if (surface->renderable)
 			{
 				UvFields(*surface, mesh) iferr_return;
+				SubdivisionField(*surface, mesh) iferr_return;
 				BindingFields(*surface, mesh, matrix, inheritance) iferr_return;
 			}
 			if (!prototypeValid)
@@ -2390,8 +2453,22 @@ struct IncrementalScene
 				QueueRecent(root, now) iferr_return;
 				if (!root.missingCacheSince) root.missingCacheSince = now;
 				if (root.moDataLights) { FinishGeneratedLights(root, object) iferr_return; }
-				if (now - root.missingCacheSince < 250) return maxon::OK;
-				if (!polygon && generator)
+				// Final: Cinema evaluated the render copy before the video post and
+				// nothing re-executes it between capture slices, so a cache still
+				// absent after the grace never arrives (e.g. an empty Connect).
+				if (now - root.missingCacheSince < (offline ? 1000u : 250u)) return maxon::OK;
+				if (offline)
+				{
+					if (!referenceOnly)
+					{
+						FeedbackContext context;
+						context.document = document->GetDocumentName().GetString();
+						context.epoch = 1; context.entity = root.id; context.path = object->GetName();
+						Feedback(FeedbackLevel::Warning, "render.empty_generator"_s,
+							"Generator has no evaluated geometry in the render document (empty input?); it is rendered as empty."_s, context);
+					}
+				}
+				else if (!polygon && generator)
 				{
 					if (!root.surfaces.IsEmpty())
 					{

@@ -5,6 +5,7 @@
 #include "shared/render_settings.h"
 #include "shared/material_graph_wire.h"
 #include "shared/material_binding_wire.h"
+#include "shared/subdivision_wire.h"
 #include "shared/scene_limits.h"
 #include "shared/protocol_v1.h"
 #include "shared/gpu_backend.h"
@@ -127,6 +128,11 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 		{
 			if (!ValidMesh(p + cursor, n))
 				return fail("Invalid full mesh");
+		}
+		else if (key.kind == Mesh && key.field == subdivision::kField)
+		{
+			if (!subdivision::Valid(p + cursor, n))
+				return fail("Invalid subdivision descriptor");
 		}
 		else if (key.kind == Mesh && key.field == 2)
 		{
@@ -316,6 +322,12 @@ struct Model
 							R64(uv->data() + 8) != R64(mesh->data() + 8))
 					{
 						error = "Stale UV topology/domain";
+						return false;
+					}
+				if (const auto *subd = Get(Mesh, source, subdivision::kField))
+					if (subdivision::Enabled(subd->data()) && R32(subd->data() + 4) != faces)
+					{
+						error = "Stale subdivision triangle map";
 						return false;
 					}
 				const auto *map = Get(Mesh, source, binding::kMapField);

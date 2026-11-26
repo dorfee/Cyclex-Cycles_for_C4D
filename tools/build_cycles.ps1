@@ -33,8 +33,9 @@ $configure = @('-S', $source, '-B', $build, '-G', 'Visual Studio 17 2022', '-A',
     '-DWITH_CYCLES_CUDA_BUILD_SERIAL=ON', '-DWITH_CYCLES_NATIVE_ONLY=ON',
     '-DWITH_STRICT_BUILD_OPTIONS=ON', '-DBUILD_TESTING=OFF')
 # OpenVDB + NanoVDB stay ON (V2 volume grids, VolumeDesc=1); bundled dlls come from the pinned deps.
-$configure += '-DWITH_CYCLES_OPENVDB=ON', '-DWITH_CYCLES_NANOVDB=ON'
-foreach ($feature in @('ALEMBIC', 'EMBREE', 'OPENIMAGEDENOISE', 'OPENSUBDIV',
+# G3b: OpenSubdiv ON for Catmull-Clark adaptive subdivision (static osdCPU from the pinned deps).
+$configure += '-DWITH_CYCLES_OPENVDB=ON', '-DWITH_CYCLES_NANOVDB=ON', '-DWITH_CYCLES_OPENSUBDIV=ON'
+foreach ($feature in @('ALEMBIC', 'EMBREE', 'OPENIMAGEDENOISE',
     'OSL', 'USD', 'HYDRA_RENDER_DELEGATE', 'DEVICE_HIP', 'DEVICE_ONEAPI', 'STANDALONE_GUI')) {
     $configure += "-DWITH_CYCLES_$feature=OFF"
 }

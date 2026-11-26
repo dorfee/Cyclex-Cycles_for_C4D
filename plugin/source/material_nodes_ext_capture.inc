@@ -22,10 +22,29 @@ static const char *ExtraPort(UInt32 type,UInt32 socket)
  if(type==m::WhiteNoiseTexture){const char *p[]={"vector","w","dimensions"};return p[socket-1];}
  if(type==m::GaborTexture){const char *p[]={"vector","scale","frequency","anisotropy","orientation_2d","orientation_3d","gabor_type"};return p[socket-1];}
  if(type==m::GradientTexture){const char *p[]={"vector","gradient_type"};return p[socket-1];}
+ if(type==m::Displacement){const char *p[]={"height","midlevel","scale","normal","space"};return p[socket-1];}
+ if(type==m::VectorDisplacement){const char *p[]={"vector","midlevel","scale","space"};return p[socket-1];}
  if(type==m::ScalarMath){const char *p[]={"value1","value2","value3","operation","clamp"};return p[socket-1];}
  if(type==m::VectorMath){const char *p[]={"vector1","vector2","vector3","scale","operation"};return p[socket-1];}
  if(type==m::Fresnel)return socket==1?"ior":"normal";
  if(type==m::LayerWeight)return socket==1?"blend":"normal";
+ if(type==m::Wireframe)return socket==1?"size":"pixel_size";
+ if(type==m::HueSaturation){const char *p[]={"hue","saturation","value","factor","color"};return p[socket-1];}
+ if(type==m::BrightContrast){const char *p[]={"color","bright","contrast"};return p[socket-1];}
+ if(type==m::GammaNode)return socket==1?"color":"gamma";
+ if(type==m::InvertNode)return socket==1?"factor":"color";
+ if(type==m::MapRange){const char *p[]={"value","from_min","from_max","to_min","to_max","steps","range_type","clamp"};return p[socket-1];}
+ if(type==m::ClampNode){const char *p[]={"value","min","max","clamp_type"};return p[socket-1];}
+ if(type==m::SeparateColor)return socket==1?"color":"mode";
+ if(type==m::CombineColor){const char *p[]={"red","green","blue","mode"};return p[socket-1];}
+ if(type==m::AmbientOcclusion){const char *p[]={"color","distance","normal","samples","inside","only_local"};return p[socket-1];}
+ if(type==m::Bevel){const char *p[]={"radius","normal","samples"};return p[socket-1];}
+ if(type==m::DiffuseBsdf){const char *p[]={"color","roughness","normal"};return p[socket-1];}
+ if(type==m::GlossyBsdf){const char *p[]={"color","roughness","anisotropy","rotation","normal","tangent","distribution"};return p[socket-1];}
+ if(type==m::SeparateXYZ)return "vector";
+ if(type==m::CombineXYZ){const char *p[]={"x","y","z"};return p[socket-1];}
+ if(type==m::VectorTransform){const char *p[]={"transform_type","convert_from","convert_to","vector"};return p[socket-1];}
+ if(type==m::MappingTyped){const char *p[]={"location","rotation","scale","mapping_type"};return p[socket-1];}
  if(type==m::PrincipledVolume){const char *p[]={"color","density","anisotropy","absorption_color","emission_strength","emission_color","blackbody_intensity","blackbody_tint","temperature"};return p[socket-1];}
  if(type==m::VolumeScatter){const char *p[]={"color","density","anisotropy"};return p[socket-1];}
  if(type==m::VolumeAbsorption)return socket==1?"color":"density";
@@ -54,6 +73,10 @@ static constexpr const char *kWaveBands[]={"x","y","z","diagonal"};
 static constexpr const char *kWaveRings[]={"x","y","z","spherical"};
 static constexpr const char *kWaveProfiles[]={"sine","saw","triangle"};
 static constexpr const char *kGaborTypes[]={"2d","3d"};
+static constexpr const char *kDisplacementSpaces[]={"object","world"};
+static constexpr const char *kVectorDisplacementSpaces[]={"tangent","object","world"};
+// Displacement Scale is authored in C4D centimetres; the worker scene is in metres (kScale).
+static constexpr Float kDisplacementUnit=0.01;
 // Word default when the port is missing (older asset): Blender/Cycles node defaults.
 static UInt32 ExtraWordDefault(UInt32 type,UInt32 socket)
 {
@@ -64,6 +87,11 @@ static UInt32 ExtraWordDefault(UInt32 type,UInt32 socket)
  if(type==m::MagicTexture)return 2;                             // Depth
  if(type==m::BrickTexture)return 2;                             // Offset/Squash Frequency
  if(type==m::WhiteNoiseTexture)return 2;                        // 3D
+ if(type==m::MapRange)return socket==8?1:0;                     // Linear, Clamp on
+ if(type==m::AmbientOcclusion)return socket==4?16:0;            // 16 samples
+ if(type==m::Bevel)return 4;                                    // 4 samples
+ if(type==m::GlossyBsdf)return 3;                               // Multiscatter GGX
+ if(type==m::VectorTransform)return socket==1||socket==3?1:0;   // Vector, World -> Object
  return 0;
 }
 static Bool SameWireVector(const Vector& a,const Vector& b)
@@ -88,10 +116,21 @@ static Float ExtraDefault(UInt32 type,UInt32 socket)
   case m::MagicTexture:return socket==2?5:1;           // Scale 5, Distortion 1
   case m::BrickTexture:{static const Float d[]={0,0,0,0,5,.02,.1,0,.5,.25,.5,0,1,0};return socket<=14?d[socket-1]:0;}
   case m::GaborTexture:return socket==2?5:(socket==3?2:(socket==4?1:(socket==5?45:0))); // Orientation 2D in degrees
+  case m::Displacement:return socket==2?.5:(socket==3?10:0);   // Midlevel .5, Scale 10 cm (converted below)
+  case m::VectorDisplacement:return socket==3?10:0;           // Midlevel 0, Scale 10 cm
   case m::ScalarMath:return .5; // Blender Math defaults 0.5 for all three values
   case m::VectorMath:return socket==4?1:0; // Scale 1
   case m::Fresnel:return socket==1?1.5:0;
   case m::LayerWeight:return socket==1?.5:0;
+  case m::Wireframe:return 1; // Size 1 cm
+  case m::HueSaturation:return socket==1?.5:1;           // Hue .5, Saturation/Value/Fac 1
+  case m::GammaNode:return socket==2?1:0;
+  case m::InvertNode:return socket==1?1:0;
+  case m::MapRange:return socket==1||socket==3||socket==5?1:(socket==6?4:0);
+  case m::ClampNode:return socket==1||socket==3?1:0;
+  case m::AmbientOcclusion:return socket==2?100:0;        // Distance 100 cm
+  case m::Bevel:return socket==1?5:0;                     // Radius 5 cm
+  case m::GlossyBsdf:return socket==2?.5:0;
   case m::PrincipledVolume:return socket==2?1:(socket==9?1000:0); // density 1, temperature 1000 K
   case m::VolumeScatter:case m::VolumeAbsorption:return socket==2?1:0;
   case m::HairBsdf:return socket==3||socket==4?.2:0; // roughness U/V .2, offset 0 (radians)
@@ -113,6 +152,10 @@ static Vector ExtraVectorDefault(UInt32 type,UInt32 socket)
   case m::Glass:return socket==1?Vector(1):Vector(0);
   case m::CheckerTexture:case m::BrickTexture:return socket==2?Vector(.8):(socket==3?Vector(.2):Vector(0));
   case m::GaborTexture:return socket==6?Vector(1.41421356,1.41421356,0):Vector(0); // Cycles Orientation 3D default
+  case m::HueSaturation:return socket==5?Vector(.8):Vector(0);
+  case m::BrightContrast:case m::GammaNode:case m::AmbientOcclusion:return socket==1?Vector(1):Vector(0);
+  case m::SeparateColor:case m::DiffuseBsdf:case m::GlossyBsdf:return socket==1?Vector(.8):Vector(0);
+  case m::MappingTyped:return socket==3?Vector(1):Vector(0); // Scale 1
   case m::Metallic:
    if(socket==1)return Vector(.617,.577,.540);
    if(socket==2)return Vector(.695,.726,.770);
@@ -176,11 +219,26 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
      else {value=ImageOption(node,name,kWaveProfiles,3,&result.inputRejected) iferr_return;}
     }
     else if(type==m::GaborTexture){value=ImageOption(node,name,kGaborTypes,2,&result.inputRejected) iferr_return;}
+    else if(type==m::Displacement){value=ImageOption(node,name,kDisplacementSpaces,2,&result.inputRejected) iferr_return;}
+    else if(type==m::VectorDisplacement){value=ImageOption(node,name,kVectorDisplacementSpaces,3,&result.inputRejected) iferr_return;}
     else if(type==m::MagicTexture||type==m::BrickTexture){
      const maxon::Int count=Value<maxon::Int>(node,name,true,&result.inputRejected) iferr_return;
      value=UInt32(type==m::MagicTexture?ClampValue(count,maxon::Int(0),maxon::Int(10)):ClampValue(count,maxon::Int(1),maxon::Int(99)));
     }
-    else if(type==m::ScalarMath&&socket==5){const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
+    else if((type==m::ScalarMath&&socket==5)||type==m::Wireframe||(type==m::MapRange&&socket==8)||(type==m::AmbientOcclusion&&socket>=5))
+    {const Bool enabled=Value<Bool>(node,name,false,&result.inputRejected) iferr_return;value=enabled?1:0;}
+    else if(type==m::AmbientOcclusion||type==m::Bevel)
+    {
+     const maxon::Int count=Value<maxon::Int>(node,name,true,&result.inputRejected) iferr_return;
+     value=UInt32(ClampValue(count,maxon::Int(1),maxon::Int(type==m::Bevel?16:128)));
+    }
+    else if(type==m::MapRange){const char *choices[]={"linear","stepped","smoothstep","smootherstep"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
+    else if(type==m::ClampNode){const char *choices[]={"minmax","range"};value=ImageOption(node,name,choices,2,&result.inputRejected) iferr_return;}
+    else if(type==m::SeparateColor||type==m::CombineColor){const char *choices[]={"rgb","hsv","hsl"};value=ImageOption(node,name,choices,3,&result.inputRejected) iferr_return;}
+    else if(type==m::GlossyBsdf){const char *choices[]={"beckmann","ggx","ashikhmin_shirley","multi_ggx"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
+    else if(type==m::VectorTransform&&socket==1){const char *choices[]={"point","vector","normal"};value=ImageOption(node,name,choices,3,&result.inputRejected) iferr_return;}
+    else if(type==m::VectorTransform){const char *choices[]={"world","object","camera"};value=ImageOption(node,name,choices,3,&result.inputRejected) iferr_return;}
+    else if(type==m::MappingTyped){const char *choices[]={"point","texture","vector","normal"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
     else if(type==m::ScalarMath){value=ImageOption(node,name,kMathOperations,41,&result.inputRejected) iferr_return;}
     else if(type==m::VectorMath){value=ImageOption(node,name,kVectorMathOperations,30,&result.inputRejected) iferr_return;}
     else if(type==m::PrincipledExtended){const char *choices[]={"burley","random_walk","random_walk_skin","random_walk_legacy"};value=ImageOption(node,name,choices,4,&result.inputRejected) iferr_return;}
@@ -203,15 +261,27 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
   else if(expected==m::Vector3) {
    Vector value=ExtraVectorDefault(type,socket);
    if(port.IsValid()){value=Value<Vector>(node,name,true,&result.inputRejected) iferr_return;}
+   if(type==m::MappingTyped&&socket==2)value*=3.14159265358979323846/180.0; // Rotation: degrees -> radians
    VectorValue(id,socket,value) iferr_return;
   }
   else {
    Float value=ExtraDefault(type,socket);
    if(port.IsValid()){value=Value<Float>(node,name,true,&result.inputRejected) iferr_return;}
+   // Degrees -> radians; displacement Scale: C4D centimetres -> worker metres (like Bump Distance).
+   if((type==m::Displacement||type==m::VectorDisplacement)&&socket==3)value*=kDisplacementUnit;
+   // AO Distance / Bevel Radius: centimetres -> worker metres.
+   if((type==m::AmbientOcclusion&&socket==2)||(type==m::Bevel&&socket==1))value*=kDisplacementUnit;
+   // Wireframe Size: centimetres -> worker metres, unless it is a pixel width.
+   if(type==m::Wireframe&&socket==1)
+   {
+    const Bool pixels=OptionalValue<Bool>(node,"pixel_size",false,false,&result.inputRejected) iferr_return;
+    if(!pixels)value*=kDisplacementUnit;
+   }
    Scalar(id,socket,((type==m::PrincipledHair&&socket==11)||(type==m::HairBsdf&&socket==2)||(type==m::GaborTexture&&socket==5))?value*(3.14159265358979323846/180.0):value) iferr_return;
   }
   // Node properties (Brick Offset/Squash) have no Cycles input socket: value only.
-  if(port.IsValid() && m::InputType(type,socket)!=m::Invalid){Input(node,name,id,socket,expected,expected==m::Color3?1:2,context) iferr_return;}
+  // Vector Displacement Vector is a colour socket carrying offsets: data role, not colour.
+  if(port.IsValid() && m::InputType(type,socket)!=m::Invalid){Input(node,name,id,socket,expected,(expected==m::Color3&&type!=m::VectorDisplacement)?1:2,context) iferr_return;}
   if(result.pendingImages)return maxon::OK;
   // Procedural vector left unconnected: tag UV/projection (+ UV Context on top),
   // like Image Texture, instead of Cycles' Generated coordinates.
@@ -220,6 +290,15 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
    if(port.IsValid()){wire=ImageSource(port,&result.inputRejected) iferr_return;}
    if(!wire.IsValid()){const UInt32 mapped=Coordinates(context,true) iferr_return;LinkTo(mapped,0,id,1) iferr_return;}
   }
+ }
+ if(type==m::MappingTyped)
+ {
+  // Vector is wire socket 5 (not a stored parameter); unconnected: tag UV, like procedural textures.
+  const auto port=node.GetInputs().FindChild(maxon::Id("vector")) iferr_return;
+  maxon::GraphNode wire;
+  if(port.IsValid()){wire=ImageSource(port,&result.inputRejected) iferr_return;}
+  if(wire.IsValid()){Input(node,"vector",id,5,m::Vector3,2,context) iferr_return;}
+  else {const UInt32 mapped=Coordinates(context,true) iferr_return;LinkTo(mapped,0,id,5) iferr_return;}
  }
  return maxon::OK;
 }

@@ -1,5 +1,16 @@
 # Происхождение заимствованного кода
 
+## 2026-11-26 — G3b adaptive subdivision, displacement nodes (source only)
+
+Worker subdivision sync follows Blender intern/cycles/blender/mesh.cpp (subdivision faces,
+ptex offsets, face-corner UV attributes, subd params; adapted pattern, no code copied) and
+the pinned Cycles app/cycles_xml.cpp; tessellation, dicing and displacement are the unmodified
+pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604 (Apache-2.0). Catmull-Clark uses OpenSubdiv
+(Apache-2.0, Pixar) as the static osdCPU library of the pinned Blender windows_x64 deps, linked
+unmodified through Cycles WITH_CYCLES_OPENSUBDIV. Displacement / Vector Displacement are native
+Cycles nodes. Original GPL-3.0-or-later glue: Mesh field 7 wire, polygon reconstruction,
+Object Tag group, node DB generator. No build/install/host/render or test run.
+
 ## 2026-11-12 — V2 volume grids (source only)
 
 Worker volume sync follows Blender intern/cycles/blender/volume.cpp (sync_volume_object:

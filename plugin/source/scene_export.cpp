@@ -65,6 +65,7 @@
 #include "tcompositing.h"
 #include "../../shared/material_graph_wire.h"
 #include "../../shared/material_binding_wire.h"
+#include "../../shared/subdivision_wire.h"
 #include "maxon/hashmap.h"
 #include "tphong.h"
 #include "../../shared/scene_limits.h"

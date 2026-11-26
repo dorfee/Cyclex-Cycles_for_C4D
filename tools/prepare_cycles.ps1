@@ -30,7 +30,7 @@ try {
     Ensure-Checkout 'windows_x64' 'https://projects.blender.org/blender/lib-windows_x64.git' '60d6e96b917568278d400a4024c98da0fb777338'
     Ensure-Checkout 'optix-9.0.0' 'https://github.com/NVIDIA/optix-dev.git' 'fff65c2a7c592f1ea5f1661ad7d2381cf965f9bd'
     Invoke-LocalGit (Join-Path $deps 'windows_x64') @('lfs', 'pull',
-        '--include=openimageio/**,openexr/**,imath/**,opencolorio/**,openjph/**,tbb/**,pthreads/**,pugixml/**,zlib/**,zstd/**,fmt/**,aom/**,jpeg/**,png/**,tiff/**', '--exclude=')
+        '--include=openimageio/**,openexr/**,imath/**,opencolorio/**,openjph/**,tbb/**,pthreads/**,pugixml/**,zlib/**,zstd/**,fmt/**,aom/**,jpeg/**,png/**,tiff/**,openvdb/**,opensubdiv/**', '--exclude=')
     $link = Join-Path $deps 'cycles-source/lib/windows_x64'
     $libraries = Join-Path $deps 'windows_x64'
     if (Test-Path -LiteralPath $link) {

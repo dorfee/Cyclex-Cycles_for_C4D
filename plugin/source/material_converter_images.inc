@@ -142,6 +142,7 @@ static void ImagesOnly(Plan& p)
 	p.fields.Reset();
 	p.expressions.Reset();
 	p.retainedBranches.Reset();
+	p.displacement = -1;
 	p.imageCount = 0;
 	p.imagesOnly = true;
 	p.supported = true;

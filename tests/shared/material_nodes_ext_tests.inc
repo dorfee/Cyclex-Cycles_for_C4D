@@ -48,17 +48,24 @@ static void MaterialNodesLevel2Contract()
  Require(m::RequiredNodesLevel(NodePacket(NodeGraph(m::Principled,m::GradientTexture,1)).data(),unsigned(NodePacket(NodeGraph(m::Principled,m::GradientTexture,1)).size()))==2,"Gradient does not require level 2");
  auto glass=NodePacket(NodeGraph(m::Glass));Require(m::RequiredNodesLevel(glass.data(),unsigned(glass.size()))==1,"level-1 closure requires level 2");
  auto legacy=NodePacket(NodeGraph(m::Principled));Require(m::RequiredNodesLevel(legacy.data(),unsigned(legacy.size()))==0,"old graph requires node level");
- // Displacement is the second root; it feeds only the shader output.
- auto alone=Graph({m::Principled,m::Displacement},{});
+ // MaterialNodes=12: DisplacementOutput is the second root; it feeds only the shader output.
+ // Displacement / Vector Displacement are ordinary Vector3 nodes linked into it.
+ auto alone=Graph({m::Principled,m::DisplacementOutput},{});
  Require(m::ValidGraph(alone.data(),unsigned(alone.size())) && m::DisplacementRoot(alone.data())==2,"Displacement root rejected");
- auto driven=Graph({m::Principled,m::Displacement,m::GradientTexture},{{3,1,2,1}});
- Require(m::ValidGraph(driven.data(),unsigned(driven.size())),"Gradient Fac -> Displacement Height rejected");
- auto disp=NodePacket(driven);Require(m::RequiredNodesLevel(disp.data(),unsigned(disp.size()))==3,"Displacement does not require level 3");
- auto two_roots=Graph({m::Principled,m::Displacement,m::Displacement},{});
+ auto driven=Graph({m::Principled,m::DisplacementOutput,m::Displacement,m::GradientTexture},{{3,0,2,1},{4,1,3,1}});
+ Require(m::ValidGraph(driven.data(),unsigned(driven.size())) && m::DisplacementRoot(driven.data())==2,"Gradient Fac -> Displacement -> output rejected");
+ auto disp=NodePacket(driven);Require(m::RequiredNodesLevel(disp.data(),unsigned(disp.size()))==12,"Displacement does not require level 12");
+ auto vector=Graph({m::Principled,m::DisplacementOutput,m::VectorDisplacement,m::GradientTexture},{{3,0,2,1},{4,0,3,1}});
+ Require(m::ValidGraph(vector.data(),unsigned(vector.size())),"Gradient Color -> Vector Displacement rejected");
+ auto vectorMath=Graph({m::Principled,m::DisplacementOutput,m::VectorDisplacement,m::VectorMath},{{3,0,2,1},{4,0,3,1}});
+ Require(m::ValidGraph(vectorMath.data(),unsigned(vectorMath.size())),"Vector Math -> Vector Displacement rejected");
+ auto scalarRoot=Graph({m::Principled,m::DisplacementOutput,m::GradientTexture},{{3,1,2,1}});
+ Require(!m::ValidGraph(scalarRoot.data(),unsigned(scalarRoot.size())),"scalar wired straight into the displacement root accepted");
+ auto two_roots=Graph({m::Principled,m::DisplacementOutput,m::DisplacementOutput},{});
  Require(!m::ValidGraph(two_roots.data(),unsigned(two_roots.size())),"two Displacement roots accepted");
- auto consumed=Graph({m::Principled,m::Displacement},{{2,0,1,10}});
- Require(!m::ValidGraph(consumed.data(),unsigned(consumed.size())),"Displacement output linked into a node");
- auto orphan=Graph({m::Principled,m::Displacement,m::NoiseTexture},{});
+ auto consumed=Graph({m::Principled,m::DisplacementOutput},{{2,0,1,10}});
+ Require(!m::ValidGraph(consumed.data(),unsigned(consumed.size())),"Displacement root linked into a node");
+ auto orphan=Graph({m::Principled,m::DisplacementOutput,m::NoiseTexture},{});
  Require(!m::ValidGraph(orphan.data(),unsigned(orphan.size())),"unreachable node accepted beside Displacement");
  // Gradient type word: 7 Blender types.
  const d::U64 generation=9;unsigned char word[20]{};d::W64(word,generation);d::W32(word+8,m::Word);
@@ -66,10 +73,15 @@ static void MaterialNodesLevel2Contract()
  d::W32(word+16,7);Require(!m::ValidParameter(m::GradientTexture,2,word,20,generation),"unknown gradient type accepted");
  unsigned char height[20]{};d::W64(height,generation);d::W32(height+8,m::Scalar);d::WF(height+16,-.25f);
  Require(m::ValidParameter(m::Displacement,3,height,20,generation),"negative displacement scale rejected");
- // G3 method word: 0 Bump, 1 True, 2 Both.
- d::W32(word+16,2);Require(m::ValidParameter(m::Displacement,4,word,20,generation),"Both displacement method rejected");
- d::W32(word+16,3);Require(!m::ValidParameter(m::Displacement,4,word,20,generation),"unknown displacement method accepted");
- Require(m::InputType(m::Displacement,4)==m::Invalid,"displacement method became a linkable input");
+ // G3 method word on the root: 0 Bump, 1 True, 2 Both. Space words: Object/World; Tangent/Object/World.
+ d::W32(word+16,2);Require(m::ValidParameter(m::DisplacementOutput,2,word,20,generation),"Both displacement method rejected");
+ d::W32(word+16,3);Require(!m::ValidParameter(m::DisplacementOutput,2,word,20,generation),"unknown displacement method accepted");
+ Require(m::InputType(m::DisplacementOutput,2)==m::Invalid,"displacement method became a linkable input");
+ d::W32(word+16,1);Require(m::ValidParameter(m::Displacement,5,word,20,generation),"World displacement space rejected");
+ d::W32(word+16,2);Require(!m::ValidParameter(m::Displacement,5,word,20,generation),"Tangent space accepted on Displacement");
+ Require(m::ValidParameter(m::VectorDisplacement,4,word,20,generation),"World vector displacement space rejected");
+ Require(m::InputType(m::Displacement,4)==m::Vector3 && m::InputType(m::Displacement,5)==m::Invalid,"Displacement Normal/Space sockets changed");
+ Require(m::NodesLevel(m::VectorDisplacement)==12 && m::NodesLevel(m::DisplacementOutput)==12,"displacement nodes not level 12");
  // M10 Math: native NodeMathType words 0..40, clamp word, scalar Value output, level 4.
  d::W32(word+16,40);Require(m::ValidParameter(m::ScalarMath,4,word,20,generation),"floored modulo math type rejected");
  d::W32(word+16,41);Require(!m::ValidParameter(m::ScalarMath,4,word,20,generation),"unknown math type accepted");

@@ -9,6 +9,7 @@
 #include "scene/film.h"
 #include "scene/background.h"
 #include "scene/scene.h"
+#include "scene/camera.h"
 #include "session/session.h"
 #include "device/denoise.h"
 namespace cinecycles::worker {
@@ -74,5 +75,13 @@ inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
  i->tag_update(&scene,ccl::Integrator::UPDATE_NONE);
  scene.film->set_exposure(s.f(Exposure));scene.film->set_filter_type(ccl::FilterType(s.i(Filter)));scene.film->set_filter_width(s.f(FilterWidth));
  scene.background->set_transparent(s.b(Transparent));scene.background->set_transparent_glass(s.b(TransparentGlass));scene.background->set_transparent_roughness_threshold(s.f(TransparentRoughness));
+}
+// G3b: subdivision dices against the render camera (Blender's default Dicing Camera). Only
+// differing sockets are copied, so an unchanged camera leaves the dicing camera untouched;
+// meshes are re-diced only when their geometry is rebuilt, as in Blender.
+inline void SubdivisionCamera(const render::Settings& s,ccl::Scene& scene){
+ auto* c=scene.camera;c->set_offscreen_dicing_scale(s.f(render::OffscreenDicing));
+ auto* d=scene.dicing_camera;if(!d)return;
+ for(const ccl::SocketType& socket:c->type->inputs)if(!d->equals_value(*c,socket))d->set_value(socket,*c,socket);
 }
 } // namespace cinecycles::worker

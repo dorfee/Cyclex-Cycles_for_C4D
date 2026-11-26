@@ -101,3 +101,31 @@ Bbox Cinema сравнивается с bbox NanoVDB: при зеркале по
 Нода Volume Attribute (MaterialNodes=9) читает стандартные гриды density/color/flame/heat/temperature/velocity.
 Не подключено: velocity/motion blur, произвольное имя грида в ноде,
 Cloner/Instance объёмов, NET/Team Render ассеты, macOS worker.
+
+## Subdivision: адаптивное подразбиение Cycles (G3b, source only 2026-11-26)
+
+Cyclex Object Tag → группа Subdivision (тег на самом объекте или на генераторе, чей
+кэш он есть; не наследуется от родителей): Subdivision None/Simple/Catmull-Clark,
+Adaptive Space Pixel/Object, Dicing Scale (× Render Dicing Rate), Dicing Rate
+(длина ребра в объекте, см → м), Boundary Smooth Keep Corners/All, UV Smooth (6
+режимов Blender). Умолчания — Blender (All, Keep Boundaries, scale 1).
+
+Wire: Mesh field 7 (`shared/subdivision_wire.h`) — заголовок 40 байт + на каждый
+треугольник Mesh field 1: исходный полигон C4D и его углы 0..3. Тип 0 — «Off»
+(только заголовок; поля нельзя удалить, поэтому выключение публикует его). Model
+отклоняет карту, если число треугольников не совпадает с мешем. Worker
+(`worker/subdivision_scene.inc`) строит обычный треугольный меш, затем собирает
+квады/треугольники (с учётом зеркальной намотки) в subd faces Cycles: позиции в
+subd_attributes, UV — face-corner атрибуты (UV Smooth = fvar interpolation), shader
+и smooth по полигону. Нарезка, OpenSubdiv Catmull-Clark и displacement — штатный
+Cycles. Cycles корректно режет только заново синхронизированные subd-данные, поэтому
+любое изменение меша/UV/назначений/поля 7/Clay/настроек нарезки и любая правка
+материала пересобирают такой меш из модели (как G3 re-upload). Перемещение объекта
+и камеры не переразрезает (как в Blender); dicing camera = камера рендера.
+
+Render Settings → Performance → Subdivision: Dicing Rate (Final 1 px; IPR-only,
+по умолчанию 8 px), Offscreen Dicing Scale (4), Max Subdivisions (12).
+Windows worker собирается с OpenSubdiv (статический osdCPU из pinned deps); без него
+Catmull-Clark в Cycles становится линейным. macOS worker пока без OpenSubdiv.
+Не подключено: веса рёбер/вершин (crease) из тега SDS, deformation motion blur
+подразбитых мешей, отдельная dicing camera.

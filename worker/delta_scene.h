@@ -136,6 +136,7 @@ struct ObjectHandle
 	std::vector<ImageVariant *> imageVariants; // Stable own map entries, not render-graph pointers.
 	bool displaced = false; // G3: Cycles wrote true displacement into positions/corner normals.
 	bool shared = false; // G1: mesh belongs to the owner handle (Object field 10); never deleted here.
+	bool subdivided = false; // G3b: built as Cycles subdivision faces from Mesh field 7.
 	d::U64 source = 0;
 };
 struct LampHandle
@@ -180,7 +181,7 @@ struct DeltaScene
  d::U64 worldHash=0;
 		d::U64 meshUploads = 0, transformUpdates = 0, materialUpdates = 0, lightUpdates = 0, uvUploads = 0, pointcloudUploads = 0, instanceBinds = 0;
 	d::U64 materialStructures = 0, materialSocketUpdates = 0;
-	d::U64 objectPropertyUpdates = 0;
+	d::U64 objectPropertyUpdates = 0, subdivisionBuilds = 0;
 	d::U64 assignmentUpdates = 0, bindingMetadataUpdates = 0;
 	static ccl::ustring UvName(unsigned ordinal)
 	{
@@ -441,9 +442,9 @@ struct DeltaScene
 		const unsigned surface = d::R32(p + 12);
 		graph.connect(nodes.at(surface)->output(d::material::OutputName(d::material::TypeOf(p, surface))),
 				graph.output()->input("Surface"));
-		// MaterialNodes=3: the validated single Displacement root; Shader method Bump/True/Both.
+		// MaterialNodes=12: the validated single DisplacementOutput root; Shader method Bump/True/Both.
 		if (const unsigned displacement = d::material::DisplacementRoot(p))
-			graph.connect(nodes.at(displacement)->output("Displacement"), graph.output()->input("Displacement"));
+			graph.connect(nodes.at(displacement)->output(d::material::OutputName(d::material::DisplacementOutput)), graph.output()->input("Displacement"));
 		// MaterialNodes=6: the validated single VolumeOutput root (AddClosure, Closure1 only).
 		if (const unsigned volume = d::material::VolumeRoot(p))
 			graph.connect(nodes.at(volume)->output("Closure"), graph.output()->input("Volume"));
@@ -765,8 +766,8 @@ struct DeltaScene
 		++h.generation;
 		++materialUpdates;
 	}
-	// G3: Bump/True/Both from the single Displacement root; True/Both displace mesh
-	// vertices (Cycles re-tessellates nothing here: density comes from the source mesh).
+	// G3: Bump/True/Both from the single DisplacementOutput root; True/Both displace mesh
+	// vertices (density: the source mesh, or Cycles adaptive subdivision when enabled).
 	template<class Handle> static ccl::DisplacementMethod MaterialDisplacementMethod(const Handle& h)
 	{
 		if (h.structure.empty()) return ccl::DISPLACE_BUMP;
@@ -786,6 +787,12 @@ struct DeltaScene
 		const d::U64 binding = object.bindingMetadata ? d::R64(d::binding::Record(object.bindingMetadata->data(), slot)) : d::U64(slot);
 		return { object.id, binding };
 	}
+	// G3b: a subdivided mesh keeps its UV maps in subd_attributes until Cycles dices it.
+	static bool HasUv(const ObjectHandle& object, unsigned uv)
+	{
+		const ccl::ustring name = UvName(uv);
+		return object.mesh->attributes.find(name) || object.mesh->subd_attributes.find(name);
+	}
 	static std::pair<unsigned, unsigned> BindingUv(const ObjectHandle& object, unsigned slot)
 	{
 		unsigned uv = 0, flags = 0;
@@ -794,7 +801,7 @@ struct DeltaScene
 			const auto *r = d::binding::Record(object.bindingMetadata->data(), slot);
 			uv = d::R32(r + 8); flags = d::R32(r + 16);
 		}
-		if (uv == d::binding::kNoUv || !object.mesh->attributes.find(UvName(uv))) flags |= d::binding::MissingUv;
+		if (uv == d::binding::kNoUv || !HasUv(object, uv)) flags |= d::binding::MissingUv;
 		return { uv, flags };
 	}
 	static std::string UvDiagnosticLabel(const std::string& text)
@@ -819,13 +826,13 @@ struct DeltaScene
 			if (flags & status.first) { if (separator) detail << '|'; detail << status.second; separator = true; }
 		if (!separator) detail << "none";
 		detail << " selected_uv_status=" << (selected == d::binding::kNoUv ? "none" :
-			(object.mesh->attributes.find(UvName(selected)) ? "available" : "attribute_absent"));
+			(HasUv(object, selected) ? "available" : "attribute_absent"));
 		if (!requested.empty())
 		{
 			const auto found = object.uvNames.find(requested);
 			detail << " requested_uv_status=" << (found == object.uvNames.end() ? "name_absent" :
 				(found->second == d::binding::kNoUv ? "ambiguous_name" :
-					(object.mesh->attributes.find(UvName(found->second)) ? "available" : "attribute_absent")));
+					(HasUv(object, found->second) ? "available" : "attribute_absent")));
 			if (found != object.uvNames.end()) detail << " requested_uv_ordinal=" << found->second;
 		}
 		detail << " exported_uv_count=" << object.uvAttributes.size() << " attributes=[";
@@ -852,7 +859,7 @@ struct DeltaScene
 	{
 		uv = fallback;
 		if (!name.empty()) { auto it = object.uvNames.find(name); if (it == object.uvNames.end()) return false; uv = it->second; }
-		return uv != d::binding::kNoUv && object.mesh->attributes.find(UvName(uv));
+		return uv != d::binding::kNoUv && HasUv(object, uv);
 	}
 
     static d::U64 BindingMetadataHash(const ObjectHandle& object, unsigned slot)
@@ -1094,6 +1101,10 @@ struct DeltaScene
 	{
 		auto& h = objects[id];
 		if (h.shared) ResetHandle(scene, h);
+		// G3b: a subdivided mesh is rebuilt from the model whenever one of its inputs changes.
+		const d::Bytes *subdivision = model.Get(d::Mesh, id, d::subdivision::kField);
+		if (subdivision && !d::subdivision::Enabled(subdivision->data())) subdivision = nullptr; // Off tombstone
+		if ((subdivision || h.subdivided) && h.mesh && SubdivisionInputsChanged(previous, model, id, clayChanged)) previous = nullptr;
 		const auto *bytes = model.Get(d::Mesh, id, 1);
 		const auto *p = bytes->data();
 		const unsigned points = d::R32(p), faces = d::R32(p + 4), indices = 16 + points * 12,
@@ -1203,6 +1214,8 @@ struct DeltaScene
 			h.mesh->tag_update(&scene, false);
 			++assignmentUpdates; // Shader slots/indices, not vertex/BVH topology uploads.
 		}
+		if (subdivision && (meshChanged || assignmentsChanged)) Subdivide(scene, h, model, id, subdivision->data());
+		else if (!subdivision) h.subdivided = false; // the rebuilt triangle mesh (clear() reset the type)
 		const bool metadataChanged = created || Changed(previous, model, d::Mesh, id, d::binding::kMetaField);
 		if (metadataChanged)
 		{
@@ -1279,6 +1292,7 @@ struct DeltaScene
 			h.object->tag_update(&scene);
 	}
     #include "curve_scene.inc"
+    #include "subdivision_scene.inc"
     #include "volume_scene.inc"
     void Particle(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
     {
@@ -1464,6 +1478,8 @@ struct DeltaScene
 			for (auto& [id, h] : objects)
 			{
 				if (!h.mesh || h.shared || !model.Get(d::Mesh, id, 1)) continue;
+				// G3b: Cycles re-dices only freshly synced subdivision data; rebuild on material edits.
+				if (h.subdivided) { if (materialUpdates != materialUpdatesBefore) Mesh(scene, model, nullptr, id, true); continue; }
 				const bool displacing = h.mesh->has_true_displacement();
 				if (!displacing && !h.displaced) continue;
 				Mesh(scene, model, nullptr, id, true);
@@ -1576,6 +1592,15 @@ struct DeltaScene
 				if (!h.shared || owner == objects.end() || owner->second.shared || h.mesh != owner->second.mesh)
 					return fail("instance geometry binding", id);
 				continue; // Mesh, UV and bindings are validated on the owner.
+			}
+			// G3b: diced geometry differs from the triangle model by design; check the mode only.
+			const auto *subdivisionField = expected.Get(d::Mesh, id, d::subdivision::kField);
+			const bool subdivisionOn = subdivisionField && d::subdivision::Enabled(subdivisionField->data());
+			if (h.subdivided || subdivisionOn)
+			{
+				if (!h.subdivided || !subdivisionOn || h.mesh->get_subdivision_type() == ccl::Mesh::SUBDIVISION_NONE)
+					return fail("subdivision mode", id);
+				continue;
 			}
 			const auto *p = Data(expected, d::Mesh, id, 1);
 			const unsigned points = d::R32(p), faces = d::R32(p + 4), indices = 16 + points * 12,
@@ -1738,7 +1763,7 @@ struct DeltaScene
 				}
 			}
 			const unsigned surface = d::R32(p + 12), displacement = d::material::DisplacementRoot(p);
-			ccl::ShaderOutput *wantedDisplacement = displacement ? h.nodes.at(displacement)->output("Displacement") : nullptr;
+			ccl::ShaderOutput *wantedDisplacement = displacement ? h.nodes.at(displacement)->output(d::material::OutputName(d::material::DisplacementOutput)) : nullptr;
 			const unsigned volumeRoot = d::material::VolumeRoot(p);
 			ccl::ShaderOutput *wantedVolume = volumeRoot ? h.nodes.at(volumeRoot)->output("Closure") : nullptr;
 			if (h.editable->output()->input("Surface")->link != h.nodes.at(surface)->output(d::material::OutputName(d::material::TypeOf(p, surface))) ||

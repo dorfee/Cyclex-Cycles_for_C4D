@@ -199,6 +199,12 @@ public:
              const BaseObject* o=tag->GetObject();
              if(!(o->IsInstanceOf(Ovolume)||o->IsInstanceOf(Ovolumeset)||o->IsInstanceOf(Ovolumebuilder)||o->IsInstanceOf(Ovolumeloader)||o->IsInstanceOf(Ovolumefilter)||o->IsInstanceOf(Opyro)))return false;
             }
+            if(id[0].id>=CC_OBJECT_SUBD_SPACE && id[0].id<=CC_OBJECT_SUBD_UV_SMOOTH) {
+             const auto& d=tag->GetDataInstanceRef();
+             if(d.GetInt32(CC_OBJECT_SUBD_TYPE,CC_OBJECT_SUBD_TYPE_NONE)==CC_OBJECT_SUBD_TYPE_NONE)return false;
+             const Bool objectSpace=d.GetInt32(CC_OBJECT_SUBD_SPACE,CC_OBJECT_SUBD_SPACE_PIXEL)==CC_OBJECT_SUBD_SPACE_OBJECT;
+             if((id[0].id==CC_OBJECT_SUBD_DICING_SCALE&&objectSpace)||(id[0].id==CC_OBJECT_SUBD_OBJECT_RATE&&!objectSpace))return false;
+            }
             if (id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_ORDER ||
                 id[0].id == CC_OBJECT_PARTICLE_PROTOTYPE_COUNT) return false;
             if ((id[0].id == CC_OBJECT_OVERRIDE_PARTICLES || ObjectOverrideControl(id[0].id) == CC_OBJECT_OVERRIDE_PARTICLES) &&

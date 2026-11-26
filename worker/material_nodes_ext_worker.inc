@@ -12,7 +12,10 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::VoronoiTexture:return graph.create_node<ccl::VoronoiTextureNode>();
   case d::material::ColorRamp:return graph.create_node<ccl::RGBRampNode>();
   case d::material::GradientTexture:return graph.create_node<ccl::GradientTextureNode>();
-  case d::material::Displacement:return graph.create_node<ccl::DisplacementNode>(); // Object space, Bump method (Shader default)
+  case d::material::Displacement:return graph.create_node<ccl::DisplacementNode>(); // Space word sets Object/World
+  case d::material::VectorDisplacement:return graph.create_node<ccl::VectorDisplacementNode>(); // default UV tangents (empty attribute)
+  case d::material::DisplacementOutput:{ // Pass-through Vector1 -> shader output Displacement; method word lives on this root
+   auto *root=graph.create_node<ccl::VectorMathNode>();root->set_math_type(ccl::NODE_VECTOR_MATH_ADD);root->set_vector2(ccl::zero_float3());return root;}
   case d::material::ScalarMath:return graph.create_node<ccl::MathNode>();
   case d::material::VectorMath:return graph.create_node<ccl::VectorMathNode>();
   case d::material::Fresnel:return graph.create_node<ccl::FresnelNode>();
@@ -43,6 +46,20 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::BrickTexture:return graph.create_node<ccl::BrickTextureNode>();
   case d::material::WhiteNoiseTexture:return graph.create_node<ccl::WhiteNoiseTextureNode>();
   case d::material::GaborTexture:return graph.create_node<ccl::GaborTextureNode>();
+  case d::material::Wireframe:return graph.create_node<ccl::WireframeNode>();
+  case d::material::HueSaturation:return graph.create_node<ccl::HSVNode>();
+  case d::material::BrightContrast:return graph.create_node<ccl::BrightContrastNode>();
+  case d::material::GammaNode:return graph.create_node<ccl::GammaNode>();
+  case d::material::InvertNode:return graph.create_node<ccl::InvertNode>();
+  case d::material::MapRange:return graph.create_node<ccl::MapRangeNode>();
+  case d::material::ClampNode:return graph.create_node<ccl::ClampNode>();
+  case d::material::SeparateColor:return graph.create_node<ccl::SeparateColorNode>();
+  case d::material::CombineColor:return graph.create_node<ccl::CombineColorNode>();
+  case d::material::AmbientOcclusion:return graph.create_node<ccl::AmbientOcclusionNode>();
+  case d::material::Bevel:return graph.create_node<ccl::BevelNode>();
+  case d::material::DiffuseBsdf:return graph.create_node<ccl::DiffuseBsdfNode>();
+  case d::material::GlossyBsdf:return graph.create_node<ccl::GlossyBsdfNode>();
+  case d::material::Holdout:return graph.create_node<ccl::HoldoutNode>();
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -59,6 +76,8 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::ColorRamp:return node->type==ccl::RGBRampNode::get_node_type();
   case d::material::GradientTexture:return node->type==ccl::GradientTextureNode::get_node_type();
   case d::material::Displacement:return node->type==ccl::DisplacementNode::get_node_type();
+  case d::material::VectorDisplacement:return node->type==ccl::VectorDisplacementNode::get_node_type();
+  case d::material::DisplacementOutput:return node->type==ccl::VectorMathNode::get_node_type() && static_cast<ccl::VectorMathNode*>(node)->get_math_type()==ccl::NODE_VECTOR_MATH_ADD;
   case d::material::ScalarMath:return node->type==ccl::MathNode::get_node_type();
   case d::material::VectorMath:return node->type==ccl::VectorMathNode::get_node_type();
   case d::material::Fresnel:return node->type==ccl::FresnelNode::get_node_type();
@@ -87,6 +106,20 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::BrickTexture:return node->type==ccl::BrickTextureNode::get_node_type();
   case d::material::WhiteNoiseTexture:return node->type==ccl::WhiteNoiseTextureNode::get_node_type();
   case d::material::GaborTexture:return node->type==ccl::GaborTextureNode::get_node_type();
+  case d::material::Wireframe:return node->type==ccl::WireframeNode::get_node_type();
+  case d::material::HueSaturation:return node->type==ccl::HSVNode::get_node_type();
+  case d::material::BrightContrast:return node->type==ccl::BrightContrastNode::get_node_type();
+  case d::material::GammaNode:return node->type==ccl::GammaNode::get_node_type();
+  case d::material::InvertNode:return node->type==ccl::InvertNode::get_node_type();
+  case d::material::MapRange:return node->type==ccl::MapRangeNode::get_node_type();
+  case d::material::ClampNode:return node->type==ccl::ClampNode::get_node_type();
+  case d::material::SeparateColor:return node->type==ccl::SeparateColorNode::get_node_type();
+  case d::material::CombineColor:return node->type==ccl::CombineColorNode::get_node_type();
+  case d::material::AmbientOcclusion:return node->type==ccl::AmbientOcclusionNode::get_node_type();
+  case d::material::Bevel:return node->type==ccl::BevelNode::get_node_type();
+  case d::material::DiffuseBsdf:return node->type==ccl::DiffuseBsdfNode::get_node_type();
+  case d::material::GlossyBsdf:return node->type==ccl::GlossyBsdfNode::get_node_type();
+  case d::material::Holdout:return node->type==ccl::HoldoutNode::get_node_type();
   default:return false;
  }
 }
@@ -105,6 +138,10 @@ static constexpr ccl::NodeWaveBandsDirection kWaveBands[]={ccl::NODE_WAVE_BANDS_
 static constexpr ccl::NodeWaveRingsDirection kWaveRings[]={ccl::NODE_WAVE_RINGS_DIRECTION_X,ccl::NODE_WAVE_RINGS_DIRECTION_Y,
  ccl::NODE_WAVE_RINGS_DIRECTION_Z,ccl::NODE_WAVE_RINGS_DIRECTION_SPHERICAL};
 static constexpr ccl::NodeWaveProfile kWaveProfiles[]={ccl::NODE_WAVE_PROFILE_SIN,ccl::NODE_WAVE_PROFILE_SAW,ccl::NODE_WAVE_PROFILE_TRI};
+// Glossy distribution wire order (Blender UI): Beckmann, GGX, Ashikhmin-Shirley, Multiscatter GGX.
+static constexpr ccl::ClosureType kGlossyDistributions[]={ccl::CLOSURE_BSDF_MICROFACET_BECKMANN_ID,ccl::CLOSURE_BSDF_MICROFACET_GGX_ID,
+ ccl::CLOSURE_BSDF_ASHIKHMIN_SHIRLEY_ID,ccl::CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID};
+static constexpr ccl::NodeNormalMapSpace kVectorDisplacementSpaces[]={ccl::NODE_NORMAL_MAP_TANGENT,ccl::NODE_NORMAL_MAP_OBJECT,ccl::NODE_NORMAL_MAP_WORLD};
 template<class T,unsigned N> static unsigned EnumIndex(const T (&values)[N],T value)
 {
  for(unsigned i=0;i<N;++i)if(values[i]==value)return i;
@@ -125,8 +162,8 @@ static bool GetExtraProperty(ccl::ShaderNode *node,unsigned type,unsigned socket
  value=socket==11?brick->get_offset():brick->get_squash();
  return true;
 }
-// Displacement method is a ccl::Shader property, not a DisplacementNode socket. The
-// canonical (editable) node keeps the authored word here; submitted clones do not need it.
+// Displacement method is a ccl::Shader property, not a node socket. The canonical (editable)
+// DisplacementOutput root keeps the authored word here; submitted clones do not need it.
 static std::unordered_map<const ccl::ShaderNode*,unsigned>& DisplacementMethods(){static std::unordered_map<const ccl::ShaderNode*,unsigned> m;return m;}
 static ccl::DisplacementMethod DisplacementMethodOf(const ccl::ShaderNode *node)
 {
@@ -170,9 +207,20 @@ static void SetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket,uns
  if(type==d::material::GaborTexture){static_cast<ccl::GaborTextureNode*>(node)->set_type(value?ccl::NODE_GABOR_TYPE_3D:ccl::NODE_GABOR_TYPE_2D);return;}
  if(type==d::material::ColorRamp){static_cast<ccl::RGBRampNode*>(node)->set_interpolate(value!=0);return;}
  if(type==d::material::GradientTexture){static_cast<ccl::GradientTextureNode*>(node)->set_gradient_type(kGradientTypes[value]);return;}
- if(type==d::material::Displacement&&socket==4){DisplacementMethods()[node]=value;return;}
+ if(type==d::material::DisplacementOutput&&socket==2){DisplacementMethods()[node]=value;return;}
+ if(type==d::material::Displacement){static_cast<ccl::DisplacementNode*>(node)->set_space(value?ccl::NODE_NORMAL_MAP_WORLD:ccl::NODE_NORMAL_MAP_OBJECT);return;}
+ if(type==d::material::VectorDisplacement){static_cast<ccl::VectorDisplacementNode*>(node)->set_space(kVectorDisplacementSpaces[value]);return;}
  if(type==d::material::ScalarMath){auto *math=static_cast<ccl::MathNode*>(node);if(socket==4)math->set_math_type(ccl::NodeMathType(value));else math->set_use_clamp(value!=0);return;}
  if(type==d::material::VectorMath){static_cast<ccl::VectorMathNode*>(node)->set_math_type(ccl::NodeVectorMathType(value));return;}
+ if(type==d::material::Wireframe){static_cast<ccl::WireframeNode*>(node)->set_use_pixel_size(value!=0);return;}
+ if(type==d::material::MapRange){auto *range=static_cast<ccl::MapRangeNode*>(node);if(socket==7)range->set_range_type(ccl::NodeMapRangeType(value));else range->set_clamp(value!=0);return;}
+ if(type==d::material::ClampNode){static_cast<ccl::ClampNode*>(node)->set_clamp_type(ccl::NodeClampType(value));return;}
+ if(type==d::material::SeparateColor){static_cast<ccl::SeparateColorNode*>(node)->set_color_type(ccl::NodeCombSepColorType(value));return;}
+ if(type==d::material::CombineColor){static_cast<ccl::CombineColorNode*>(node)->set_color_type(ccl::NodeCombSepColorType(value));return;}
+ if(type==d::material::AmbientOcclusion){auto *ao=static_cast<ccl::AmbientOcclusionNode*>(node);
+  if(socket==4)ao->set_samples(int(value));else if(socket==5)ao->set_inside(value!=0);else ao->set_only_local(value!=0);return;}
+ if(type==d::material::Bevel){static_cast<ccl::BevelNode*>(node)->set_samples(int(value));return;}
+ if(type==d::material::GlossyBsdf){static_cast<ccl::GlossyBsdfNode*>(node)->set_distribution(kGlossyDistributions[value]);return;}
  throw std::runtime_error("Unknown MaterialNodes word parameter");
 }
 static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket)
@@ -210,9 +258,20 @@ static unsigned GetExtraWord(ccl::ShaderNode *node,unsigned type,unsigned socket
  if(type==d::material::GaborTexture)return static_cast<const ccl::GaborTextureNode*>(node)->get_type()==ccl::NODE_GABOR_TYPE_3D?1:0;
  if(type==d::material::ColorRamp)return static_cast<ccl::RGBRampNode*>(node)->get_interpolate()?1:0;
  if(type==d::material::GradientTexture){const auto value=static_cast<ccl::GradientTextureNode*>(node)->get_gradient_type();for(unsigned i=0;i<7;++i)if(kGradientTypes[i]==value)return i;throw std::runtime_error("Unexpected native gradient type");}
- if(type==d::material::Displacement&&socket==4){const auto found=DisplacementMethods().find(node);return found==DisplacementMethods().end()?0u:found->second;}
+ if(type==d::material::DisplacementOutput&&socket==2){const auto found=DisplacementMethods().find(node);return found==DisplacementMethods().end()?0u:found->second;}
+ if(type==d::material::Displacement)return static_cast<const ccl::DisplacementNode*>(node)->get_space()==ccl::NODE_NORMAL_MAP_WORLD?1u:0u;
+ if(type==d::material::VectorDisplacement)return EnumIndex(kVectorDisplacementSpaces,static_cast<const ccl::VectorDisplacementNode*>(node)->get_space());
  if(type==d::material::ScalarMath){const auto *math=static_cast<ccl::MathNode*>(node);return socket==4?unsigned(math->get_math_type()):(math->get_use_clamp()?1u:0u);}
  if(type==d::material::VectorMath)return unsigned(static_cast<ccl::VectorMathNode*>(node)->get_math_type());
+ if(type==d::material::Wireframe)return static_cast<const ccl::WireframeNode*>(node)->get_use_pixel_size()?1u:0u;
+ if(type==d::material::MapRange){const auto *range=static_cast<const ccl::MapRangeNode*>(node);return socket==7?unsigned(range->get_range_type()):(range->get_clamp()?1u:0u);}
+ if(type==d::material::ClampNode)return unsigned(static_cast<const ccl::ClampNode*>(node)->get_clamp_type());
+ if(type==d::material::SeparateColor)return unsigned(static_cast<const ccl::SeparateColorNode*>(node)->get_color_type());
+ if(type==d::material::CombineColor)return unsigned(static_cast<const ccl::CombineColorNode*>(node)->get_color_type());
+ if(type==d::material::AmbientOcclusion){const auto *ao=static_cast<const ccl::AmbientOcclusionNode*>(node);
+  return socket==4?unsigned(ao->get_samples()):((socket==5?ao->get_inside():ao->get_only_local())?1u:0u);}
+ if(type==d::material::Bevel)return unsigned(static_cast<const ccl::BevelNode*>(node)->get_samples());
+ if(type==d::material::GlossyBsdf)return EnumIndex(kGlossyDistributions,static_cast<const ccl::GlossyBsdfNode*>(node)->get_distribution());
  throw std::runtime_error("Unknown MaterialNodes word parameter");
 }
 static void SetRampTable(ccl::ShaderNode *node,const unsigned char *p)
