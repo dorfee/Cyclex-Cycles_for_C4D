@@ -55,6 +55,10 @@ maxon::Result<Spec> TriplanarCore(Float blend,Float curve,Float unit,const Vecto
  const UInt32 savedOverride=coordinateOverride;
  finally{coordinateOverride=savedOverride;};
  coordinateOverride=0;
+ positionMap=normalMap=0;
+ // The viewport bakes the graph in UV space (no position/normal): show the X input
+ // on the material tag's UV instead of the projection; Cycles renders the real one.
+ if(viewport)return color(0);
  shareable=shareable && space!=2;
  const TriplanarFrame* shared=nullptr;
  if(shareable)
@@ -222,6 +226,7 @@ maxon::Result<Spec> VisitTriplanar(const maxon::GraphNode& node,const maxon::Id&
    return color;
   }) iferr_return;
  if(!blended.id)return Spec{};
+ if(!positionMap)return blended; // Viewport UV stand-in: no Mapping nodes to drive.
  // Scale is linkable, as in the native node UI. Use the same field for inverse-transpose normals.
  Input(node,"scale",positionMap,3,m::Vector3,2,inherited) iferr_return;
  Input(node,"scale",normalMap,3,m::Vector3,2,inherited) iferr_return;

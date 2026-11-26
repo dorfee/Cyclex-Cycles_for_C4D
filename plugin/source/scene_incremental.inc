@@ -273,6 +273,21 @@ struct IncrementalScene
 	maxon::Result<void> CommitMaterial(maxon::BaseArray<Update>& draft)
 	{
 		iferr_scope;
+		// A draft replaces the material's whole graph. Drop unflushed graph/socket
+		// fields of the same material (e.g. the neutral descriptor queued while an
+		// image was pending): they describe another graph and the worker rejects the
+		// transaction ("Stale or unknown material socket delta").
+		maxon::BaseArray<UInt64> replaced;
+		for (const auto& entry : draft)
+			if (entry.key.kind == delta::Material && entry.key.field == delta::material::kGraphField) { replaced.Append(entry.key.id) iferr_return; }
+		if (replaced.IsPopulated())
+			for (Int i = updates.GetCount() - 1; i >= 0; --i)
+			{
+				const auto& key = updates[i].key;
+				if (key.kind != delta::Material || (key.field != delta::material::kGraphField && !delta::material::IsSocketField(key.field)))
+					continue;
+				for (const UInt64 id : replaced) if (id == key.id) { updates.Erase(i) iferr_return; break; }
+			}
 		// Resize allocates before any move. Failure leaves the published draft out
 		// of updates; subsequent moves of BaseArray payloads do not allocate.
 		const Int first = updates.GetCount();

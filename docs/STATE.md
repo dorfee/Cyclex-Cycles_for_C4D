@@ -38,6 +38,15 @@
   и вход, названы `out_color`/`out_vector`/`out_normal`. JSON — `tools/nodes_batch13.py`
   (Haiku), контракт — reference/materials.md; остальные ноды — TODO N14. Attribute /
   Color Attribute отложены: плагин не экспортирует vertex color / vertex map.
+- Шейдербол Aixterior Rock чёрный: worker отклонял транзакцию `Stale or unknown material
+  socket delta`. Диагностика (`scene_delta_model.h`, сборка 2255) показала
+  `node=2 socket=1 type=37(GeometryInfo) value_type=Color3 0,0,0` — это поле Emission
+  нейтрального legacy-дескриптора (пока грузится картинка), оставшееся в той же
+  транзакции рядом с настоящим графом. Фикс (не собран): `CommitMaterial` удаляет
+  несброшенные graph/socket-поля того же материала перед новым черновиком.
+- Вьюпорт: Triplanar давал белый объект (Snapshot отвергает MappingTyped/VectorTransform —
+  в UV-запекании нет позиции/нормали). Фикс (не собран): при `viewport` TriplanarCore
+  отдаёт вход X по UV материал-тега; Cycles считает настоящую проекцию.
 - Triplanar 1:1 с RS **не проверен**: RS в C4D 2027 не рендерит (лог: Maxon App
   2024.1.1 < 2024.5, `No devices available`). Сцена сравнения:
   `local/triplanar-compare/TriplanarCompare.c4d` (куб+сфера, `tri_uv.png`, CamA/CamB);
