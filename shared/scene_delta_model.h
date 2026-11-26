@@ -547,7 +547,19 @@ struct Model
 						!material::ValidParameter(material::TypeOf(graph->data(), node), socket,
 							op.value->data(), unsigned(op.value->size()), R64(graph->data() + 16)))
 				{
-					error = "Stale or unknown material socket delta";
+					error = "Stale or unknown material socket delta: material=" + std::to_string(op.key.id) +
+						" node=" + std::to_string(node) + " socket=" + std::to_string(socket);
+					if (graph)
+					{
+						const unsigned type = material::TypeOf(graph->data(), node);
+						error += " type=" + std::to_string(type) + " expected=" + std::to_string(material::ParameterType(type, socket));
+						if (op.value->size() >= material::kValueHeader)
+						{
+							error += " value_type=" + std::to_string(R32(op.value->data() + 8));
+							for (unsigned i = material::kValueHeader; i + 4 <= op.value->size() && i < material::kValueHeader + 12; i += 4)
+								error += " " + std::to_string(RF(op.value->data() + i));
+						}
+					}
 					return false;
 				}
 			}
