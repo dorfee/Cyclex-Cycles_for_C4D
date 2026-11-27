@@ -171,9 +171,12 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,row.id==presentation::Gamma?.01:.05);if(row.id==presentation::Gamma){p.SetFloat(DESC_MINSLIDER,.5);p.SetFloat(DESC_MAXSLIDER,1.5);}}
   if(!desc->SetParameter(RenderDescId(row.id,row.type),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;
  }
- {
-  BaseContainer p=GetCustomDataTypeDefault(DTYPE_STRING);p.SetString(DESC_NAME,"Processing"_s);p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
-  if(!desc->SetParameter(RenderDescId(presentation::Info,DTYPE_STRING),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;
+ // Processing: the chain as a column, one stage per row (a single line overflowed the panel).
+ // Values come from GetDParameter, so they follow the stage switches without rebuilding the description.
+ if(!addGroup(presentation::ProcessingGroup,"Processing"_s,RenderDescId(presentation::Group,DTYPE_GROUP),true))return false;
+ for(Int32 i=0;i<presentation::kStageCount;++i){
+  BaseContainer p=GetCustomDataTypeDefault(DTYPE_STATICTEXT);p.SetString(DESC_NAME,String(presentation::StageName(i)));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+  if(!desc->SetParameter(RenderDescId(presentation::StageRows+i,DTYPE_STATICTEXT),p,RenderDescId(presentation::ProcessingGroup,DTYPE_GROUP)))return false;
  }
  {
   BaseContainer p=GetCustomDataTypeDefault(DTYPE_LONG),cycle;p.SetString(DESC_NAME,"Device"_s);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,cinema::Int32(cinecycles::backend::kDefault));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);

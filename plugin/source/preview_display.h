@@ -18,7 +18,10 @@ constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3
  ConfigSource=3911, // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
  // Per-stage switches inside the Corrections block (each ANDed with CorrectionsEnabled).
  ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914, ConfigFileName=3915, ConfigBrowse=3916,
- DocumentSettings=3917; // button: open Project Settings > Color Management (OCIO config = Document)
+ DocumentSettings=3917, // button: open Project Settings > Color Management (OCIO config = Document)
+ // Processing chain as a column: one read-only row per stage (StageRows .. StageRows+kStageCount-1).
+ ProcessingGroup=3918, StageRows=3920;
+constexpr Int32 kStageCount=6;
 struct Options {
  Bool display=true, tone=true, corrections=true;
  String displayName, viewName;
@@ -196,6 +199,22 @@ inline String SettingsSummary(const Options& o) {
   String(" -> ")+(o.display&&o.tone?String("OCIO view (when available)"):String("Tonemap OFF"))+
   String(" -> ")+(o.display?(o.displayName.IsPopulated()?o.displayName:String("sRGB / document display")):String("Linear"))+
   String(" | RGBA; alpha unchanged. Image layers: preview PNG only.");
+}
+// The same chain, one stage per row (Color / Output > Processing).
+inline const char* StageName(Int32 index) {
+ const char* names[kStageCount]={"1. Input","2. Corrections","3. View","4. Display","5. Channels","6. Image layers"};
+ return index>=0 && index<kStageCount?names[index]:"";
+}
+inline String StageText(const Options& o,Int32 index) {
+ switch(index) {
+  case 0: return String("Scene Linear");
+  case 1: return CorrectionsText(o);
+  case 2: return o.display&&o.tone?String("OCIO view (when available)"):String("Tonemap OFF");
+  case 3: return o.display?(o.displayName.IsPopulated()?o.displayName:String("sRGB / document display")):String("Linear");
+  case 4: return String("RGBA; alpha unchanged");
+  case 5: return String("Preview PNG only");
+  default: return String();
+ }
 }
 inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Options& o) {
  iferr_scope;

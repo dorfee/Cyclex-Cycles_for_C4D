@@ -9,6 +9,7 @@
 #include "maxon/utilities/undef_win_macros.h"
 #include "c4d.h"
 #include "c4d_shader.h"
+#include "customgui_bitmapbutton.h"
 #include "c4d_scenehookdata.h"
 #include "ddoc.h"
 #include "drendersettings.h"
@@ -20,6 +21,7 @@
 #include "maxon/gfx_image_colorspaces.h"
 #include "maxon/gfx_image_pixelformats.h"
 #include "plugin_ids.h"
+#include "plugin_icons.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"
 #include "render_settings.h"
@@ -77,6 +79,7 @@ constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
 constexpr Int32 kAttrColor=2090,kAttrAov=2091,kFileResult=2093; // native attribute panels, "what is written" card
 constexpr Int32 kChipColor=2094,kChipAov=2095,kChipReferences=2096,kChipRender=2097; // inspector switch buttons
+constexpr Int32 kFinalFrame=2098,kScaleBar=2099; // toolbar: Final frame button (icon 12099), preview scale (linked to kScale)
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -546,12 +549,14 @@ public:
             } else DrawGlyph(ink); // vector fallback if res/icons/transport is missing
             return;
         }
-        if(_tab) { // Cinema-style selected tab: muted blue face, clear light label.
+        if(_tab) { // Attribute Manager tab tiles: Cinema's own quick-tab colours, so the strip follows the UI theme.
+            // Every tile is filled (inactive = lighter quick-tab face, not the panel background), and the
+            // label is drawn on that same face, so no dark text box is left under inactive tabs.
+            const Int32 face=Int32(_selected?COLOR_QUICKTAB_BG_ACTIVE:COLOR_QUICKTAB_BG_INACTIVE);
             DrawSetPen(COLOR_BG);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);
-            const Vector tabBlue(.24,.36,.58);
-            if(_selected){DrawSetPen(tabBlue);DrawRectangle(0,0,GetWidth()-1,GetHeight()-1);}
-            DrawSetTextCol(_selected?Vector(.89,.906,.918):Vector(.635,.675,.706),_selected?tabBlue:Vector(.098,.11,.122));
-            DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
+            DrawSetPen(face);DrawRectangle(0,0,GetWidth()-2,GetHeight()-1); // 1 px gap = tile separator
+            DrawSetTextCol(Int32(_selected?COLOR_QUICKTAB_TEXT_ACTIVE:COLOR_QUICKTAB_TEXT_INACTIVE),face);
+            DrawText(_label,(GetWidth()-1)/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
             return;
         }
         // Toggle labels (Final, Denoise, Log): off = panel background + muted text, no frame;
@@ -739,6 +744,25 @@ Bool SavePreparedPng(const maxon::StrongRef<PreparedPreviewFrame>& frame,const F
  }
  return bitmap->Save(file,FILTER_PNG,nullptr,SAVEBIT::ALPHA)==IMAGERESULT::OK;
 }
+
+// Final frame (toolbar button with the Render to Picture Viewer icon 12099): the complete Cyclex
+// Final route (Final settings, motion blur) through the public RenderDocument on an owned clone,
+// into an 8-bit display bitmap that the view shows. Shift+click uses the Picture Viewer instead.
+class FinalFrameThread final : public C4DThread
+{
+public:
+	BaseDocument *document = nullptr; // Owned clone.
+	BaseContainer rdata;
+	AutoAlloc<BaseBitmap> bitmap;
+	RENDERRESULT result = RENDERRESULT::OK;
+	~FinalFrameThread() { End(true); BaseDocument::Free(document); }
+	void Main() override
+	{
+		result = document && bitmap ? RenderDocument(document, rdata, nullptr, nullptr, bitmap, RENDERFLAGS::EXTERNAL | RENDERFLAGS::NODOCUMENTCLONE, Get()) :
+			RENDERRESULT::OUTOFMEMORY;
+	}
+	const Char *GetThreadName() override { return "Cyclex Final Frame"; }
+};
 
 class PreviewArea final : public GeUserArea
 {
@@ -1249,6 +1273,7 @@ class PreviewDialog final : public GeDialog
  Bool _wantedPanelVisible=true,_panelLayoutPending=false,_panelLayoutInitialized=false;
 	DisplayPreparation _prepare;
 	maxon::StrongRef<PreparedPreviewFrame> _displayFrame;
+	FinalFrameThread _finalFrame;Bool _finalFrameRunning=false,_finalShown=false; // _finalShown: the view shows the Final frame
 	AutoAlloc<BaseBitmap> _backBitmap;
 	maxon::ThreadRef _thread;
 	Bytes _payload;
@@ -1750,6 +1775,14 @@ class PreviewDialog final : public GeDialog
     }
     // Copy the displayed frame (display-referred RGB, what the viewer shows) to the clipboard.
     Bool CopyImage() {
+        if(_finalShown && !_finalFrameRunning && _finalFrame.bitmap && _finalFrame.bitmap->GetBw()>0) {
+            // The Final frame as rendered, including its alpha channel when the render has one.
+            CopyToClipboard(_finalFrame.bitmap,kCinecyclesStatusCommandId);
+            const Bool alpha=_finalFrame.bitmap->GetInternalChannel()!=nullptr;
+            SetStatus(String("Copied ")+String::IntToString(_finalFrame.bitmap->GetBw())+String("x")+String::IntToString(_finalFrame.bitmap->GetBh())+
+                String(alpha?" Final frame (RGBA) to the clipboard.":" Final frame to the clipboard."));
+            return true;
+        }
         const auto frame=PublishedFrame();
         if(!_hasFrame || !frame){SetStatus("No preview frame to copy."_s);return false;}
         const Int32 w=Int32(frame->info.width),h=Int32(frame->info.height);
@@ -2013,6 +2046,68 @@ class PreviewDialog final : public GeDialog
         GetFloat(kRenderOpacity,opacity);_view->renderOpacity=opacity/100;
         _displayActive=false;if(!_prepare.SetView(_view))return false;SetTimer(20);return true;
     }
+	Bool StartFinalFrame()
+	{
+		if (_finalFrameRunning || !GeIsMainThreadAndNoDrawThread()) return true;
+		BaseDocument *doc = GetActiveDocument();
+		RenderData *rd = doc ? doc->GetActiveRenderData() : nullptr;
+		if (!rd || rd->GetDataInstanceRef().GetInt32(RDATA_RENDERENGINE) != kCinecyclesRendererId)
+		{
+			Feedback(FeedbackLevel::Error, "renderview.final"_s, "Select Cyclex in Render Settings before rendering a Final frame."_s);
+			return false;
+		}
+		if (_pending) { Command(kStop, BaseContainer()); DrainCompletion(); } // one worker on the device at a time
+		BaseDocument *clone = static_cast<BaseDocument *>(doc->GetClone(COPYFLAGS::DOCUMENT, nullptr));
+		if (!clone) return false;
+		// Display only: no Save Here / native file output from this frame.
+		if (BaseVideoPost *settings = FindRenderSettings(clone)) settings->GetDataInstanceRef().SetBool(save_here::Save, false);
+		BaseContainer rdata = rd->GetDataInstanceRef();
+		rdata.SetInt32(RDATA_FRAMESEQUENCE, RDATA_FRAMESEQUENCE_CURRENTFRAME);
+		rdata.SetBool(RDATA_SAVEIMAGE, false);
+		rdata.SetBool(RDATA_MULTIPASS_SAVEIMAGE, false);
+		const Int32 width = rdata.GetInt32(RDATA_XRES), height = rdata.GetInt32(RDATA_YRES);
+		if (width < 1 || height < 1 || !_finalFrame.bitmap || _finalFrame.bitmap->Init(width, height, 24) != IMAGERESULT::OK)
+		{
+			BaseDocument::Free(clone);
+			return false;
+		}
+		// Film > Transparent: render and keep straight alpha (copied with the frame).
+		render::Settings film;
+		if (ReadDocumentRenderSettings(doc, false, film) && film.b(render::Transparent))
+		{
+			rdata.SetBool(RDATA_ALPHACHANNEL, true);
+			if (!_finalFrame.bitmap->AddChannel(true, true)) { BaseDocument::Free(clone); return false; }
+		}
+		_finalFrame.document = clone;
+		_finalFrame.rdata = rdata;
+		if (!_finalFrame.Start())
+		{
+			BaseDocument::Free(_finalFrame.document);
+			return false;
+		}
+		_finalFrameRunning = true;
+		SetStatus("Rendering Final frame (Final settings, motion blur)..."_s);
+		SetTimer(100);
+		return true;
+	}
+	void FinishFinalFrame()
+	{
+		_finalFrameRunning = false;
+		_finalFrame.End(true);
+		BaseDocument::Free(_finalFrame.document);
+		if (_finalFrame.result != RENDERRESULT::OK)
+		{
+			SetStatus(String("Final frame failed (render result ") + String::IntToString(Int32(_finalFrame.result)) + String("). Details in Feedback."));
+			return;
+		}
+		_area.bitmapLock.Lock();
+		_area.frame = nullptr; // the IPR frame is no longer what the view shows
+		if (_area.bitmap) _finalFrame.bitmap->CopyTo(_area.bitmap);
+		_area.bitmapLock.Unlock();
+		_finalShown = true;
+		_area.Redraw();
+		SetStatus("Final frame (Final settings, motion blur). Play restarts IPR; Shift+click renders to Picture Viewer."_s);
+	}
 	void SetStatus(const String& text)
 	{
 		_statusText = text; _statusArea.text = text;
@@ -2081,7 +2176,7 @@ class PreviewDialog final : public GeDialog
 		Enable(kInteractiveSamples, !stopping);
 		Enable(kInputResolution, !stopping);
 		Enable(kValidate, busy && !stopping && !held && !_clay && !cxplat::CompareExchange(&_workerFault, 0, 0) && _life.state != preview::State::ReloadRequired);
-		Enable(kScale, !stopping);
+		Enable(kScale, !stopping); Enable(kScaleBar, !stopping);
 		Enable(kClay, !stopping && !held && !cxplat::CompareExchange(&_workerFault, 0, 0));
 		Enable(kCameraMode, !stopping);
 		Enable(CC_FUTURE_PREVIEW_DENOISE, false);
@@ -2956,7 +3051,7 @@ public:
   SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):_deviceChoice);
-  const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;SetInt32(kScale,scale<=13?8:scale<=25?4:scale<=50?2:1);
+  const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;{const Int32 divisor=scale<=13?8:scale<=25?4:scale<=50?2:1;SetInt32(kScale,divisor);SetInt32(kScaleBar,divisor);}
   if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
   Controls(_pending);
   UpdateSaveHere();
@@ -3091,6 +3186,7 @@ public:
 	}
 	Bool AskClose() override
 	{
+		if (_finalFrameRunning) { _finalFrame.End(true); _finalFrameRunning = false; BaseDocument::Free(_finalFrame.document); }
 		if (_pending)
 		{
 			_closing = true;
@@ -3149,6 +3245,12 @@ public:
             {kCopyImage,&_copyButton,SquareViewButton::Glyph::Copy}};
         _playButton.Primary(true);
         for(const auto& t:transport){t.button->SetGlyph(t.glyph);AddUserArea(t.id,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(*t.button,t.id);}
+        {
+            BaseContainer b;b.SetBool(BITMAPBUTTON_BUTTON,true);b.SetInt32(BITMAPBUTTON_ICONID1,12099);b.SetInt32(BITMAPBUTTON_FORCE_SIZE,20);
+            b.SetInt32(BITMAPBUTTON_BORDER,BORDER_NONE);b.SetBool(BITMAPBUTTON_NOBORDERDRAW,true); // no frame padding: keeps the toolbar height
+            b.SetString(BITMAPBUTTON_TOOLTIP,"Render Final frame here (Final settings, motion blur)<br>Shift+click: render to Picture Viewer"_s);
+            AddCustomGui(kFinalFrame,CUSTOMGUI_BITMAPBUTTON,String(),BFH_LEFT|BFV_CENTER,0,0,b);
+        }
         GroupEnd();
         AddSeparatorV(20,BFV_CENTER);
         AddComboBox(kDevice,BFH_LEFT|BFV_CENTER,80,0);AddChild(kDevice,0,"CPU"_s);AddChild(kDevice,cinema::Int32(cinecycles::backend::kGpu),String(cinecycles::backend::kGpuName));
@@ -3165,6 +3267,9 @@ public:
         AddStaticText(134,BFH_SCALEFIT,0,0,String(),0);
         AddComboBox(kZoomMode,BFH_RIGHT|BFV_CENTER,80,0);ZoomChoices();
         AddButton(kOriginal,BFH_RIGHT|BFV_CENTER,0,0,"1:1"_s);
+        // Preview scale: the same value as Render > Preview scale (Command keeps both in sync).
+        AddComboBox(kScaleBar,BFH_RIGHT|BFV_CENTER,64,0);
+        AddChild(kScaleBar,1,"Full"_s);AddChild(kScaleBar,2,"1/2"_s);AddChild(kScaleBar,4,"1/4"_s);AddChild(kScaleBar,8,"1/8"_s);
         AddSeparatorV(20,BFV_CENTER);
         if(!AddSettingsToggle())return false;
         GroupEnd();
@@ -3190,8 +3295,9 @@ public:
         _chipRender.Label("Render"_s);AddUserArea(kChipRender,BFH_LEFT|BFV_CENTER,68,22);AttachUserArea(_chipRender,kChipRender);
         GroupEnd();
         ScrollGroupBegin(143,BFH_SCALEFIT|BFV_SCALEFIT,SCROLLGROUP_VERT|SCROLLGROUP_AUTOVERT,160,0);
-        // Top-anchored like the Attribute Manager: short content stays at the top of the panel, never centred.
-        GroupBegin(135,BFH_SCALEFIT|BFV_TOP,1,0,String(),0);GroupSpace(0,6);
+        // Sections fill the panel height: the native attribute panels (Color / Output, AOV) grow with the
+        // window and scroll inside themselves; References / Render stay top-anchored (BFV_TOP).
+        GroupBegin(135,BFH_SCALEFIT|BFV_SCALEFIT,1,0,String(),0);GroupSpace(0,6);
 
         // Native parameter panel (Attribute Manager widgets, right-click reset, Undo) bound to the
         // Cyclex Render Settings node, restricted to one tab: every other tab is hidden, so the
@@ -3199,7 +3305,7 @@ public:
         const auto attributePanel=[this](Int32 slot,Int32 gadget,Int32 tab){
             BaseContainer attr;attr.SetBool(DESCRIPTION_ALLOWFOLDING,true);
             attr.SetInt32(DESCRIPTION_HIDE_TOP_GROUP_TITLE,DESCRIPTION_HIDE_TOP_GROUP_TITLE_ALWAYS);
-            _attr[slot]=static_cast<DescriptionCustomGui*>(AddCustomGui(gadget,CUSTOMGUI_DESCRIPTION,String(),BFH_SCALEFIT|BFV_SCALEFIT,160,320,attr));
+            _attr[slot]=static_cast<DescriptionCustomGui*>(AddCustomGui(gadget,CUSTOMGUI_DESCRIPTION,String(),BFH_SCALEFIT|BFV_SCALEFIT,160,200,attr));
             _attrTab[slot]=tab;
             if(!_attr[slot]){FeedbackDeferred(FeedbackLevel::Warning,"renderview.attributes"_s,"Cannot create the native attribute panel."_s);return;}
             iferr(_attr[slot]->ModifyDescription(maxon::Delegate<void(GeListNode*,Description&,DESCFLAGS_DESC)>([tab](GeListNode*,Description& description,DESCFLAGS_DESC){
@@ -3213,12 +3319,12 @@ public:
         _attrDocument=nullptr;_attrNode=nullptr;
 
         // Color / Output (the shared Look) and what the file will contain.
-        GroupBegin(140,BFH_SCALEFIT|BFV_TOP,1,0,String(),0);
+        GroupBegin(140,BFH_SCALEFIT|BFV_SCALEFIT,1,0,String(),0);
         attributePanel(0,kAttrColor,presentation::Group);
         GroupEnd(); // Color / Output
 
         // AOV: the node's AOV tab.
-        GroupBegin(186,BFH_SCALEFIT|BFV_TOP,1,0,String(),0);
+        GroupBegin(186,BFH_SCALEFIT|BFV_SCALEFIT,1,0,String(),0);
         attributePanel(1,kAttrAov,CC_TAB_AOV);
         GroupEnd();
 
@@ -3315,7 +3421,7 @@ public:
         SetBool(kLive, true);
 		SetInt32(kDevice, 1);
 		SetInt32(kSamples, 1024, 1, 1048576);
-		SetInt32(kScale, 1);
+		SetInt32(kScale, 1); SetInt32(kScaleBar, 1);
 		SetInt32(kInteractiveEdge, 192, 64, 2048);
 		SetInt32(kInteractiveSamples, 4, 1, 64);
 		SetInt32(kInputResolution, 0);
@@ -3342,6 +3448,16 @@ public:
 	}
 	Bool Command(Int32 id, const BaseContainer&) override
 	{
+        if(id==kRender)_finalShown=false; // Play returns the view to IPR frames
+        if(id==kFinalFrame)
+        {
+            BaseContainer state;
+            const Bool shift=GetInputState(BFM_INPUT_KEYBOARD,BFM_INPUT_QUALIFIER,state) && (state.GetInt32(BFM_INPUT_QUALIFIER)&QSHIFT);
+            return shift?RequestPictureViewer(GetActiveDocument()):StartFinalFrame();
+        }
+        // Toolbar preview scale mirrors Render > Preview scale; both run the kScale path below.
+        if(id==kScaleBar){Int32 value=1;GetInt32(kScaleBar,value);SetInt32(kScale,value);id=kScale;}
+        if(id==kScale){Int32 value=1;GetInt32(kScale,value);SetInt32(kScaleBar,value);}
         if (id == kRender || id == kPause || id == kStop || id == kReload || id == kToggleSidebar || (id >= kDisplayEnabled && id <= kDocumentConfig)) PreviewUiPhase(PreviewRoute::Legacy, "command", id);
         if(id==kPause)
         {
@@ -3497,7 +3613,7 @@ public:
 			{
 				_stopRequested = false;
 				Controls(false);
-				SetTimer(0);
+				if (!_finalFrameRunning) SetTimer(0);
 				SaveTrace();
 			}
 		}
@@ -3643,7 +3759,7 @@ public:
 		Trace(kTraceControlsReady);
 		if (!_live)
 		{
-			SetTimer(0);
+			if (!_finalFrameRunning) SetTimer(0);
 			SaveTrace();
 			if (_closing)
 			{
@@ -3654,6 +3770,7 @@ public:
 	}
 	void Timer(const BaseContainer&) override
 	{
+		if (_finalFrameRunning && !_finalFrame.IsRunning() && GeIsMainThreadAndNoDrawThread()) FinishFinalFrame();
 		FeedbackFlush();
 		UpdateFeedbackButton();
 		Trace(kTraceTimer);
@@ -3683,7 +3800,7 @@ public:
 		PumpPresentation();
         DrainCompletion();
         if(!_pending && !_stopRequested && !_displayActive && !_histogramPending && !_prepare.HasPendingFrame()) {
-            _prepare.StopAsync();if(_prepare.JoinIfFinished())SetTimer(0);
+            _prepare.StopAsync();if(_prepare.JoinIfFinished() && !_finalFrameRunning)SetTimer(0);
         }
     }
 };
@@ -3729,11 +3846,16 @@ void TraceBackendViewport(cinema::BaseDocument* document,cinema::BaseDraw* view,
 Bool
 RegisterPreview()
 {
+    // Same menu icon as Cycles IPR (test): the Cyclex Object tag icon.
+    AutoAlloc<BaseBitmap> icon;
+    BaseBitmap* menuIcon=nullptr;
+    if(icon && cinecycles::LoadCyclexObjectIcon(icon))menuIcon=icon;
+    else FeedbackDeferred(FeedbackLevel::Error,"preview.icon"_s,"Cyclex IPR: Cyclex Object menu icon is unavailable."_s);
 	return RegisterCommandPlugin(kCinecyclesStatusCommandId,
 															 "Cyclex IPR"_s,
 															 0,
-															 nullptr,
-															 "Open Cyclex IPR (RenderView copy with the native Attribute Manager panel trial)"_s,
+															 menuIcon,
+															 "Open Cyclex IPR"_s,
 															 NewObjClear(PreviewCommand));
 }
 void

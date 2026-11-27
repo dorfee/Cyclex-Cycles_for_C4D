@@ -108,7 +108,7 @@ public:
 		if (!node)
 			return false;
 		const cinema::Int32 parameter = id[0].id;
-        if(parameter==cinecycles::kUnsupportedText || (parameter>=cinecycles::kUnsupportedRows && parameter<cinecycles::kUnsupportedRows+10) || parameter==cinecycles::presentation::Info || parameter==cinecycles::kOptixUnavailableId)return false;
+        if(parameter==cinecycles::kUnsupportedText || (parameter>=cinecycles::kUnsupportedRows && parameter<cinecycles::kUnsupportedRows+10) || (parameter>=cinecycles::presentation::StageRows && parameter<cinecycles::presentation::StageRows+cinecycles::presentation::kStageCount) ||parameter==cinecycles::kOptixUnavailableId)return false;
         const auto& bc=static_cast<const cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
         if(parameter==cinecycles::presentation::ExposureEnabled || parameter==cinecycles::presentation::GammaEnabled || parameter==cinecycles::presentation::SaturationEnabled)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true);
         if(parameter==cinecycles::presentation::Exposure)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::ExposureEnabled,true);
@@ -217,8 +217,8 @@ public:
         value=cinema::GeData(file.IsPopulated()?file.GetFileString():cinema::String("No file selected"));
         flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
       }
-      if(p && id[0].id==cinecycles::presentation::Info){
-        value.SetString(cinecycles::presentation::SettingsSummary(cinecycles::presentation::Read(p->GetDataInstance())));
+      if(p && id[0].id>=cinecycles::presentation::StageRows && id[0].id<cinecycles::presentation::StageRows+cinecycles::presentation::kStageCount){
+        value.SetString(cinecycles::presentation::StageText(cinecycles::presentation::Read(p->GetDataInstance()),id[0].id-cinecycles::presentation::StageRows));
         flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
       }
       if(p && cinecycles::save_here::IsParameter(id[0].id)){

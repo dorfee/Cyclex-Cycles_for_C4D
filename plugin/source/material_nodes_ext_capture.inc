@@ -362,7 +362,10 @@ maxon::Result<Spec> VisitRamp(const maxon::GraphNode& node,const maxon::Id& outp
  }
  if(useAlt)
  {
-  const Float alt=OptionalValue<Float>(node,"alt_input",0.5,false,&result.inputRejected) iferr_return;
+  // A wired Alt Input (Image, Noise...) has no constant: reading its effective value
+  // rejects the material (magenta). Read the constant only when unwired.
+  Float alt=0.5;
+  if(!altWire.IsValid()){alt=OptionalValue<Float>(node,"alt_input",0.5,false,&result.inputRejected) iferr_return;}
   if(target==rampNode){Scalar(rampNode,1,alt) iferr_return;}
   else {VectorValue(target,1,Vector(alt,alt,alt),m::Color3) iferr_return;}
   if(altWire.IsValid()){Input(node,"alt_input",target,targetSocket,target==rampNode?m::Scalar:m::Color3,2,context) iferr_return;}
