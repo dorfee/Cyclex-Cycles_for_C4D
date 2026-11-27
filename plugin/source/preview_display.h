@@ -200,19 +200,27 @@ inline String SettingsSummary(const Options& o) {
   String(" -> ")+(o.display?(o.displayName.IsPopulated()?o.displayName:String("sRGB / document display")):String("Linear"))+
   String(" | RGBA; alpha unchanged. Image layers: preview PNG only.");
 }
+// Short form for the Processing column: "Exposure, Gamma", "None" or "Off".
+inline String CorrectionsList(const Options& o) {
+ if(!o.corrections)return String("Off");
+ String list;
+ const auto add=[&](Bool on,const char* name){if(on){if(list.IsPopulated())list+=String(", ");list+=String(name);}};
+ add(o.exposureOn,"Exposure");add(o.gammaOn,"Gamma");add(o.saturationOn,"Saturation");
+ return list.IsEmpty()?String("None"):list;
+}
 // The same chain, one stage per row (Color / Output > Processing).
 inline const char* StageName(Int32 index) {
- const char* names[kStageCount]={"1. Input","2. Corrections","3. View","4. Display","5. Channels","6. Image layers"};
+ const char* names[kStageCount]={"Input","Corrections","View","Display","Channels","Layers"};
  return index>=0 && index<kStageCount?names[index]:"";
 }
 inline String StageText(const Options& o,Int32 index) {
  switch(index) {
   case 0: return String("Scene Linear");
-  case 1: return CorrectionsText(o);
-  case 2: return o.display&&o.tone?String("OCIO view (when available)"):String("Tonemap OFF");
-  case 3: return o.display?(o.displayName.IsPopulated()?o.displayName:String("sRGB / document display")):String("Linear");
-  case 4: return String("RGBA; alpha unchanged");
-  case 5: return String("Preview PNG only");
+  case 1: return CorrectionsList(o);
+  case 2: return o.display&&o.tone?String("OCIO view"):String("Off");
+  case 3: return o.display?(o.displayName.IsPopulated()?o.displayName:String("Document display")):String("Linear (off)");
+  case 4: return String("RGBA, alpha as is");
+  case 5: return String("Preview only");
   default: return String();
  }
 }

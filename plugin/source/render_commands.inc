@@ -140,32 +140,32 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  // Saturation, each with its own switch) -> Tone Mapping (view) -> Display transform.
  struct ColorRow {Int32 id,type;const char* name;Float minimum,maximum,initial;};
  const ColorRow rows[]={
-  {presentation::CorrectionsEnabled,DTYPE_BOOL,"Color Corrections (all stages below)",0,0,1},
-  {presentation::ExposureEnabled,DTYPE_BOOL,"Exposure stage",0,0,1},
-  {presentation::Exposure,DTYPE_REAL,"Exposure EV (before view)",-20,20,0},
-  {presentation::GammaEnabled,DTYPE_BOOL,"Gamma stage",0,0,1},
-  {presentation::Gamma,DTYPE_REAL,"Gamma (before view)",.1,4,1},
-  {presentation::SaturationEnabled,DTYPE_BOOL,"Saturation stage",0,0,1},
-  {presentation::Saturation,DTYPE_REAL,"Saturation (before view)",0,2,1},
-  {presentation::ToneEnabled,DTYPE_BOOL,"Tone Mapping / OCIO view stage",0,0,1},
-  {presentation::DisplayEnabled,DTYPE_BOOL,"Display / output transform stage",0,0,1},
-  {presentation::ConfigSource,DTYPE_LONG,"OCIO config",0,0,1},
+  {presentation::CorrectionsEnabled,DTYPE_BOOL,"Corrections",0,0,1},
+  {presentation::ExposureEnabled,DTYPE_BOOL,"Exposure On",0,0,1},
+  {presentation::Exposure,DTYPE_REAL,"Exposure EV",-20,20,0},
+  {presentation::GammaEnabled,DTYPE_BOOL,"Gamma On",0,0,1},
+  {presentation::Gamma,DTYPE_REAL,"Gamma",.1,4,1},
+  {presentation::SaturationEnabled,DTYPE_BOOL,"Saturation On",0,0,1},
+  {presentation::Saturation,DTYPE_REAL,"Saturation",0,2,1},
+  {presentation::ToneEnabled,DTYPE_BOOL,"Tone Mapping",0,0,1},
+  {presentation::DisplayEnabled,DTYPE_BOOL,"Display Transform",0,0,1},
+  {presentation::ConfigSource,DTYPE_LONG,"OCIO Config",0,0,1},
   {presentation::ConfigFile,DTYPE_FILENAME,"Custom OCIO config file",0,0,0},
-  {presentation::ConfigFileName,DTYPE_STRING,"Config file",0,0,0},
+  {presentation::ConfigFileName,DTYPE_STRING,"Config File",0,0,0},
   {presentation::ConfigBrowse,DTYPE_BUTTON,"",0,0,0},
   {presentation::DocumentSettings,DTYPE_BUTTON,"",0,0,0},
-  {presentation::DisplayName,DTYPE_STRING,"Display name (empty = document)",0,0,0},
-  {presentation::ViewName,DTYPE_STRING,"View name (empty = document)",0,0,0}};
+  {presentation::DisplayName,DTYPE_STRING,"Display (empty = doc)",0,0,0},
+  {presentation::ViewName,DTYPE_STRING,"View (empty = doc)",0,0,0}};
  for(const ColorRow& row:rows){
   BaseContainer p=GetCustomDataTypeDefault(row.type);p.SetString(DESC_NAME,String(row.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
   if(row.type==DTYPE_BOOL)p.SetBool(DESC_DEFAULT,row.initial!=0);
   if(row.id==presentation::ConfigFile){p.SetBool(DESC_HIDE,true);}
   if(row.id==presentation::ConfigFileName){p.SetBool(DESC_EDITABLE,false);}
   if(row.id==presentation::ConfigBrowse){p.SetString(DESC_NAME,"Browse..."_s);}
-  if(row.id==presentation::DocumentSettings){p.SetString(DESC_NAME,"Project Color Management..."_s);}
+  if(row.id==presentation::DocumentSettings){p.SetString(DESC_NAME,"Color Management..."_s);}
   if(row.id==presentation::ConfigSource){
-   BaseContainer cycle;cycle.SetString(0,"Document (Project Settings)"_s);cycle.SetString(1,"Cinema 4D / Redshift (ACES)"_s);
-   cycle.SetString(2,"Cycles / Blender (Standard, AgX, Filmic)"_s);cycle.SetString(3,"Custom file..."_s);
+   BaseContainer cycle;cycle.SetString(0,"Document"_s);cycle.SetString(1,"C4D / Redshift (ACES)"_s);
+   cycle.SetString(2,"Blender (AgX, Filmic)"_s);cycle.SetString(3,"Custom File..."_s);
    p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);
   }
   if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,row.id==presentation::Gamma?.01:.05);if(row.id==presentation::Gamma){p.SetFloat(DESC_MINSLIDER,.5);p.SetFloat(DESC_MAXSLIDER,1.5);}}

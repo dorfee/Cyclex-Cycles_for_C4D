@@ -93,7 +93,7 @@ Bool BuildAov(Description* desc) {
  // Connected passes: one compact row each = [on] [Multi-Pass layer name, default = short label].
  {
   const Int32 group=GroupPassBase;
-  BaseContainer g=GetCustomDataTypeDefault(DTYPE_GROUP);g.SetString(DESC_NAME,String("Passes (tick = send to Multi-Pass, name = layer name)"));g.SetInt32(DESC_DEFAULT,1);g.SetInt32(DESC_COLUMNS,2);
+  BaseContainer g=GetCustomDataTypeDefault(DTYPE_GROUP);g.SetString(DESC_NAME,String("Passes (tick = Multi-Pass, name = layer)"));g.SetInt32(DESC_DEFAULT,1);g.SetInt32(DESC_COLUMNS,2);
   if(!desc->SetParameter(DescID::Create(DescLevel(group,DTYPE_GROUP,0)),g,DescID::Create(DescLevel(tab,DTYPE_GROUP,0))))return false;
   for(UInt i=0;i<aov::kCount;++i) {
    if(!aov::Connected(unsigned(i)))continue;
@@ -103,15 +103,15 @@ Bool BuildAov(Description* desc) {
  }
  // Light Groups: one Combined pass per Light Group name of the Cyclex Light / Object tags.
  if(!AddGroup(desc,GroupAovLightGroups,"Light Groups",tab,true))return false;
- if(!AddRow(desc,GroupAovLightGroups,AovLightGroups,DTYPE_BOOL,String("Light Group passes (one per name in Cyclex tags, layer LG_<name>)")))return false;
- if(!AddRow(desc,GroupAovLightGroups,AovLightRemainder,DTYPE_BOOL,String("Remainder (lights, emission and World without a group, layer LG_Remainder)")))return false;
+ if(!AddRow(desc,GroupAovLightGroups,AovLightGroups,DTYPE_BOOL,String("Light Groups (LG_<name>)")))return false;
+ if(!AddRow(desc,GroupAovLightGroups,AovLightRemainder,DTYPE_BOOL,String("Remainder (LG_Remainder)")))return false;
  {
-  BaseContainer button=GetCustomDataTypeDefault(DTYPE_BUTTON);button.SetString(DESC_NAME,String("Refresh Multi-Pass layers (after adding/renaming Light Groups)"));
+  BaseContainer button=GetCustomDataTypeDefault(DTYPE_BUTTON);button.SetString(DESC_NAME,String("Refresh Multi-Pass Layers"));
   if(!desc->SetParameter(DescID::Create(DescLevel(AovRefreshLayers,DTYPE_BUTTON,0)),button,DescID::Create(DescLevel(GroupAovLightGroups,DTYPE_GROUP,0))))return false;
  }
  // Puzzle Mattes: R/G/B = objects whose Cyclex Object tag Pass Index matches (antialiased, from Cryptomatte).
  {
-  BaseContainer g=GetCustomDataTypeDefault(DTYPE_GROUP);g.SetString(DESC_NAME,String("Puzzle Matte (Pass Index from Cyclex Object tag; 0 = channel unused)"));
+  BaseContainer g=GetCustomDataTypeDefault(DTYPE_GROUP);g.SetString(DESC_NAME,String("Puzzle Matte (Pass Index, 0 = off)"));
   g.SetInt32(DESC_DEFAULT,1);g.SetInt32(DESC_COLUMNS,4);
   if(!desc->SetParameter(DescID::Create(DescLevel(GroupAovMattes,DTYPE_GROUP,0)),g,DescID::Create(DescLevel(tab,DTYPE_GROUP,0))))return false;
   for(UInt k=0;k<kMatteSlots;++k){
@@ -126,9 +126,9 @@ Bool BuildAov(Description* desc) {
  // Interpretation of the native Z layer.
  if(!AddGroup(desc,GroupAovZ,"Z options",tab,false))return false;
  {
-  BaseContainer cycle;cycle.SetString(DepthAuto,String("Normalized, auto range (this frame's nearest..farthest; changes per frame)"));
-  cycle.SetString(DepthNormalized,String("Normalized 0..1 (Minimum/Maximum Depth, background 1)"));
-  cycle.SetString(DepthDistance,String("Distance (scene cm, background 0; for compositing, needs OpenEXR)"));
+  BaseContainer cycle;cycle.SetString(DepthAuto,String("Auto range (per frame)"));
+  cycle.SetString(DepthNormalized,String("Normalized 0..1 (Min/Max Depth)"));
+  cycle.SetString(DepthDistance,String("Distance (cm, OpenEXR)"));
   if(!AddRow(desc,GroupAovZ,AovDepthMode,DTYPE_LONG,String("Depth Mode"),&cycle))return false;
   for(Int32 id:{AovDepthNear,AovDepthFar}){
    BaseContainer range=GetCustomDataTypeDefault(DTYPE_REAL);range.SetString(DESC_NAME,String(id==AovDepthNear?"Minimum Depth":"Maximum Depth"));

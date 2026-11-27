@@ -747,7 +747,7 @@ Bool SavePreparedPng(const maxon::StrongRef<PreparedPreviewFrame>& frame,const F
 
 // Final frame (toolbar button with the Render to Picture Viewer icon 12099): the complete Cyclex
 // Final route (Final settings, motion blur) through the public RenderDocument on an owned clone,
-// into an 8-bit display bitmap that the view shows. Shift+click uses the Picture Viewer instead.
+// into an 8-bit display bitmap that the view shows. A plain click renders to the Picture Viewer; Shift+click renders here.
 class FinalFrameThread final : public C4DThread
 {
 public:
@@ -2065,6 +2065,9 @@ class PreviewDialog final : public GeDialog
 		rdata.SetInt32(RDATA_FRAMESEQUENCE, RDATA_FRAMESEQUENCE_CURRENTFRAME);
 		rdata.SetBool(RDATA_SAVEIMAGE, false);
 		rdata.SetBool(RDATA_MULTIPASS_SAVEIMAGE, false);
+		// OCIO documents: bake the view transform into the 8-bit result (display-referred, as the Picture
+		// Viewer shows it). Without it the bitmap holds raw render-space values and the view looks wrong.
+		rdata.SetBool(RDATA_BAKE_OCIO_VIEW_TRANSFORM_RENDER, true);
 		const Int32 width = rdata.GetInt32(RDATA_XRES), height = rdata.GetInt32(RDATA_YRES);
 		if (width < 1 || height < 1 || !_finalFrame.bitmap || _finalFrame.bitmap->Init(width, height, 24) != IMAGERESULT::OK)
 		{
@@ -2106,7 +2109,7 @@ class PreviewDialog final : public GeDialog
 		_area.bitmapLock.Unlock();
 		_finalShown = true;
 		_area.Redraw();
-		SetStatus("Final frame (Final settings, motion blur). Play restarts IPR; Shift+click renders to Picture Viewer."_s);
+		SetStatus("Final frame (Final settings, motion blur). Play restarts IPR; click without Shift renders to Picture Viewer."_s);
 	}
 	void SetStatus(const String& text)
 	{
@@ -3203,7 +3206,8 @@ public:
         // Native C4D layout (Cyclex RenderView v4): menu bar / toolbar / image + inspector /
         // status. Inspector = histogram + Look | References | Render tabs of label/control
         // rows. No web view or foreign window toolkit; Cinema owns DPI, theme and docking.
-        const auto label=[this](Int32 id,const maxon::String& text){AddStaticText(id,BFH_LEFT|BFV_CENTER,92,0,text,0);};
+        // Width 0 = fit the text: the grid column takes the longest label (a fixed 92 px clipped "Interactive ...").
+        const auto label=[this](Int32 id,const maxon::String& text){AddStaticText(id,BFH_LEFT|BFV_CENTER,0,0,text,0);};
         const auto rows=[this](Int32 id){GroupBegin(id,BFH_SCALEFIT,2,0,String(),0);GroupBorderSpace(6,6,6,6);GroupSpace(8,5);};
 
         // Dialog menu bar next to the docker handle (≡ itself belongs to Cinema).
@@ -3248,7 +3252,7 @@ public:
         {
             BaseContainer b;b.SetBool(BITMAPBUTTON_BUTTON,true);b.SetInt32(BITMAPBUTTON_ICONID1,12099);b.SetInt32(BITMAPBUTTON_FORCE_SIZE,20);
             b.SetInt32(BITMAPBUTTON_BORDER,BORDER_NONE);b.SetBool(BITMAPBUTTON_NOBORDERDRAW,true); // no frame padding: keeps the toolbar height
-            b.SetString(BITMAPBUTTON_TOOLTIP,"Render Final frame here (Final settings, motion blur)<br>Shift+click: render to Picture Viewer"_s);
+            b.SetString(BITMAPBUTTON_TOOLTIP,"Render Final frame to Picture Viewer<br>Shift+click: render it here, in the IPR view (Final settings, motion blur)"_s);
             AddCustomGui(kFinalFrame,CUSTOMGUI_BITMAPBUTTON,String(),BFH_LEFT|BFV_CENTER,0,0,b);
         }
         GroupEnd();
@@ -3389,11 +3393,11 @@ public:
 
         GroupEnd();GroupEnd(); // 135 (sections), scroll
         GroupEnd(); // right panel
-        // Column weights: image flexible, panel starts at 380 px; the user drags the splitter (BFM_WEIGHTS_CHANGED).
+        // Column weights: image flexible, panel starts at 320 px; the user drags the splitter (BFM_WEIGHTS_CHANGED).
         if(!_bodyWeightsSet) {
             _bodyWeights.SetInt32(GROUPWEIGHTS_PERCENT_W_CNT,2);
             _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_W_VAL+0,1);
-            _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_W_VAL+1,-380);
+            _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_W_VAL+1,-320);
             _bodyWeights.SetInt32(GROUPWEIGHTS_PERCENT_H_CNT,1);
             _bodyWeights.SetFloat(GROUPWEIGHTS_PERCENT_H_VAL+0,1);
             _bodyWeightsSet=true;
@@ -3453,7 +3457,7 @@ public:
         {
             BaseContainer state;
             const Bool shift=GetInputState(BFM_INPUT_KEYBOARD,BFM_INPUT_QUALIFIER,state) && (state.GetInt32(BFM_INPUT_QUALIFIER)&QSHIFT);
-            return shift?RequestPictureViewer(GetActiveDocument()):StartFinalFrame();
+            return shift?StartFinalFrame():RequestPictureViewer(GetActiveDocument());
         }
         // Toolbar preview scale mirrors Render > Preview scale; both run the kScale path below.
         if(id==kScaleBar){Int32 value=1;GetInt32(kScaleBar,value);SetInt32(kScale,value);id=kScale;}

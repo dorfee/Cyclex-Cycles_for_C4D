@@ -1,15 +1,15 @@
 # Текущее состояние — 2026-11-11
 
-## Cyclex IPR — основной; Ramp Alt Input — 2026-11-27, только исходники, не собрано
+## Cyclex IPR — основной; Ramp Alt Input — 2026-11-27
 
 - Решение пользователя: Cyclex IPR (`preview_legacy.inc`) — основное окно, Cycles IPR (test) позже удаляется. UI-правки идут в Cyclex IPR.
-- Шапка Cyclex IPR: перенесена кнопка Render Final frame из теста (`kFinalFrame=2098`, иконка 12099, `FinalFrameThread` → RenderDocument на клоне, Shift+клик → Picture Viewer; Copy копирует Final-кадр, Play возвращает IPR). После 1:1 — список Full/1/2/1/4/1/8 (`kScaleBar=2099`), связан с Render > Preview scale (`kScale`, `CC_PREVIEW_SCALE`) в обе стороны.
-- Иконка меню Cyclex IPR — та же, что у теста (`LoadCyclexObjectIcon`, cyclex_object.png).
-- Color / Output > Processing: вместо одной длинной строки (`presentation::Info`) — группа `ProcessingGroup=3918` и 6 STATICTEXT-строк `StageRows=3920..3925` (Input, Corrections, View, Display, Channels, Image layers). Значения отдаёт `GetDParameter` (`StageText`). Общий код — видно и в Render Settings, и в тестовом окне.
-- Встроенная панель Attribute Manager (Color / Output, AOV) растягивается по высоте окна: группы 135/140/186 `BFV_SCALEFIT`, мин. высота 200 вместо 320. References/Render остаются прижатыми к верху.
-- Вкладки-переключатели рисуются нативными цветами `COLOR_QUICKTAB_*` (неактивные — светлее фона панели, без тёмной плашки под текстом).
-- Ramp: картинка в Alt Input давала мадженту — `VisitRamp` читал константу подключённого порта (`GetEffectivePortValue`) и отклонял материал; теперь константа читается только без провода.
-- Не проверено: STATICTEXT показывает значение из GetDParameter, растяжение DescriptionCustomGui внутри ScrollGroup, цвета quicktab в host.
+- Сборка с aa116e5 + правкой ширины проверена пользователем в host: Ramp с картинкой в Alt Input работает; иконка меню есть; панель Color / Output / AOV растягивается по высоте; ширина Color / Output без горизонтального скролла; Processing — строки со значениями, следуют переключателям; список масштаба в шапке связан с Render > Preview scale.
+- Шапка: кнопка Render Final frame (`kFinalFrame=2098`, иконка 12099, `FinalFrameThread` → RenderDocument на клоне; Copy копирует Final-кадр, Play возвращает IPR). После 1:1 — Full/1/2/1/4/1/8 (`kScaleBar=2099`) ⇄ `kScale`/`CC_PREVIEW_SCALE`.
+- Иконка меню Cyclex IPR = cyclex_object.png (`LoadCyclexObjectIcon`).
+- Color / Output > Processing: группа `ProcessingGroup=3918`, STATICTEXT `StageRows=3920..3925` (Input, Corrections, View, Display, Channels, Layers), значения из `GetDParameter` (`StageText`/`CorrectionsList`).
+- Панель Attribute Manager: группы 135/140/186 `BFV_SCALEFIT`, мин. высота 200; вкладки — цвета `COLOR_QUICKTAB_*`; подписи Color / Output, Processing, AOV сокращены; стартовая ширина панели 320.
+- Ramp: константа Alt Input читается только без провода (иначе `GetEffectivePortValue` отклонял материал → маджента).
+- Исходники после проверки, не собрано: (1) Final frame — клик → Picture Viewer, Shift+клик → в окно IPR (по просьбе пользователя наоборот). (2) Цвета Final-кадра в окне IPR были неверные: OCIO-документ отдавал в 8-bit bitmap сырые значения render space; теперь `RDATA_BAKE_OCIO_VIEW_TRANSFORM_RENDER=true` в rdata RenderDocument — view transform запекается, как в Picture Viewer. Не проверено, нет ли двойного преобразования. В тестовом окне та же ошибка не исправлялась. (3) Подписи «IPR only» (Noise threshold, Preview scale, Interactive …) больше не обрезаются: ширина `label` по тексту вместо фиксированных 92 px.
 
 ## Конвертер RS: группы, Triplanar, Displacement, Invert/Range — 2026-11-26, только исходники, не собрано
 - Повод: ассеты Maxon (Untitled 2: Soap, Sandstonewall) — ноды в группах
