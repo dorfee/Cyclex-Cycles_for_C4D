@@ -102,6 +102,67 @@ static void CyclesVectorMath(UInt32 type,const Vector& a,const Vector& b,const V
 		default:break;
 	}
 }
+// Cycles util/color.h conversions, used by the HSV / Separate / Combine Color previews.
+static Vector RgbToHsv(const Vector& c)
+{
+	const Float cmax=Max(c.x,Max(c.y,c.z)),cmin=Min(c.x,Min(c.y,c.z)),delta=cmax-cmin;
+	Float h=0,s=cmax!=0?delta/cmax:0;
+	if(s!=0)
+	{
+		const Vector k=(Vector(cmax)-c)/delta;
+		h=c.x==cmax?k.z-k.y:(c.y==cmax?2+k.x-k.z:4+k.y-k.x);
+		h/=6;if(h<0)h+=1;
+	}
+	return Vector(h,s,cmax);
+}
+static Vector HsvToRgb(const Vector& hsv)
+{
+	Float h=hsv.x;const Float s=hsv.y,v=hsv.z;
+	if(s==0)return Vector(v);
+	if(h==1)h=0;
+	h*=6;const Int i=Int(Floor(h));const Float f=h-Float(i),p=v*(1-s),q=v*(1-s*f),t=v*(1-s*(1-f));
+	switch(i){case 0:return Vector(v,t,p);case 1:return Vector(q,v,p);case 2:return Vector(p,v,t);case 3:return Vector(p,q,v);case 4:return Vector(t,p,v);default:return Vector(v,p,q);}
+}
+static Vector RgbToHsl(const Vector& c)
+{
+	const Float cmax=Max(c.x,Max(c.y,c.z)),cmin=Min(c.x,Min(c.y,c.z)),l=Min(Float(1),(cmax+cmin)*.5);
+	if(cmax==cmin)return Vector(0,0,l);
+	const Float d=cmax-cmin,s=l>.5?d/(2-cmax-cmin):d/(cmax+cmin);
+	Float h=cmax==c.x?(c.y-c.z)/d+(c.y<c.z?6:0):(cmax==c.y?(c.z-c.x)/d+2:(c.x-c.y)/d+4);
+	return Vector(h/6,s,l);
+}
+static Vector HslToRgb(const Vector& hsl)
+{
+	const Float h6=hsl.x*6,chroma=(1-Abs(2*hsl.z-1))*hsl.y;
+	const Vector n(Unit(Abs(h6-3)-1),Unit(2-Abs(h6-2)),Unit(2-Abs(h6-4)));
+	return (n-Vector(.5))*chroma+Vector(hsl.z);
+}
+static Float ClampRange(Float v,Float a,Float b) { return Min(Max(v,a),b); }
+// Cycles fresnel_dielectric_cos.
+static Float FresnelDielectric(Float cosi,Float eta)
+{
+	const Float c=Abs(cosi);Float g=eta*eta-1+c*c;
+	if(g<=0)return 1;
+	g=Sqrt(g);const Float a=(g-c)/(g+c),b=(c*(g+c)-1)/(c*(g-c)+1);
+	return .5*a*a*(1+b*b);
+}
+// svm_map_range: range type 0 Linear, 1 Stepped, 2 Smooth Step, 3 Smoother Step; clamp only Linear/Stepped.
+static Float MapRange(Float value,Float fromMin,Float fromMax,Float toMin,Float toMax,Float steps,UInt32 type,Bool clamp)
+{
+	if(fromMax==fromMin)return 0;
+	Float factor=(value-fromMin)/(fromMax-fromMin);
+	if(type==1)factor=steps>0?Floor(factor*(steps+1))/steps:0;
+	else if(type>=2)
+	{
+		const Bool flip=fromMin>fromMax;const Float lo=flip?fromMax:fromMin,hi=flip?fromMin:fromMax;
+		Float t=Unit((value-lo)/(hi-lo));
+		t=type==2?(3-2*t)*t*t:t*t*t*(t*(t*6-15)+10);
+		factor=flip?1-t:t;
+	}
+	Float result=toMin+factor*(toMax-toMin);
+	if(clamp && type<=1)result=toMin>toMax?ClampRange(result,toMax,toMin):ClampRange(result,toMin,toMax);
+	return result;
+}
 static Bool Enabled()
 {
 	Char value[8]{};
@@ -746,6 +807,8 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
   return q::Pixel(mapped);
  }
 	if(n.type==m::ParticleColor || n.type==m::ParticleAlpha) return q::Pixel(Vector(1));
+	// UV bake has no mesh corners: Vertex Color / Vertex Map read as white (Cycles renders them).
+	if(n.type==m::VertexAttribute || n.type==m::ColorAttribute) return q::Pixel(Vector(1));
     if(n.type==m::ColorRamp) {
         if(n.ramp.GetCount()!=m::kRampSamples)return q::Pixel(p.fallback);
         // Unit() passes NaN through; a NaN/Inf factor (float/EXR input) must not
@@ -954,6 +1017,67 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 		if(n.values[5].x!=0) r=q::Unit(r);
 		return q::Pixel(Vector(r));
 	}
+	// Fresnel / Layer Weight need a view angle: the plane preview shows a front-facing
+	// unit sphere seen head-on (normal input ignored); outside the disc is transparent.
+	if(_single && (n.type==m::Fresnel || n.type==m::LayerWeight))
+	{
+		const Float x=2*u-1,y=2*v-1,r2=x*x+y*y;
+		if(r2>1)return q::Sample(0,0,0,0);
+		const Float cosi=Sqrt(1-r2),k=q::Grey(Input(p,id,1,u,v,depth,cache));
+		if(n.type==m::Fresnel)return q::Pixel(Vector(q::FresnelDielectric(cosi,Max(k,1e-5))));
+		if(output==0)return q::Pixel(Vector(q::FresnelDielectric(cosi,1/Max(1-k,1e-5))));
+		Float facing=cosi;
+		if(k!=.5){const Float b=ClampValue(k,0.0,1-1e-5);facing=Pow(facing,b<.5?2*b:.5/(1-b));}
+		return q::Pixel(Vector(1-facing));
+	}
+	// MaterialNodes=13 colour/converter nodes, formulas of the Cycles SVM kernels.
+	if(n.type==m::HueSaturation)
+	{
+		const auto in=Input(p,id,5,u,v,depth,cache);Vector hsv=q::RgbToHsv(q::SampleRgb(in));
+		hsv.x=hsv.x+q::Grey(Input(p,id,1,u,v,depth,cache))+.5;hsv.x-=Floor(hsv.x);
+		hsv.y=q::Unit(hsv.y*q::Grey(Input(p,id,2,u,v,depth,cache)));hsv.z*=q::Grey(Input(p,id,3,u,v,depth,cache));
+		const auto out=q::Blend(in,q::Pixel(q::HsvToRgb(hsv),in.w),q::Grey(Input(p,id,4,u,v,depth,cache)));
+		return q::Sample(Max(out.x,0.0f),Max(out.y,0.0f),Max(out.z,0.0f),in.w);
+	}
+	if(n.type==m::BrightContrast)
+	{
+		const auto in=Input(p,id,1,u,v,depth,cache);const Float contrast=q::Grey(Input(p,id,3,u,v,depth,cache));
+		const Float a=1+contrast,b=q::Grey(Input(p,id,2,u,v,depth,cache))-contrast*.5;
+		return q::Sample(Float32(Max(a*in.x+b,0.0)),Float32(Max(a*in.y+b,0.0)),Float32(Max(a*in.z+b,0.0)),in.w);
+	}
+	if(n.type==m::GammaNode)
+	{
+		const auto in=Input(p,id,1,u,v,depth,cache);const Float g=q::Grey(Input(p,id,2,u,v,depth,cache));
+		const auto power=[g](Float32 c)->Float32{return c>0?Float32(Pow(Float(c),g)):c;};
+		return q::Sample(power(in.x),power(in.y),power(in.z),in.w);
+	}
+	if(n.type==m::InvertNode)
+	{
+		const auto in=Input(p,id,2,u,v,depth,cache);
+		return q::Blend(in,q::Sample(1-in.x,1-in.y,1-in.z,in.w),q::Grey(Input(p,id,1,u,v,depth,cache)));
+	}
+	if(n.type==m::MapRange)
+	{
+		const auto s=[&](UInt32 socket){return q::Grey(Input(p,id,socket,u,v,depth,cache));};
+		return q::Pixel(Vector(q::MapRange(s(1),s(2),s(3),s(4),s(5),s(6),UInt32(n.values[7].x),n.values[8].x!=0)));
+	}
+	if(n.type==m::ClampNode)
+	{
+		const Float value=q::Grey(Input(p,id,1,u,v,depth,cache)),lo=q::Grey(Input(p,id,2,u,v,depth,cache)),hi=q::Grey(Input(p,id,3,u,v,depth,cache));
+		return q::Pixel(Vector(UInt32(n.values[4].x)==1 && lo>hi?q::ClampRange(value,hi,lo):q::ClampRange(value,lo,hi)));
+	}
+	if(n.type==m::SeparateColor)
+	{
+		const Vector c=q::SampleRgb(Input(p,id,1,u,v,depth,cache));const UInt32 mode=UInt32(n.values[2].x);
+		const Vector s=mode==1?q::RgbToHsv(c):(mode==2?q::RgbToHsl(c):c);
+		return q::Pixel(Vector(output==0?s.x:(output==1?s.y:s.z)));
+	}
+	if(n.type==m::CombineColor)
+	{
+		const Vector c(q::Grey(Input(p,id,1,u,v,depth,cache)),q::Grey(Input(p,id,2,u,v,depth,cache)),q::Grey(Input(p,id,3,u,v,depth,cache)));
+		const UInt32 mode=UInt32(n.values[4].x);
+		return q::Pixel(mode==1?q::HsvToRgb(c):(mode==2?q::HslToRgb(c):c));
+	}
 	if(n.type==m::Color || n.type==m::Value) return q::Pixel(n.values[1]);
 	return q::Pixel(p.fallback);
 }
@@ -1071,7 +1195,10 @@ maxon::Result<Bool> ConfigureNodeTexturePreview(maxon::DataDictionaryObjectRef r
 	const UInt32 type=GraphCapture::NodeType(asset);
 	const Bool supported=type==m::ImageTexture || type==m::GradientTexture || type==m::ColorRamp ||
 		type==m::MixColor || type==m::ColorAdjust || type==m::MaskMultiply || type==m::RgbToBw ||
-		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || m::IsProceduralTexture(type) || type==m::ScalarMath || type==m::VectorMath;
+		type==m::RgbSplit || type==m::NormalMap || type==m::Bump || m::IsProceduralTexture(type) || type==m::ScalarMath || type==m::VectorMath ||
+		(type>=m::HueSaturation && type<=m::CombineColor) || type==m::SeparateXYZ || type==m::CombineXYZ ||
+		type==m::Mapping || type==m::MappingTyped || type==m::UvMap || type==m::TextureCoordinate || type==m::ImageTextureProjected ||
+		type==m::Fresnel || type==m::LayerWeight;
 	if(!supported)
 	{
 		// Closures keep the swatch by design; only report assets we do not recognise at all.

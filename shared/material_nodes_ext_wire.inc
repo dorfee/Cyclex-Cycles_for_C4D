@@ -3,7 +3,7 @@
 // adapters only; no new closure, noise kernel or renderer implementation.
 constexpr unsigned kNodesExtension = 1, kRampSamples = 256, kRampBytes = kRampSamples * 16;
 inline bool IsPrincipled(unsigned type) { return type == Principled || type == PrincipledExtended; }
-inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= Holdout; }
+inline bool IsNewNode(unsigned type) { return type >= PrincipledExtended && type <= ColorAttribute; }
 // Procedural textures whose unconnected Vector takes the UV/projection coordinates.
 inline bool IsProceduralTexture(unsigned type) { return type==NoiseTexture || type==VoronoiTexture || type==GradientTexture || (type>=CheckerTexture && type<=GaborTexture); }
 // MaterialNodes=2 adds Gradient Texture; =3 the Displacement root with its method
@@ -13,7 +13,7 @@ inline bool IsProceduralTexture(unsigned type) { return type==NoiseTexture || ty
 // Wave, Magic, Brick, White Noise, Gabor and the full Noise/Voronoi parameter set; =12 the
 // Displacement / Vector Displacement vector nodes and the DisplacementOutput root; =13 Wireframe, colour/converter nodes, AO, Bevel, Diffuse, Glossy, Holdout. A worker
 // reports its highest supported level; newer node types are never sent to older workers.
-inline unsigned NodesLevel(unsigned type) { return type>=Wireframe && type<=Holdout ? 13u : type==Displacement || type==VectorDisplacement || type==DisplacementOutput ? 12u : (type>=CheckerTexture && type<=GaborTexture) || type==NoiseTexture || type==VoronoiTexture ? 11u : type>=ImageTextureProjected && type<=MappingTyped ? 10u : type==VolumeAttribute ? 9u : type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
+inline unsigned NodesLevel(unsigned type) { return type==VertexAttribute || type==ColorAttribute ? 14u : type>=Wireframe && type<=Holdout ? 13u : type==Displacement || type==VectorDisplacement || type==DisplacementOutput ? 12u : (type>=CheckerTexture && type<=GaborTexture) || type==NoiseTexture || type==VoronoiTexture ? 11u : type>=ImageTextureProjected && type<=MappingTyped ? 10u : type==VolumeAttribute ? 9u : type>=PrincipledHair && type<=HairBsdf ? 8u : type>=VolumeOutput && type<=VolumeAbsorption ? 6u : type>=Fresnel && type<=ObjectInfo ? 5u : type==ScalarMath || type==VectorMath ? 4u : (type==GradientTexture ? 2u : (IsNewNode(type) ? 1u : 0u)); }
 inline unsigned NodesCapability(const char *p, unsigned n)
 {
  const char token[] = "MaterialNodes=";
@@ -67,6 +67,8 @@ inline unsigned NewParameterCount(unsigned type)
   case DiffuseBsdf:return 3;     // Color, Roughness, Normal
   case GlossyBsdf:return 7;      // Color, Roughness, Anisotropy, Rotation, Normal, Tangent; distribution word
   case Holdout:return 0;
+  case VertexAttribute:return 1; // Mesh attribute name (Utf8): Vertex Color / Vertex Map tag name; empty = first Vertex Color tag
+  case ColorAttribute:return 1;  // Vertex Color tag name (Utf8); empty = the mesh's first Vertex Color tag
   case ScalarMath:return 5;      // Value1..3, math type word (pinned Cycles NodeMathType order), clamp word
   case VectorMath:return 5;      // Vector1..3, Scale, math type word (pinned Cycles NodeVectorMathType order)
   case Fresnel:return 2;         // IOR, Normal (unlinked: Cycles shading normal)
@@ -120,6 +122,7 @@ inline unsigned NewParameterType(unsigned type,unsigned socket)
  if(type==VectorDisplacement)return socket==1?Color3:(socket==4?Word:Scalar); // Cycles Vector is a colour socket (data, not colour-managed)
  if(type==DisplacementOutput)return socket==1?Vector3:Word;
  if(type==Wireframe)return socket==1?Scalar:Word;
+ if(type==VertexAttribute || type==ColorAttribute)return Utf8;
  if(type==HueSaturation)return socket==5?Color3:Scalar;
  if(type==BrightContrast || type==GammaNode)return socket==1?Color3:Scalar;
  if(type==InvertNode)return socket==2?Color3:Scalar;
@@ -174,6 +177,7 @@ inline const char *NewParameterName(unsigned type,unsigned socket)
  if(type==VectorDisplacement){const char *names[]={"Vector","Midlevel","Scale","space"};return names[socket-1];}
  if(type==DisplacementOutput)return socket==1?"Vector1":"displacement_method";
  if(type==Wireframe)return socket==1?"Size":"use_pixel_size";
+ if(type==VertexAttribute || type==ColorAttribute)return "attribute";
  if(type==HueSaturation){const char *names[]={"Hue","Saturation","Value","Fac","Color"};return names[socket-1];}
  if(type==BrightContrast){const char *names[]={"Color","Bright","Contrast"};return names[socket-1];}
  if(type==GammaNode)return socket==1?"Color":"Gamma";

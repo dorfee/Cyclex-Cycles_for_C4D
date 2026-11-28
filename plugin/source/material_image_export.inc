@@ -228,7 +228,8 @@ struct GraphCapture
    {"org.cinecycles.node.separate_color",delta::material::SeparateColor},{"org.cinecycles.node.combine_color",delta::material::CombineColor},
    {"org.cinecycles.node.ambient_occlusion",delta::material::AmbientOcclusion},{"org.cinecycles.node.bevel",delta::material::Bevel},
    {"org.cinecycles.node.diffuse_bsdf",delta::material::DiffuseBsdf},{"org.cinecycles.node.glossy_bsdf",delta::material::GlossyBsdf},
-   {"org.cinecycles.node.holdout",delta::material::Holdout}};
+   {"org.cinecycles.node.holdout",delta::material::Holdout},
+   {"org.cinecycles.node.attribute",delta::material::VertexAttribute},{"org.cinecycles.node.color_attribute",delta::material::ColorAttribute}};
   for(const auto& entry:assets)if(asset==maxon::Id(entry.id))return entry.type;
   return 0;
  }
@@ -787,7 +788,8 @@ struct GraphCapture
    const char *const *names=nullptr;UInt32 count=0;
    static const char *const coords[]={"generated","normal","uv","object","camera","window","reflection"},*const uv[]={"uv"},
     *const ao[]={"out_color","ao"},*const outNormal[]={"out_normal"},*const outColor[]={"out_color"},*const color[]={"color"},
-    *const rgb[]={"red","green","blue"},*const mapped[]={"result"},*const xyz[]={"x","y","z"},*const vector[]={"vector"},*const outVector[]={"out_vector"};
+    *const rgb[]={"red","green","blue"},*const mapped[]={"result"},*const xyz[]={"x","y","z"},*const vector[]={"vector"},*const outVector[]={"out_vector"},
+    *const attribute[]={"color","vector","fac","alpha"},*const colorAttribute[]={"color","alpha"};
    switch(type)
    {
     case m::TextureCoordinate:names=coords;count=7;break;
@@ -801,6 +803,8 @@ struct GraphCapture
     case m::SeparateXYZ:names=xyz;count=3;break;
     case m::CombineXYZ:names=vector;count=1;break;
     case m::VectorTransform:case m::MappingTyped:names=outVector;count=1;break;
+    case m::VertexAttribute:names=attribute;count=4;break;
+    case m::ColorAttribute:names=colorAttribute;count=2;break;
     default:break;
    }
    if(names)
@@ -1108,7 +1112,7 @@ maxon::Result<Bool> ReadCinecyclesGraph(BaseMaterial *material,BaseDocument *doc
    else if (kind!=m::Vector3)
     return RejectMaterialInput(&result.inputRejected,"Connect a Displacement or Vector Displacement node (or a height value) to Material Output Displacement."_s);
    const maxon::InternedId method=OptionalValue<maxon::InternedId>(end,"displacement_method",maxon::InternedId(),false,&result.inputRejected) iferr_return;
-   const UInt32 methodWord=method==maxon::Id("true")?1u:(method==maxon::Id("both")?2u:0u);
+   const UInt32 methodWord=method==maxon::Id("true")?1u:(method==maxon::Id("bump")?0u:2u); // default Both (bump + true displacement)
    displacement=capture.AddNode(m::DisplacementOutput) iferr_return;
    capture.VectorValue(displacement,1,Vector(0)) iferr_return;
    capture.Word(displacement,2,methodWord) iferr_return;

@@ -12,7 +12,7 @@ constexpr unsigned kPbrFeature = 1u << 22;
 constexpr unsigned kHeader = 24, kNode = 8, kLink = 16;
 constexpr unsigned kMaxNodes = 255, kMaxLinks = 1024, kMaxId = 255;
 constexpr unsigned kSocketBase = 256, kSocketStride = 32, kValueHeader = 16;
-enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped, CheckerTexture, WaveTexture, MagicTexture, BrickTexture, WhiteNoiseTexture, GaborTexture, VectorDisplacement, DisplacementOutput, Wireframe, HueSaturation, BrightContrast, GammaNode, InvertNode, MapRange, ClampNode, SeparateColor, CombineColor, AmbientOcclusion, Bevel, DiffuseBsdf, GlossyBsdf, Holdout };
+enum NodeType : unsigned { Principled = 1, Diffuse, Emission, AddClosure, Color, Value, ImageTexture, RgbToBw, Mapping, UvMap, NormalMap, Bump, RgbSplit, ColorAdjust, MixColor, MaskMultiply, MixClosure, Transparent, ParticleColor, ParticleAlpha, ParticleUserData, PrincipledExtended = 22, Translucent, Glass, Metallic, Toon, NoiseTexture, VoronoiTexture, ColorRamp, GradientTexture, Displacement, ScalarMath, VectorMath, Fresnel, LayerWeight, LightPath, GeometryInfo, ObjectInfo, VolumeOutput, PrincipledVolume, VolumeScatter, VolumeAbsorption, PrincipledHair, HairInfo, StrandColor, HairBsdf, VolumeAttribute, ImageTextureProjected, VectorTransform, TextureCoordinate, SeparateXYZ, CombineXYZ, MappingTyped, CheckerTexture, WaveTexture, MagicTexture, BrickTexture, WhiteNoiseTexture, GaborTexture, VectorDisplacement, DisplacementOutput, Wireframe, HueSaturation, BrightContrast, GammaNode, InvertNode, MapRange, ClampNode, SeparateColor, CombineColor, AmbientOcclusion, Bevel, DiffuseBsdf, GlossyBsdf, Holdout, VertexAttribute, ColorAttribute };
 enum ValueType : unsigned { Invalid = 0, Scalar = 1, Color3 = 2, Closure = 3, Utf8 = 4, Word = 5, Vector3 = 6, FloatTable = 7 };
 #include "material_nodes_ext_wire.inc"
 inline bool IsImageTexture(unsigned type) { return type == ImageTexture || type == ImageTextureProjected; }
@@ -168,6 +168,8 @@ inline unsigned OutputType(unsigned type, unsigned output = 0)
  if(type==SeparateXYZ)return output<3?Scalar:Invalid;
  if(type==CombineXYZ)return output==0?Vector3:Invalid;
  if(type==Wireframe)return output==0?Scalar:Invalid;
+ if(type==VertexAttribute)return output==0?Color3:(output==1?Vector3:(output<=3?Scalar:Invalid)); // Color, Vector, Fac, Alpha
+ if(type==ColorAttribute)return output==0?Color3:(output==1?Scalar:Invalid); // Color, Alpha
  if(type==HueSaturation || type==BrightContrast || type==GammaNode || type==InvertNode || type==CombineColor)return output==0?Color3:Invalid;
  if(type==MapRange || type==ClampNode)return output==0?Scalar:Invalid;
  if(type==SeparateColor)return output<3?Scalar:Invalid;
@@ -217,6 +219,8 @@ inline const char *OutputName(unsigned type, unsigned output = 0)
  if(type==TextureCoordinate){const char *n[]={"Generated","Normal","UV","Object","Camera","Window","Reflection"};return output<7?n[output]:nullptr;}
  if(type==SeparateXYZ){const char *n[]={"X","Y","Z"};return output<3?n[output]:nullptr;}
  if(type==Wireframe)return "Fac";
+ if(type==VertexAttribute){const char *n[]={"Color","Vector","Fac","Alpha"};return output<4?n[output]:nullptr;}
+ if(type==ColorAttribute)return output==1?"Alpha":"Color";
  if(type==HueSaturation || type==BrightContrast || type==GammaNode || type==InvertNode || type==CombineColor)return "Color";
  if(type==MapRange || type==ClampNode)return "Result";
  if(type==SeparateColor){const char *n[]={"Red","Green","Blue"};return output<3?n[output]:nullptr;}

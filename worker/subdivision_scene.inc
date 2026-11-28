@@ -17,11 +17,12 @@ static bool DicingSettingsChanged(const d::Model *previous, const d::Model& mode
 	if (a) render::Decode(a->data(), unsigned(a->size()), x);
 	if (b) render::Decode(b->data(), unsigned(b->size()), y);
 	return x.values[render::DicingRate] != y.values[render::DicingRate] ||
+		x.values[render::OffscreenDicing] != y.values[render::OffscreenDicing] ||
 		x.values[render::MaxSubdivisions] != y.values[render::MaxSubdivisions];
 }
 static bool SubdivisionInputsChanged(const d::Model *previous, const d::Model& model, d::U64 id, bool clayChanged)
 {
-	for (unsigned field : { 1u, d::kUvField, d::binding::kMapField, d::binding::kMetaField, d::subdivision::kField, cinecycles::motion::kMeshField })
+	for (unsigned field : { 1u, d::kUvField, d::kAttributeField, d::binding::kMapField, d::binding::kMetaField, d::subdivision::kField, cinecycles::motion::kMeshField })
 		if (Changed(previous, model, d::Mesh, id, field)) return true;
 	return clayChanged || DicingSettingsChanged(previous, model);
 }
@@ -52,6 +53,18 @@ void Subdivide(ccl::Scene& scene, ObjectHandle& h, const d::Model& model, d::U64
 	};
 	for (const auto& name : h.uvAttributes) copyUv(mesh.attributes.find(name), name, false);
 	copyUv(mesh.attributes.find(ccl::ATTR_STD_UV), ccl::ustring(), true);
+	// Vertex Color / Vertex Map corner attributes follow the same face-corner rebuild.
+	struct VertexCopy { ccl::ustring name; bool color; std::vector<ccl::float4> corners; };
+	std::vector<VertexCopy> vertexCopies;
+	for (const auto& name : h.vertexAttributes)
+	{
+		const auto *attr = mesh.attributes.find(name);
+		if (!attr || attr->element != ccl::ATTR_ELEMENT_CORNER) continue;
+		VertexCopy copy{ name, attr->type == ccl::TypeRGBA, std::vector<ccl::float4>(size_t(faces) * 3) };
+		for (size_t c = 0; c < copy.corners.size(); ++c)
+			copy.corners[c] = copy.color ? attr->data<ccl::float4>()[c] : ccl::make_float4(attr->data<float>()[c], 0, 0, 0);
+		vertexCopies.push_back(std::move(copy));
+	}
 	// Rebuild polygons: the plugin emits a quad a,b,c,d as triangles (a,b,c),(a,c,d) with
 	// polygon corners (0,1,2),(0,2,3), mirrored as (a,c,b),(a,d,c) with (0,2,1),(0,3,2); the
 	// face keeps the emitted winding. A lone triangle (C4D triangle or a quad whose other half
@@ -145,6 +158,12 @@ void Subdivide(ccl::Scene& scene, ObjectHandle& h, const d::Model& model, d::U64
 														 : mesh.subd_attributes.add(uv.name, ccl::TypeFloat2, ccl::ATTR_ELEMENT_CORNER);
 		auto *data = attr->data_for_write<ccl::float2>();
 		for (unsigned c = 0; c < corners; ++c) data[c] = uv.corners[cornerSource[c]];
+	}
+	for (const auto& copy : vertexCopies)
+	{
+		auto *attr = mesh.subd_attributes.add(copy.name, copy.color ? ccl::TypeRGBA : ccl::TypeFloat, ccl::ATTR_ELEMENT_CORNER);
+		if (copy.color) { auto *data = attr->data_for_write<ccl::float4>(); for (unsigned c = 0; c < corners; ++c) data[c] = copy.corners[cornerSource[c]]; }
+		else { auto *data = attr->data_for_write<float>(); for (unsigned c = 0; c < corners; ++c) data[c] = copy.corners[cornerSource[c]].x; }
 	}
 	mesh.tag_update(&scene, true);
 	h.subdivided = true;

@@ -154,6 +154,21 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 				uvCursor += nameBytes + R32(p + cursor + 4) * 24;
 			}
 		}
+		else if (key.kind == Mesh && key.field == kAttributeField)
+		{
+			if (!ValidAttributes(p + cursor, n))
+				return fail("Invalid mesh attributes");
+			unsigned attributeCursor = kAttributeHeader;
+			for (unsigned a = 0; a < R32(p + cursor + 16); ++a)
+			{
+				const unsigned components = AttributeComponents(R32(p + cursor + attributeCursor)), nameBytes = R32(p + cursor + attributeCursor + 4);
+				attributeCursor += 8;
+				if (!protocol::IsValidUtf8(std::span<const std::byte>(
+							reinterpret_cast<const std::byte *>(p + cursor + attributeCursor), nameBytes)))
+					return fail("Invalid UTF-8 attribute name");
+				attributeCursor += nameBytes + R32(p + cursor + 4) * 3 * components * 4;
+			}
+		}
 		else if (key.kind == Mesh && (key.field == binding::kMapField || key.field == binding::kMetaField))
 		{
 			if (!allowBindings || !(key.field == binding::kMapField ? binding::ValidMap(p + cursor, n) : binding::ValidMeta(p + cursor, n)))
@@ -322,6 +337,12 @@ struct Model
 							R64(uv->data() + 8) != R64(mesh->data() + 8))
 					{
 						error = "Stale UV topology/domain";
+						return false;
+					}
+				if (const auto *attributes = Get(Mesh, source, kAttributeField))
+					if (R32(attributes->data() + 4) != faces || R64(attributes->data() + 8) != R64(mesh->data() + 8))
+					{
+						error = "Stale mesh attribute topology/domain";
 						return false;
 					}
 				if (const auto *subd = Get(Mesh, source, subdivision::kField))

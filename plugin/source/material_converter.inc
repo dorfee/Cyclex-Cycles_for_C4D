@@ -278,12 +278,11 @@ struct SceneTagPlan
  Int32 type=0;
  Bool inserted=false,subdivide=false;
 };
-struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0; };
+struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0,pyro=0; };
 static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
  maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,String& report,UInt32 depth=0)
 {
  iferr_scope;
- if(!options.lightTags && !options.cameraTags && !options.objectTags)return maxon::OK;
  if(depth>1024)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Object hierarchy too deep for camera/light tag preparation."_s);
  for(;object;object=object->GetNext())
  {
@@ -311,6 +310,15 @@ static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& opt
      report+=object->GetName()+String(" [RS OBJECT SKIP] Multiple or animated RS tags require manual conversion; no static flattening.\n");
     else {auto& plan=tags.Append() iferr_return;plan.host=object;plan.type=kCinecyclesObjectTagId;plan.rsSource=rs;++counts.objectReady;}
    }
+  }
+  // Pyro Output renders through the Cyclex Object tag Volume group (step, precision);
+  // the converter adds one with defaults unless the object already has (or gets) a tag.
+  if(object->IsInstanceOf(Opyro) && !object->GetTag(kCinecyclesObjectTagId))
+  {
+   Bool pending=false;
+   for(const auto& plan:tags)pending=pending||(plan.host==object && plan.type==kCinecyclesObjectTagId);
+   if(!pending)
+   {auto& plan=tags.Append() iferr_return;plan.host=object;plan.type=kCinecyclesObjectTagId;++counts.pyro;report+=object->GetName()+String(" [PYRO] new Cyclex Object tag (Volume defaults).\n");}
   }
   GatherSceneTags(object->GetDown(),options,tags,counts,report,depth+1) iferr_return;
  }
@@ -664,7 +672,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
  if(settingsInserted)preparedSettings=nullptr; // RenderData owns the new settings node.
  if(renderDataInserted)preparedRenderData=nullptr;
  result.summary+=String("Render Settings: ")+String(!options.switchRenderer?"unchanged":(copyRenderData?"Cyclex copy activated; original retained":"updated current"))+String("\n");
- report+=String("Cyclex Object tags added: ")+String::IntToString(sceneTagCounts.objectReady)+String(" (see per-object skips / mapping).\n");
+ report+=String("Cyclex Object tags added: ")+String::IntToString(sceneTagCounts.objectReady)+String(" from RS, ")+String::IntToString(sceneTagCounts.pyro)+String(" on Pyro Output (see per-object skips / mapping).\n");
  if(options.switchRenderer)report+="Cyclex Renderer selected; renderer/settings changes share this conversion Undo.\n"_s;
  report+=String("Added Light tags: ")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String("; Camera tags: ")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+String("; all new Override groups OFF.\n");

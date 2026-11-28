@@ -35,6 +35,8 @@ struct IncrementalScene
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
 		Bool uvInitialized = false;
+		UInt64 attributeStamp = 0; // Mesh field 8 (Vertex Color / Vertex Map) inputs last published
+		Bool attributeInitialized = false, attributePublished = false;
 		UInt64 subdivisionStamp = 0; // G3b: Mesh field 7 settings + topology last published
 		Bool subdivisionInitialized = false, subdivisionPublished = false;
 		UInt64 validUvs = 0, assignmentStamp = 0, metadataHash = 0;
@@ -1014,6 +1016,144 @@ struct IncrementalScene
 		surface.uvInitialized = true;
 		return maxon::OK;
 	}
+	static UInt64 AttributeStamp(PolygonObject *mesh, UInt64 topology)
+	{
+		UInt64 stamp = 14695981039346656037ull ^ topology;
+		for (BaseTag *tag = mesh->GetFirstTag(); tag; tag = tag->GetNext())
+			if (tag->IsInstanceOf(Tvertexcolor) || tag->IsInstanceOf(Tvertexmap))
+			{
+				stamp = (stamp ^ reinterpret_cast<UInt64>(tag)) * 1099511628211ull;
+				stamp = (stamp ^ UInt64(tag->GetName().GetHashCode())) * 1099511628211ull;
+				stamp = (stamp ^ UInt64(tag->GetDirty(DIRTYFLAGS::DATA))) * 1099511628211ull;
+				stamp = (stamp ^ UInt64(static_cast<VariableTag *>(tag)->GetDataCount())) * 1099511628211ull;
+				if (tag->IsInstanceOf(Tvertexcolor))
+					stamp = (stamp ^ UInt64(static_cast<VertexColorTag *>(tag)->IsPerPointColor() ? 1 : 2)) * 1099511628211ull;
+			}
+		return stamp;
+	}
+	// Mesh field 8: every named Vertex Color tag (RGBA) and Vertex Map tag (float) as
+	// per-corner attributes on the exported triangles. Values are written as stored in
+	// the tag (no colour conversion); Cycles reads them through Attribute / Color Attribute.
+	maxon::Result<void> AttributeFields(Surface& surface, PolygonObject *mesh)
+	{
+		iferr_scope_handler
+		{
+			CaptureFailure("Vertex attribute capture"_s, String(err.ToString()), mesh, surface.id);
+			return err;
+		};
+		SceneReadBarrier() iferr_return;
+		const UInt64 stamp = AttributeStamp(mesh, surface.topology);
+		if (surface.attributeInitialized && surface.attributeStamp == stamp)
+			return maxon::OK;
+		const Int triangles = surface.triangleSources.GetCount();
+		const CPolygon *polygons = mesh->GetPolygonR();
+		const Int32 pointCount = mesh->GetPointCount(), polygonCount = mesh->GetPolygonCount();
+		Bytes bytes;
+		bytes.Resize(delta::kAttributeHeader) iferr_return;
+		ClearMem(bytes.GetFirst(), bytes.GetCount());
+		Put32(bytes.GetFirst(), delta::kAttributeVersion);
+		Put32(bytes.GetFirst() + 4, UInt32(triangles));
+		delta::W64(bytes.GetFirst() + 8, surface.topology);
+		UInt32 count = 0;
+		maxon::BaseArray<String> names;
+		for (BaseTag *tag = mesh->GetFirstTag(); tag && triangles && polygons; tag = tag->GetNext())
+		{
+			const Bool color = tag->IsInstanceOf(Tvertexcolor);
+			if (!color && !tag->IsInstanceOf(Tvertexmap))
+				continue;
+			const String name = tag->GetName();
+			auto skip = [&](const char *why)
+			{
+				GePrint(String("Cyclex: vertex attribute '") + name + String("' on '") + mesh->GetName() + String("' ignored: ") + String(why));
+			};
+			if (name.IsEmpty()) { skip("empty tag name"); continue; }
+			Bool duplicate = false;
+			for (const auto& previous : names) duplicate = duplicate || previous == name;
+			if (duplicate) { skip("duplicate tag name"); continue; }
+			if (count >= delta::kMaxAttributes) { skip("more than 64 attributes"); continue; }
+			const Int32 dataCount = static_cast<VariableTag *>(tag)->GetDataCount();
+			ConstVertexColorHandle colors = nullptr;
+			const Float32 *weights = nullptr;
+			Bool perPoint = true;
+			if (color)
+			{
+				auto *vertexColor = static_cast<VertexColorTag *>(tag);
+				colors = vertexColor->GetDataAddressR();
+				perPoint = vertexColor->IsPerPointColor();
+				if (!colors || dataCount != (perPoint ? pointCount : polygonCount)) { skip("data does not match the mesh"); continue; }
+			}
+			else
+			{
+				weights = static_cast<VertexMapTag *>(tag)->GetDataAddressR();
+				if (!weights || dataCount != pointCount) { skip("data does not match the mesh points"); continue; }
+			}
+			const Int32 nameBytes = name.GetCStringLen(STRINGENCODING::UTF8);
+			if (nameBytes <= 0 || UInt32(nameBytes) > delta::kMaxAttributeName) { skip("name exceeds the UTF-8 limit"); continue; }
+			maxon::BaseArray<Char> encoded;
+			encoded.Resize(Int(nameBytes) + 1) iferr_return;
+			name.GetCString(encoded.GetFirst(), encoded.GetCount(), STRINGENCODING::UTF8);
+			const UInt32 components = color ? 4 : 1;
+			const UInt64 valueBytes = UInt64(triangles) * 3 * components * 4;
+			const UInt64 size = UInt64(bytes.GetCount()) + 8 + UInt64(nameBytes) + valueBytes;
+			if (size > scene_limits::kMaxSnapshotBytes)
+				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Vertex attribute data exceeds 1 GiB budget."_s);
+			const Int start = bytes.GetCount();
+			bytes.Resize(Int(size)) iferr_return;
+			UChar *record = bytes.GetFirst() + start;
+			Put32(record, color ? delta::AttributeColor : delta::AttributeFloat);
+			Put32(record + 4, UInt32(nameBytes));
+			CopyMem(encoded.GetFirst(), record + 8, nameBytes);
+			UChar *values = record + 8 + nameBytes;
+			Bool valid = true;
+			for (Int triangle = 0; triangle < triangles && valid; ++triangle)
+			{
+				const auto& source = surface.triangleSources[triangle];
+				if (source.polygon >= UInt32(polygonCount))
+					return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Vertex attribute source topology changed during capture."_s);
+				const CPolygon& polygon = polygons[source.polygon];
+				const Int32 points[4] = { polygon.a, polygon.b, polygon.c, polygon.d };
+				VertexColorStruct corners;
+				if (color && !perPoint) VertexColorTag::Get(colors, Int32(source.polygon), corners);
+				for (Int32 corner = 0; corner < 3 && valid; ++corner)
+				{
+					const Int32 c = source.corners[corner], point = points[c];
+					if (point < 0 || point >= pointCount)
+						return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Vertex attribute point index out of range."_s);
+					Float32 out[4] = { 0, 0, 0, 1 };
+					if (color)
+					{
+						const maxon::ColorA32 value = perPoint ? VertexColorTag::Get(colors, nullptr, nullptr, point) :
+							(c == 0 ? corners.a : (c == 1 ? corners.b : (c == 2 ? corners.c : corners.d)));
+						out[0] = value.r; out[1] = value.g; out[2] = value.b; out[3] = value.a;
+					}
+					else out[0] = weights[point];
+					for (UInt32 k = 0; k < components; ++k)
+					{
+						if (!delta::Finite(out[k])) { valid = false; break; }
+						delta::WF(values + (triangle * 3 + corner) * components * 4 + k * 4, out[k]);
+					}
+				}
+			}
+			if (!valid)
+			{
+				bytes.Resize(start) iferr_return;
+				skip("non-finite values");
+				continue;
+			}
+			names.Append(name) iferr_return;
+			++count;
+		}
+		surface.attributeStamp = stamp;
+		surface.attributeInitialized = true;
+		if ((!count && !surface.attributePublished) || !triangles)
+			return maxon::OK; // nothing to publish or to retire
+		Put32(bytes.GetFirst() + 16, count);
+		if (!delta::ValidAttributes(bytes.GetFirst(), unsigned(bytes.GetCount())))
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "Invalid captured vertex attributes."_s);
+		Add({ surface.id, delta::Mesh, delta::kAttributeField }, bytes.GetFirst(), bytes.GetCount()) iferr_return;
+		surface.attributePublished = surface.attributePublished || count != 0;
+		return maxon::OK;
+	}
 	// G3b: Cyclex Object Tag Subdivision of the object itself or the generator whose cache it is.
 	static const BaseTag *SubdivisionTag(BaseObject *object)
 	{
@@ -1572,7 +1712,8 @@ struct IncrementalScene
 			surface.usedAssignments.Reset();
 			surface.bindingMetadata.Reset();
 			surface.validUvs = 0;
-            surface.nativeUvs.Reset(); surface.uvPublished = false;
+            surface.nativeUvs.Reset(); surface.uvPublished = false; surface.attributePublished = false;
+			surface.attributeInitialized = false;
 			surface.uvInitialized = false;
 			surface.assignmentsInitialized = false;
 			surface.metadataInitialized = false;
@@ -1621,6 +1762,7 @@ struct IncrementalScene
 		for (const auto& source : exporter.triangleSources)
 			{ surface.triangleSources.Append(source) iferr_return; }
 		surface.uvInitialized = false;
+		surface.attributeInitialized = false;
 		surface.subdivisionInitialized = false; // the triangle map follows every geometry capture
 		surface.assignmentsInitialized = false;
 		surface.bindings.Reset();
@@ -1831,7 +1973,7 @@ struct IncrementalScene
             // unusable object is retired; camera/protocol validation stays strict.
             Word(delta::Object,surface.id,0,0) iferr_return;
             surface.renderable=false;surface.initialized=false;
-            surface.uvInitialized=false;surface.assignmentsInitialized=false;surface.metadataInitialized=false;
+            surface.uvInitialized=false;surface.attributeInitialized=false;surface.assignmentsInitialized=false;surface.metadataInitialized=false;
             surface.subdivisionInitialized=false;surface.subdivisionPublished=false;
             surface.transformUnavailable=true;
         }
@@ -1980,6 +2122,7 @@ struct IncrementalScene
 			if (surface->renderable)
 			{
 				UvFields(*surface, mesh) iferr_return;
+				AttributeFields(*surface, mesh) iferr_return;
 				SubdivisionField(*surface, mesh) iferr_return;
 				BindingFields(*surface, mesh, matrix, inheritance) iferr_return;
 			}

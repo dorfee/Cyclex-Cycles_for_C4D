@@ -130,6 +130,7 @@ struct ObjectHandle
 	std::vector<d::U64> assignmentSlots;
 	d::Value bindingMetadata;
 	std::vector<ccl::ustring> uvAttributes;
+	std::vector<ccl::ustring> vertexAttributes; // Mesh field 8 names (+ default colour alias)
 	std::map<std::string, unsigned> uvNames;
 	d::U64 uvLayout = 0;
 	std::vector<d::U64> shaderGenerations;
@@ -242,6 +243,53 @@ struct DeltaScene
 		// only after the shader graph actually consumes the selected UV map.
 		h.mesh->tag_update(&scene, false);
 		++uvUploads;
+	}
+	// Color Attribute with an empty name reads the mesh's first Vertex Color tag.
+	static ccl::ustring DefaultColorAttribute() { return ccl::ustring(d::kDefaultColorAttribute); }
+	void VertexAttributes(ccl::Scene& scene, ObjectHandle& h, const d::Bytes *bytes)
+	{
+		for (const auto& name : h.vertexAttributes)
+		{
+			h.mesh->attributes.remove(name);
+			h.mesh->subd_attributes.remove(name);
+		}
+		h.vertexAttributes.clear();
+		if (bytes)
+		{
+			const auto *p = bytes->data();
+			const unsigned corners = d::R32(p + 4) * 3;
+			unsigned cursor = d::kAttributeHeader;
+			bool defaultColor = false;
+			for (unsigned a = 0; a < d::R32(p + 16); ++a)
+			{
+				const unsigned kind = d::R32(p + cursor), nameBytes = d::R32(p + cursor + 4), components = d::AttributeComponents(kind);
+				const std::string authored(reinterpret_cast<const char *>(p + cursor + 8), nameBytes);
+				cursor += 8 + nameBytes;
+				const auto add = [&](ccl::ustring name)
+				{
+					if (kind == d::AttributeColor)
+					{
+						auto *attr = h.mesh->attributes.add(name, ccl::TypeRGBA, ccl::ATTR_ELEMENT_CORNER);
+						auto *data = attr->data_for_write<ccl::float4>();
+						for (unsigned c = 0; c < corners; ++c)
+							data[c] = ccl::make_float4(d::RF(p + cursor + c * 16), d::RF(p + cursor + c * 16 + 4), d::RF(p + cursor + c * 16 + 8), d::RF(p + cursor + c * 16 + 12));
+						attr->modified = true;
+					}
+					else
+					{
+						auto *attr = h.mesh->attributes.add(name, ccl::TypeFloat, ccl::ATTR_ELEMENT_CORNER);
+						auto *data = attr->data_for_write<float>();
+						for (unsigned c = 0; c < corners; ++c) data[c] = d::RF(p + cursor + c * 4);
+						attr->modified = true;
+					}
+					h.vertexAttributes.push_back(name);
+				};
+				add(ccl::ustring(authored));
+				if (kind == d::AttributeColor && !defaultColor) { add(DefaultColorAttribute()); defaultColor = true; }
+				cursor += corners * components * 4;
+			}
+		}
+		h.mesh->tag_update(&scene, false);
 	}
 	static const unsigned char *Data(const d::Model& m, unsigned kind, d::U64 id, unsigned field)
     {
@@ -463,6 +511,12 @@ struct DeltaScene
             else if(socket==7)image->set_projection_blend(d::RF(p));
             return;
         }
+        if(type==d::material::VertexAttribute || type==d::material::ColorAttribute) {
+            // Mesh field 8 attribute names; an empty name (Attribute or Color Attribute) reads the first Vertex Color tag.
+            const std::string name(reinterpret_cast<const char*>(p));
+            static_cast<ccl::AttributeNode*>(node)->set_attribute(ccl::ustring(name.empty() ? d::kDefaultColorAttribute : name));
+            return;
+        }
         if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){SetExtraWord(node,type,socket,d::R32(p));return;}
         if(d::material::IsNewNode(type) && SetExtraProperty(node,type,socket,d::RF(p)))return;
 		if (d::material::IsImageTexture(type))
@@ -529,6 +583,11 @@ struct DeltaScene
             else if(socket==7){d::Bytes bytes(4);d::WF(bytes.data(),image->get_projection_blend());return bytes;}
             if(value>=(socket==2?5u:(socket==5?5u:4u)))throw std::runtime_error("Unexpected native image option");
             d::Bytes bytes(4);d::W32(bytes.data(),value);return bytes;
+        }
+        if(type==d::material::VertexAttribute || type==d::material::ColorAttribute) {
+            std::string text=static_cast<const ccl::AttributeNode*>(node)->get_attribute().string();
+            if(text==d::kDefaultColorAttribute)text.clear();
+            return d::Bytes(text.c_str(),text.c_str()+text.size()+1);
         }
         if(d::material::IsNewNode(type) && d::material::ParameterType(type,socket)==d::material::Word){d::Bytes bytes(4);d::W32(bytes.data(),GetExtraWord(node,type,socket));return bytes;}
         {float property=0;if(d::material::IsNewNode(type) && GetExtraProperty(node,type,socket,property)){d::Bytes bytes(4);d::WF(bytes.data(),property);return bytes;}}
@@ -1185,6 +1244,10 @@ struct DeltaScene
 		const bool uvChanged = uv != oldUv && (!uv || !oldUv || *uv != *oldUv);
 		if (uvLayoutReset || uvChanged)
 			UvAttributes(scene, h, uv);
+		const auto *vertex = model.Get(d::Mesh, id, d::kAttributeField);
+		const auto *oldVertex = previous ? previous->Get(d::Mesh, id, d::kAttributeField) : nullptr;
+		if (uvLayoutReset || (vertex != oldVertex && (!vertex || !oldVertex || *vertex != *oldVertex)))
+			VertexAttributes(scene, h, vertex);
 		const auto *assignmentMap = model.Get(d::Mesh, id, d::binding::kMapField);
 		const bool assignmentsChanged = clayChanged || created || Changed(previous, model, d::Mesh, id, d::binding::kMapField);
 		if (assignmentsChanged)

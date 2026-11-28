@@ -60,6 +60,7 @@ static ccl::ShaderNode *CreateExtraMaterialNode(ccl::ShaderGraph& graph,unsigned
   case d::material::DiffuseBsdf:return graph.create_node<ccl::DiffuseBsdfNode>();
   case d::material::GlossyBsdf:return graph.create_node<ccl::GlossyBsdfNode>();
   case d::material::Holdout:return graph.create_node<ccl::HoldoutNode>();
+  case d::material::VertexAttribute:case d::material::ColorAttribute:return graph.create_node<ccl::AttributeNode>(); // name parameter sets the attribute
   default:throw std::runtime_error("Unknown MaterialNodes extension node");
  }
 }
@@ -120,6 +121,7 @@ static bool ExtraMaterialTypeMatches(ccl::ShaderNode *node,unsigned type)
   case d::material::DiffuseBsdf:return node->type==ccl::DiffuseBsdfNode::get_node_type();
   case d::material::GlossyBsdf:return node->type==ccl::GlossyBsdfNode::get_node_type();
   case d::material::Holdout:return node->type==ccl::HoldoutNode::get_node_type();
+  case d::material::VertexAttribute:case d::material::ColorAttribute:return node->type==ccl::AttributeNode::get_node_type();
   default:return false;
  }
 }

@@ -187,6 +187,11 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
 {
  iferr_scope;
  namespace m=delta::material;
+ if(type==m::VertexAttribute || type==m::ColorAttribute) {
+  // Name of a Vertex Color / Vertex Map tag (Mesh field 8). Empty Color Attribute = first Vertex Color tag.
+  const auto name=OptionalValue<maxon::String>(node,"attribute_name",maxon::String(),false,&result.inputRejected) iferr_return;
+  return Text(id,1,String(name));
+ }
  if(type==m::ColorRamp) {
   const auto gradient=node.GetInputs().FindChild(maxon::Id("gradient")) iferr_return;
   if(!gradient.IsValid())return RejectMaterialInput(&result.inputRejected,"Color Ramp gradient bundle is missing."_s);
@@ -320,14 +325,24 @@ maxon::Result<Spec> VisitRamp(const maxon::GraphNode& node,const maxon::Id& outp
  else if(outputId==maxon::Id("alpha"))out=1;
  else return RejectMaterialInput(&result.inputRejected,"Unsupported Ramp output."_s);
  const maxon::GraphNode context=EffectiveContext(node,inherited) iferr_return;
- const char *sources[]={"auto","uv","alt"};
- const UInt32 source=ImageOption(node,"source",sources,3,&result.inputRejected) iferr_return;
  maxon::GraphNode altWire;
  {
   const auto port=node.GetInputs().FindChild(maxon::Id("alt_input")) iferr_return;
   if(port.IsValid()){altWire=ImageSource(port,&result.inputRejected) iferr_return;}
  }
- const Bool useAlt=source==2 || (source==0 && altWire.IsValid());
+ // Switch: a wired Alt Input colours that input, otherwise the gradient (UV). Source
+ // UV / Alt only force one side; any other value acts as Auto, never rejects the material.
+ maxon::InternedId source;
+ {
+  const auto port=node.GetInputs().FindChild(maxon::Id("source")) iferr_return;
+  if(port.IsValid())
+  {
+   Bool ignored=false;
+   const auto value=Value<maxon::InternedId>(node,"source",false,&ignored);
+   if(value==maxon::OK && !ignored)source=value.GetValue();
+  }
+ }
+ const Bool useAlt=source==maxon::Id("alt") || (source!=maxon::Id("uv") && altWire.IsValid());
  // Adjust as a*f+b.
  const Float exposure=OptionalValue<Float>(node,"exposure",0.0,false,&result.inputRejected) iferr_return;
  const Float oldMin=OptionalValue<Float>(node,"old_min",0.0,false,&result.inputRejected) iferr_return;

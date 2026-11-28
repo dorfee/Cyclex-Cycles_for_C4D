@@ -1,5 +1,18 @@
 # Текущее состояние — 2026-11-11
 
+## Приёмка сборки local-20261127-174320-277 и правки после неё — 2026-11-27
+
+- Пользователь в host: Vertex Color / Vertex Map (Attribute, Color Attribute) работают, кроме пустого имени; шейдербол Aixterior Rock, Wireframe, ноды Displacement, маджента на подразбиваемом меше с UV, Connect без детей (Final), шарики материалов — ок. Cyclex Sun & Sky работает, но подтормаживает. Не всё: превью части нод в Node Editor, эффекты Hair tag, цвет частиц, fisheye; Dicing Rate «вроде не работает».
+- Исходники, не собрано:
+  - пустое имя у Attribute (раньше только у Color Attribute) берёт первый Vertex Color (`worker/delta_scene.h`, алиас `kDefaultColorAttribute`); статическая причина отказа у Color Attribute не найдена;
+  - Material Output > Displacement Method по умолчанию Both (JSON ноды и fallback захвата);
+  - смена Offscreen Dicing Scale пересобирает подразбиение (`DicingSettingsChanged`);
+  - Scene Converter вешает Cyclex Object tag на каждый Pyro Output без тега (отчёт `[PYRO]`);
+  - **порядок вершин треугольников:** экспорт отдавал (a,c,b), как LuxC4D, но без его смены осей, поэтому все грани в Cycles были обратными (SD_BACKFACING): Fresnel, Layer Weight, Glass и спекуляр Principled брали 1/IOR с резкой границей полного внутреннего отражения (наблюдение пользователя: «Fresnel — очень жёсткие границы»). Теперь (a,b,c), с зеркальной матрицей (a,c,b) (`scene_export.cpp`); подразбиение восстанавливает квады по углам, его комментарий теперь совпадает. Проверить: Fresnel/Layer Weight мягкие, как в Blender; Geometry > Backfacing = 0 снаружи; Glass; Displacement с положительной высотой идёт наружу; normal map; зеркальные объекты (scale −1); Principled-блики без жёстких колец;
+  - Ramp без подключённых входов в 174320-277 давал мадженту (наблюдение пользователя); статической причины в ветке градиента не нашлось. Переключатель упрощён: Alt Input подключён → красится он, нет → градиент; чтение Source больше не может отклонить материал (Auto при любом другом значении). Если маджента останется — нужна строка причины из консоли Cinema;
+  - превью Fresnel и Layer Weight в Node Editor — сфера анфас (только превью ноды, во вьюпорте как раньше);
+  - превью в Node Editor: HSV, Bright/Contrast, Gamma, Invert, Map Range, Clamp, Separate/Combine Color — формулы SVM в `material_viewport.inc` (заодно и вьюпорт); список поддерживаемых превью расширен на Separate/Combine XYZ, Mapping, UV Map, Texture Coordinate, Triplanar.
+
 ## Cyclex IPR — основной; Ramp Alt Input — 2026-11-27
 
 - Решение пользователя: Cyclex IPR (`preview_legacy.inc`) — основное окно, Cycles IPR (test) позже удаляется. UI-правки идут в Cyclex IPR.
@@ -47,8 +60,14 @@
   (wire 63..75) + UI-ноды для существующих типов: Texture Coordinate, Separate/Combine
   XYZ, Vector Transform, Mapping, UV Map, Emission, Add Shader. Выходы с тем же id, что
   и вход, названы `out_color`/`out_vector`/`out_normal`. JSON — `tools/nodes_batch13.py`
-  (Haiku), контракт — reference/materials.md; остальные ноды — TODO N14. Attribute /
-  Color Attribute отложены: плагин не экспортирует vertex color / vertex map.
+  (Haiku), контракт — reference/materials.md; остальные ноды — TODO N14.
+- Vertex Color / Vertex Map (MaterialNodes=14, worker `MeshAttributes=1`; только исходники,
+  не собрано): плагин шлёт Mesh field 8 — именованные per-corner атрибуты по
+  triangleSources (Vertex Color RGBA per-point и per-polygon, Vertex Map float); worker
+  создаёт `attributes` TypeRGBA/TypeFloat CORNER (+ `subd_attributes` при подразбиении)
+  и алиас `cinecycles_vertex_color` для первого Vertex Color. Ноды Attribute (Color/
+  Vector/Fac/Alpha) и Color Attribute (Color/Alpha) = ccl::AttributeNode по имени тега;
+  во вьюпорте белые. Значения тега без цветового преобразования.
 - Шейдербол Aixterior Rock чёрный: worker отклонял транзакцию `Stale or unknown material
   socket delta`. Диагностика (`scene_delta_model.h`, сборка 2255) показала
   `node=2 socket=1 type=37(GeometryInfo) value_type=Color3 0,0,0` — это поле Emission

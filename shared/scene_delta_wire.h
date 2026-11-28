@@ -39,6 +39,13 @@ constexpr unsigned kLensField = 8, kLensBytes = 40, kFovMotionField = 9;
 constexpr unsigned kInstanceField = 10;
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
 constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
+// Mesh field 8: named per-corner attributes from Vertex Color / Vertex Map tags.
+constexpr unsigned kAttributeField = 8, kAttributeVersion = 1, kAttributeHeader = 24;
+constexpr unsigned kMaxAttributes = 64, kMaxAttributeName = 1024;
+enum AttributeKind : unsigned { AttributeFloat = 1, AttributeColor = 2 };
+// Worker alias of the first colour attribute (Color Attribute node with an empty name).
+constexpr const char *kDefaultColorAttribute = "cinecycles_vertex_color";
+inline unsigned AttributeComponents(unsigned kind) { return kind == AttributeColor ? 4u : (kind == AttributeFloat ? 1u : 0u); }
 constexpr unsigned kLoad = 13, kUpdate = 14, kApplied = 15, kValidate = 16, kValidated = 17;
 constexpr unsigned kHeader = 64, kOperation = 16;
 constexpr unsigned kFull = 1, kInteractive = 2, kValidateFlag = 4;
@@ -323,6 +330,48 @@ ValidUv(const unsigned char *p, unsigned n)
 				return false;
 		cursor += unsigned(coordinateBytes);
 		previous = ordinal;
+	}
+	return cursor == n;
+}
+
+// Mesh field 8, absolute replacement. Header: version, triangles, topology u64,
+// attribute_count, reserved 0. Each attribute: kind (AttributeKind), name_bytes,
+// non-empty UTF-8 name (no NUL, unique per mesh), then triangles * 3 corners of
+// 1 (float) or 4 (RGBA) Float32. A count of 0 retires previously sent attributes.
+inline bool
+ValidAttributes(const unsigned char *p, unsigned n)
+{
+	if (!p || n < kAttributeHeader || R32(p) != kAttributeVersion || !R32(p + 4) ||
+			R32(p + 16) > kMaxAttributes || R32(p + 20))
+		return false;
+	const U64 corners = U64(R32(p + 4)) * 3;
+	unsigned cursor = kAttributeHeader;
+	for (unsigned a = 0; a < R32(p + 16); ++a)
+	{
+		if (n - cursor < 8)
+			return false;
+		const unsigned components = AttributeComponents(R32(p + cursor)), nameBytes = R32(p + cursor + 4);
+		cursor += 8;
+		const U64 valueBytes = corners * components * 4;
+		if (!components || !nameBytes || nameBytes > kMaxAttributeName || nameBytes > n - cursor ||
+				valueBytes > U64(n - cursor - nameBytes))
+			return false;
+		for (unsigned j = 0; j < nameBytes; ++j)
+			if (!p[cursor + j])
+				return false;
+		for (unsigned b = kAttributeHeader; b < cursor - 8;)
+		{
+			// Unique names: compare with every earlier record.
+			const unsigned previousComponents = AttributeComponents(R32(p + b)), previousBytes = R32(p + b + 4);
+			if (previousBytes == nameBytes && !memcmp(p + b + 8, p + cursor, nameBytes))
+				return false;
+			b += 8 + previousBytes + unsigned(corners * previousComponents * 4);
+		}
+		cursor += nameBytes;
+		for (U64 j = 0; j < valueBytes; j += 4)
+			if (!Finite(RF(p + cursor + unsigned(j))))
+				return false;
+		cursor += unsigned(valueBytes);
 	}
 	return cursor == n;
 }

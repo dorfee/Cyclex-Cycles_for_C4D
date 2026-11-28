@@ -204,6 +204,20 @@ Noise/Voronoi/Gradient Vector без связи (N4, MaterialNodes=2) получ
 даёт тег (UVW или проекция), и применяет scale/offset/rotation/tiling поверх;
 режим uv_map выбирает UVW-тег по имени. Ядро и SVM не менялись.
 
+### Атрибуты меша MaterialNodes=14
+
+Mesh field 8 (`kAttributeField`, `ValidAttributes`): заголовок version, triangles,
+topology u64, count, 0; запись — kind (1 float, 2 RGBA), name_bytes, непустое уникальное
+UTF-8 имя тега, затем triangles×3 углов по 1 или 4 Float32. Источник — все Vertex Color
+(per-point и per-polygon) и Vertex Map теги меша в порядке тегов; пустое имя, повтор
+имени, несовпадение числа данных — тег пропущен с GePrint. count 0 снимает прежние.
+Worker: CORNER-атрибуты с именем тега, первый цветной ещё и `cinecycles_vertex_color`.
+
+| Wire ID | Asset | Параметр (Utf8) | Выходы |
+|---|---|---|---|
+| 76 VertexAttribute | `attribute` | `attribute_name` = имя тега | color, vector, fac, alpha |
+| 77 ColorAttribute | `color_attribute` | `attribute_name`, пусто = первый Vertex Color | color, alpha |
+
 ### Процедурные текстуры MaterialNodes=11
 
 Все — native Cycles nodes, своего ядра нет; вход Vector без связи получает

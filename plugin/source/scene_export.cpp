@@ -578,8 +578,12 @@ public:
 		{
 			points.Append((mg * vertices[i]) * kScale) iferr_return;
 		}
-		// LuxC4D converts C4D winding a,b,c -> a,c,b. When baking a mirrored
-		// object matrix into points, compensate determinant parity as Cycles would.
+		// Points stay in C4D coordinates (no axis swap, unlike LuxC4D, which also reverses
+		// winding to a,c,b). C4D's outward normal is Cross(b-a, c-a) (CalcFaceNormal) and
+		// Cycles' front face is Cross(v1-v0, v2-v0), so a,b,c is emitted as is. a,c,b made
+		// every face backfacing: IOR effects (Fresnel, Layer Weight, Glass, Principled
+		// specular) used 1/IOR with a total-reflection edge. When baking a mirrored object
+		// matrix into points, compensate determinant parity as Cycles would.
 		const Bool mirrored = Dot(Cross(mg.sqmat.v1, mg.sqmat.v2), mg.sqmat.v3) < 0;
 		auto add = [&](Int32 a, Int32 b, Int32 c, Int32 ca, Int32 cb, Int32 cc, Int32 face) -> maxon::Result<void>
 		{
@@ -591,8 +595,8 @@ public:
 			// Different point indices can still form a zero-area triangle (imported
 			// assets and collapsed generated faces). Such faces have no surface to shade.
 			// Compute Ng from the actual emitted winding, as Cycles Triangle::compute_normal.
-			const Vector edge1 = points[base + UInt32(mirrored ? b : c)] - points[base + UInt32(a)];
-			const Vector edge2 = points[base + UInt32(mirrored ? c : b)] - points[base + UInt32(a)];
+			const Vector edge1 = points[base + UInt32(mirrored ? c : b)] - points[base + UInt32(a)];
+			const Vector edge2 = points[base + UInt32(mirrored ? b : c)] - points[base + UInt32(a)];
 			const Vector geometricNormal = Cross(edge1, edge2);
 			const Float area = geometricNormal.GetLength();
 			if (area == 0)
@@ -631,7 +635,7 @@ public:
 				// Use the source face as reference so authored corner-normal variations survive.
 				const Vector sourceNormal = normalMatrix * CalcFaceNormal(vertices, CPolygon(a, b, c, c));
 				const Float orientation = Dot(sourceNormal, geometricNormal) < 0 ? -1.0 : 1.0;
-				const Int32 corners[3] = { ca, mirrored ? cb : cc, mirrored ? cc : cb };
+				const Int32 corners[3] = { ca, mirrored ? cc : cb, mirrored ? cb : cc };
 				for (Int32 i = 0; i < 3; ++i)
 				{
 					const Vector n = normalMatrix * local[corners[i]];
@@ -648,12 +652,12 @@ public:
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 			}
 			triangles.Append(Triangle{
-				base + UInt32(a), base + UInt32(mirrored ? b : c), base + UInt32(mirrored ? c : b) }) iferr_return;
+				base + UInt32(a), base + UInt32(mirrored ? c : b), base + UInt32(mirrored ? b : c) }) iferr_return;
 			shading.Append(surface) iferr_return;
 			if (recordTriangleSources)
 			{
 				triangleSources.Append(TriangleSource{
-					UInt32(face), { UChar(ca), UChar(mirrored ? cb : cc), UChar(mirrored ? cc : cb) } }) iferr_return;
+					UInt32(face), { UChar(ca), UChar(mirrored ? cc : cb), UChar(mirrored ? cb : cc) } }) iferr_return;
 			}
 			return maxon::OK;
 		};
