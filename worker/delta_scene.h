@@ -1462,6 +1462,12 @@ struct DeltaScene
 
 	void Sync(ccl::Scene& scene, const d::Model& model, const d::Model *previous)
 	{
+		// Camera navigation: nothing else differs from the synced base, so skip every per-entity walk.
+		if (previous && model.cameraOnly && model.epoch == previous->epoch)
+		{
+			SyncCamera(scene, model, previous);
+			return;
+		}
 		MakeCommon(scene);
         World(scene,model);
         RetireCurves(scene,model);
@@ -1548,6 +1554,10 @@ struct DeltaScene
 				Mesh(scene, model, nullptr, id, true);
 				h.displaced = displacing;
 			}
+		SyncCamera(scene, model, previous);
+	}
+	void SyncCamera(ccl::Scene& scene, const d::Model& model, const d::Model *previous)
+	{
 		if (Changed(previous, model, d::Camera, 1, 1))
 			scene.camera->set_matrix(Tfm(Data(model, d::Camera, 1, 1)));
 		if (Changed(previous, model, d::Camera, 1, cinecycles::motion::kCameraField))

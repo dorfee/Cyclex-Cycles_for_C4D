@@ -66,6 +66,12 @@ maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false, UInt6
 		{ LightFields(object, root.id, root.lightState, inheritance, nullptr, &root.lightOn) iferr_return; }
 		return maxon::OK;
 	}
+	// A large Cloner/Instance is walked again only when something it depends on moved or was rebuilt: the
+	// evaluated cache, the owner chain or the time. The data audit still re-reads it without this shortcut.
+	const Bool large = root.surfaces.GetCount() > 256;
+	const UInt64 largeStamp = large ? LargeRootStamp(object) : 0;
+	if (large && largeStamp == root.largeStamp)
+		return maxon::OK;
 	// Reuse evaluated SDK caches/MoData and the existing light translator; new
 	// paths/retirements and hierarchy reconciliation wait for a safe data poll.
 	if (root.moDataLights && object->IsInstanceOf(Omgcloner) && object->GetDeformMode())
@@ -85,6 +91,7 @@ maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false, UInt6
 	{
 		SurfaceNode(root, static_cast<PolygonObject *>(object), object->GetMg(), "source"_s, inheritance, false) iferr_return;
 	}
+	root.largeStamp = largeStamp;
 	root.generatedPresent = root.generatedOn = false;
 	for (const auto& light : root.generatedLights)
 	{
@@ -142,8 +149,30 @@ Bool PollMotion()
 			object = object == first ? nullptr : object->GetNext();
 		}
 	}
-	for (Int index : dynamicRoots) MotionRoot(roots[index], now) iferr_return;
-	for (Int index : recentRoots) MotionRoot(roots[index], now) iferr_return;
+	// Animated/simulated and recently edited roots share one time budget and obey the live-update policy; selected
+	// objects above do not. At least one due root is read, the next poll continues after it, so no root starves.
+	{
+		const UInt64 budgetStart = cinecycles::platform::NowMicroseconds();
+		const auto spent = [&]() { return cinecycles::platform::NowMicroseconds() - budgetStart >= 4000; };
+		const Int count = dynamicRoots.GetCount();
+		for (Int step = 0; step < count; ++step)
+		{
+			const Int slot = (motionDynamicCursor + step) % count;
+			Root& root = roots[dynamicRoots[slot]];
+			if (Deferred(root)) continue;
+			MotionRoot(root, now) iferr_return;
+			if (spent())
+			{
+				motionDynamicCursor = (slot + 1) % count;
+				break;
+			}
+		}
+		for (Int index : recentRoots)
+		{
+			if (spent()) break;
+			if (!Deferred(roots[index])) { MotionRoot(roots[index], now) iferr_return; }
+		}
+	}
 	// Every root keeps its 80 ms period, so one sweep per 80 ms is enough.
 	const UInt64 start = cinecycles::platform::NowMicroseconds();
 	const Bool sweep = now - lastMotionSweep >= 80;
@@ -152,10 +181,29 @@ Bool PollMotion()
 	for (Int visited = 0; sweep && visited < roots.GetCount() && cinecycles::platform::NowMicroseconds() - start < 2000; ++visited)
 	{
 		if (motionCursor >= roots.GetCount()) motionCursor = 0;
-		MotionRoot(roots[motionCursor++], now) iferr_return;
+		Root& root = roots[motionCursor++];
+		if (!Deferred(root)) { MotionRoot(root, now) iferr_return; }
 	}
 	CameraFields() iferr_return; // Generated-light enable state affects automatic light.
 	return Flush();
+}
+UInt64 LargeRootStamp(BaseObject *object) const
+{
+	const auto mix = [](UInt64 value, UInt64 item) { return (value ^ item) * 1099511628211ull; };
+	UInt64 value = DataStamp(object);
+	const Matrix world = object->GetMg();
+	value = delta::Hash(reinterpret_cast<const unsigned char *>(&world), sizeof(world), value);
+	value = mix(value, UInt64(document->GetTime().GetHashCode()));
+	for (const BaseObject *cache : { object->GetDeformCache(), object->GetCache() })
+	{
+		value = mix(value, reinterpret_cast<UInt64>(cache));
+		if (cache)
+			value = mix(value, UInt64(cache->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::CACHE | DIRTYFLAGS::MATRIX)));
+	}
+	if (object->IsInstanceOf(Oinstance))
+		if (const BaseObject *reference = static_cast<InstanceObject *>(object)->GetReferenceObject(document))
+			value = mix(value, UInt64(reference->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::CACHE | DIRTYFLAGS::MATRIX)));
+	return value ? value : 1;
 }
 // Coarse data checks deliberately avoid cache/tag names and raw array access.
 // Parent data catches inherited settings; world matrices are polled separately.

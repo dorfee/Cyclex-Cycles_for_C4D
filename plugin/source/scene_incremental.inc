@@ -31,6 +31,8 @@ struct IncrementalScene
 		Matrix matrix;
 		Bool initialized = false;
 		Bool renderable = false, transformUnavailable = false;
+		Bool objectPublished = false; // objectState holds the Object fields last queued for this surface.
+		UChar objectState[44]{};
 		maxon::BaseArray<UInt64> bindings;
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
@@ -80,6 +82,9 @@ struct IncrementalScene
 		LightState lightState;
 		Bool recentQueued = false, lightOn = false;
 		maxon::BaseArray<Surface> surfaces;
+		maxon::HashMap<String, Int> surfaceLookup; // Surface path -> index in surfaces.
+		UInt64 largeStamp = 0, dataCostUs = 0; // Large generated roots: last visited state and cost of a full visit.
+		Int surfaceCursor = 0; // Traversal order is stable: the next visit usually wants the next surface.
 		maxon::BaseArray<GeneratedLight> generatedLights;
 		maxon::HashMap<String, Int> lightLookup;
 		maxon::HashMap<const BaseObject *, Int> prototypes; // G1: polygon -> owner surface index (this root only)
@@ -154,7 +159,7 @@ struct IncrementalScene
 			return false;
 		return policyMaterials == 2 || (policyMaterials == 1 && interacting);
 	}
-	Int cursor = 0, materialCursor = 0, motionCursor = 0, dynamicCursor = 0;
+	Int cursor = 0, materialCursor = 0, motionCursor = 0, dynamicCursor = 0, motionDynamicCursor = 0;
 	static constexpr UInt64 kDynamicSliceMs = 6; // Per-poll budget for animated/simulated roots.
 	Bool motionOnly = false, viewsStopped = false, forceDataCapture = false;
 	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false, offline = false;
@@ -254,7 +259,81 @@ struct IncrementalScene
 	}
 	maxon::Result<void> Add(delta::Key key, const UChar *data, Int size)
 	{
+		loadBytes += UInt64(size);
 		return AppendField(updates, key, data, size);
+	}
+	// A scene read blocks the main thread. Once it lasts longer than half a second the Cinema status bar
+	// shows the progress, Esc cancels it, and it stops before the machine runs out of memory.
+	Bool loading = false, loadShown = false;
+	UInt64 loadStarted = 0, loadTick = 0, loadBytes = 0, loadMeshes = 0;
+	Int loadRoot = 0, loadRoots = 1, loadDone = 0, loadTotal = 0;
+	String loadName, loadFailure;
+	static Bool EscapePressed() // Also reports a press since the previous call.
+	{
+#if defined(_WIN32)
+		const Bool pressed = (GetAsyncKeyState(VK_ESCAPE) & 0x8001) != 0;
+		DWORD process = 0;
+		GetWindowThreadProcessId(GetForegroundWindow(), &process);
+		return pressed && process == GetCurrentProcessId();
+#else
+		BaseContainer state;
+		return GetInputState(BFM_INPUT_KEYBOARD, KEY_ESC, state) && state.GetInt32(BFM_INPUT_VALUE) == 1;
+#endif
+	}
+	static UInt64 FreeMemory()
+	{
+#if defined(_WIN32)
+		MEMORYSTATUSEX status;
+		status.dwLength = sizeof(status);
+		return GlobalMemoryStatusEx(&status) ? UInt64(status.ullAvailPhys) : ~UInt64(0);
+#else
+		return ~UInt64(0);
+#endif
+	}
+	void BeginLoad()
+	{
+		loading = !offline && !referenceOnly && GeIsMainThreadAndNoDrawThread();
+		loadShown = false;
+		loadStarted = loadTick = GetTickCount64();
+		loadBytes = loadMeshes = 0;
+		loadRoot = loadDone = loadTotal = 0;
+		loadRoots = 1;
+		loadName = String();
+		loadFailure = String();
+		if (loading) EscapePressed(); // Forget an earlier press.
+	}
+	void EndLoad()
+	{
+		if (loadShown) StatusClear();
+		loading = loadShown = false;
+	}
+	maxon::Result<void> LoadTick()
+	{
+		if (!loading) return maxon::OK;
+		const UInt64 now = GetTickCount64();
+		if (now - loadTick < 100 || now - loadStarted < 500) return maxon::OK;
+		loadTick = now;
+#if defined(_WIN32)
+		// Keeps Windows from replacing the window with a "not responding" ghost, which would hide the status
+		// bar and take the keyboard focus. Nothing is removed and no sent message is dispatched.
+		MSG message;
+		PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_INPUT);
+#endif
+		const Float inside = loadTotal > 0 ? ClampValue(Float(loadDone) / Float(loadTotal), 0.0, 1.0) : 0.0;
+		const Float done = ClampValue((Float(loadRoot) + inside) / Float(Max(loadRoots, Int(1))), 0.0, 1.0);
+		StatusSetText(String("Cyclex: reading '") + loadName + String("', ") + String::IntToString(Int64(loadMeshes)) +
+			String(" meshes and instances, ") + String::IntToString(Int64(loadBytes >> 20)) + String(" MB. Press Esc to cancel."));
+		StatusSetBar(Int32(done * 100));
+		loadShown = true;
+		if (EscapePressed())
+			loadFailure = "Scene loading cancelled with Esc."_s;
+		// The captured data is copied again for the transport and the worker.
+		else if (const UInt64 reserve = UInt64(2) << 30; loadBytes > reserve / 4 && FreeMemory() < loadBytes * 2 + reserve)
+			loadFailure = String("Not enough memory: '") + loadName + String("' already needs ") + String::IntToString(Int64(loadBytes >> 20)) +
+				String(" MB of scene data. Set Cloner > Instance Mode to Multi-Instance or Render Instance, or reduce the geometry.");
+		if (loadFailure.IsPopulated())
+			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, loadFailure);
+		return maxon::OK;
 	}
 	static maxon::Result<void> AppendWord(maxon::BaseArray<Update>& target,
 		UInt32 kind, UInt64 id, UInt32 field, UInt32 value)
@@ -2018,12 +2097,15 @@ struct IncrementalScene
 	{
 		iferr_scope;
 		Surface *surface = nullptr;
-		for (auto& candidate : root.surfaces)
-			if (candidate.path == path)
-			{
-				surface = &candidate;
-				break;
-			}
+		if (root.surfaceCursor < root.surfaces.GetCount() && root.surfaces[root.surfaceCursor].path == path)
+			surface = &root.surfaces[root.surfaceCursor];
+		else if (const Int *known = root.surfaceLookup.FindValue(path))
+			surface = &root.surfaces[*known];
+		if (surface)
+		{
+			const Int next = Int(surface - root.surfaces.GetFirst()) + 1;
+			root.surfaceCursor = next < root.surfaces.GetCount() ? next : 0;
+		}
 		if (motionOnly)
 		{
 			// A replaced cache is reconciled by the data observer. Do not reuse a
@@ -2059,6 +2141,7 @@ struct IncrementalScene
 		{
 			Surface& item = root.surfaces.Append() iferr_return;
 			item.path = path;
+			root.surfaceLookup.Insert(path, root.surfaces.GetCount() - 1) iferr_return;
 			item.type = mesh->GetType();
 			// A replacement cache gets fresh IDs; never resurrect a retired path
 			// with stale Mesh/UV/binding fields. Native first capture keeps root.id.
@@ -2134,26 +2217,41 @@ struct IncrementalScene
 			}
 		}
 		surface->inheritedMaterial = inheritance.material;
-		Word(delta::Object, surface->id, 0, surface->renderable ? 1 : 0) iferr_return;
 		if (!surface->initialized || matrix != surface->matrix)
 			{ MatrixField(surface->id, matrix) iferr_return; }
 		const auto props = ResolveObjectSettings(mesh, inheritance.objectProperties);
 		// Native render/layer gates remain separate; a local Exclusion override
 		// may re-enable a child under an excluded Cinecycles parent.
-		Word(delta::Object, surface->id, 2, inheritance.visible && !inheritance.layerExcluded && !props.excluded ? 1 : 0) iferr_return;
-		Word(delta::Object, surface->id, 3, props.rays) iferr_return;
-		Word(delta::Object, surface->id, 4, props.holdout ? 1 : 0) iferr_return;
-		Word(delta::Object, surface->id, 5, props.passId) iferr_return;
-		Word(delta::Object, surface->id, extra::kObjectField, props.lightGroup) iferr_return; // emissive geometry light group
+		const UInt32 visible = inheritance.visible && !inheritance.layerExcluded && !props.excluded ? 1 : 0;
+		// Thousands of clones repeat the same values on every visit: queue the Object fields only when one changed.
+		// The state is trusted only for an initialized surface; a retired one starts again with all fields.
+		UChar state[44]{};
+		Put32(state, surface->renderable ? 1 : 0);
+		Put32(state + 4, visible);
+		Put32(state + 8, props.rays);
+		Put32(state + 12, props.holdout ? 1 : 0);
+		Put32(state + 16, props.passId);
+		Put32(state + 20, props.lightGroup);
+		PutFloat(state + 24, props.terminatorGeometry);
+		PutFloat(state + 28, props.terminatorShading);
+		delta::W64(state + 32, surface->source ? surface->source : surface->id);
+		const Bool publish = !surface->initialized || !surface->objectPublished || memcmp(state, surface->objectState, sizeof(state)) != 0;
+		if (publish)
+		{
+			surface->objectPublished = false;
+			Word(delta::Object, surface->id, 0, surface->renderable ? 1 : 0) iferr_return;
+			Word(delta::Object, surface->id, 2, visible) iferr_return;
+			Word(delta::Object, surface->id, 3, props.rays) iferr_return;
+			Word(delta::Object, surface->id, 4, props.holdout ? 1 : 0) iferr_return;
+			Word(delta::Object, surface->id, 5, props.passId) iferr_return;
+			Word(delta::Object, surface->id, extra::kObjectField, props.lightGroup) iferr_return; // emissive geometry light group
+			Add({ surface->id, delta::Object, 6 }, state + 24, 4) iferr_return;
+			Add({ surface->id, delta::Object, 7 }, state + 28, 4) iferr_return;
+			Add({ surface->id, delta::Object, delta::kInstanceField }, state + 32, 8) iferr_return;
+			CopyMem(state, surface->objectState, sizeof(state));
+			surface->objectPublished = true;
+		}
 		if (offline) { motionFlags.Insert(surface->id, (props.motionTransform ? 1u : 0u) | (props.motionDeform ? 2u : 0u)) iferr_return; }
-		UChar value[4];
-		PutFloat(value, props.terminatorGeometry);
-		Add({ surface->id, delta::Object, 6 }, value, 4) iferr_return;
-		PutFloat(value, props.terminatorShading);
-		Add({ surface->id, delta::Object, 7 }, value, 4) iferr_return;
-		UChar source[8];
-		delta::W64(source, surface->source ? surface->source : surface->id);
-		Add({ surface->id, delta::Object, delta::kInstanceField }, source, 8) iferr_return;
 		surface->identity = mesh;
 		surface->dirty = dirty;
 		surface->cacheDirty = cacheDirty;
@@ -2250,6 +2348,12 @@ struct IncrementalScene
 				// can change without changing any renderer entity.
 				signature = (signature ^ UInt64(type)) * 1099511628211ull;
 				signature = (signature ^ UInt64(path.GetHashCode())) * 1099511628211ull;
+				if (loading && !motionOnly)
+				{
+					if (layoutOnly) ++loadTotal;
+					else { ++loadDone; ++loadMeshes; }
+					LoadTick() iferr_return;
+				}
 				if (!layoutOnly)
 					{ SurfaceNode(root, static_cast<PolygonObject *>(object), world, path, current, forceGeometry)
 						iferr_return; }
@@ -2493,6 +2597,9 @@ struct IncrementalScene
 			}
 		stats.retiredSurfaces += UInt64(root.surfaces.GetCount());
 		root.surfaces.Reset();
+		root.surfaceLookup.Reset();
+		root.surfaceCursor = 0;
+		root.largeStamp = 0;
 		root.prototypes.Reset();
 		return maxon::OK;
 	}
@@ -2504,7 +2611,8 @@ struct IncrementalScene
 		BaseObject *object = static_cast<BaseObject *>(root.link->GetLink(document));
 		iferr_scope_handler
 		{
-			CaptureFailure("object update"_s, String(err.ToString()), object, root.id);
+			if (loadFailure.IsEmpty())
+				CaptureFailure("object update"_s, String(err.ToString()), object, root.id);
 			return err;
 		};
 		if (!object || !root.active)
@@ -2515,7 +2623,7 @@ struct IncrementalScene
 		Bool lightPending=root.lightState.pending;
         for(const auto& generated:root.generatedLights)lightPending=lightPending||generated.lightState.pending;
         if (!forceDataCapture && !lightPending && root.initialized && !root.waitingCache && dataStamp == root.dataStamp && object->GetType() != Ofpgroup &&
-			GetTickCount64() - root.lastDataCheck < auditMs)
+			GetTickCount64() - root.lastDataCheck < Max(auditMs, Min(root.dataCostUs / 50, UInt64(15000))))
 		{
 			root.lastCheck = GetTickCount64();
 			++stats.checked;
@@ -2523,6 +2631,8 @@ struct IncrementalScene
 		}
 		if (!object->IsInstanceOf(Ocamera) && !object->IsInstanceOf(Ostage) && !IsSceneLight(object))
 			{ SceneReadBarrier() iferr_return; }
+		const UInt64 visitStarted = cinecycles::platform::NowMicroseconds();
+		if (loading) { loadName = object->GetName(); loadDone = loadTotal = 0; }
 		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
 		const UInt32 data = object->GetDirty(DIRTYFLAGS::DATA);
@@ -2676,7 +2786,8 @@ struct IncrementalScene
 			recentRoots.Append(root.index) iferr_return;
 			root.recentQueued = true;
 		}
-		root.lastDataCheck = now;
+		root.lastDataCheck = GetTickCount64(); // After the visit: a slow one must not be due again at once.
+		root.dataCostUs = cinecycles::platform::NowMicroseconds() - visitStarted;
 		root.dataStamp = DataStamp(object);
 		root.tags = tagStamp;
 		root.dirty = data;
@@ -2856,11 +2967,16 @@ struct IncrementalScene
 	{
 		iferr_scope_handler
 		{
-			CaptureFailure(full ? "initial scene capture"_s : "incremental scene capture"_s, String(err.ToString()));
+			if (loadFailure.IsPopulated())
+				error = loadFailure;
+			else
+				CaptureFailure(full ? "initial scene capture"_s : "incremental scene capture"_s, String(err.ToString()));
 			return false;
 		};
 		if (!GeIsMainThreadAndNoDrawThread() || !document)
 			return false;
+		BeginLoad();
+		finally { EndLoad(); };
 		viewsStopped = false;
 		forceDataCapture = full;
 		finally
@@ -2898,9 +3014,14 @@ struct IncrementalScene
 		lastWalk = now;
 		if (full)
 		{
+			loadRoots = roots.GetCount();
 			for (auto& root : roots)
-				{ if (root.active)
-					{ CheckRoot(root) iferr_return; } }
+			{
+				if (root.active)
+					{ CheckRoot(root) iferr_return; }
+				++loadRoot;
+				LoadTick() iferr_return;
+			}
 		}
 		else
 		{
@@ -3213,7 +3334,7 @@ CreateIncrementalScene(BaseDocument *document,
 	state->Word(delta::Settings, 1, 1, clay ? 1 : 0) iferr_return;
 	if (!state->Poll(true) || !state->initialized || !state->updates.IsEmpty())
 	{
-		error = state->error.IsPopulated() ? state->error : String("Initial state publication did not finish.");
+		error = state->error.IsPopulated() ? state->error : String("Initial state publication did not finish: not enough memory for the scene data, or the transport was busy.");
 		DeleteObj(state);
 		return nullptr;
 	}
@@ -3397,6 +3518,7 @@ CaptureIncrementalReference(IncrementalScene *live,
 			{
 				auto& surface = root.surfaces.Append() iferr_return;
 				surface.path = old.path;
+				root.surfaceLookup.Insert(old.path, root.surfaces.GetCount() - 1) iferr_return;
 				surface.id = old.id;
 				surface.type = old.type;
 				// Share identities, never captured assignment/UV/axis values. Fresh

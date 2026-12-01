@@ -278,7 +278,7 @@ class ViewportActionCommand final : public CommandData
 	Bool IsSetting() const
 	{
 		return _action == kViewportFinalQuality || _action == kViewportDenoise ||
-			(_action >= kViewportNav192 && _action <= kViewportNavFull);
+			_action == kViewportNavAuto || (_action >= kViewportNav192 && _action <= kViewportNavFull);
 	}
 
 public:
@@ -296,7 +296,7 @@ public:
 				return 0;
 			const BaseContainer& bc = settings->GetDataInstanceRef();
 			const Bool finalQuality = bc.GetBool(kIprUseFinalId, false);
-			const Bool full = bc.GetInt32(kInputResolutionId, 0) == 1;
+			const Int32 resolution = bc.GetInt32(kInputResolutionId, 2);
 			enabled = true;
 			if (_action == kViewportFinalQuality)
 				checked = finalQuality;
@@ -307,9 +307,11 @@ public:
 				checked = ReadRenderSettings(bc, true, 0, values) && values.b(render::Denoise);
 			}
 			else if (_action == kViewportNavFull)
-				checked = full;
+				checked = resolution == 1;
+			else if (_action == kViewportNavAuto)
+				checked = resolution == 2;
 			else
-				checked = !full && bc.GetInt32(kInteractiveEdgeId, 192) == NavigationEdge(_action);
+				checked = resolution == 0 && bc.GetInt32(kInteractiveEdgeId, 192) == NavigationEdge(_action);
 		}
 		else if (_action == kViewportPause)
 		{
@@ -349,6 +351,8 @@ public:
 			}
 			else if (_action == kViewportNavFull)
 				bc.SetInt32(kInputResolutionId, 1);
+			else if (_action == kViewportNavAuto)
+				bc.SetInt32(kInputResolutionId, 2);
 			else
 			{
 				bc.SetInt32(kInputResolutionId, 0);
@@ -390,6 +394,7 @@ Bool RegisterViewportActions()
 		{ kViewportNav768, "IPR Navigation: 768 px", "Image size while the scene is being changed" },
 		{ kViewportNavFull, "IPR Navigation: Full Resolution", "Keep the full image size while the scene is being changed" },
 		{ kViewportCopyImage, "Copy IPR Image", "Copy the current IPR image to the clipboard" },
+		{ kViewportNavAuto, "IPR Navigation: Automatic", "Choose the image size from the measured render time while the camera moves" },
 	};
 	static_assert(sizeof(entries) / sizeof(entries[0]) == kViewportActionCount, "Every view panel action needs a command");
 	for (const Entry& entry : entries)

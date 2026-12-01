@@ -121,7 +121,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  for(unsigned i=0;i<4;++i){
   BaseContainer p=GetCustomDataTypeDefault(DTYPE_LONG);p.SetString(DESC_NAME,String(qualityNames[i]));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
   if(i<2){p.SetInt32(DESC_MIN,i?1:64);p.SetInt32(DESC_MAX,i?64:2048);p.SetInt32(DESC_DEFAULT,i?4:192);}
-  else{BaseContainer cycle;cycle.SetString(0,i==2?"Progressive resolution"_s:"Render View"_s);cycle.SetString(1,i==2?"Full resolution"_s:"Final / Stage Camera"_s);p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);}
+  else{BaseContainer cycle;cycle.SetString(0,i==2?"Progressive resolution"_s:"Render View"_s);cycle.SetString(1,i==2?"Full resolution"_s:"Final / Stage Camera"_s);if(i==2)cycle.SetString(2,"Automatic resolution"_s);p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,i==2?2:0);}
   if(!desc->SetParameter(RenderDescId(qualityIds[i],DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
  }
  {

@@ -243,6 +243,7 @@ static String ResultName(Action action,Bool standard=true)
 }
 struct Options
 {
+ Bool native=false; // Target Standard Render (material_converter_standard.inc).
  Bool standard=true,all=true,strict=false,textureNames=true,applyGuessed=true,rereadSource=false;
  Bool lightTags=true,cameraTags=true,switchRenderer=true,objectTags=false,copyRenderSettings=true;
  Bool displacementTags=true; // Subdivide objects that use a converted material with displacement.
@@ -686,6 +687,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
   String(options.action==Action::AddSpace?". Source cards and Material Tags retained; Undo restores pre-conversion source state.\n":". Original materials retained. Undo restores this launch.\n");
  return maxon::OK;
 }
+#include "material_converter_standard.inc"
 #include "material_converter_dialog.inc"
 class Command final : public CommandData
 {

@@ -224,6 +224,7 @@ struct Model
 {
 	U64 epoch = 0, revision = 0, render = 0;
 	std::map<Key, Value> fields;
+	bool cameraOnly = false; // Produced by a delta without any field outside Camera.
 	const Bytes *Get(unsigned kind, U64 id, unsigned field) const
 	{
 		auto it = fields.find({ id, kind, field });
@@ -294,6 +295,9 @@ struct Model
         U64 particleBytes = 0,curveBytes=0,volumeBytes=0;
 		if ((Get(Camera,1,4)||Get(Camera,1,5)||Get(Camera,1,6)) && (!Get(Camera,1,4)||!Get(Camera,1,5)||!Get(Camera,1,6)))
   { error="Extended camera incomplete";return false; }
+		// Everything else is the already accepted state of the base revision.
+		if (previous && cameraOnly)
+			return true;
   for (const auto& [key, value] : fields)
   {
    if (key.kind == Object && key.field == 0 && R32(value->data()))
@@ -325,6 +329,9 @@ struct Model
 							error = "Incomplete object properties";
 							return false;
 						}
+				// The shared mesh, its UVs and bindings are checked once, with the owner (present, see above).
+				if (source != key.id)
+					continue;
 				unsigned points = 0, faces = 0;
 				if (!MeshLayout(mesh->data(), unsigned(mesh->size()), points, faces))
 				{
@@ -554,6 +561,9 @@ struct Model
 		candidate.epoch = t.epoch;
 		candidate.revision = t.scene;
 		candidate.render = t.render;
+		candidate.cameraOnly = !full; // Also true for an empty delta: only the render quality changed.
+		for (const auto& op : t.operations)
+			candidate.cameraOnly = candidate.cameraOnly && op.key.kind == Camera;
 		if (!candidate.Validate(error, full ? nullptr : this))
 			return false;
 		// Validate against the final graph, independently of operation order.

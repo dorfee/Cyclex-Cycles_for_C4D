@@ -10,6 +10,7 @@
 #include "c4d_resource.h"
 #include "plugin_ids.h"
 #include "plugin_icons.h"
+#include "scene_objects.h"
 #include "feedback.h"
 #include "../res/description/cc_future_ids.h"
 #include "../res/description/tcccamera.h"
@@ -339,6 +340,41 @@ public:
 	}
 };
 
+// One entry of Cyclex > Add; also a normal command for palettes and shortcuts.
+class AddObjectCommand final : public CommandData
+{
+	const AddKind _kind;
+
+public:
+	explicit AddObjectCommand(AddKind kind) : _kind(kind) { }
+	Int32 GetState(BaseDocument *document, GeDialog *) override
+	{
+		return document ? CMD_ENABLED : 0;
+	}
+	Bool Execute(BaseDocument *document, GeDialog *) override
+	{
+		if (!document || !GeIsMainThreadAndNoDrawThread())
+			return false;
+		StopAllThreads();
+		String status;
+		const Bool created = AddCyclexObject(document, _kind, status);
+		StatusSetText(status);
+		return created;
+	}
+};
+
+BaseContainer
+AddMenu()
+{
+	BaseContainer menu;
+	menu.InsData(MENURESOURCE_SUBTITLE, "Add"_s);
+	for (Int32 kind = 0; kind < Int32(AddKind::Count); ++kind)
+		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCyclexAddBase + kind));
+	menu.InsData(MENURESOURCE_SEPARATOR, true);
+	for (Int32 id : { kCinecyclesObjectCommandId, kCinecyclesLightCommandId, kCinecyclesCameraCommandId })
+		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(id));
+	return menu;
+}
 BaseContainer
 TagMenu(const String& title)
 {
@@ -408,6 +444,126 @@ HasTitle(const BaseContainer& root, const String& title)
 	}
 	return false;
 }
+}
+static Bool RegisterAddCommands(BaseBitmap* camera, BaseBitmap* light)
+{
+	static const char* const names[] = { "Cyclex Camera", "Cyclex Area Light", "Cyclex Spot Light", "Cyclex Sun",
+		"Cyclex Sun and Sky", "Cyclex Dome Light" };
+	static_assert(sizeof(names) / sizeof(names[0]) == Int32(AddKind::Count), "Every Add entry needs a command");
+	for (Int32 kind = 0; kind < Int32(AddKind::Count); ++kind)
+		if (!RegisterCommandPlugin(kCyclexAddBase + kind, String(names[kind]), PLUGINFLAG_HIDEPLUGINMENU,
+				kind == Int32(AddKind::Camera) ? camera : light, "Create the object with its Cyclex tag"_s,
+				NewObjClear(AddObjectCommand, AddKind(kind))))
+			return false;
+	return true;
+}
+Bool AddCyclexObject(BaseDocument* doc, AddKind kind, String& status)
+{
+	if (!doc)
+	{
+		status = "No active document."_s;
+		return false;
+	}
+	const Bool camera = kind == AddKind::Camera;
+	BaseObject* object = nullptr;
+	String name, family;
+	if (camera)
+	{
+		// Redshift camera first, like the lights; native camera when Redshift is absent.
+		// Both are read by the existing camera adapter (scene_export.cpp).
+		object = BaseObject::Alloc(Orscamera);
+		family = "Redshift camera"_s;
+		if (!object)
+		{
+			object = BaseObject::Alloc(Ocamera);
+			family = "native camera"_s;
+		}
+		name = "Cyclex Camera"_s;
+	}
+	else if (kind == AddKind::SunSky)
+	{
+		// RS Sun & Sky -> Cycles Sky Texture in World; needs Redshift (no native equivalent).
+		object = BaseObject::Alloc(Orssky);
+		family = "Redshift Sun & Sky"_s;
+		name = "Cyclex Sun & Sky"_s;
+		if (!object)
+		{
+			status = "Sun and Sky needs Redshift (RS Sun & Sky object)."_s;
+			return false;
+		}
+	}
+	else
+	{
+		// Redshift light first (one Orslight with a type); native light/Sky when Redshift is not
+		// installed. Both are read by the existing light adapter. Sun = RS Infinite (Cycles Sun).
+		const Int32 rsType = kind == AddKind::Area ? REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA :
+			(kind == AddKind::Spot ? REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT :
+			(kind == AddKind::Sun ? REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE : REDSHIFT_LIGHT_TYPE_DOME));
+		object = BaseObject::Alloc(Orslight);
+		if (object)
+		{
+			object->SetParameter(ConstDescIDLevel(REDSHIFT_LIGHT_TYPE), GeData(rsType), DESCFLAGS_SET::NONE);
+			family = "Redshift"_s;
+		}
+		else if (kind != AddKind::Dome)
+		{
+			object = BaseObject::Alloc(Olight);
+			const Int32 nativeType = kind == AddKind::Area ? LIGHT_TYPE_AREA : (kind == AddKind::Spot ? LIGHT_TYPE_SPOT : LIGHT_TYPE_DISTANT);
+			if (object)
+				object->SetParameter(ConstDescIDLevel(LIGHT_TYPE), GeData(nativeType), DESCFLAGS_SET::NONE);
+			family = "native light"_s;
+		}
+		else
+		{
+			object = BaseObject::Alloc(Osky);
+			family = "native Sky"_s;
+		}
+		name = kind == AddKind::Area ? "Cyclex Area Light"_s : (kind == AddKind::Spot ? "Cyclex Spot Light"_s :
+			(kind == AddKind::Sun ? "Cyclex Sun"_s : "Cyclex Dome Light"_s));
+	}
+	if (!object)
+	{
+		status = "Cannot allocate the object."_s;
+		return false;
+	}
+	object->SetName(name);
+	if (camera)
+	{
+		// Start from the current view, so the new camera frames what is visible now.
+		if (BaseDraw* view = doc->GetActiveBaseDraw())
+			if (BaseObject* editor = view->GetEditorCamera())
+				object->SetMg(editor->GetMg());
+	}
+	else if (kind == AddKind::Area || kind == AddKind::Spot)
+	{
+		object->SetRelPos(Vector(0, 300, 0));
+		object->SetRelRot(Vector(0, -maxon::PI05, 0)); // above origin, facing down
+	}
+	else if (kind == AddKind::Sun || kind == AddKind::SunSky)
+	{
+		// Sun and Sky (Viewport Widget mode) takes its sun from the object Z axis, like the Sun light.
+		object->SetRelPos(Vector(0, 500, 0));
+		object->SetRelRot(Vector(maxon::PI * .25, -maxon::PI * .3, 0)); // afternoon key angle
+	}
+	if (!object->MakeTag(camera ? kCinecyclesCameraTagId : kCinecyclesLightTagId))
+	{
+		BaseObject::Free(object);
+		status = "Cyclex tag plugin is unavailable; nothing was created."_s;
+		return false;
+	}
+	if (!doc->StartUndo())
+	{
+		BaseObject::Free(object);
+		status = "Cannot start Undo; nothing was created."_s;
+		return false;
+	}
+	doc->InsertObject(object, nullptr, nullptr);
+	doc->AddUndo(UNDOTYPE::NEWOBJ, object);
+	doc->EndUndo();
+	doc->SetActiveObject(object, SELECTION_NEW);
+	EventAdd();
+	status = String("Created ") + name + String(" (") + family + String(") with Cyclex tag.");
+	return true;
 }
 // RegisterTagPlugin requires RGB24 plus a separate alpha channel (SDK 2026.3).
 // Resolve each path component explicitly and report decoder/path errors at startup.
@@ -484,23 +640,24 @@ RegisterTags()
 													 object,
 													 0) &&
 				 RegisterCommandPlugin(kCinecyclesCameraCommandId,
-															 "Cyclex Camera"_s,
+															 "Add Camera tag"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 camera,
 															 "Add Cycles properties to selected cameras"_s,
 															 NewObjClear(CreateTagCommand, kCinecyclesCameraTagId)) &&
 				 RegisterCommandPlugin(kCinecyclesLightCommandId,
-															 "Cyclex Light"_s,
+															 "Add Light tag"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 light,
 															 "Add Cycles properties to selected native lights"_s,
 															 NewObjClear(CreateTagCommand, kCinecyclesLightTagId)) &&
 				 RegisterCommandPlugin(kCinecyclesObjectCommandId,
-															 "Cyclex Object"_s,
+															 "Add Object tag"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 object,
 															 "Add Cycles properties to selected geometry or groups"_s,
 															 NewObjClear(CreateTagCommand, kCinecyclesObjectTagId)) &&
+				 RegisterAddCommands(camera, light) &&
 				 RegisterCommandPlugin(kCyclexSupportCommandId, "Support Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 					"Support Cyclex development: opens boosty.to/dorfee/donate in your browser"_s, NewObjClear(SupportCommand));
 }
@@ -538,7 +695,9 @@ static void BuildViewportMenu()
 	for (Int32 action : { kViewportFinalQuality, kViewportDenoise, kViewportClay })
 		command(menu, kCyclexViewportActionBase + action);
 	menu.InsData(MENURESOURCE_SUBMENU, group("Channel"_s, kViewportRgba, kViewportGreyscale));
-	menu.InsData(MENURESOURCE_SUBMENU, group("Navigation Resolution"_s, kViewportNav192, kViewportNavFull));
+	BaseContainer navigation = group("Navigation Resolution"_s, kViewportNav192, kViewportNavFull);
+	command(navigation, kCyclexViewportActionBase + kViewportNavAuto);
+	menu.InsData(MENURESOURCE_SUBMENU, navigation);
 	menu.InsData(MENURESOURCE_SEPARATOR, true);
 	command(menu, kCyclexViewportActionBase + kViewportCopyImage);
 	command(menu, kCinecyclesRenderCommandId);
@@ -570,7 +729,7 @@ BuildMenus()
             String("PLUGIN_CMD_")+String::IntToString(kCyclexViewportIprCommandId));
 #endif
 		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesFeedbackCommandId));
-		menu.InsData(MENURESOURCE_SUBMENU, TagMenu("Tags"_s));
+		menu.InsData(MENURESOURCE_SUBMENU, AddMenu());
 		BaseContainer materials;
 		materials.InsData(MENURESOURCE_SUBTITLE, "Materials"_s);
 		materials.InsData(MENURESOURCE_COMMAND,

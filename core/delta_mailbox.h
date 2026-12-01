@@ -54,6 +54,7 @@ struct Quality
 {
 	unsigned width = 640, height = 360, samples = 32, device = 0, edge = 192, interactiveSamples = 4;
 	unsigned fullResolutionDuringInput = 0;
+	unsigned automaticEdge = 0; // Choose the navigation size from the measured frame time; edge is not used.
 };
 struct Buffer
 {
@@ -148,6 +149,8 @@ class Mailbox
 		Key key;
 		Blob *value;
 		Blob *ack;
+		unsigned next; // Dirty list: slot index + 1, 0 ends the list.
+		bool listed;
 	};
 	struct Sent
 	{
@@ -160,6 +163,19 @@ class Mailbox
 	Slot *_slots = nullptr;
 	unsigned _capacity = 0;
 	volatile platform::Atomic32 _count = 0;
+	// Every slot whose value may differ from its ACK is listed, so a send does not scan the whole table.
+	// Publish adds under _lock; only Next() removes, when nothing is in flight and value equals ACK.
+	unsigned _dirtyHead = 0;
+	volatile platform::Atomic32 _listed = 0;
+	void List(Slot *slot) // Caller holds _lock exclusively.
+	{
+		if (slot->listed)
+			return;
+		slot->listed = true;
+		slot->next = _dirtyHead;
+		_dirtyHead = unsigned(slot - _slots) + 1;
+		platform::Exchange(&_listed, _listed + 1);
+	}
 	Sent *_sent = nullptr;
 	unsigned _sentCount = 0;
 	Blob *_packet = nullptr;
@@ -190,6 +206,29 @@ class Mailbox
 	// The rest stays un-ACKed and is sent next without waiting for a new generation.
 	bool _deferred = false;
 	unsigned _samples = 0;
+	// Automatic navigation size (transport thread only). Measured from the worker ACK to the first frame of
+	// a camera-only revision, so scene transfer and BVH time do not lower the resolution.
+	static constexpr unsigned kTargetUs = 30000, kEdgeStep = 64, kMinEdge = 128, kMaxEdge = 1280;
+	unsigned _autoEdge = 384, _sentEdge = 0;
+	bool _measure = false;
+	U64 _ackUs = 0;
+	void MeasureNavigation()
+	{
+		if (!_measure || _samples || !_ackUs)
+			return;
+		_measure = false;
+		const U64 elapsed = platform::NowMicroseconds() - _ackUs;
+		// The dead zone keeps the size stable; one step changes the edge by at most a third.
+		if (elapsed > kTargetUs * 3 / 2)
+			_autoEdge = _sentEdge * 3 / 4;
+		else if (elapsed < kTargetUs * 3 / 5)
+			_autoEdge = _sentEdge * 5 / 4 + kEdgeStep / 2;
+		else
+			return;
+		_autoEdge = _autoEdge / kEdgeStep * kEdgeStep;
+		if (_autoEdge < kMinEdge) _autoEdge = kMinEdge;
+		if (_autoEdge > kMaxEdge) _autoEdge = kMaxEdge;
+	}
 	unsigned _lastDevice = 0, _lastWidth = 0, _lastHeight = 0, _lastSamples = 0;
 	volatile platform::Atomic32 _failed = 0;
 	Slot *Find(Key key) const
@@ -331,6 +370,8 @@ public:
 		}
 		_capacity = 0;
 		_count = 0;
+		_dirtyHead = 0;
+		_listed = 0;
 		_generation = 0;
 		_qualityGeneration = 0;
 		_lastInput = 0;
@@ -400,9 +441,17 @@ public:
 			const unsigned oldCapacity = _capacity;
 			_slots = replacement;
 			_capacity = capacity;
+			_dirtyHead = 0; // Slot indices changed: rebuild the list.
+			platform::Exchange(&_listed, 0);
 			for (unsigned i = 0; i < oldCapacity; ++i)
 				if (retired[i].key.id)
-					*Find(retired[i].key) = retired[i];
+				{
+					Slot *moved = Find(retired[i].key);
+					*moved = retired[i];
+					moved->listed = false;
+					if (retired[i].listed)
+						List(moved);
+				}
 			_lock.Unlock();
 			platform::Deallocate(retired);
 		}
@@ -452,6 +501,7 @@ public:
 					Blob *retired = slot->value;
 					slot->value = prepared[i];
 					prepared[i] = retired;
+					List(slot);
 					changed = true;
 				}
 			// Keep tombstone/cheap object state, but not superseded vertex, UV or
@@ -491,7 +541,7 @@ public:
 	{
 		if (!quality.width || !quality.height || !quality.samples || quality.device > cinecycles::backend::kMetal || quality.edge < 64 ||
 				quality.edge > 2048 || !quality.interactiveSamples || quality.interactiveSamples > 64 ||
-				quality.fullResolutionDuringInput > 1)
+				quality.fullResolutionDuringInput > 1 || quality.automaticEdge > 1)
 			return false;
 		if (!_lock.TryLock())
 			return false;
@@ -560,8 +610,11 @@ public:
 	}
 	void Progress(U64 render, unsigned samples)
 	{
-		if (render == _render)
-			_samples = samples;
+		if (render != _render)
+			return;
+		if (samples)
+			MeasureNavigation();
+		_samples = samples;
 	}
 	bool Ready()
 	{
@@ -590,7 +643,7 @@ public:
 		if (!Ready())
 			return false;
 		ReleaseSent();
-		const unsigned allocation = unsigned(platform::CompareExchange(&_count, 0, 0)) + 32;
+		const unsigned allocation = unsigned(platform::CompareExchange(&_listed, 0, 0)) + 32;
 		_sent = static_cast<Sent *>(platform::Allocate(sizeof(Sent) * allocation, true));
 		if (!_sent)
 		{
@@ -599,7 +652,7 @@ public:
 		}
 		if (!_lock.TryLock())
 			return false;
-		if (unsigned(_count) > allocation)
+		if (unsigned(_listed) > allocation)
 		{
 			_lock.Unlock();
 			return false;
@@ -620,10 +673,21 @@ public:
 				platform::Exchange(&_validation, 2);
 			}
 		}
-		for (unsigned i = 0; i < _capacity; ++i)
+		unsigned *link = &_dirtyHead;
+		while (*link)
 		{
-			const Slot& slot = _slots[i];
-			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)) || !ActiveMaterialSocket(slot) ||
+			Slot& slot = _slots[*link - 1];
+			if (!slot.value || (!_load && Blob::Equal(slot.value, slot.ack)))
+			{
+				*link = slot.next; // Delivered or retired.
+				slot.next = 0;
+				slot.listed = false;
+				platform::Exchange(&_listed, _listed - 1);
+				continue;
+			}
+			link = &slot.next;
+			// Skipped entries stay listed: they become sendable when their entity or graph does.
+			if (!ActiveMaterialSocket(slot) ||
 					(slot.key.kind == Mesh && InactiveMesh(slot.key.id)) ||
                     ((slot.key.kind == Particle || slot.key.kind == Curves || slot.key.kind == Volumes) && slot.key.field && InactiveParticle(slot.key.id,slot.key.kind)))
 				continue;
@@ -667,11 +731,13 @@ public:
 		if (interactive)
 		{
 			const unsigned edge = width > height ? width : height;
-			if (!quality.fullResolutionDuringInput && edge > quality.edge)
+			const unsigned limit = quality.automaticEdge ? _autoEdge : quality.edge;
+			if (!quality.fullResolutionDuringInput && edge > limit)
 			{
-				width = unsigned((U64(width) * quality.edge + edge / 2) / edge);
-				height = unsigned((U64(height) * quality.edge + edge / 2) / edge);
+				width = unsigned((U64(width) * limit + edge / 2) / edge);
+				height = unsigned((U64(height) * limit + edge / 2) / edge);
 			}
+			_sentEdge = width > height ? width : height;
 			if (!width)
 				width = 1;
 			if (!height)
@@ -716,6 +782,10 @@ public:
 		}
 		Blob::Drop(_packet);
 		_packet = next;
+		_measure = interactive && quality.automaticEdge && !quality.fullResolutionDuringInput && !_load && _sentCount != 0;
+		for (unsigned i = 0; i < _sentCount; ++i)
+			_measure = _measure && _sent[i].key.kind == Camera;
+		_ackUs = 0;
 		_lastSend = now;
 		_samples = 0;
 		_interactive = interactive;
@@ -752,6 +822,7 @@ public:
 			_sent[i].ack = old;
 		}
 		_lock.Unlock();
+		_ackUs = platform::NowMicroseconds();
 		_scene = scene;
 		platform::Exchange64(&_publishedAck, platform::Atomic64(scene));
 		if (!_deferred) // A partial revision does not acknowledge the whole generation.

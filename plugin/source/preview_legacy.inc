@@ -22,6 +22,7 @@
 #include "maxon/gfx_image_pixelformats.h"
 #include "plugin_ids.h"
 #include "plugin_icons.h"
+#include "scene_objects.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"
 #include "render_settings.h"
@@ -2067,58 +2068,12 @@ class PreviewDialog final : public GeDialog
         return true;
     }
     Bool AddSceneObject(Int32 id) {
-        auto* doc=GetActiveDocument();if(!doc)return false;
-        BaseObject* object=nullptr;Int32 tagId=kCinecyclesLightTagId;String name,family;
-        if(id==kAddCamera) {
-            // Redshift camera first, like the lights; native camera when Redshift is absent.
-            // Both are read by the existing camera adapter (scene_export.cpp).
-            object=BaseObject::Alloc(Orscamera);family="Redshift camera"_s;
-            if(!object){object=BaseObject::Alloc(Ocamera);family="native camera"_s;}
-            tagId=kCinecyclesCameraTagId;name="Cyclex Camera"_s;
-        }
-        else if(id==kAddSunSky) {
-            // RS Sun & Sky -> Cycles Sky Texture in World; needs Redshift (no native equivalent).
-            object=BaseObject::Alloc(Orssky);family="Redshift Sun & Sky"_s;name="Cyclex Sun & Sky"_s;
-            if(!object){SetStatus("Sun and Sky needs Redshift (RS Sun & Sky object)."_s);return false;}
-        }
-        else {
-            // Redshift light first (one Orslight with a type); native light/Sky when
-            // Redshift is not installed. Both are read by the existing light adapter.
-            // Sun = RS Infinite (Cycles Sun, no atmosphere approximation warning).
-            const Int32 rsType=id==kAddArea?REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA:id==kAddSpot?REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT:
-                id==kAddSun?REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE:REDSHIFT_LIGHT_TYPE_DOME;
-            object=BaseObject::Alloc(Orslight);
-            if(object) {
-                object->SetParameter(ConstDescIDLevel(REDSHIFT_LIGHT_TYPE),GeData(rsType),DESCFLAGS_SET::NONE);
-                family="Redshift"_s;
-            } else if(id!=kAddDome) {
-                object=BaseObject::Alloc(Olight);
-                const Int32 nativeType=id==kAddArea?LIGHT_TYPE_AREA:id==kAddSpot?LIGHT_TYPE_SPOT:LIGHT_TYPE_DISTANT;
-                if(object)object->SetParameter(ConstDescIDLevel(LIGHT_TYPE),GeData(nativeType),DESCFLAGS_SET::NONE);
-                family="native light"_s;
-            } else {object=BaseObject::Alloc(Osky);family="native Sky"_s;}
-            name=id==kAddArea?"Cyclex Area Light"_s:id==kAddSpot?"Cyclex Spot Light"_s:id==kAddSun?"Cyclex Sun"_s:"Cyclex Dome Light"_s;
-        }
-        if(!object){SetStatus("Cannot allocate the object."_s);return false;}
-        object->SetName(name);
-        if(id==kAddCamera) {
-            // Start from the current view, so the new camera frames what is visible now.
-            if(BaseDraw* view=doc->GetActiveBaseDraw())if(BaseObject* editor=view->GetEditorCamera())object->SetMg(editor->GetMg());
-        } else if(id==kAddArea || id==kAddSpot) {
-            object->SetRelPos(Vector(0,300,0));object->SetRelRot(Vector(0,-maxon::PI05,0)); // above origin, facing down
-        } else if(id==kAddSun || id==kAddSunSky) {
-            // Sun and Sky (Viewport Widget mode) takes its sun from the object Z axis, like the Sun light.
-            object->SetRelPos(Vector(0,500,0));object->SetRelRot(Vector(maxon::PI*.25,-maxon::PI*.3,0)); // afternoon key angle
-        }
-        if(!object->MakeTag(tagId)){BaseObject::Free(object);SetStatus("Cyclex tag plugin is unavailable; nothing was created."_s);return false;}
-        if(!doc->StartUndo()){BaseObject::Free(object);SetStatus("Cannot start Undo; nothing was created."_s);return false;}
-        doc->InsertObject(object,nullptr,nullptr);
-        doc->AddUndo(UNDOTYPE::NEWOBJ,object);
-        doc->EndUndo();
-        doc->SetActiveObject(object,SELECTION_NEW);
-        EventAdd();
-        SetStatus(String("Created ")+name+String(" (")+family+String(") with Cyclex tag."));
-        return true;
+        const AddKind kind=id==kAddCamera?AddKind::Camera:id==kAddArea?AddKind::Area:id==kAddSpot?AddKind::Spot:
+            id==kAddSun?AddKind::Sun:id==kAddSunSky?AddKind::SunSky:AddKind::Dome;
+        String status;
+        const Bool created=AddCyclexObject(GetActiveDocument(),kind,status);
+        SetStatus(status);
+        return created;
     }
     void UpdateHistogram() {
         // Main/noDraw after publication; at most ~10 Hz while samples stream in.
@@ -2739,6 +2694,8 @@ class PreviewDialog final : public GeDialog
 		Trace(kTraceEditorStopBegin);
 		StopAllThreads();
 		Trace(kTraceEditorStopEnd, nullptr, 0, 0, Int32(Min(cxplat::NowMilliseconds() - phaseStarted, 2147483647ull)));
+		StatusSetText("Cyclex: preparing the scene..."_s);
+		finally { StatusClear(); };
 		const UInt64 cloneStarted = cxplat::NowMilliseconds();
 		_captureStage = "document clone";
 		_scene = static_cast<BaseDocument *>(active->GetClone(COPYFLAGS::NONE, nullptr));
@@ -2954,6 +2911,7 @@ class PreviewDialog final : public GeDialog
 		quality.edge = unsigned(edge);
 		quality.interactiveSamples = unsigned(interactiveSamples);
 		quality.fullResolutionDuringInput = inputResolution == 1 ? 1u : 0u;
+		quality.automaticEdge = inputResolution == 2 ? 1u : 0u;
 		return true;
 	}
 	void Observe(Int32 source)
@@ -3349,7 +3307,7 @@ public:
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):_deviceChoice);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;{const Int32 divisor=scale<=13?8:scale<=25?4:scale<=50?2:1;SetInt32(kScale,divisor);SetInt32(kScaleBar,divisor);}
-  if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,0));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
+  if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,2));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
   Controls(_pending);
   UpdateSaveHere();
  }
@@ -3672,7 +3630,7 @@ public:
         label(170,"Noise threshold"_s);AddEditNumberArrows(kNoise,BFH_SCALEFIT,80,0);
         label(106,"Preview scale"_s);AddComboBox(kScale,BFH_SCALEFIT,80,0);
         AddChild(kScale,1,"Full"_s);AddChild(kScale,2,"1/2"_s);AddChild(kScale,4,"1/4"_s);AddChild(kScale,8,"1/8"_s);
-        label(167,"Resolution"_s);AddComboBox(kInputResolution,BFH_SCALEFIT,160,0);AddChild(kInputResolution,0,"Progressive"_s);AddChild(kInputResolution,1,"Full preview"_s);
+        label(167,"Resolution"_s);AddComboBox(kInputResolution,BFH_SCALEFIT,160,0);AddChild(kInputResolution,2,"Automatic"_s);AddChild(kInputResolution,0,"Progressive"_s);AddChild(kInputResolution,1,"Full preview"_s);
         label(114,"Interactive edge"_s);AddEditNumberArrows(kInteractiveEdge,BFH_SCALEFIT,80,0);
         label(115,"Interactive spp"_s);AddEditNumberArrows(kInteractiveSamples,BFH_SCALEFIT,80,0);
         label(166,"Live IPR"_s);AddCheckbox(kLive,BFH_SCALEFIT,0,0,"Follow scene edits"_s);
@@ -3729,7 +3687,7 @@ public:
 		SetInt32(kScale, 1); SetInt32(kScaleBar, 1);
 		SetInt32(kInteractiveEdge, 192, 64, 2048);
 		SetInt32(kInteractiveSamples, 4, 1, 64);
-		SetInt32(kInputResolution, 0);
+		SetInt32(kInputResolution, 2);
 		SetInt32(kCameraMode, 0);
 		_cameraModeValue = 0;
 		_finalCamera = false;
@@ -4083,6 +4041,19 @@ public:
 			}
 		}
 	}
+	// Cinema status bar between the scene capture and the first frame (transfer, textures, kernels, BVH).
+	void UpdateLoadStatus()
+	{
+		const Bool wait = _pending && !_hasFrame && !_stopRequested && !cxplat::CompareExchange(&_workerFault, 0, 0);
+		if (wait && !_loadStatus)
+			StatusSetText("Cyclex: Cycles is loading the scene. Stop in Cyclex IPR cancels it."_s);
+		if (wait)
+			StatusSetSpin();
+		else if (_loadStatus)
+			StatusClear();
+		_loadStatus = wait;
+	}
+	Bool _loadStatus = false;
 	void Timer(const BaseContainer&) override
 	{
 		if (_finalFrameRunning && !_finalFrame.IsRunning() && GeIsMainThreadAndNoDrawThread()) FinishFinalFrame();
@@ -4111,6 +4082,7 @@ public:
             const auto options=presentation::Read(settings?settings->GetDataInstance():nullptr);
             if(doc!=_viewDocument || !(options==_viewOptions) || presentation::DocumentStamp(doc)!=_viewDocumentStamp)RefreshPresentation(doc);
         }
+        UpdateLoadStatus();
         Observe(2); // Data/graphs in no-draw context; motion fallback for hidden viewports.
 		PumpPresentation();
         DrainCompletion();

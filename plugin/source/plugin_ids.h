@@ -59,6 +59,9 @@ inline constexpr cinema::Int32 kCyclexViewportIprEventId=1987654376;
 enum ViewportIprAction : cinema::Int32 {
  kViewportPause,kViewportReload,kViewportStop,kViewportFinalQuality,kViewportDenoise,kViewportClay,
  kViewportRgba,kViewportRgb,kViewportAlpha,kViewportGreyscale,
- kViewportNav192,kViewportNav384,kViewportNav768,kViewportNavFull,kViewportCopyImage,kViewportActionCount
+ kViewportNav192,kViewportNav384,kViewportNav768,kViewportNavFull,kViewportCopyImage,kViewportNavAuto,kViewportActionCount
 };
-inline constexpr cinema::Int32 kCyclexViewportActionBase=1987654377; // ..391 used, keep free up to 410
+// Commands of Cyclex > Add: first ID + AddKind. IDs are permanent, append only.
+enum class AddKind : cinema::Int32 { Camera, Area, Spot, Sun, SunSky, Dome, Count };
+inline constexpr cinema::Int32 kCyclexAddBase=1987654411; // ..416 used, keep free up to 430
+inline constexpr cinema::Int32 kCyclexViewportActionBase=1987654377; // ..392 used, keep free up to 410

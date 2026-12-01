@@ -139,11 +139,11 @@ maxon::Result<Bool> ResolveImagePath(const maxon::Url& url, BaseDocument *docume
 	if (request->failure)
 	{
 		const auto& failure = request->failure;
-		// Invalid/missing resource is local to this material. Infrastructure and
-		// allocation failures still propagate as fatal, just as in .27.
-		if (failure.IsInstanceOf<maxon::IoError>() ||
-			(failure.IsInstanceOf<maxon::IllegalArgumentError>() && !failure.IsInstanceOf<maxon::NullptrError>()) ||
-			failure.IsInstanceOf<maxon::FunctionNotImplementedError>())
+		// A resource that cannot be resolved is local to the inputs that read it. The asset system
+		// reports absence with different error classes depending on the repository state (missing
+		// lookup, URL scheme handler, cache), so the class must not decide about the whole scene.
+		// Only exhausted memory stays fatal. The 5 s retry above recovers a late download.
+		if (!failure.IsInstanceOf<maxon::OutOfMemoryError>())
 			return RejectMaterialInput(rejected, "Cannot resolve image resource: "_s + failure.ToString());
 		return failure;
 	}
