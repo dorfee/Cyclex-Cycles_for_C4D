@@ -37,6 +37,8 @@
 #include "lib_instanceobject.h"
 #include "lib_hair.h"
 #include "mhairmaterial.h"
+#include "ohair.h"
+#include "ofur.h"
 #include "thairmaterial.h"
 #include "customgui_gradient.h"
 #include "customgui_splinecontrol.h"

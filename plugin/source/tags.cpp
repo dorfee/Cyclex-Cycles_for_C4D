@@ -194,8 +194,10 @@ public:
 		if (tag->GetType() == kCinecyclesObjectTagId)
 		{
             if(id[0].id>=CC_OBJECT_CURVES_ENABLED && id[0].id<=CC_OBJECT_CURVES_RADIUS_SOURCE &&
-               (tag->GetObject()->IsInstanceOf(Ofur)||!((tag->GetObject()->GetInfo()&(OBJECT_ISSPLINE|OBJECT_GENERATOR))||tag->GetObject()->IsInstanceOf(Ohair))))return false;
-            if(id[0].id>=CC_OBJECT_CURVES_ROOT_UV && id[0].id<=CC_OBJECT_CURVES_RADIUS_SOURCE && !tag->GetObject()->IsInstanceOf(Ohair))return false;
+               !((tag->GetObject()->GetInfo()&(OBJECT_ISSPLINE|OBJECT_GENERATOR))||tag->GetObject()->IsInstanceOf(Ohair)||tag->GetObject()->IsInstanceOf(Ofur)))return false;
+            // Hair and Fur always render as curves.
+            if(id[0].id==CC_OBJECT_CURVES_ENABLED && (tag->GetObject()->IsInstanceOf(Ohair)||tag->GetObject()->IsInstanceOf(Ofur)))return false;
+            if(id[0].id>=CC_OBJECT_CURVES_ROOT_UV && id[0].id<=CC_OBJECT_CURVES_RADIUS_SOURCE && !tag->GetObject()->IsInstanceOf(Ohair) && !tag->GetObject()->IsInstanceOf(Ofur))return false;
             if(id[0].id>=CC_OBJECT_VOLUME_STEP && id[0].id<=CC_OBJECT_VOLUME_PRECISION) {
              const BaseObject* o=tag->GetObject();
              if(!(o->IsInstanceOf(Ovolume)||o->IsInstanceOf(Ovolumeset)||o->IsInstanceOf(Ovolumebuilder)||o->IsInstanceOf(Ovolumeloader)||o->IsInstanceOf(Ovolumefilter)||o->IsInstanceOf(Opyro)))return false;

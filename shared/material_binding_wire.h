@@ -5,8 +5,9 @@
 namespace cinecycles::delta::binding
 {
 // Bit 16 was binding v1: old/new pairs reject one another before scene data.
-constexpr unsigned kFeature = 1u << 18, kVersion = 2;
-// Same v2 record; paired workers now consume its Flat axis and accept signed
+constexpr unsigned kFeature = 1u << 18, kVersion = 3;
+// v3: word 20 of a record is the axis space (0 object, 1 world): a world axis is one projection spread
+// over every placement of a shared mesh. Same v2 layout otherwise; paired workers now consume its Flat axis and accept signed
 // scene-linear RGB just as the pinned Cycles shader kernel does.
 constexpr unsigned kNativeShadingFeature = 1u << 26;
 constexpr unsigned kMapField = 4, kMetaField = 5, kMapHeader = 24, kMetaHeader = 8;
@@ -52,7 +53,7 @@ inline bool ValidMeta(const unsigned char *p, unsigned n)
 	{
 		const auto *r = Record(p, s);
 		const unsigned uv = R32(r + 8), projection = R32(r + 12), flags = R32(r + 16);
-		if (!R64(r) || (flags & ~31u) || R32(r + 20) || projection > 65535 ||
+		if (!R64(r) || (flags & ~31u) || R32(r + 20) > 1 || projection > 65535 ||
 				(uv >= kMaxUvMaps && uv != kNoUv) ||
 				(uv == kNoUv) != bool(flags & (MissingUv | UnresolvedUv)) ||
 				(projection != 6) != bool(flags & ProjectionPending)) return false;

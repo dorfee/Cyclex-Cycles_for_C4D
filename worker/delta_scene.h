@@ -926,49 +926,7 @@ struct DeltaScene
     {
         return object.bindingMetadata ? d::Hash(d::binding::Record(object.bindingMetadata->data(),slot),d::binding::kRecord) : 0;
     }
-    // LuxC4D LuxPlanarMapping: centered tag X/Y, V down in native C4D.
-    // Use the complete inverse texture frame (including inherited/sheared axes),
-    // then the existing graph performs the single C4D-image V conversion.
-    // Object coordinates follow transforms at shading time; object movement
-    // does not bake positions or require recompilation of this graph.
-    static ccl::ShaderOutput *FlatCoordinates(ccl::ShaderGraph& graph,const unsigned char *record)
-    {
-        const float unit=d::RF(record+132);
-        std::array<float,12> tag{},owner{};
-        for(unsigned i=0;i<12;++i)
-        {
-            // GetMl contains the projection scale: do not apply GetScale twice.
-            tag[i]=d::RF(record+24+i*4)*unit;
-            owner[i]=d::RF(record+72+i*4)*(i%4==3?unit:1.0f);
-        }
-        const auto frame=Matrix(owner)*Matrix(tag);
-        const auto x=ccl::make_float3(frame.x.x,frame.y.x,frame.z.x);
-        const auto y=ccl::make_float3(frame.x.y,frame.y.y,frame.z.y);
-        const auto z=ccl::make_float3(frame.x.z,frame.y.z,frame.z.z);
-        const float determinant=ccl::dot(x,ccl::cross(y,z));
-        if(!std::isfinite(determinant) || determinant==0) return nullptr;
-        const auto inverse=ccl::transform_inverse(frame);
-        const float values[]={inverse.x.x,inverse.x.y,inverse.x.z,inverse.x.w,
-            inverse.y.x,inverse.y.y,inverse.y.z,inverse.y.w};
-        for(float value:values) if(!std::isfinite(value))return nullptr;
-        auto *coordinates=graph.create_node<ccl::TextureCoordinateNode>();
-        auto *u=graph.create_node<ccl::VectorMathNode>();
-        auto *v=graph.create_node<ccl::VectorMathNode>();
-        u->set_math_type(ccl::NODE_VECTOR_MATH_DOT_PRODUCT);
-        v->set_math_type(ccl::NODE_VECTOR_MATH_DOT_PRODUCT);
-        u->set_vector2(ccl::make_float3(.5f*inverse.x.x,.5f*inverse.x.y,.5f*inverse.x.z));
-        v->set_vector2(ccl::make_float3(-.5f*inverse.y.x,-.5f*inverse.y.y,-.5f*inverse.y.z));
-        graph.connect(coordinates->output("Object"),u->input("Vector1"));
-        graph.connect(coordinates->output("Object"),v->input("Vector1"));
-        auto *combine=graph.create_node<ccl::CombineXYZNode>();
-        graph.connect(u->output("Value"),combine->input("X"));
-        graph.connect(v->output("Value"),combine->input("Y"));
-        auto *shift=graph.create_node<ccl::VectorMathNode>();
-        shift->set_math_type(ccl::NODE_VECTOR_MATH_ADD);
-        shift->set_vector2(ccl::make_float3(.5f+.5f*inverse.x.w,.5f-.5f*inverse.y.w,0));
-        graph.connect(combine->output("Vector"),shift->input("Vector1"));
-        return shift->output("Vector");
-    }
+#include "projection_nodes.inc"
 	ccl::Shader *BindingShader(ccl::Scene& scene, d::U64 id, const ObjectHandle& object, unsigned slot)
 	{
 		auto& material = materials.at(id);
@@ -991,8 +949,8 @@ struct DeltaScene
 		const auto uvTransform = UvTransform(object, slot);
         const auto metadataHash=BindingMetadataHash(object,slot);
         const auto *record=object.bindingMetadata?d::binding::Record(object.bindingMetadata->data(),slot):nullptr;
-        const bool flat=record && d::R32(record+12)==2;
-        // Flat supplies coordinates without a UVW tag; axis/unsupported tag
+        const bool flat=record && ProjectionGraph::Supported(record);
+        // A shader projection supplies coordinates without a UVW tag; axis/unsupported tag
         // flags still block only the affected binding.
         const unsigned passthroughFlags=flat ? tagFlags & ~(d::binding::ProjectionPending|d::binding::MissingUv|d::binding::UnresolvedUv) : tagFlags;
 		if (variant.shader && variant.generation == material.generation && variant.metadataHash == metadataHash && variant.uvTransform == uvTransform && variant.uvLayout == object.uvLayout && variant.uv == uv && variant.flags == tagFlags)
@@ -1004,15 +962,15 @@ struct DeltaScene
 		unsigned flags = tagFlags & d::binding::ParametersPending;
 		std::string missingName;
 		unsigned missingNode = 0;
-        bool projectedNormalOmitted=false;
-        ccl::ShaderOutput *flatCoordinates=nullptr;
+        ProjectionGraph projector(*graph);
+        bool projectorTried=false;
+        const auto project=[&]{if(!projectorTried){projectorTried=true;projector.Build(record,uvTransform);}return projector.uv;};
         auto passthrough=[&](ccl::ShaderOutput *input)->ccl::ShaderOutput *
         {
             flags|=passthroughFlags;
             if(!flat)return input;
-            if(!flatCoordinates)flatCoordinates=FlatCoordinates(*graph,record);
-            if(!flatCoordinates) { flags|=d::binding::UnresolvedAxis;return input; }
-            return flatCoordinates;
+            if(!project()) { flags|=d::binding::UnresolvedAxis;return input; }
+            return projector.uv;
         };
 		auto mapPassthrough = [&](ccl::ShaderOutput *input) -> ccl::ShaderOutput *
 		{
@@ -1070,13 +1028,13 @@ struct DeltaScene
 				const auto name = normal->get_attribute().string(); unsigned ordinal;
                 if(flat && name.empty())
                 {
-                    // A UVW tangent frame is incorrect for projected normal RGB.
-                    // Keep color/roughness/opacity and derivative-based Bump active;
-                    // degrade this unsupported Normal input to geometric shading.
-                    projectedNormalOmitted=true;
-                    auto *geometry=graph->create_node<ccl::GeometryNode>();
+                    // A UVW tangent frame is incorrect for projected normal RGB: the
+                    // projection supplies its own tangent directions.
+                    flags|=passthroughFlags;
+                    if(!project()) { flags|=d::binding::UnresolvedAxis;continue; }
                     const auto links=normal->output("Normal")->links;
-                    for(auto *input:links){graph->disconnect(input);graph->connect(geometry->output("Normal"),input);}
+                    auto *mapped=projector.Normal(normal);
+                    for(auto *input:links){graph->disconnect(input);graph->connect(mapped,input);}
                     continue;
                 }
 				if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; missingNode = nodeId; continue; }
@@ -1110,13 +1068,10 @@ struct DeltaScene
                 variant.diagnosticDetail=report;
             }
         }
-        else if(!flags && !projectedNormalOmitted && variant.diagnosticActive)
+        else if(!flags && variant.diagnosticActive)
             Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Restored,object.id,id,std::get<1>(key),0,0,uv,"Binding restored; authored material graph is active.");
-        if(!flags && projectedNormalOmitted && (!variant.diagnosticActive || variant.diagnosticFlags))
-            Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Warning,object.id,id,std::get<1>(key),0,0,uv,
-                "Flat color/roughness/opacity/Bump are active; projected tangent Normal Map uses geometric shading normal (projection tangent adapter pending).");
         if(!flags)variant.diagnosticDetail.clear();
-        variant.diagnosticActive = flags != 0 || projectedNormalOmitted; variant.diagnosticFlags = flags; variant.diagnosticUv = missingName;
+        variant.diagnosticActive = flags != 0; variant.diagnosticFlags = flags; variant.diagnosticUv = missingName;
 		if (!variant.shader) variant.shader = scene.create_node<ccl::Shader>();
 		variant.shader->set_graph(std::move(graph)); variant.shader->set_displacement_method(MaterialDisplacementMethod(material)); variant.shader->tag_update(&scene);
 		variant.generation = material.generation; variant.metadataHash=metadataHash; variant.uvTransform = uvTransform; variant.uvLayout = object.uvLayout; variant.uv = uv; variant.flags = tagFlags;

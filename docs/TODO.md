@@ -99,10 +99,43 @@ Hair + Curves, V2 объёмы (Volume Builder/Fog → VDB, Volume-only вари
 | HV4 | Проверить регресс | Reload, Stop во время загрузки, Picture Viewer после IPR, смена документа; Validate |
 | HV5 | Проверить вложенный Cloner с Flat на внутреннем | Нет мадженты UnresolvedAxis; Flat на внутреннем и внешнем, Instance и Multi-Instance |
 | HV6 | Проверить материал UVW на самом Cloner | Multi-Instance идёт массивом (быстро), вид прежний |
-| HV7 | Разработать проекцию в шейдере от мировой позиции | Flat/Cubic и др. с тега вне меша: единая проекция на все клоны без отдельного меша на клон; одинаково для Instance и Multi-Instance |
+| HV7 | Принять проекции тега в шейдере (исходники 2026-12-01, не собрано) | Flat/Cubic и др. с тега вне меша: единая проекция на все клоны без отдельного меша на клон; одинаково для Instance и Multi-Instance |
 | HV8 | Разработать объединение одинаковых мешей между объектами | Правка или удаление владельца отцепляет остальных; нет чужого меша и stale ACK |
 | HV9 | Разработать массив инстансов для Final | Motion blur и Team Render не теряют клоны; память Final ниже |
 | HV10 | Проверить политики Live Update при перетаскивании | On Release и Manual действуют в PollMotion, выбранный объект всегда живой |
+
+### Тесты Hair/Fur и проекций (после следующей сборки)
+
+До начала: сохранить сцену; plugin и worker ставить парой; после каждого пункта Stop (трасса пишется только на Stop); в ответ номер, + или −, текст предупреждения.
+
+| ID | Что проверить | Приёмка |
+|---|---|---|
+| HF1 | Fur: базовый | Sphere + Fur, Hair Material по умолчанию: мех виден, цвет и толщина как в Cinema |
+| HF2 | Укладка в IPR | Frizz, Curl, Clump, Kink меняют форму Fur и Hair сразу |
+| HF3 | Fur: Variation, Randomize, Density, Comb (карты вершин), по одному | Frizz сохраняется (ApplyMaterials), есть предупреждение о приближении |
+| HF4 | 100 тыс. и 1 млн прядей | Время, Esc, память; лимиты дают сообщение, не падение |
+| HF5 | Деформер и анимация источника, движение источника и Fur | Пряди следуют, укладка не прыгает |
+| HF6 | Fur по выделению полигонов; Fur без источника | Только выделение; без источника предупреждение, рендер идёт |
+| HF7 | Hair без тега Cyclex Object | Рендерится с укладкой, тег только уточняет |
+| HF8 | Материал Cyclex на Hair/Fur; прозрачность Hair Material | Тег на самом объекте действует; Strand Colour, Alpha |
+| HF9 | Скрыть, удалить, Undo; выключить и включить Hair, Fur | Исчезает и возвращается |
+| HF10 | Hair внутри меша с материалом (Hairstyle Man: Men Mesh/man; Simple Giraffe) | Цвет из Hair Material, материал родителя не наследуется; IPR и Final |
+| HF11 | Cloning: Clone 0 и 3, Set Roots вкл/выкл, Root/Tip/Scale/Variation | Цвет и толщина одинаковые, форма меняется; текстура Color повторяется на клонах |
+| HF12 | Толщина Root/Tip, кривая и Variation, Clone 0 и 3 | Как в рендере Cinema |
+| HF13 | Два Hair Material, второй через Hair Selection | Каждый на своих прядях, включая клоны |
+| HF14 | Менять цвет и толщину во время IPR | Обновляется, Cinema не падает; Hair Material не перечитывается раз в 2 с |
+| HF15 | Final (Picture Viewer) для Hair и Fur | Как IPR; служебные меши __hair_dummy_ignore__ не видны |
+| HF16 | Сравнить яркость волос с Standard | Hairstyle Man: в Cyclex Final волосы темнее; отделить свет от Principled Hair |
+| PJ1 | Simple Giraffe, Spherical | Нет мадженты, рисунок как в Cinema |
+| PJ2 | Sphere и Cube: Spherical, Cylindrical, Flat, Cubic, Frontal, Shrink; ось повёрнута | Совпадает с Cinema |
+| PJ3 | Spherical и Cylindrical: Offset U 20%, Tiles 2, отрицательные Tiles | Шов как в Cinema |
+| PJ4 | Flat и Cubic на Cloner, Instance и Multi-Instance | Картинка одинаковая; Multi-Instance остаётся быстрым |
+| PJ5 | Двигать такой Cloner | Текстура едет с ним; оценить плавность (шейдер пересобирается) |
+| PJ6 | Тег на примитиве внутри Cloner | У каждого клона своя одинаковая текстура, меш общий |
+| PJ7 | Normal Map с Flat, Cubic, Spherical | Рельеф не вывернут |
+| PJ8 | Frontal: поворот камеры | IPR и Final одинаковы |
+| DG1 | Разобрать __hair_dummy_ignore__ | В Final (MCP 2026-12-01) прочитаны как меши с тегом Material; источник — Hair Render Cinema (не подтверждено); исключить из захвата |
+| DG2 | Разобрать ошибку IPR при перезапуске | cuModuleGetGlobal kernel_params: Invalid handle, 2026-12-01 23:22, после остановки IPR; повторить |
 
 ## P2–P3 — расширение Blender/Cycles (исходники / будущий объём)
 
@@ -130,7 +163,7 @@ Hair + Curves, V2 объёмы (Volume Builder/Fog → VDB, Volume-only вари
 | G2 P3 | Scatter workflow на готовых C4D генераторах | После G1/P3: Cloner/Matrix/Custom Objects с density/masks/seed/orientation/scale, без дубликатов и flattening памяти; сначала публичный evaluated output, собственный scatter-объект не выбран |
 | H1 P2 | Принять Native Spline + Hair → Cycles Curves (CurveDesc=2, root UV, Hair Material, Hair-ноды); cache/instances | Подготовлены CurveDesc1, opt-in Object Tag, SDK spline sampling, native Hair/Object и deltas/retirement; установлено в 225535-883 (Final-рендер Hair через MCP ок), host-приёмка ниже не запускалась; UV/image bindings, cache/instances и attrs ещё не подключены |
 | H2 P3 | C4D Hair + Principled Hair Material | H2a–H2c source (Hair→Curves, root UV, Hair Material толщина/цвет, Principled Hair/Hair BSDF/Hair Info/Strand Colour, Curve Subdivisions); слои Hair Material, прозрачность, thickness curve, Cloner-сплайны — source; motion blur ждёт G3/R8; приёмка не запускалась (Hair→Curves через тег, радиусы Root/Tip) установлено в 225535-883; агент проверил через MCP только Final-рендер (галочка Curves, Hair Material, Strand Colour → Principled Hair Direct). Host-приёмка не запускалась. Остаётся: IPR/runtime-проверка галочки на лету. После H1: публичный evaluated groom, guides/render-strands различены; Chiang/Huang, melanin/tint/roughness, root-tip/random/intercept, per-strand attrs; без своей симуляции, missing source адресен **Пользователь 2026-11-27:** работают не все эффекты Hair tag — составить список и доделать. |
-| H3 P3 | Эмуляция Cinema Fur object (Ofur) | Cinema не отдаёт пряди Fur (нет SDK API, кэша нет, Current State to Object → пустой Null; строит только Hair-рендерер). Сейчас: Fur не рендерится, адресное предупреждение `curve.capture`. Эмуляция: пряди по поверхности из `FUR_GENERATOR_LINK` (площадь, детерминированный seed), Count/Segments/Length/Variation/Randomize/Comb/Density, Hair Material толщина/цвет → тот же CurveDesc; помечать как приближение (раскладка не совпадает с Cinema). Приёмка: сцена с Fur на Sphere рендерится без ошибки capture, IPR реагирует на Count/Length |
+| H3 P2 | Принять Cinema Fur (Ofur) и укладку Hair (source only, 2026-12-01) | STATE «Fur и Hair: укладка Cinema». Fur на Sphere и на деформируемом меше, Count/Length/Segments/Variation/Randomize/Comb/Density, все каналы Hair Material, цвет и толщина как в Cinema, IPR и Final, 100 тыс.+ прядей; ошибка одного объекта не останавливает рендер |
 | V1 P3 | Homogeneous volume materials | Principled Volume/Scatter/Absorption + Volume output/domain внутри mesh, density/units/step/bounds; IPR/Final, material edits; сами Volume Bounce controls не считаются реализацией  **2026-11-10 source+build:** Principled Volume, Volume Scatter (Henyey-Greenstein), Volume Absorption; Material Output  Volume (корень VolumeOutput, MaterialNodes=6); volume-only материал получает белую Transparent поверхность. Атрибуты/VDB-гриды (V2) не подключены, приёмки нет |
 | V2 P3 | VDB / volume grids | После V1: density/temperature/flame/color, transform/frames/assets и NET, missing grids/cancel/cleanup; готовые Cycles/OIIO/OpenVDB механизмы с проверкой build dependencies, не новый solver  **2026-11-12 установлено в 225535-883; Final через MCP — Volume Builder Fog (фигура) рендерится; IPR и приёмка ниже не проверены:** VolumeDesc=1 (Kind=9), Volume Builder/Loader/Filter/Pyro → GetNanoVDBCopy → worker nanoToOpenVDB → VDBImageLoader; Cycles Windows с OpenVDB/NanoVDB ON (пересборка ядер), openvdb.dll в пакете worker; контракт — [geometry](reference/geometry.md). Приёмка: (1) Volume Builder Fog со сферой + материал Principled Volume — дым в форме сферы, IPR реагирует на Voxel Size/радиус; без материала — серый дым по умолчанию; (2) Volume Loader с .vdb (density+temperature), Blackbody Intensity>0 — светится, кадры последовательности меняются; (3) Pyro — дым/огонь по кадрам; (4) SDF Volume Builder — предупреждение volume.capture, не падение; (5) Volume Builder под Volume Mesher — по-прежнему меш; (6) объёмы совпадают по положению/масштабу с вьюпортом при повороте/масштабе объекта; (7) старый worker → адресный отказ VolumeDesc; (8) Volume Attribute [Cyclex] Grid=Flame → Emission Strength Principled Volume — пламя Pyro светится, Grid=Color → Color даёт цвет дыма |
 | M9 P3 | Отдельные closures Glossy/Refraction/Sheen (Velvet)/Holdout + Ray Portal BSDF | После M8. Готовые ccl factories, assets EN/RU, Mix/Add-совместимость; Ray Portal: Position/Direction inputs, учёт Max Transparent Bounces, CPU/OptiX; в UI явно отделён от Light Portal (Is Portal в теге света). Старый worker отклоняет до вычислений |

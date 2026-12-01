@@ -10,8 +10,16 @@ maxon::Result<void> MotionBindings(Surface& surface, PolygonObject *mesh, const 
 		const auto& binding = surface.assignments[surface.usedAssignments[slot]];
         // SDK projection refresh belongs to the safe data poll, never Draw.
         if (binding.projectionActive) continue;
+		// Only an axis outside the mesh that does not travel with it has to follow the motion.
+		if (binding.axisMode != AXIS_WORLD && binding.axisMode != AXIS_NATIVE) continue;
 		Matrix relative;
-		if (binding.native)
+		if (binding.axisMode == AXIS_WORLD)
+		{
+			auto *owner = static_cast<BaseObject *>(binding.owner->GetLink(document));
+			if (!owner) continue;
+			relative = owner->GetMg();
+		}
+		else if (binding.native)
 		{
 			auto *owner = static_cast<BaseObject *>(binding.owner->GetLink(document));
 			if (!owner) continue; // Safe data poll will reconcile a removed owner.

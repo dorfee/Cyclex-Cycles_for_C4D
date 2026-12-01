@@ -19,6 +19,7 @@ struct IncrementalScene
         Bytes projectedUv;
         UInt64 projectionKey = 0, projectionWarning = 0;
         Bool projectionActive = false;
+        Int32 axisMode = 0; // AxisMode of the last data capture; the motion refresh only re-reads what can move.
 	};
 	struct Surface
 	{
@@ -764,6 +765,7 @@ struct IncrementalScene
 		for (Int32 i = 0; i < selected->GetCount() && (full || GetTickCount64() - start < 2); ++i)
 		{
 			auto *material = static_cast<BaseMaterial *>(selected->GetIndex(i));
+			if (material->GetType() == Mhair) continue; // Read with its strands.
 			const UInt64 id = MaterialId(material) iferr_return;
 			(void)id;
 			if (Int *index = materialLookup.FindValue(material)) { CheckMaterial(material, materials[*index], now, full, true) iferr_return; }
@@ -1466,6 +1468,39 @@ struct IncrementalScene
 		PutMatrix(p, m);
 		PutFloat(p + 12, m.off.x); PutFloat(p + 28, m.off.y); PutFloat(p + 44, m.off.z);
 	}
+	// Where the projection axis of a texture tag lives relative to the mesh that renders it.
+	enum AxisMode { AXIS_MESH = 0, AXIS_OWNER, AXIS_WORLD, AXIS_PLACED, AXIS_NATIVE, AXIS_NONE };
+	Int32 ProjectionAxis(const BindingIdentity& binding, const Surface& surface, PolygonObject *mesh, BaseObject *owner,
+		const Matrix& world, Matrix& relative) const
+	{
+		// The mesh is the owner's own cache (primitive, deformed polygon): the axis is fixed in the mesh and shareable.
+		Matrix local;
+		Int32 depth = 0;
+		BaseObject *step = mesh;
+		for (; step && step != owner && depth < 64; ++depth)
+		{
+			local = step->GetMl() * local;
+			step = step->GetUp() ? nullptr : step->GetCacheParent();
+		}
+		if (step == owner)
+		{
+			relative = ~local;
+			return depth ? AXIS_OWNER : AXIS_MESH;
+		}
+		if (surface.path != String("source"))
+			for (BaseObject *up = visitedRoot; up; up = up->GetUp())
+				if (up == owner)
+				{
+					// The generator or its parent: one projection in world space over everything it produced.
+					relative = owner->GetMg();
+					return AXIS_WORLD;
+				}
+		// A tag inside a cache or an instanced hierarchy: its owner was visited on the way down to this mesh.
+		if (const Matrix *axisWorld = cacheWorld.FindValue(owner)) { relative = ~world * *axisWorld; return AXIS_PLACED; }
+		if (!binding.native) return AXIS_NONE;
+		if (world != owner->GetMg()) relative = ~world * owner->GetMg();
+		return AXIS_NATIVE;
+	}
     // Maxon's GenerateUVW supplies Cubic face mapping. Only the detached tag
     // copy is neutralized: native offset/tiles stay in the existing worker map.
     // No generated UVW tag is inserted in either the source or render document.
@@ -1766,18 +1801,17 @@ struct IncrementalScene
 			Matrix relative, axis;
 			Vector scale(1);
 			if (tag) { axis = tag->GetMl(); scale = tag->GetScale(); }
-			if (owner && owner != mesh)
+			b.axisMode = AXIS_MESH;
+			if (owner && projection != TEXTURETAG_PROJECTION_UVW && projection != TEXTURETAG_PROJECTION_FRONTAL)
 			{
-				// G1: a projection axis outside the mesh differs per placement, so it is never shared. UVW does not use it.
-				if (projection != TEXTURETAG_PROJECTION_UVW) surface.worldDependent = true;
-				if (b.native) { if (world != owner->GetMg()) relative = ~world * owner->GetMg(); }
-				// A tag inside a cache (nested generator): its owner was visited on the way down to this mesh.
-				else if (const Matrix *axisWorld = cacheWorld.FindValue(owner)) relative = ~world * *axisWorld;
-				else if (projection != TEXTURETAG_PROJECTION_UVW) flags |= delta::binding::UnresolvedAxis;
+				b.axisMode = ProjectionAxis(b, surface, mesh, owner, world, relative);
+				// G1: such an axis can differ per placement, so the mesh is not shared. UVW and Frontal use no axis.
+				if (b.axisMode == AXIS_PLACED || b.axisMode == AXIS_NATIVE) surface.worldDependent = true;
+				if (b.axisMode == AXIS_NONE) flags |= delta::binding::UnresolvedAxis;
 			}
             const Bool wasProjected = b.projectionActive;
             Bool projected = false;
-            if (tag && owner && projection == TEXTURETAG_PROJECTION_CUBIC &&
+            if (tag && owner && projection == TEXTURETAG_PROJECTION_CUBIC && b.axisMode != AXIS_WORLD &&
                 !(flags & (delta::binding::ParametersPending | delta::binding::UnresolvedAxis)))
                 projected = CubicUv(surface, b, mesh, tag, relative, nextUv, outputUvs) iferr_return;
             b.projectionActive = projected;
@@ -1790,6 +1824,7 @@ struct IncrementalScene
 			ObserveBindingUv(surface, b, mesh, tag, owner, chosen, uv, projection, flags);
 			UChar *record = meta.GetFirst() + delta::binding::kMetaHeader + slot * delta::binding::kRecord;
 			delta::W64(record, b.id); Put32(record + 8, uv); Put32(record + 12, projection); Put32(record + 16, flags);
+			Put32(record + 20, b.axisMode == AXIS_WORLD ? 1 : 0);
 			RawMatrix(record + 24, axis); RawMatrix(record + 72, relative); PutVector(record + 120, scale); PutFloat(record + 132, kScale);
 			for (Int32 i = 0; i < 4; ++i)
 				delta::WF(record + delta::binding::kUvTransformOffset + i * 4, uvTransform[i]);
@@ -2432,6 +2467,7 @@ struct IncrementalScene
 	};
 	maxon::BaseArray<Placement> placements;
 	Int recordDepth = 0;
+	BaseObject *visitedRoot = nullptr; // Valid for one visit only.
 	maxon::HashMap<const BaseObject *, Matrix> cacheWorld; // Evaluated owners of texture tags in the visited root.
 	maxon::Result<void> RecordPlacement(Root& root, const Surface& surface, const Matrix& world)
 	{
@@ -2922,6 +2958,7 @@ struct IncrementalScene
 			{ SceneReadBarrier() iferr_return; }
 		const UInt64 visitStarted = cinecycles::platform::NowMicroseconds();
 		if (loading) { loadName = object->GetName(); loadDone = loadTotal = 0; }
+		visitedRoot = object;
 		cacheWorld.Reset(); // Pointers are valid for one visit only.
 		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
@@ -2950,14 +2987,10 @@ struct IncrementalScene
         else if(CurveSource(object)) {
             WaitingCache(root,false);
             if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
-            CurveFields(root,object,inheritance,forceGeometry) iferr_return;
-        }
-        else if(object->IsInstanceOf(Ofur)) {
-            // Cinema Fur exposes no strands (no cache, Current State to Object gives an empty Null):
-            // render nothing for it and warn once instead of failing the whole capture.
-            WaitingCache(root,false);
-            if(!root.surfaces.IsEmpty()){RetireSurfaces(root) iferr_return;}
-            CurveDiagnostic(root,object,"Fur object is not supported: Cinema does not expose Fur strands to plugins, so it is not rendered. Use a Hair object (Simulate > Hair > Add Hair) instead."_s);
+            // A disabled generator (green check off) renders nothing; CurveFields publishes it again when enabled.
+            if(!object->GetDeformMode() && ((object->GetInfo()&OBJECT_GENERATOR)||object->IsInstanceOf(Ohair)||object->IsInstanceOf(Ofur)))
+                { if(root.curveOn || root.curveWarning.IsPopulated()){RetireCurve(root) iferr_return;} }
+            else { CurveFields(root,object,inheritance,forceGeometry) iferr_return; }
         }
         else if (object->GetType() == Ofpgroup)
         {
@@ -3174,7 +3207,7 @@ struct IncrementalScene
 				{ dynamicRoots.Append(index) iferr_return; }
 		}
 		for (BaseMaterial *material = document->GetFirstMaterial(); material; material = material->GetNext())
-			{ MaterialId(material) iferr_return; }
+			if (material->GetType() != Mhair) { MaterialId(material) iferr_return; } // Hair Material is read with its strands.
 		// Material deletion is emitted after affected assignment patches are captured.
 		lastStructure = GetTickCount64();
 		hierarchyDirty = document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY | HDIRTYFLAGS::MATERIAL);

@@ -419,7 +419,7 @@ struct Model
                 }
                 // Image/UV/Normal materials are allowed: the worker builds a per-curve binding
                 // variant (root UV; missing UV -> magenta + diagnostic), see worker/curve_scene.inc.
-                curveBytes+=geometry->size();if(curveBytes>curves::kBudget){error="Curve payload exceeds 64 MiB";return false;}
+                curveBytes+=geometry->size();if(curveBytes>curves::kBudget){error="Curve payload exceeds 512 MiB";return false;}
             }
             if(key.kind==Volumes && key.field==0 && R32(value->data())) {
                 for(unsigned field=1;field<=volumes::Settings;++field)if(!Get(Volumes,key.id,field))

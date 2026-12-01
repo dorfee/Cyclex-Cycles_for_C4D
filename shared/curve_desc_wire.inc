@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included after delta LE/math helpers. Portable native Cycles Hair geometry.
 namespace curves {
-constexpr unsigned kVersion=2,kHeader=24,kMaxCurves=262144,kMaxKeys=1048576;
-constexpr U64 kBudget=64ull*1024*1024;
+constexpr unsigned kVersion=2,kHeader=24,kMaxCurves=4194304,kMaxKeys=16777216;
+constexpr U64 kBudget=512ull*1024*1024;
 // attrs bits (header word 4): optional per-strand data appended after the key block.
 constexpr unsigned kAttrUv=1,kAttrColor=2,kAttrMask=kAttrUv|kAttrColor;
 enum Field:unsigned { Present=0,Geometry=1,Material=2,Transform=3,Properties=4 };

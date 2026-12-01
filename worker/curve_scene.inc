@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native pinned Cycles Hair, as Blender curves sync; no tessellator/SVM fork.
-struct CurveHandle { ccl::Hair* hair=nullptr;ccl::Object* object=nullptr; };
+struct CurveHandle { ccl::Hair* hair=nullptr;ccl::Object* object=nullptr;bool alpha=false; };
+ccl::Shader* strandShaders[2]{};
+// Strands without an assigned material: Principled Hair (Chiang) in the per-key strand colour. The opacity
+// mix exists only in the second variant, so opaque hair pays no transparent-shadow cost.
+ccl::Shader* StrandShader(ccl::Scene& scene,bool alpha)
+{
+ auto*& shader=strandShaders[alpha?1:0];
+ if(shader)return shader;
+ auto graph=ccl::make_unique<ccl::ShaderGraph>();
+ auto* colour=graph->create_node<ccl::AttributeNode>();colour->set_attribute(ccl::ustring("cyclex_hair_color"));
+ auto* hair=graph->create_node<ccl::PrincipledHairBsdfNode>();
+ hair->set_model(ccl::NODE_PRINCIPLED_HAIR_CHIANG);hair->set_parametrization(ccl::NODE_PRINCIPLED_HAIR_REFLECTANCE);
+ graph->connect(colour->output("Color"),hair->input("Color"));
+ if(alpha) {
+  auto* clear=graph->create_node<ccl::TransparentBsdfNode>();clear->set_color(ccl::make_float3(1,1,1));
+  auto* mix=graph->create_node<ccl::MixClosureNode>();
+  graph->connect(colour->output("Alpha"),mix->input("Fac"));
+  graph->connect(clear->output("BSDF"),mix->input("Closure1"));graph->connect(hair->output("BSDF"),mix->input("Closure2"));
+  graph->connect(mix->output("Closure"),graph->output()->input("Surface"));
+ } else graph->connect(hair->output("BSDF"),graph->output()->input("Surface"));
+ shader=scene.create_node<ccl::Shader>();shader->set_graph(std::move(graph));shader->tag_update(&scene);
+ return shader;
+}
+static constexpr d::U64 kDefaultMaterial=1; // plugin MaterialId(nullptr)
 std::map<d::U64,CurveHandle> curves;
 d::U64 curveUploads=0;
 static constexpr d::U64 kCurveVariantSlot=~d::U64(0);
@@ -93,6 +116,8 @@ void Curves(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d::
   }
   if(colour){
    auto* a=colour->data_for_write<ccl::float4>();
+   h.alpha=false;
+   for(unsigned k=0;k<keys&&!h.alpha;++k)h.alpha=d::RF(extra+k*16+12)<1.f;
    for(unsigned k=0;k<keys;++k)a[k]=ccl::make_float4(d::RF(extra+k*16),d::RF(extra+k*16+4),d::RF(extra+k*16+8),d::RF(extra+k*16+12));
    colour->modified=true;
   }
@@ -105,6 +130,7 @@ void Curves(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d::
  // Image/UV materials get a per-curve variant: UvMap / unlinked Image Texture read the root UV
  // attribute. No tag projection exists for curves; missing UV is diagnosed, never substituted.
  auto* shader=clayValue&&d::R32(clayValue->data())?clay:
+  material==kDefaultMaterial&&(d::R32(p+16)&f::kAttrColor)?StrandShader(scene,h.alpha):
   (materials.at(material).hasBindings?CurveBindingShader(scene,material,id,(d::R32(p+16)&f::kAttrUv)!=0):materials.at(material).shader);
  if(created||h.hair->get_used_shaders().size()!=1||h.hair->get_used_shaders()[0]!=shader) {
   ccl::array<ccl::Node*> shaders;shaders.push_back_slow(shader);shader->tag_used(&scene);
@@ -142,7 +168,7 @@ bool ValidateCurves(const ccl::Scene& scene,const d::Model& model,std::string& e
   const d::U64 material=d::R64(Data(model,d::Curves,key.id,d::curves::Material));
   const auto* clayValue=model.Get(d::Settings,1,1);
   const auto& mat=materials.at(material);const auto variant=mat.variants.find({key.id,kCurveVariantSlot});
-  const auto* shader=clayValue&&d::R32(clayValue->data())?clay:(mat.hasBindings&&variant!=mat.variants.end()?variant->second.shader:mat.shader);
+  const auto* shader=clayValue&&d::R32(clayValue->data())?clay:material==kDefaultMaterial&&(d::R32(p+16)&d::curves::kAttrColor)?strandShaders[h.alpha?1:0]:(mat.hasBindings&&variant!=mat.variants.end()?variant->second.shader:mat.shader);
   if(h.object->get_visibility()!=(d::R32(props)?RayVisibility(d::R32(props+4)):0)||
      h.object->get_use_holdout()!=bool(d::R32(props+8))||h.object->get_pass_id()!=int(d::R32(props+12))||
      h.hair->get_used_shaders().size()!=1||h.hair->get_used_shaders()[0]!=shader){error="Native curve properties/material mismatch";return false;}
