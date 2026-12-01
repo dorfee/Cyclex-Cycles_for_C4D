@@ -15,6 +15,8 @@ struct ViewportIprState
 	const BaseDraw *view = nullptr;         // Identity only.
 	Float x0 = 0, y0 = 0, x1 = 1, y1 = 1;   // Part of the safe frame covered by the image (IPR region).
 	// Main thread only.
+	const BaseDocument *owner = nullptr;    // Document in which the mode was switched on.
+	BaseBitmap *source = nullptr, *work = nullptr;
 	ViewportFrameKey key;
 	Bool redraw = false;
 };
@@ -70,46 +72,103 @@ Bool BuildViewportIprGrid(BaseBitmap *image, Int32 width, Int32 height)
 	return true;
 }
 
-// Main thread. Both locks are only tried: a busy frame is picked up by the next call.
+// Display values as a float texture. Measured in C4D 2026.4 with ACES 1.0 SDR: the viewport shows
+// float texture values unchanged, but clips an 8-bit texture at about 208 of 255, with or without
+// HUD texture flags. Do not apply any view or inverse view transform here.
+Bool PrepareViewportIpr(const BaseBitmap& source, BaseBitmap& target)
+{
+	const Int32 width = source.GetBw(), height = source.GetBh();
+	if (width <= 0 || height <= 0)
+		return false;
+	if ((target.GetBw() != width || target.GetBh() != height || target.GetBt() != 96) &&
+			target.Init(width, height, 96) != IMAGERESULT::OK)
+		return false;
+	maxon::BaseArray<UChar> bytes;
+	maxon::BaseArray<Float32> floats;
+	iferr (bytes.Resize(Int(width) * 3))
+		return false;
+	iferr (floats.Resize(Int(width) * 3))
+		return false;
+	for (Int32 y = 0; y < height; ++y)
+	{
+		source.GetPixelCnt(0, y, width, bytes.GetFirst(), 3, COLORMODE::RGB, PIXELCNT::NONE);
+		for (Int32 i = 0; i < width * 3; ++i)
+			floats[i] = Float32(bytes[i]) / 255.0f;
+		if (!target.SetPixelCnt(0, y, width, reinterpret_cast<UChar *>(floats.GetFirst()), 12, COLORMODE::RGBf, PIXELCNT::NONE))
+			return false;
+	}
+	return true;
+}
+
+// Main thread. Bitmaps are prepared outside the Draw lock and swapped in. Locks are only tried:
+// a busy frame is picked up by the next call.
 void PullViewportIpr(const BaseDocument *document, const BaseDraw *renderView)
 {
 	ViewportIprState& state = g_viewportIpr;
-	if (!state.enabled || !state.lock.TryLock())
+	if (!state.enabled || !document || document != state.owner)
 		return;
-	finally { state.lock.Unlock(); };
-	if (!state.image)
-		state.image = BaseBitmap::Alloc();
-	if (!state.image)
+	if (!state.source)
+		state.source = BaseBitmap::Alloc();
+	if (!state.work)
+		state.work = BaseBitmap::Alloc();
+	if (!state.source || !state.work)
 		return;
 	ViewportFrameKey next;
+	const BaseDocument *frameDocument = state.document;
+	const BaseDraw *frameView = state.view;
+	Float x0 = 0, y0 = 0, x1 = 1, y1 = 1;
 	const PreviewDialog::ViewportCopy result = g_dialog ?
-		g_dialog->CopyForViewport(state.key, next, *state.image, state.document, state.view,
-			state.x0, state.y0, state.x1, state.y1) : PreviewDialog::ViewportCopy::Empty;
+		g_dialog->CopyForViewport(state.key, next, *state.source, frameDocument, frameView, x0, y0, x1, y1) :
+		PreviewDialog::ViewportCopy::Empty;
 	if (result == PreviewDialog::ViewportCopy::Busy || result == PreviewDialog::ViewportCopy::Same)
 		return;
-	if (result == PreviewDialog::ViewportCopy::Copied)
+	Bool grid = false;
+	// A frame of another document counts as no image.
+	if (result == PreviewDialog::ViewportCopy::Empty || frameDocument != document)
 	{
-		state.key = next;
-		state.grid = false;
-		state.redraw = true;
-		return;
+		// The grid follows the Render View and its size.
+		Int32 left, top, width, height;
+		if (!renderView || !ViewportIprFrame(renderView, left, top, width, height))
+			return;
+		if (state.grid && state.view == renderView && state.image &&
+				state.image->GetBw() == width && state.image->GetBh() == height)
+			return;
+		if (!BuildViewportIprGrid(state.source, width, height))
+			return;
+		grid = true;
+		next = ViewportFrameKey();
+		frameDocument = document;
+		frameView = renderView;
+		x0 = y0 = 0;
+		x1 = y1 = 1;
 	}
-	// No IPR image: the grid follows the Render View and its size.
-	Int32 left, top, width, height;
-	if (!document || !renderView || !ViewportIprFrame(renderView, left, top, width, height))
+	if (!PrepareViewportIpr(*state.source, *state.work) || !state.lock.TryLock())
 		return;
-	if (state.grid && state.document == document && state.view == renderView &&
-			state.image->GetBw() == width && state.image->GetBh() == height)
-		return;
-	state.key = ViewportFrameKey();
-	state.document = document;
-	state.view = renderView;
-	state.x0 = state.y0 = 0;
-	state.x1 = state.y1 = 1;
-	state.grid = BuildViewportIprGrid(state.image, width, height);
-	if (!state.grid)
-		state.image->FlushAll();
+	BaseBitmap *previous = state.image;
+	state.image = state.work;
+	state.work = previous;
+	state.grid = grid;
+	state.key = next;
+	state.document = frameDocument;
+	state.view = frameView;
+	state.x0 = x0; state.y0 = y0; state.x1 = x1; state.y1 = y1;
+	state.lock.Unlock();
 	state.redraw = true;
+}
+
+// Main thread. A null document switches the mode off.
+void SetViewportIpr(const BaseDocument *owner)
+{
+	ViewportIprState& state = g_viewportIpr;
+	state.lock.Lock();
+	state.enabled = owner != nullptr;
+	state.owner = owner;
+	state.grid = state.redraw = false;
+	state.key = ViewportFrameKey();
+	state.document = nullptr;
+	state.view = nullptr;
+	state.lock.Unlock();
+	EventAdd(); // Redraws the views, updates the check mark and makes the pump query GetTimer again.
 }
 
 void DrawViewportIpr(BaseDocument *document, BaseDraw *view, SCENEHOOKDRAW flags)
@@ -135,9 +194,7 @@ void DrawViewportIpr(BaseDocument *document, BaseDraw *view, SCENEHOOKDRAW flags
 	const Vector colors[4] = { Vector(1), Vector(1), Vector(1), Vector(1) };
 	const Vector normals[4] = { Vector(0, 0, 1), Vector(0, 0, 1), Vector(0, 0, 1), Vector(0, 0, 1) };
 	const Vector uvs[4] = { Vector(0, 0, 0), Vector(1, 0, 0), Vector(1, 1, 0), Vector(0, 1, 0) };
-	// The bitmap is already display-referred, as HUD images are.
-	DRAW_TEXTUREFLAGS texture = view->GetPreferredHUDTextureFlags() & ~DRAW_TEXTUREFLAGS::INTERPOLATION_MASK;
-	texture |= DRAW_TEXTUREFLAGS::TEMPORARY |
+	const DRAW_TEXTUREFLAGS texture = DRAW_TEXTUREFLAGS::TEMPORARY | DRAW_TEXTUREFLAGS::ALLOW_FLOATINGPOINT |
 		(exact ? DRAW_TEXTUREFLAGS::INTERPOLATION_NEAREST : DRAW_TEXTUREFLAGS::INTERPOLATION_LINEAR);
 	const GeData useZ = view->GetDrawParam(DRAW_PARAMETER_USE_Z);
 	finally
@@ -157,10 +214,16 @@ class ViewportIprPump final : public MessageData
 	Int32 GetTimer() override { return g_viewportIpr.enabled ? 40 : 0; }
 	Bool CoreMessage(Int32 id, const BaseContainer&) override
 	{
-		if (id != MSG_TIMER || !g_viewportIpr.enabled || !GeIsMainThreadAndNoDrawThread())
+		if (!g_viewportIpr.enabled || !GeIsMainThreadAndNoDrawThread())
 			return true;
 		BaseDocument *document = GetActiveDocument();
-		if (!document)
+		// Switching, closing or opening a document switches the mode off.
+		if (!document || document != g_viewportIpr.owner)
+		{
+			SetViewportIpr(nullptr);
+			return true;
+		}
+		if (id != MSG_TIMER)
 			return true;
 		PullViewportIpr(document, document->GetRenderBaseDraw());
 		if (!g_viewportIpr.redraw)
@@ -182,14 +245,7 @@ class ViewportIprCommand final : public CommandData
 	}
 	Bool Execute(BaseDocument *, GeDialog *) override
 	{
-		g_viewportIpr.lock.Lock();
-		g_viewportIpr.enabled = !g_viewportIpr.enabled;
-		g_viewportIpr.grid = false;
-		g_viewportIpr.key = ViewportFrameKey();
-		g_viewportIpr.document = nullptr;
-		g_viewportIpr.view = nullptr;
-		g_viewportIpr.lock.Unlock();
-		EventAdd(); // Redraws the views, updates the check mark and makes the pump query GetTimer again.
+		SetViewportIpr(g_viewportIpr.enabled ? nullptr : GetActiveDocument());
 		return true;
 	}
 };
@@ -212,6 +268,9 @@ void ShutdownViewportIpr()
 	g_viewportIpr.enabled = false;
 	g_viewportIpr.document = nullptr;
 	g_viewportIpr.view = nullptr;
+	g_viewportIpr.owner = nullptr;
 	BaseBitmap::Free(g_viewportIpr.image);
+	BaseBitmap::Free(g_viewportIpr.source);
+	BaseBitmap::Free(g_viewportIpr.work);
 	g_viewportIpr.lock.Unlock();
 }

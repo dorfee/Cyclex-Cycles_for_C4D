@@ -84,7 +84,7 @@ Hair + Curves, V2 объёмы (Volume Builder/Fog → VDB, Volume-only вари
 | SP2 | Разделить Mesh (prototype) и Instance | Instance/Cloner/Multi-Instance: один upload geometry, matrix-only без resend vertices, удаление/Undo/negative scale; основа G1 |
 | SP3 | Сверка с worker по манифесту | После reconnect/нового epoch worker сообщает (id, hash); досылается только недостающее, нет stale ACK и смешивания эпох |
 | SP4 | Политики live-обновления по категориям | Off/After Edit/On для Transforms/Camera/Lights/Materials/Geometry/Instances/Settings в IPR settings; After Edit не теряет правки до ACK |
-| VP1 | Спроектировать IPR прямо во вьюпорте C4D (после SP0 Q5) | Выбран механизм вывода кадра в editor view из публичного SDK (SceneHook/Draw, DrawTexture или иной), камера/размер/DPI вьюпорта, linear вход, HUD-статусы, Start/Pause; Draw не читает сцену (ADR 0011), один worker с RenderView; решение и риски записаны до реализации. Source 2026-12-01: прототип Cyclex IPR (Viewport), не собран — см. STATE |
+| VP1 | Спроектировать IPR прямо во вьюпорте C4D (после SP0 Q5) | Выбран механизм вывода кадра в editor view из публичного SDK (SceneHook/Draw, DrawTexture или иной), камера/размер/DPI вьюпорта, linear вход, HUD-статусы, Start/Pause; Draw не читает сцену (ADR 0011), один worker с RenderView; решение и риски записаны до реализации. Source 2026-12-01: прототип Cyclex IPR (Viewport), цвет и геометрия сетки PASS (124946-107), кадр IPR не проверен — см. STATE |
 | SP-gate | Решить go/no-go | D2 не хуже baseline, меньше пересылки geometry, код IncrementalScene не усложнился; иначе ветка закрывается без слияния |
 
 ## P2–P3 — расширение Blender/Cycles (исходники / будущий объём)
