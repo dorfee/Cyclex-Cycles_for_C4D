@@ -19,11 +19,14 @@ Bool RegisterEditorProbe();
 void ShutdownPreview();
 #if defined(_WIN32)
 Bool RegisterPreview() {
- return cinecycles_legacy::RegisterPreview() && cinecycles_test::RegisterPreview();
+ if(!cinecycles_legacy::RegisterPreview() || !cinecycles_test::RegisterPreview())return false;
+ // Optional prototype: its failure must not remove the renderer.
+ if(!cinecycles_legacy::RegisterViewportIpr())GePrint("Cyclex: IPR (Viewport) is unavailable."_s);
+ return true;
 }
 Bool RegisterEditorProbe() { return cinecycles_legacy::RegisterEditorProbe(); }
 void ShutdownPreview() {
- cinecycles_legacy::ShutdownPreview();cinecycles_test::ShutdownPreview();
+ cinecycles_legacy::ShutdownViewportIpr();cinecycles_legacy::ShutdownPreview();cinecycles_test::ShutdownPreview();
 }
 #else
 // macOS ships Cycles IPR (test); legacy Cyclex IPR is not built (B2 decision).

@@ -53,3 +53,6 @@ inline constexpr cinema::Int32 kCyclexVolumeScatterMaterialCommandId=1987654371;
 inline constexpr cinema::Int32 kCyclexVolumeAbsorptionMaterialCommandId=1987654372;
 inline constexpr cinema::Int32 kCyclexPrincipledHairMaterialCommandId=1987654373;
 inline constexpr cinema::Int32 kCyclexHairBsdfMaterialCommandId=1987654374;
+// VP1 prototype: IPR image inside the editor view (toggle and its message pump).
+inline constexpr cinema::Int32 kCyclexViewportIprCommandId=1987654375;
+inline constexpr cinema::Int32 kCyclexViewportIprEventId=1987654376;

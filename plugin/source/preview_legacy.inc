@@ -1300,6 +1300,19 @@ public:
 	}
 };
 
+// Identity of the image last copied for the editor view (viewport_ipr.inc).
+struct ViewportFrameKey
+{
+	UInt64 epoch = 0, sequence = 0, presentation = 0;
+	const void *frame = nullptr;
+	Bool valid = false;
+	Bool operator==(const ViewportFrameKey& other) const
+	{
+		return valid == other.valid && epoch == other.epoch && sequence == other.sequence &&
+			presentation == other.presentation && frame == other.frame;
+	}
+};
+
 class PreviewDialog final : public GeDialog
 {
 	PreviewArea _area;
@@ -3131,6 +3144,27 @@ class PreviewDialog final : public GeDialog
 	Int32 _deviceChoice = cinema::Int32(cinecycles::backend::kDefault);
 
 public:
+ enum class ViewportCopy { Empty, Busy, Same, Copied };
+ // Main thread. Copies the finished image only; no scene access and no waiting.
+ ViewportCopy CopyForViewport(const ViewportFrameKey& last,ViewportFrameKey& next,BaseBitmap& target,
+  const BaseDocument*& document,const BaseDraw*& view,Float& x0,Float& y0,Float& x1,Float& y1) {
+  if(!_area.bitmapLock.TryLockShared())return ViewportCopy::Busy;
+  finally {_area.bitmapLock.UnlockShared();};
+  if(!_sourceDocument || !_cameraView || !_area.bitmap || _area.bitmap->GetBw()<=0 || _area.bitmap->GetBh()<=0)
+   return ViewportCopy::Empty;
+  next.epoch=_area.bitmapEpoch;next.sequence=_area.bitmapSequence;next.presentation=_area.bitmapPresentation;
+  next.frame=_area.frame?static_cast<const void*>(&*_area.frame):nullptr;next.valid=true;
+  if(next==last && document==_sourceDocument && view==_cameraView)return ViewportCopy::Same;
+  if(!_area.bitmap->CopyTo(&target))return ViewportCopy::Empty;
+  document=_sourceDocument;view=_cameraView;
+  x0=y0=0;x1=y1=1;
+  // A Final frame (no IPR frame object) is always full size.
+  if(_area.frame && _regionSession.active && _width>0 && _height>0) {
+   x0=Float(_regionSession.x0)/_width;x1=Float(_regionSession.x1)/_width;
+   y0=Float(_regionSession.y0)/_height;y1=Float(_regionSession.y1)/_height;
+  }
+  return ViewportCopy::Copied;
+ }
  Bool BackendBusy() const {return _pending || _capturing || bool(_thread);}
  Bool StopForFinal(){if(_pending){Command(kStop,BaseContainer());DrainCompletion();}return !_pending&&!_capturing&&!_thread;}
  // Controls edit the stored IPR-only values (raw profile), never the effective
@@ -3976,6 +4010,7 @@ ShutdownPreview()
 namespace cinecycles_legacy {
 // Cyclex IPR now runs the RenderView code with the native Attribute Manager panel trial.
 // The editor probe keeps the viewport trace of this window and of the test RenderView alive.
+#include "viewport_ipr.inc"
 class PreviewEditorProbe final : public SceneHookData
 {
 public:
@@ -3989,7 +4024,9 @@ public:
 		else
 			Trace(kTraceViewDraw, view, selected);
 		TraceRenderViewTestViewport(document,view,selected,main);
-		return SceneHookData::Draw(node, document, view, helper, thread, flags);
+		const Bool result = SceneHookData::Draw(node, document, view, helper, thread, flags);
+		DrawViewportIpr(document, view, flags);
+		return result;
 	}
 };
 Bool RegisterEditorProbe();

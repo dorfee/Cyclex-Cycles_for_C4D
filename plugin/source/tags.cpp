@@ -519,6 +519,10 @@ BuildMenus()
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
         menu.InsData(MENURESOURCE_COMMAND,
             String("PLUGIN_CMD_")+String::IntToString(kCinecyclesRenderViewTestCommandId));
+#if defined(_WIN32)
+        menu.InsData(MENURESOURCE_COMMAND,
+            String("PLUGIN_CMD_")+String::IntToString(kCyclexViewportIprCommandId));
+#endif
 		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesFeedbackCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, TagMenu("Tags"_s));
 		BaseContainer materials;
@@ -546,6 +550,9 @@ BuildMenus()
     }
     EnsureConverterCommand(*main,kCinecyclesStatusCommandId);
     EnsureConverterCommand(*main,kCinecyclesRenderViewTestCommandId);
+#if defined(_WIN32)
+    EnsureConverterCommand(*main,kCyclexViewportIprCommandId);
+#endif
 	EnsureConverterCommand(*main,kCinecyclesRenderCommandId);
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
 	EnsureConverterCommand(*main);
