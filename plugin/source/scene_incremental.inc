@@ -31,6 +31,9 @@ struct IncrementalScene
 		Matrix matrix;
 		Bool initialized = false;
 		Bool renderable = false, transformUnavailable = false;
+		UInt64 arrayHash = 0; // Object field 11 last queued, 0 = none.
+		UInt64 chainStamp = 0;
+		UInt64 contentKey = 0; // Pointer-free identity of the mesh, tags and material; 0 = not shareable.
 		Bool objectPublished = false; // objectState holds the Object fields last queued for this surface.
 		UChar objectState[44]{};
 		maxon::BaseArray<UInt64> bindings;
@@ -84,6 +87,9 @@ struct IncrementalScene
 		maxon::BaseArray<Surface> surfaces;
 		maxon::HashMap<String, Int> surfaceLookup; // Surface path -> index in surfaces.
 		UInt64 largeStamp = 0, dataCostUs = 0; // Large generated roots: last visited state and cost of a full visit.
+		maxon::HashMap<UInt64, Int> contentOwners; // contentKey -> surface index of the mesh owner (IPR only).
+		Int placed = 0; // Array placements published by the last visit.
+		Bool perPlacement = false; // Sticky: bindings depend on the placement, so arrays cannot be used.
 		Int surfaceCursor = 0; // Traversal order is stable: the next visit usually wants the next surface.
 		maxon::BaseArray<GeneratedLight> generatedLights;
 		maxon::HashMap<String, Int> lightLookup;
@@ -911,6 +917,118 @@ struct IncrementalScene
 		updates.Reset();
 		return true;
 	}
+	// Fast local hash (never sent): eight bytes per step. The wire topology hash stays delta::Hash.
+	static UInt64 FoldHash(const void *data, Int size, UInt64 h = 14695981039346656037ull)
+	{
+		const UChar *p = static_cast<const UChar *>(data);
+		for (; size >= 8; size -= 8, p += 8)
+		{
+			UInt64 word;
+			memcpy(&word, p, 8);
+			h = (h ^ word) * 0x9E3779B97F4A7C15ull;
+			h ^= h >> 32;
+		}
+		for (; size > 0; --size, ++p)
+			h = (h ^ UInt64(*p)) * 1099511628211ull;
+		return h;
+	}
+	static UInt64 FoldSelection(const BaseSelect *selection, UInt64 h)
+	{
+		const Int32 segments = selection ? selection->GetSegments() : 0;
+		for (Int32 i = 0; i < segments; ++i)
+		{
+			Int32 range[2] = { 0, 0 };
+			selection->GetRange(i, LIMIT<Int32>::MAX, &range[0], &range[1]);
+			h = FoldHash(range, sizeof(range), h);
+		}
+		return FoldHash(&segments, sizeof(segments), h);
+	}
+	static Bool ContentTag(const BaseTag *tag)
+	{
+		return tag->IsInstanceOf(Ttexture) || tag->IsInstanceOf(Tuvw) || tag->IsInstanceOf(Tphong) || tag->IsInstanceOf(Tnormal) ||
+			tag->IsInstanceOf(Tvertexmap) || tag->IsInstanceOf(Tvertexcolor) || tag->IsInstanceOf(Tpolygonselection) ||
+			tag->IsInstanceOf(Tcompositing) || tag->GetType() == kCinecyclesObjectTagId;
+	}
+	static UInt64 FoldContainer(const BaseContainer& data, UInt64 h)
+	{
+		BrowseContainer browse(const_cast<BaseContainer *>(&data)); // Read only; the SDK takes a non-const pointer.
+		Int32 id = 0;
+		GeData *value = nullptr;
+		while (browse.GetNext(&id, &value))
+		{
+			const Int32 type = value->GetType();
+			h = FoldHash(&id, sizeof(id), FoldHash(&type, sizeof(type), h));
+			if (type == DA_LONG) { const Int32 v = value->GetInt32(); h = FoldHash(&v, sizeof(v), h); }
+			else if (type == DA_LLONG) { const Int64 v = value->GetInt64(); h = FoldHash(&v, sizeof(v), h); }
+			else if (type == DA_REAL) { const Float v = value->GetFloat(); h = FoldHash(&v, sizeof(v), h); }
+			else if (type == DA_VECTOR) { const Vector v = value->GetVector(); h = FoldHash(&v, sizeof(v), h); }
+			else if (type == DA_STRING) { const UInt64 v = UInt64(value->GetString().GetHashCode()); h = FoldHash(&v, sizeof(v), h); }
+		}
+		return h;
+	}
+	// Cheap stamp of the same tags, to keep a computed content key.
+	static UInt64 ChainStamp(PolygonObject *mesh)
+	{
+		UInt64 h = 14695981039346656037ull;
+		for (BaseObject *parent = mesh; parent; parent = AssignmentParent(parent))
+			for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
+				if (ContentTag(tag))
+				{
+					const UInt64 fields[3] = { reinterpret_cast<UInt64>(tag), UInt64(tag->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::SELECT)),
+						UInt64(tag->GetName().GetHashCode()) };
+					h = FoldHash(fields, sizeof(fields), h);
+				}
+		return h;
+	}
+	// Everything that decides the published Mesh fields, by value. Clones of a Cloner in Instance mode are
+	// separate polygon objects with copied tags: equal keys mean that one uploaded mesh serves them all.
+	static UInt64 MeshContentKey(PolygonObject *mesh, BaseMaterial *inherited)
+	{
+		const Int points = mesh->GetPointCount(), faces = mesh->GetPolygonCount();
+		const Vector *pointData = mesh->GetPointR();
+		const CPolygon *polygonData = mesh->GetPolygonR();
+		if (!points || !faces || !pointData || !polygonData) return 0;
+		const UInt64 head[3] = { UInt64(points), UInt64(faces), reinterpret_cast<UInt64>(inherited) };
+		UInt64 h = FoldHash(head, sizeof(head));
+		h = FoldHash(pointData, points * Int(sizeof(Vector)), h);
+		h = FoldHash(polygonData, faces * Int(sizeof(CPolygon)), h);
+		h = FoldSelection(mesh->GetPhongBreak(), h);
+		for (BaseObject *parent = mesh; parent; parent = AssignmentParent(parent))
+		{
+			const UInt64 step = 0x7061726E74ull;
+			h = FoldHash(&step, sizeof(step), h);
+			for (BaseTag *tag = parent->GetFirstTag(); tag; tag = tag->GetNext())
+			{
+				if (!ContentTag(tag)) continue;
+				const UInt64 fields[2] = { UInt64(tag->GetType()), UInt64(tag->GetName().GetHashCode()) };
+				h = FoldHash(fields, sizeof(fields), h);
+				h = FoldContainer(tag->GetDataInstanceRef(), h);
+				if (tag->IsInstanceOf(Ttexture))
+				{
+					auto *texture = static_cast<TextureTag *>(tag);
+					const UInt64 material = reinterpret_cast<UInt64>(texture->GetMaterial());
+					const Matrix local = texture->GetMl();
+					h = FoldHash(&material, sizeof(material), FoldHash(&local, sizeof(local), h));
+				}
+				else if (tag->IsInstanceOf(Tpolygonselection))
+					h = FoldSelection(static_cast<SelectionTag *>(tag)->GetBaseSelect(), h);
+				else if (tag->IsInstanceOf(Tuvw) || tag->IsInstanceOf(Tnormal) || tag->IsInstanceOf(Tvertexmap) || tag->IsInstanceOf(Tvertexcolor))
+				{
+					auto *variable = static_cast<VariableTag *>(tag);
+					const void *raw = variable->GetLowlevelDataAddressR();
+					const Int size = Int(variable->GetDataCount()) * Int(variable->GetDataSize());
+					if (size && !raw) return 0;
+					h = FoldHash(raw, size, FoldHash(&size, sizeof(size), h));
+					if (tag->IsInstanceOf(Tvertexcolor))
+					{
+						const UInt64 domain = static_cast<VertexColorTag *>(tag)->IsPerPointColor() ? 1 : 2;
+						h = FoldHash(&domain, sizeof(domain), h);
+					}
+				}
+			}
+		}
+		return h ? h : 1;
+	}
 	// Content hash of everything Geometry()/Exporter.Do reads from a polygon object:
 	// points, polygons, every tag in the assignment chain (including UV/texture/selection
 	// tags, because material slots per face depend on them) and the inherited material.
@@ -926,8 +1044,8 @@ struct IncrementalScene
 		UInt64 h = 14695981039346656037ull;
 		h = delta::Hash(reinterpret_cast<const unsigned char *>(&points), sizeof(points), h);
 		h = delta::Hash(reinterpret_cast<const unsigned char *>(&faces), sizeof(faces), h);
-		if (points) h = delta::Hash(reinterpret_cast<const unsigned char *>(pointData), unsigned(pointBytes), h);
-		if (faces) h = delta::Hash(reinterpret_cast<const unsigned char *>(polygonData), unsigned(polygonBytes), h);
+		if (points) h = FoldHash(pointData, Int(pointBytes), h);
+		if (faces) h = FoldHash(polygonData, Int(polygonBytes), h);
 		const UInt64 material = reinterpret_cast<UInt64>(inherited);
 		h = delta::Hash(reinterpret_cast<const unsigned char *>(&material), sizeof(material), h);
 		const BaseSelect *breaks = mesh->GetPhongBreak();
@@ -1650,8 +1768,11 @@ struct IncrementalScene
 			if (tag) { axis = tag->GetMl(); scale = tag->GetScale(); }
 			if (owner && owner != mesh)
 			{
-				if (b.native) surface.worldDependent = true; // G1: per-placement axes, never shared
+				// G1: a projection axis outside the mesh differs per placement, so it is never shared. UVW does not use it.
+				if (projection != TEXTURETAG_PROJECTION_UVW) surface.worldDependent = true;
 				if (b.native) { if (world != owner->GetMg()) relative = ~world * owner->GetMg(); }
+				// A tag inside a cache (nested generator): its owner was visited on the way down to this mesh.
+				else if (const Matrix *axisWorld = cacheWorld.FindValue(owner)) relative = ~world * *axisWorld;
 				else if (projection != TEXTURETAG_PROJECTION_UVW) flags |= delta::binding::UnresolvedAxis;
 			}
             const Bool wasProjected = b.projectionActive;
@@ -1816,10 +1937,9 @@ struct IncrementalScene
 		ClearMem(data, bytes.GetCount());
 		Put32(data, UInt32(points));
 		Put32(data + 4, UInt32(faces));
-		for (Int i = 0; i < points; ++i)
-			PutVector(data + 16 + i * 12, exporter.points[i]);
 		const Int indices = 16 + points * 12, shading = indices + faces * 12;
-		for (Int i = 0; i < faces; ++i)
+		const auto packPoint = [&](Int i) { PutVector(data + 16 + i * 12, exporter.points[i]); };
+		const auto packFace = [&](Int i)
 		{
 			const Triangle& tri = exporter.triangles[i];
 			UChar *record = data + indices + i * 12;
@@ -1831,10 +1951,20 @@ struct IncrementalScene
 			Put32(record + 8, exporter.shading[i].smooth ? 1 : 0);
 			for (Int32 j = 0; j < 3; ++j)
 				PutVector(record + 12 + j * 12, exporter.shading[i].normals[j]);
-		}
+		};
+		// Blocks, not single elements: one job call per element would cost more than the copy.
+		constexpr Int kBlock = 8192;
+		maxon::ParallelFor::Dynamic(Int(0), (points + kBlock - 1) / kBlock, [&](Int block)
+		{
+			for (Int i = block * kBlock; i < Min(points, (block + 1) * kBlock); ++i) packPoint(i);
+		});
+		maxon::ParallelFor::Dynamic(Int(0), (faces + kBlock - 1) / kBlock, [&](Int block)
+		{
+			for (Int i = block * kBlock; i < Min(faces, (block + 1) * kBlock); ++i) packFace(i);
+		});
 		delta::W64(data + 8, delta::Hash(data + indices, unsigned(faces * 12), delta::Hash(data, 8)));
 		Add({ surface.id, delta::Mesh, 1 }, data, bytes.GetCount()) iferr_return;
-        surface.geometryHash = delta::Hash(data, unsigned(bytes.GetCount()));
+        surface.geometryHash = FoldHash(data, bytes.GetCount());
 		const UInt64 topology = delta::R64(data + 8);
 		if (surface.initialized && surface.topology != topology) ++stats.topologyChanges;
 		surface.topology = topology;
@@ -2121,6 +2251,7 @@ struct IncrementalScene
 				root.lastChange = GetTickCount64();
 			}
 			MotionBindings(*surface, mesh, matrix) iferr_return;
+			RecordPlacement(root, *surface, matrix) iferr_return;
 			return maxon::OK;
 		}
 		// Final render only: a surface hidden for every ray (editor/render visibility, layer, Cyclex Exclusion;
@@ -2172,6 +2303,24 @@ struct IncrementalScene
 					candidate.dirty == dirty && candidate.cacheDirty == cacheDirty && candidate.tags == tagStamp)
 				owner = &candidate;
 		}
+		UInt64 content = 0, chain = 0;
+		if (!owner && !prototypeValid && !offline && !referenceOnly && mesh->GetPointCount() >= 32 && path.GetLength() > 1 && path[0] == 'c')
+		{
+			chain = ChainStamp(mesh);
+			const Bool same = surface->initialized && surface->contentKey && chain == surface->chainStamp && mesh == surface->identity &&
+				dirty == surface->dirty && cacheDirty == surface->cacheDirty && tagStamp == surface->tags &&
+				surface->inheritedMaterial == inheritance.material &&
+				mesh->GetPointCount() == surface->points && mesh->GetPolygonCount() == surface->faces;
+			content = same ? surface->contentKey : MeshContentKey(mesh, inheritance.material);
+			if (const Int *known = content ? root.contentOwners.FindValue(content) : nullptr)
+				if (*known < self) // Already visited in this pass, so its key is current.
+				{
+					Surface& candidate = root.surfaces[*known];
+					if (candidate.contentKey == content && candidate.initialized && candidate.renderable && candidate.source == 0 &&
+							!candidate.worldDependent && candidate.points == mesh->GetPointCount() && candidate.faces == mesh->GetPolygonCount())
+						owner = &candidate;
+				}
+		}
 		if (owner)
 		{
 			if (surface->source != owner->id) root.lastChange = GetTickCount64();
@@ -2210,12 +2359,19 @@ struct IncrementalScene
 				SubdivisionField(*surface, mesh) iferr_return;
 				BindingFields(*surface, mesh, matrix, inheritance) iferr_return;
 			}
+			if (content)
+			{
+				if (Int *entry = root.contentOwners.FindValue(content)) *entry = self;
+				else { root.contentOwners.Insert(content, self) iferr_return; }
+			}
 			if (!prototypeValid)
 			{
 				if (Int *entry = root.prototypes.FindValue(mesh)) *entry = self;
 				else { root.prototypes.Insert(mesh, self) iferr_return; }
 			}
 		}
+		surface->contentKey = content;
+		surface->chainStamp = chain;
 		surface->inheritedMaterial = inheritance.material;
 		if (!surface->initialized || matrix != surface->matrix)
 			{ MatrixField(surface->id, matrix) iferr_return; }
@@ -2260,12 +2416,135 @@ struct IncrementalScene
 		surface->faces = mesh->GetPolygonCount();
 		surface->matrix = matrix;
 		surface->initialized = true;
+		if (surface->renderable) { RecordPlacement(root, *surface, matrix) iferr_return; }
 		return maxon::OK;
 	}
 	#include "scene_generated_lights.inc"
 	// G1: Instance / Multi-Instance geometry (also render-instance Cloner/Matrix caches). The reference
 	// root is placed at the instance matrix; repeated polygons share Mesh fields in SurfaceNode.
 	static constexpr Int kMaxRootSurfaces = 262144;
+	// IPR: a Multi-Instance reads its reference once and sends the other placements as one matrix array per
+	// surface. SurfaceNode records each accepted surface while recordDepth is set; nested instances multiply.
+	struct Placement
+	{
+		Int surface = 0;
+		Matrix world;
+	};
+	maxon::BaseArray<Placement> placements;
+	Int recordDepth = 0;
+	maxon::HashMap<const BaseObject *, Matrix> cacheWorld; // Evaluated owners of texture tags in the visited root.
+	maxon::Result<void> RecordPlacement(Root& root, const Surface& surface, const Matrix& world)
+	{
+		iferr_scope;
+		if (recordDepth <= 0) return maxon::OK;
+		Placement& item = placements.Append() iferr_return;
+		item.surface = Int(&surface - root.surfaces.GetFirst());
+		item.world = world;
+		return maxon::OK;
+	}
+	maxon::Result<void> FlushPlacements(Root& root, Int start)
+	{
+		iferr_scope;
+		Int placed = 0;
+		maxon::HashMap<Int, Int> slots;
+		maxon::BaseArray<Bytes> arrays;
+		maxon::BaseArray<Int> owners;
+		for (Int i = start; i < placements.GetCount(); ++i)
+		{
+			const Placement& item = placements[i];
+			const Int *slot = slots.FindValue(item.surface);
+			if (!slot)
+			{
+				// The first placement is the surface's own Object matrix.
+				slots.Insert(item.surface, arrays.GetCount()) iferr_return;
+				owners.Append(item.surface) iferr_return;
+				Bytes& head = arrays.Append() iferr_return;
+				head.Resize(8) iferr_return;
+				continue;
+			}
+			Bytes& bytes = arrays[*slot];
+			UChar matrix[48];
+			PutMatrix(matrix, item.world);
+			// A hidden clone can have a zero scale: it is simply not placed.
+			if (!delta::ValidScalar({ 1, delta::Object, 1 }, matrix, sizeof(matrix))) continue;
+			const Int at = bytes.GetCount();
+			bytes.Resize(at + 48) iferr_return;
+			CopyMem(matrix, bytes.GetFirst() + at, 48);
+			++placed;
+		}
+		root.placed = Max(root.placed, placed);
+		for (Int i = 0; i < arrays.GetCount(); ++i)
+		{
+			Bytes& bytes = arrays[i];
+			Surface& surface = root.surfaces[owners[i]];
+			const UInt32 count = UInt32((bytes.GetCount() - 8) / 48);
+			Put32(bytes.GetFirst(), delta::kArrayVersion);
+			Put32(bytes.GetFirst() + 4, count);
+			const UInt64 hash = FoldHash(bytes.GetFirst(), bytes.GetCount()) | 1;
+			if (hash == surface.arrayHash || (!count && !surface.arrayHash)) continue;
+			Add({ surface.id, delta::Object, delta::kArrayField }, bytes.GetFirst(), bytes.GetCount()) iferr_return;
+			surface.arrayHash = hash;
+			root.lastChange = GetTickCount64();
+		}
+		return maxon::OK;
+	}
+	maxon::Result<void> MultiInstance(Root& root, BaseObject *source, InstanceObject *instance, const Matrix& placement, const Matrix& sourceLocal,
+		const String& path, const Inherited& inheritance, UInt64& signature, Bool forceGeometry, Bool layoutOnly)
+	{
+		iferr_scope;
+		const UInt count = instance->GetInstanceCount();
+		if (!count) return maxon::OK;
+		const auto world = [&](UInt i) { return placement * instance->GetInstanceMatrix(i) * sourceLocal; };
+		UInt base = 0;
+		for (UInt i = 0; i < count; ++i)
+		{
+			UChar bytes[48];
+			PutMatrix(bytes, world(i));
+			if (delta::ValidScalar({ 1, delta::Object, 1 }, bytes, sizeof(bytes))) { base = i; break; }
+		}
+		const Matrix first = world(base);
+		const Bool outer = recordDepth == 0;
+		if (outer && !layoutOnly) placements.Flush();
+		const Int start = placements.GetCount();
+		{
+			++recordDepth;
+			finally { --recordDepth; };
+			CacheTree(root, source, first, path + String("/instance/0"), inheritance, signature, forceGeometry, layoutOnly, true) iferr_return;
+		}
+		if (layoutOnly) return maxon::OK;
+		const Int end = placements.GetCount();
+		if (end == start) return maxon::OK;
+		for (Int k = start; k < end; ++k)
+			if (root.surfaces[placements[k].surface].worldDependent)
+			{
+				// Found by the first visit; the next one sees another layout and reads every placement on its own.
+				root.perPlacement = true;
+				root.signature = 0;
+				QueueRecent(root, GetTickCount64()) iferr_return;
+				return maxon::OK;
+			}
+		if (UInt64(end - start) * UInt64(count) + UInt64(start) > UInt64(delta::kMaxArray))
+			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, String("Multi-Instance '") + instance->GetName() +
+				String("' exceeds 1000000 placed meshes."));
+		const Matrix inverse = ~first;
+		placements.EnsureCapacity(start + (end - start) * Int(count)) iferr_return;
+		for (UInt i = 0; i < count; ++i)
+		{
+			if (i == base) continue;
+			const Matrix relative = world(i) * inverse;
+			for (Int k = start; k < end; ++k)
+			{
+				const Placement source0 = placements[k];
+				Placement& item = placements.Append() iferr_return;
+				item.surface = source0.surface;
+				item.world = relative * source0.world;
+			}
+			if (loading) ++loadMeshes;
+			if (!(i & 1023)) { LoadTick() iferr_return; }
+		}
+		if (outer) { FlushPlacements(root, start) iferr_return; }
+		return maxon::OK;
+	}
 	maxon::Result<void> InstanceGeometry(Root& root, InstanceObject *instance, const Matrix& world, const String& path,
 		const Inherited& inheritance, UInt64& signature, Bool forceGeometry, Bool layoutOnly)
 	{
@@ -2281,6 +2560,8 @@ struct IncrementalScene
 		{
 			// GetInstanceMatrix is global; delta adapts a reference reached through another instance.
 			const Matrix placement = world * ~instance->GetMg();
+			if (!offline && !root.perPlacement)
+				return MultiInstance(root, source, instance, placement, sourceLocal, path, inheritance, signature, forceGeometry, layoutOnly);
 			const UInt count = instance->GetInstanceCount();
 			if (Int(count) + root.surfaces.GetCount() > kMaxRootSurfaces)
 				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, String("Multi-Instance '") + instance->GetName() +
@@ -2315,6 +2596,12 @@ struct IncrementalScene
 			current.excluded = current.layerExcluded || current.objectProperties.excluded;
 			const String path = prefix + String("/") + String::IntToString(index);
 			const Matrix world = parent * object->GetMl();
+			if (!layoutOnly && !motionOnly && object->GetTag(Ttexture))
+			{
+				// The last visit is the one on the current path, also below instances.
+				if (Matrix *known = cacheWorld.FindValue(object)) *known = world;
+				else { cacheWorld.Insert(object, world) iferr_return; }
+			}
 			const UInt32 type = UInt32(object->GetType());
 			BaseObject *cache = object->GetDeformCache();
 			const Bool deform = cache != nullptr;
@@ -2600,6 +2887,8 @@ struct IncrementalScene
 		root.surfaceLookup.Reset();
 		root.surfaceCursor = 0;
 		root.largeStamp = 0;
+		root.placed = 0;
+		root.contentOwners.Reset();
 		root.prototypes.Reset();
 		return maxon::OK;
 	}
@@ -2633,6 +2922,7 @@ struct IncrementalScene
 			{ SceneReadBarrier() iferr_return; }
 		const UInt64 visitStarted = cinecycles::platform::NowMicroseconds();
 		if (loading) { loadName = object->GetName(); loadDone = loadTotal = 0; }
+		cacheWorld.Reset(); // Pointers are valid for one visit only.
 		WarnCompositing(object) iferr_return;
 		const UInt64 tagStamp = Tags(object);
 		const UInt32 data = object->GetDirty(DIRTYFLAGS::DATA);
@@ -3503,6 +3793,7 @@ CaptureIncrementalReference(IncrementalScene *live,
             root.volumeKnown=original.volumeKnown;
 			root.light = original.light;
 			root.index = index;
+			root.perPlacement = original.perPlacement;
 			if (root.light)
 				{ fresh.lightRoots.Append(index) iferr_return; }
 			fresh.rootLookup.Insert(source, index) iferr_return;

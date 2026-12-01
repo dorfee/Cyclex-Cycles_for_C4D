@@ -37,6 +37,9 @@ constexpr unsigned kLensField = 8, kLensBytes = 40, kFovMotionField = 9;
 // Object field 10 (G1 shared geometry): U64 id of the entity whose Mesh fields this object instances.
 // Absent or own id = the object owns Mesh fields under its own id.
 constexpr unsigned kInstanceField = 10;
+// Object field 11: additional placements of the same object (mesh, properties), one matrix each.
+// u32 version, u32 count, count * 48 bytes. An empty array removes them.
+constexpr unsigned kArrayField = 11, kArrayVersion = 1, kMaxArray = 1000000;
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
 constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 // Mesh field 8: named per-corner attributes from Vertex Color / Vertex Map tags.
@@ -265,6 +268,16 @@ MeshLayout(const unsigned char *p, unsigned n, unsigned& points, unsigned& faces
 	points = R32(p);
 	faces = R32(p + 4);
 	return points >= 3 && faces && U64(16) + U64(points) * 12 + U64(faces) * 60 == n;
+}
+inline bool
+ValidArray(const unsigned char *p, unsigned n)
+{
+	if (!p || n < 8 || R32(p) != kArrayVersion || R32(p + 4) > kMaxArray || n != 8 + R32(p + 4) * 48)
+		return false;
+	for (unsigned i = 8; i < n; i += 48)
+		if (!ValidScalar({ 1, Object, 1 }, p + i, 48))
+			return false;
+	return true;
 }
 inline bool
 ValidMesh(const unsigned char *p, unsigned n)

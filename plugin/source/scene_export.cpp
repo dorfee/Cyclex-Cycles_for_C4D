@@ -63,6 +63,7 @@
 #include "object_settings.h"
 #include "tag_settings.h"
 #include "tcompositing.h"
+#include "maxon/parallelfor.h"
 #include "../../shared/material_graph_wire.h"
 #include "../../shared/material_binding_wire.h"
 #include "../../shared/subdivision_wire.h"
@@ -585,13 +586,15 @@ public:
 		// specular) used 1/IOR with a total-reflection edge. When baking a mirrored object
 		// matrix into points, compensate determinant parity as Cycles would.
 		const Bool mirrored = Dot(Cross(mg.sqmat.v1, mg.sqmat.v2), mg.sqmat.v3) < 0;
-		auto add = [&](Int32 a, Int32 b, Int32 c, Int32 ca, Int32 cb, Int32 cc, Int32 face) -> maxon::Result<void>
+		// 0 = no surface (degenerate), 1 = emitted, 2 = invalid indices or normals, 3 = invalid area.
+		struct Corner { Triangle triangle; TriangleShading shading; TriangleSource source; UChar state = 0; };
+		const ConstNormalHandle normalHandle = normalTag ? normalTag->GetDataAddressR() : nullptr;
+		auto build = [&](Int32 a, Int32 b, Int32 c, Int32 ca, Int32 cb, Int32 cc, Int32 face, Corner& out) -> UChar
 		{
-			iferr_scope;
 			if (a < 0 || b < 0 || c < 0 || a >= count || b >= count || c >= count)
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
+				return 2;
 			if (a == b || b == c || a == c)
-				return maxon::OK;
+				return 0;
 			// Different point indices can still form a zero-area triangle (imported
 			// assets and collapsed generated faces). Such faces have no surface to shade.
 			// Compute Ng from the actual emitted winding, as Cycles Triangle::compute_normal.
@@ -600,15 +603,12 @@ public:
 			const Vector geometricNormal = Cross(edge1, edge2);
 			const Float area = geometricNormal.GetLength();
 			if (area == 0)
-				return maxon::OK;
+				return 0;
 			if (!(area > 0 && area < 1.0e30))
-			{
-				Fail(String("Invalid evaluated triangle in object '") + object->GetName() + String("', polygon ") +
-						 String::IntToString(face) + String("."));
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-			}
+				return 3;
 			const Vector fallbackNormal = geometricNormal / area;
-			TriangleShading surface;
+			TriangleShading& surface = out.shading;
+			surface = TriangleShading();
 			surface.material = faceMaterials[face];
 			surface.smooth = smooth;
 			if (smooth)
@@ -617,10 +617,9 @@ public:
 				if (normalTag)
 				{
 					NormalStruct normals;
-					const auto handle = normalTag->GetDataAddressR();
-					if (!handle)
-						return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-					NormalTag::Get(handle, face, normals);
+					if (!normalHandle)
+						return 2;
+					NormalTag::Get(normalHandle, face, normals);
 					local[0] = Vector(normals.a);
 					local[1] = Vector(normals.b);
 					local[2] = Vector(normals.c);
@@ -646,28 +645,51 @@ public:
 						length > 1.0e-12 && length < 1.0e30 ? (n / length) * orientation : fallbackNormal;
 				}
 			}
-			if (156 + points.GetCount() * 12 + (triangles.GetCount() + 1) * 12 > scene_limits::kMaxSnapshotBytes)
-			{
-				Fail(String("Scene exceeds 1 GiB snapshot budget at object '") + object->GetName() + String("'."));
-				return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
-			}
-			triangles.Append(Triangle{
-				base + UInt32(a), base + UInt32(mirrored ? c : b), base + UInt32(mirrored ? b : c) }) iferr_return;
-			shading.Append(surface) iferr_return;
-			if (recordTriangleSources)
-			{
-				triangleSources.Append(TriangleSource{
-					UInt32(face), { UChar(ca), UChar(mirrored ? cc : cb), UChar(mirrored ? cb : cc) } }) iferr_return;
-			}
-			return maxon::OK;
+			out.triangle = Triangle{ base + UInt32(a), base + UInt32(mirrored ? c : b), base + UInt32(mirrored ? b : c) };
+			out.source = TriangleSource{ UInt32(face), { UChar(ca), UChar(mirrored ? cc : cb), UChar(mirrored ? cb : cc) } };
+			return 1;
 		};
-		for (Int32 i = 0; i < faces; ++i)
+		// Triangles are built in parallel blocks and appended in polygon order, so the result does not
+		// depend on the thread count. The bounded buffer keeps the extra memory small.
+		constexpr Int32 kFaces = 65536, kBlock = 2048;
+		maxon::BaseArray<Corner> corners;
+		corners.Resize(Int(Min(faces, kFaces)) * 2) iferr_return;
+		for (Int32 first = 0; first < faces; first += kFaces)
 		{
-			const CPolygon& p = polygons[i];
-			add(p.a, p.b, p.c, 0, 1, 2, i) iferr_return;
-			if (p.c != p.d)
+			const Int32 last = Min(faces, first + kFaces);
+			const auto work = [&](Int32 block)
 			{
-				add(p.a, p.c, p.d, 0, 2, 3, i) iferr_return;
+				for (Int32 i = first + block * kBlock; i < Min(last, first + (block + 1) * kBlock); ++i)
+				{
+					const CPolygon& p = polygons[i];
+					Corner *slot = corners.GetFirst() + Int(i - first) * 2;
+					slot[0].state = build(p.a, p.b, p.c, 0, 1, 2, i, slot[0]);
+					slot[1].state = p.c != p.d ? build(p.a, p.c, p.d, 0, 2, 3, i, slot[1]) : UChar(0);
+				}
+			};
+			const Int32 blocks = (last - first + kBlock - 1) / kBlock;
+			if (blocks > 1)
+				maxon::ParallelFor::Dynamic(Int32(0), blocks, work);
+			else
+				work(0);
+			for (Int i = 0; i < Int(last - first) * 2; ++i)
+			{
+				const Corner& item = corners[i];
+				if (!item.state) continue;
+				if (item.state == 3)
+				{
+					Fail(String("Invalid evaluated triangle in object '") + object->GetName() + String("', polygon ") +
+						String::IntToString(Int64(first) + i / 2) + String("."));
+					return false;
+				}
+				if (item.state == 2)
+					return Fail(String("Invalid polygon indices or normals in object '") + object->GetName() + String("'."));
+				if (156 + points.GetCount() * 12 + (triangles.GetCount() + 1) * 12 > scene_limits::kMaxSnapshotBytes)
+					return Fail(String("Scene exceeds 1 GiB snapshot budget at object '") + object->GetName() + String("'."));
+				triangles.Append(item.triangle) iferr_return;
+				shading.Append(item.shading) iferr_return;
+				if (recordTriangleSources)
+					{ triangleSources.Append(item.source) iferr_return; }
 			}
 		}
 		ranges.Append(GeometryRange{

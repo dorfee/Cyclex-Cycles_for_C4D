@@ -68,7 +68,7 @@ maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false, UInt6
 	}
 	// A large Cloner/Instance is walked again only when something it depends on moved or was rebuilt: the
 	// evaluated cache, the owner chain or the time. The data audit still re-reads it without this shortcut.
-	const Bool large = root.surfaces.GetCount() > 256;
+	const Bool large = root.surfaces.GetCount() + root.placed > 256;
 	const UInt64 largeStamp = large ? LargeRootStamp(object) : 0;
 	if (large && largeStamp == root.largeStamp)
 		return maxon::OK;
@@ -91,7 +91,7 @@ maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false, UInt6
 	{
 		SurfaceNode(root, static_cast<PolygonObject *>(object), object->GetMg(), "source"_s, inheritance, false) iferr_return;
 	}
-	root.largeStamp = largeStamp;
+	root.largeStamp = large ? largeStamp : 0;
 	root.generatedPresent = root.generatedOn = false;
 	for (const auto& light : root.generatedLights)
 	{

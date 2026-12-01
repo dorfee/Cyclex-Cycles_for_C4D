@@ -139,6 +139,7 @@ struct ObjectHandle
 	bool shared = false; // G1: mesh belongs to the owner handle (Object field 10); never deleted here.
 	bool subdivided = false; // G3b: built as Cycles subdivision faces from Mesh field 7.
 	d::U64 source = 0;
+	std::vector<ccl::Object *> copies; // Object field 11: more placements of the same mesh.
 };
 struct LampHandle
 {
@@ -1128,8 +1129,63 @@ struct DeltaScene
 		return field ? d::R64(field->data()) : id;
 	}
 	// Drops a handle whose ownership mode changed; the next call recreates it from the model.
+	void DropCopies(ccl::Scene& scene, ObjectHandle& h, std::size_t keep = 0)
+	{
+		if (h.copies.size() <= keep) return;
+		// One pass over the scene: deleting thousands of nodes one by one is quadratic.
+		ccl::set<ccl::Object *> removed(h.copies.begin() + std::ptrdiff_t(keep), h.copies.end());
+		h.copies.resize(keep);
+		scene.delete_nodes(removed);
+	}
+	// Placement array of one object. Every copy has the mesh and the properties of its object.
+	void Copies(ccl::Scene& scene, const d::Model& model, const d::Model *previous, d::U64 id)
+	{
+		auto it = objects.find(id);
+		if (it == objects.end() || !it->second.object || !it->second.mesh) return;
+		auto& h = it->second;
+		const auto *array = model.Get(d::Object, id, d::kArrayField);
+		const std::size_t count = array ? d::R32(array->data() + 4) : 0, before = h.copies.size();
+		DropCopies(scene, h, count);
+		const bool rebound = !h.copies.empty() && h.copies.front()->get_geometry() != h.mesh;
+		const bool moved = before == 0 || Changed(previous, model, d::Object, id, d::kArrayField);
+		bool properties = false;
+		for (unsigned field = 2; field <= cinecycles::extra::kObjectField; ++field)
+			properties = properties || Changed(previous, model, d::Object, id, field);
+		if (!rebound && !moved && !properties && h.copies.size() == count) return;
+		h.copies.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const bool created = i >= h.copies.size();
+			if (created)
+			{
+				auto *object = scene.create_node<ccl::Object>();
+				object->name = ccl::ustring("Cyclex:" + std::to_string(id) + ":" + std::to_string(i + 1));
+				h.copies.push_back(object);
+			}
+			ccl::Object& object = *h.copies[i];
+			bool changed = created;
+			if (created || rebound) { object.set_geometry(h.mesh); changed = true; }
+			if (created || moved)
+			{
+				const auto transform = Tfm(array->data() + 8 + i * 48);
+				if (created || object.get_tfm() != transform) { object.set_tfm(transform); changed = true; }
+			}
+			if (created || properties)
+			{
+				object.set_visibility(h.object->get_visibility());
+				object.set_use_holdout(h.object->get_use_holdout());
+				object.set_pass_id(h.object->get_pass_id());
+				object.set_lightgroup(h.object->get_lightgroup());
+				object.set_shadow_terminator_geometry_offset(h.object->get_shadow_terminator_geometry_offset());
+				object.set_shadow_terminator_shading_offset(h.object->get_shadow_terminator_shading_offset());
+				changed = true;
+			}
+			if (changed) object.tag_update(&scene);
+		}
+	}
 	void ResetHandle(ccl::Scene& scene, ObjectHandle& h)
 	{
+		DropCopies(scene, h);
 		if (h.object) scene.delete_node(h.object);
 		if (h.mesh && !h.shared) scene.delete_node(h.mesh);
 		h = ObjectHandle{};
@@ -1475,6 +1531,7 @@ struct DeltaScene
 		for (auto it = objects.begin(); it != objects.end();)
 			if (!model.Present(d::Object, it->first))
 			{
+				DropCopies(scene, it->second);
 				scene.delete_node(it->second.object);
 				if (!it->second.shared) scene.delete_node(it->second.mesh);
 				it = objects.erase(it);
@@ -1525,6 +1582,9 @@ struct DeltaScene
                 else if(key.kind==d::Volumes)Volumes(scene,model,previous,key.id);
 			}
 		for (d::U64 id : instances) Instance(scene, model, previous, id, InstanceSource(model, id));
+		for (const auto& [key, value] : model.fields)
+			if (key.kind == d::Object && key.field == d::kArrayField && model.Present(d::Object, key.id))
+				Copies(scene, model, previous, key.id);
 		// Assignments reuse stable Surface/Binding IDs across all parameter edits.
 		// Every path shares the ready ImageManager.
 		for (auto& [id, material] : materials)
