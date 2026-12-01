@@ -29,7 +29,8 @@ CreateIncrementalScene(cinema::BaseDocument *source,
 											 cinema::OcioConverter *converter,
 											 cinema::String& error,
 											 cinema::UInt64 iprPasses = 0, // IPR AOV mask, fixed for the session (render::kIprPassesField)
-											 const extra::Spec* extraSpec = nullptr); // Light Group / Puzzle Matte planes (extra::kField)
+											 const extra::Spec* extraSpec = nullptr, // Light Group / Puzzle Matte planes (extra::kField)
+											 const cinema::UChar* iprWindow = nullptr); // IPR region: encoded render::Job (kJobField), fixed for the session
 void
 FreeIncrementalScene(IncrementalScene *& scene);
 cinema::Bool

@@ -79,6 +79,7 @@ constexpr Int32 kIprUseFinal=2062,kNoise=2063,kOpenRenderSettings=2064;
 constexpr Int32 kAddMaterial=2065,kAddCamera=2066,kAddArea=2067,kAddDome=2068,kSceneConverter=2069;
 constexpr Int32 kAttrColor=2090,kAttrAov=2091,kFileResult=2093; // native attribute panels, "what is written" card
 constexpr Int32 kChipColor=2094,kChipAov=2095,kChipReferences=2096,kChipRender=2097; // inspector switch buttons
+constexpr Int32 kRegion=2100; // toolbar: IPR region toggle (before the Final frame button)
 constexpr Int32 kFinalFrame=2098,kScaleBar=2099; // toolbar: Final frame button (icon 12099), preview scale (linked to kScale)
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
@@ -446,7 +447,7 @@ SaveTrace()
 // clicks ignored. Glyphs are drawn with lines so no font/icon file is required.
 class SquareViewButton final : public GeUserArea {
 public:
-    enum class Glyph { None, Play, Pause, Stop, Reload, Copy };
+    enum class Glyph { None, Play, Pause, Stop, Reload, Copy, Region };
 private:
     String _label;
     AutoAlloc<BaseBitmap> _off,_on;
@@ -461,7 +462,7 @@ private:
     Bool _iconOk[2]={false,false};
     static const char* GlyphName(Glyph glyph) {
         switch(glyph){case Glyph::Play:return "play";case Glyph::Pause:return "pause";case Glyph::Stop:return "stop";
-            case Glyph::Reload:return "reload";case Glyph::Copy:return "copy";default:return nullptr;}
+            case Glyph::Reload:return "reload";case Glyph::Copy:return "copy";case Glyph::Region:return "region";default:return nullptr;}
     }
     void LoadGlyphIcons(Glyph glyph) {
         if(_iconGlyph[0]==glyph || _iconGlyph[1]==glyph || !GlyphName(glyph))return;
@@ -764,10 +765,26 @@ public:
 	const Char *GetThreadName() override { return "Cyclex Final Frame"; }
 };
 
+// IPR region of interest in IPR frame pixels (top-down, x1/y1 exclusive). Inactive = whole frame.
+struct IprRegion
+{
+	Bool active = false;
+	Int32 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+inline Bool SameRegion(const IprRegion& a, const IprRegion& b)
+{
+	return a.active == b.active && (!a.active || (a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1));
+}
+
 class PreviewArea final : public GeUserArea
 {
 public:
 	AutoAlloc<BaseBitmap> bitmap;
+	IprRegion region;              // committed region (what the IPR session renders)
+	Bool regionMode = false;       // Region toolbar toggle: the next left drag selects a region
+	IprRegion shown;               // region the running IPR session renders (set by the dialog at session start)
+	Bool regionDragging = false;   // left drag in progress (overlay only)
+	Float dragX0 = 0, dragY0 = 0, dragX1 = 0, dragY1 = 0; // local view pixels while dragging
  maxon::StrongRef<PreparedPreviewFrame> frame; // Protected/published with bitmapLock.
 	cxplat::RwLock bitmapLock;
 	UInt64 bitmapRevision = 0, bitmapSequence = 0, bitmapEpoch = 0, bitmapSceneRevision = 0, bitmapPresentation=0;
@@ -784,9 +801,43 @@ public:
         BaseContainer action(BFM_ACTION);action.SetInt32(BFM_ACTION_ID,GetId());
         SendParentMessage(action);
     }
+    // Maps the dragged view rectangle to IPR frame pixels through the shown image. The image shows
+    // `shown` (the whole frame when inactive) at its own pixel size, so bitmap px * (shown size / bitmap size).
+    void CommitRegion() {
+        bitmapLock.LockShared();
+        if(bitmap && bitmap->GetBw()>0 && bitmap->GetBh()>0) {
+            const Float scale=ImageScale();
+            const Int32 w=Max(1,Int32(bitmap->GetBw()*scale)),h=Max(1,Int32(bitmap->GetBh()*scale));
+            const Float ox=Float(Int32((GetWidth()-w)/2+panX)),oy=Float(Int32((GetHeight()-h)/2+panY));
+            const Float bw=Float(bitmap->GetBw()),bh=Float(bitmap->GetBh());
+            const Float baseX=Float(shown.active?shown.x0:0),baseY=Float(shown.active?shown.y0:0);
+            const Float baseW=Float(shown.active?shown.x1-shown.x0:bitmap->GetBw()),baseH=Float(shown.active?shown.y1-shown.y0:bitmap->GetBh());
+            const auto toX=[&](Float view)->Int32 {const Float px=ClampValue((view-ox)/scale,Float(0),bw);return Int32(baseX+px*baseW/bw+.5f);};
+            const auto toY=[&](Float view)->Int32 {const Float px=ClampValue((view-oy)/scale,Float(0),bh);return Int32(baseY+px*baseH/bh+.5f);};
+            IprRegion next;next.active=true;
+            next.x0=toX(Min(dragX0,dragX1));next.x1=toX(Max(dragX0,dragX1));
+            next.y0=toY(Min(dragY0,dragY1));next.y1=toY(Max(dragY0,dragY1));
+            const Bool whole=next.x0<=Int32(baseX) && next.y0<=Int32(baseY) && next.x1>=Int32(baseX+baseW) && next.y1>=Int32(baseY+baseH);
+            if(whole)region=IprRegion();                  // full frame selected: no region
+            else if(next.x1-next.x0>=2 && next.y1-next.y0>=2)region=next; // tiny drags are ignored
+        }
+        bitmapLock.UnlockShared();
+    }
     Bool InputEvent(const BaseContainer& msg) override {
         if(msg.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE)return false;
         const Int32 channel=msg.GetInt32(BFM_INPUT_CHANNEL);
+        if(channel==BFM_INPUT_MOUSELEFT && regionMode && bitmap && bitmap->GetBw()>0) {
+            // Region select: drag a rectangle over the shown image; the IPR restarts with it on release.
+            Int32 sx=msg.GetInt32(BFM_INPUT_X),sy=msg.GetInt32(BFM_INPUT_Y);Global2Local(&sx,&sy);
+            dragX0=dragX1=Float(sx);dragY0=dragY1=Float(sy);regionDragging=true;
+            MouseDragStart(channel,msg.GetInt32(BFM_INPUT_X),msg.GetInt32(BFM_INPUT_Y),MOUSEDRAGFLAGS::DONTHIDEMOUSE);
+            Float dx=0,dy=0;
+            while(MouseDrag(&dx,&dy,nullptr)==MOUSEDRAGRESULT::CONTINUE) {dragX1+=dx;dragY1+=dy;Redraw();}
+            const Bool cancelled=MouseDragEnd()==MOUSEDRAGRESULT::ESCAPE;
+            regionDragging=false;
+            if(!cancelled)CommitRegion();
+            Redraw();return true;
+        }
         if(channel==BFM_INPUT_MOUSEWHEEL) {
             Int32 x=msg.GetInt32(BFM_INPUT_X),y=msg.GetInt32(BFM_INPUT_Y);Global2Local(&x,&y);
             bitmapLock.LockShared();const Float oldScale=ImageScale();bitmapLock.UnlockShared();
@@ -855,6 +906,12 @@ public:
 							 bitmap->GetBw(),
 							 bitmap->GetBh(),
 							 BMP_NORMALSCALED);
+		if (regionDragging) { // selection rectangle in the mint accent (#00ffc4), 1 px
+			DrawSetPen(Vector(0, 1, 0.769));
+			const Int32 l = Int32(Min(dragX0, dragX1)), r = Int32(Max(dragX0, dragX1));
+			const Int32 t = Int32(Min(dragY0, dragY1)), b = Int32(Max(dragY0, dragY1));
+			DrawRectangle(l, t, r, t); DrawRectangle(l, b, r, b); DrawRectangle(l, t, l, b); DrawRectangle(r, t, r, b);
+		}
 	}
 };
 
@@ -1253,7 +1310,7 @@ class PreviewDialog final : public GeDialog
  UInt64 _histogramTick=0;
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
- SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_finalButton,_denoiseButton,_feedbackButton;
+ SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_regionButton,_finalButton,_denoiseButton,_feedbackButton;
  // Native Attribute Manager panels (owned by the dialog; slot 0 Color / Output, slot 1 AOV), the tab each
  // shows, and the node/document they currently show.
  DescriptionCustomGui* _attr[2]={nullptr,nullptr};Int32 _attrTab[2]={0,0};BaseDocument* _attrDocument=nullptr;BaseList2D* _attrNode=nullptr;
@@ -1267,6 +1324,7 @@ class PreviewDialog final : public GeDialog
  Int32 _selectedChannel=2; // presentation::Snapshot channel: 0 RGB, 1 Alpha, 2 RGBA, 3+k AOV k of _aovMask
  Bool _blackWhite=false;
  UInt64 _aovMask=0; // IPR AOV set of the running session (Render Settings > AOV, enabled passes)
+ IprRegion _regionSession; // IPR region of the running session: fixed per session like _aovMask
  save_here::ExtraLayout _extraLayout; // Light Group / Puzzle Matte planes of the running session (after the AOV planes)
  maxon::BaseArray<Float32> _pendingPlanes; // transport thread: planes of the frame delivered next
  Bool _pendingPlanesValid=false; UInt32 _pendingPlanesW=0,_pendingPlanesH=0;
@@ -2589,6 +2647,9 @@ class PreviewDialog final : public GeDialog
 		}
         if(!RefreshPresentation(active,false))return false;
 
+		// The region is fixed for the session: the request and the worker window both come from it.
+		_regionSession = _area.region;
+		_area.shown = _regionSession;
 		delta::Quality quality;
 		if (!ReadQuality(active, quality))
 			return false;
@@ -2608,7 +2669,27 @@ class PreviewDialog final : public GeDialog
 		IprExtra(active, _extraLayout);
 		_pendingPlanesValid = false;
 		RebuildChannelMenu();
-		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _clay, _ocio, error, _aovMask, &_extraLayout.spec);
+		UChar iprWindow[cinecycles::render::kJobBytes]{};
+		const UChar* windowBytes = nullptr;
+		if (_regionSession.active)
+		{
+			// Worker window: the camera keeps the full IPR frame (fullWidth/fullHeight), Cycles renders x/y/width/height.
+			cinecycles::render::Job window;
+			window.route = cinecycles::render::Ipr;
+			window.fullWidth = unsigned(_width);
+			window.fullHeight = unsigned(_height);
+			window.x = unsigned(_regionSession.x0);
+			window.y = unsigned(_regionSession.y0);
+			window.width = unsigned(_regionSession.x1 - _regionSession.x0);
+			window.height = unsigned(_regionSession.y1 - _regionSession.y0);
+			if (!cinecycles::render::Encode(window, iprWindow, sizeof(iprWindow)))
+			{
+				SetStatus("Invalid IPR region; restart the IPR without a region."_s);
+				return false;
+			}
+			windowBytes = iprWindow;
+		}
+		_incremental = CreateIncrementalScene(active, _mailbox, _width, _height, _finalCamera, _clay, _ocio, error, _aovMask, &_extraLayout.spec, windowBytes);
 		if (!_incremental)
 		{
 			SetStatus(error);
@@ -2755,8 +2836,9 @@ class PreviewDialog final : public GeDialog
 		_height = Max(1, Int32(y / divisor + 0.5));
 		if (Int64(_width) * _height > 16777216)
 			return false;
-		quality.width = unsigned(_width);
-		quality.height = unsigned(_height);
+		// The request is the region when one is rendered; the scene and camera stay on the full frame.
+		quality.width = unsigned(_regionSession.active ? _regionSession.x1 - _regionSession.x0 : _width);
+		quality.height = unsigned(_regionSession.active ? _regionSession.y1 - _regionSession.y0 : _height);
 		quality.samples = unsigned(samples);
 		quality.device = unsigned(device);
 		quality.edge = unsigned(edge);
@@ -2784,6 +2866,13 @@ class PreviewDialog final : public GeDialog
 		}
 		if (_life.state == preview::State::ReloadRequired || _life.state == preview::State::Failed)
 			return;
+		if (!motionOnly && !SameRegion(_area.region, _regionSession))
+		{
+			// The worker window is fixed per session: a new IPR region needs a fresh session.
+			RequestStop(StopReason::Reload);
+			SetStatus("IPR region changed; restarting the IPR..."_s);
+			return;
+		}
 		if (!motionOnly && (IprAovMask(active) != _aovMask || ExtraChanged(active)))
 		{
 			// Cycles creates passes with the session: a new AOV set needs a fresh IPR session.
@@ -3246,7 +3335,8 @@ public:
         const struct { Int32 id; SquareViewButton* button; SquareViewButton::Glyph glyph; } transport[] = {
             {kRender,&_playButton,SquareViewButton::Glyph::Play},
             {kStop,&_stopButton,SquareViewButton::Glyph::Stop},{kReload,&_reloadButton,SquareViewButton::Glyph::Reload},
-            {kCopyImage,&_copyButton,SquareViewButton::Glyph::Copy}};
+            {kCopyImage,&_copyButton,SquareViewButton::Glyph::Copy},
+            {kRegion,&_regionButton,SquareViewButton::Glyph::Region}};
         _playButton.Primary(true);
         for(const auto& t:transport){t.button->SetGlyph(t.glyph);AddUserArea(t.id,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(*t.button,t.id);}
         {
@@ -3453,6 +3543,16 @@ public:
 	Bool Command(Int32 id, const BaseContainer&) override
 	{
         if(id==kRender)_finalShown=false; // Play returns the view to IPR frames
+        if(id==kRegion)
+        {
+            // Region toggle: with a region shown it returns to the whole frame; otherwise it arms
+            // selection (the next left drag). Observe restarts the IPR when the region changes.
+            if(_area.region.active){_area.region=IprRegion();_area.regionMode=false;}
+            else _area.regionMode=!_area.regionMode;
+            _regionButton.Selected(_area.regionMode||_area.region.active);
+            _regionButton.Redraw();
+            return true;
+        }
         if(id==kFinalFrame)
         {
             BaseContainer state;

@@ -73,5 +73,10 @@
     "file": "assets/icons/node.svg",
     "source": "E:\\VIBECODE\\blender\\release\\datafiles\\icons_svg\\node.svg",
     "sha256": "0e0b08f58ee4cf6050beb49589b3f5c48c6a8365183315eb653f8cae926328d3"
+  },
+  {
+    "file": "icons/shading_bbox.svg",
+    "source": "E:\\VIBECODE\\blender\\release\\datafiles\\icons_svg\\shading_bbox.svg",
+    "sha256": "2e30258e52bf3d85af7482396920928a8b0fda5759e7b7c8d1f4fa8d6b89a453"
   }
 ]

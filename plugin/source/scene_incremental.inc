@@ -160,6 +160,7 @@ struct IncrementalScene
 	Bool initialized = false, finalCamera = false, referenceOnly = false, clay = false, offline = false;
  UChar renderSettingsBytes[render::kBytes]{}; Bool haveRenderSettings=false;
  UInt64 iprPasses=0; Bool haveIprPasses=false; // IPR AOV mask: published once with the first revision, fixed per session
+ UChar iprWindow[render::kJobBytes]{}; Bool hasIprWindow=false, haveIprWindow=false; // IPR region (render::kJobField): once per session, restart on change
  extra::Spec extraSpec; Bool haveExtraSpec=false; // Light Group / Puzzle Matte planes: published once, fixed per session
  Bool motionCaptured=false;
  // Final scene staging (delta::kPartial): records of the last capture in send order; parts are built lazily.
@@ -2843,6 +2844,8 @@ struct IncrementalScene
   // the first revision and never changes; the RenderView restarts the IPR when the AOV set changes.
   if(!offline&&iprPasses&&!haveIprPasses){UChar mask[8];delta::W32(mask,UInt32(iprPasses&0xffffffffu));delta::W32(mask+4,UInt32(iprPasses>>32));
    Add({1,delta::Settings,render::kIprPassesField},mask,sizeof(mask)) iferr_return;haveIprPasses=true;}
+  // IPR region: the worker crops the frame to this window; the camera keeps the full frame.
+  if(!offline&&hasIprWindow&&!haveIprWindow){Add({1,delta::Settings,render::kJobField},iprWindow,sizeof(iprWindow)) iferr_return;haveIprWindow=true;}
   // Light Group / Puzzle Matte planes (IPR and local Final): fixed with the session like the AOV mask.
   if(!extra::Empty(extraSpec)&&!haveExtraSpec){UChar spec[16+4*extra::kMaxLightGroups+12*extra::kMaxMattes];const UInt32 n=extra::Bytes(extraSpec);
    if(!extra::Encode(extraSpec,spec,n))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid Light Group / Puzzle Matte pass set"_s);
@@ -3173,7 +3176,8 @@ CreateIncrementalScene(BaseDocument *document,
 											 OcioConverter *converter,
 											 String& error,
 											 UInt64 iprPasses,
-											 const extra::Spec* extraSpec)
+											 const extra::Spec* extraSpec,
+											 const UChar* iprWindow)
 {
 	if (!IncrementalNormalsGate(error))
 		return nullptr;
@@ -3202,6 +3206,7 @@ CreateIncrementalScene(BaseDocument *document,
 	state->clay = clay;
 	state->iprPasses = iprPasses & aov::ConnectedMask();
 	if (extraSpec && extra::Valid(*extraSpec)) state->extraSpec = *extraSpec;
+	if (iprWindow) { CopyMem(iprWindow, state->iprWindow, sizeof(state->iprWindow)); state->hasIprWindow = true; }
 	state->cycleStarted = GetTickCount64();
 	state->MaterialFields(nullptr, 1) iferr_return;
 	state->Word(delta::Settings, 1, 0, 1) iferr_return;
