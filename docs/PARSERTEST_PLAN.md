@@ -1,6 +1,6 @@
 # Гипотеза Parsertest — план реализации SP0–SP4 и VP1
 
-Версия: 2026-11-11 после анализа U-Render через Ghidra (SP0 завершен)  
+Версия: 2026-11-11 после анализа U-Render (SP0 завершен)  
 Ветка: `parsertest`  
 Цель: улучшить интерактивность Cyclex с помощью идей из U-Render, сохраняя path-trace качество
 
@@ -393,7 +393,7 @@
 
 ## Ссылки
 
-- [U-Render анализ (SP0)](.reference/research.md) — Ghidra выводы, адреса функций
+- [U-Render анализ (SP0)](.reference/research.md) — выводы, адреса функций
 - [Baseline D2](../local/research/d2/README.md) — метрики и протокол
 - [AGENTS.md](../AGENTS.md) — правила работы (разрешения для сборок/тестов)
 - Cinema 4D SDK 2026.3: https://developers.maxon.net/docs/cpp/2026_3_0/ (EXECUTIONFLAGS, SceneHook, GetDirty)

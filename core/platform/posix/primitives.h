@@ -132,4 +132,13 @@ public:
   pthread_mutex_unlock(&lock_);return true;
  }
 };
+
+// Same contract as the Windows Waiter; POSIX timed waits are already precise.
+class Waiter {
+ Event event_;
+public:
+ bool Valid() const {return event_.Valid();}
+ void Notify() {event_.Notify();}
+ bool Wait(unsigned milliseconds) {return event_.Wait(milliseconds);}
+};
 }

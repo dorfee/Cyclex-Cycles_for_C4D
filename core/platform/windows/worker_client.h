@@ -20,6 +20,7 @@
 #include "../../../shared/material_binding_wire.h"
 #include "../../../shared/render_settings.h"
 
+#include "primitives.h"
 #include "../../worker_client_types.h"
 namespace cinecycles::client
 {
@@ -573,6 +574,7 @@ Run(const Options& initial)
 		if (o.transport_trace)
 			o.transport_trace(o.context, 2, o.revision);
 		cleanup.started = true;
+		platform::Waiter pause; // Never notified: a precise short sleep.
 		bool superseded = false;
 		for (;;)
 		{
@@ -600,7 +602,7 @@ Run(const Options& initial)
 					}
 					if (GetTickCount64() >= deadline)
 						return Result::Timeout;
-					Sleep(5);
+					pause.Wait(1);
 				}
 			}
 			if (!Receive(9, 2, size))
@@ -725,7 +727,7 @@ Run(const Options& initial)
 			// A signalled scene mailbox stays signalled while paused. Do not spin
 			// on that event; still service Stop/pipe/control every bounded sleep.
 			if(!PauseHeld() && o.wait_changes)o.wait_changes(o.context,5);
-			else Sleep(5);
+			else pause.Wait(5);
 		}
 		if (!o.payload || o.payload_size < 24 || o.payload_size > scene_limits::kMaxSnapshotBytes + 24u ||
 				o.revision <= old_revision || Get64(o.payload) != o.revision || !o.width || !o.height ||

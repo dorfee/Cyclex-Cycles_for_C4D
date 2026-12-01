@@ -65,7 +65,7 @@ struct Lifecycle
 // SDK operation may overrun; its full cost is charged, never silently forgiven.
 struct PresentationBudget
 {
-	static constexpr unsigned long long kWindowUs = 100000;
+	static constexpr unsigned long long kWindowUs = 33000; // About one presented frame.
 	unsigned long long windowStart = 0;
 	unsigned long long spentUs = 0;
 	bool started = false;
@@ -78,7 +78,7 @@ struct PresentationBudget
 			windowStart = nowUs;
 			spentUs = 0;
 		}
-		const unsigned long long limit = interacting ? 2000 : 8000;
+		const unsigned long long limit = interacting ? 6000 : 8000;
 		return spentUs < limit ? limit - spentUs : 0;
 	}
 	void Charge(unsigned long long elapsedUs)

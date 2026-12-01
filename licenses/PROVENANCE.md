@@ -162,6 +162,7 @@ Original GPL-3.0-or-later source from the saved installed package
 `build/manual/20261102-171814-090-all/source/plugin/source/preview.cpp` restored as
 `preview_legacy.inc`, with command name/route guard and one observer dispatch.
 Current RenderView preserved in `preview_test.inc`; `preview.cpp` registers both.
+(2026-12-01: `preview_test.inc` and its command removed; Cyclex IPR is the only window.)
 Original command ID/RestoreLayout stay with IPR, additive dev ID is for Test.
 Capture/worker/protocol unchanged; independent UI ownership, mutual exclusion
 and final/shutdown routing are our glue, not another renderer implementation.

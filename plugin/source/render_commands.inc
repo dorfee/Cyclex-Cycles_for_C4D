@@ -125,7 +125,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(!desc->SetParameter(RenderDescId(qualityIds[i],DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
  }
  {
-  // Live update policy per category (CentiLeo-style Auto Update split). Selected objects, camera and lights always update.
+  // Live update policy per category. Selected objects, camera and lights always update.
   const Int32 policyIds[]={kLiveGeometryId,kLiveInstancesId,kLiveMaterialsId};
   const char* policyNames[]={"Live Update: Geometry / Deformers","Live Update: Particles / Cloner / Instances","Live Update: Materials / Textures"};
   for(unsigned i=0;i<3;++i){

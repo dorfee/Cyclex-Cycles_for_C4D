@@ -504,9 +504,57 @@ RegisterTags()
 				 RegisterCommandPlugin(kCyclexSupportCommandId, "Support Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 					"Support Cyclex development: opens boosty.to/dorfee/donate in your browser"_s, NewObjClear(SupportCommand));
 }
+#if defined(_WIN32)
+// Cyclex IPR menu of the view panel (View, Cameras, Display, ...). The resource name comes from
+// Cinema's own c4d_m_viewwindow.res, identical in 2026 and 2027; without it only this menu is missing.
+static void BuildViewportMenu()
+{
+	BaseContainer *view = GetMenuResource("M_VIEW_WINDOW"_s);
+	if (!view)
+	{
+		GePrint("Cyclex: the view panel menu is unavailable."_s);
+		return;
+	}
+	if (HasTitle(*view, "Cyclex IPR"_s))
+		return;
+	const auto command = [](BaseContainer& menu, Int32 id)
+	{
+		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(id));
+	};
+	const auto group = [&command](const String& title, Int32 first, Int32 last)
+	{
+		BaseContainer menu;
+		menu.InsData(MENURESOURCE_SUBTITLE, title);
+		for (Int32 action = first; action <= last; ++action)
+			command(menu, kCyclexViewportActionBase + action);
+		return menu;
+	};
+	BaseContainer menu;
+	menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex IPR"_s);
+	command(menu, kCyclexViewportIprCommandId);
+	for (Int32 action : { kViewportPause, kViewportReload, kViewportStop })
+		command(menu, kCyclexViewportActionBase + action);
+	menu.InsData(MENURESOURCE_SEPARATOR, true);
+	for (Int32 action : { kViewportFinalQuality, kViewportDenoise, kViewportClay })
+		command(menu, kCyclexViewportActionBase + action);
+	menu.InsData(MENURESOURCE_SUBMENU, group("Channel"_s, kViewportRgba, kViewportGreyscale));
+	menu.InsData(MENURESOURCE_SUBMENU, group("Navigation Resolution"_s, kViewportNav192, kViewportNavFull));
+	menu.InsData(MENURESOURCE_SEPARATOR, true);
+	command(menu, kCyclexViewportActionBase + kViewportCopyImage);
+	command(menu, kCinecyclesRenderCommandId);
+	menu.InsData(MENURESOURCE_SEPARATOR, true);
+	command(menu, kCinecyclesStatusCommandId);
+	menu.InsData(MENURESOURCE_COMMAND, "PLUGIN_CMD_12161"_s);
+	command(menu, kCinecyclesFeedbackCommandId);
+	view->InsData(MENURESOURCE_SUBMENU, menu);
+}
+#endif
 Bool
 BuildMenus()
 {
+#if defined(_WIN32)
+	BuildViewportMenu();
+#endif
 	// Official Maxon C4DPL_BUILDMENU/GetMenuResource/InsData pattern.
 	BaseContainer *main = GetMenuResource("M_EDITOR"_s);
 	if (!main)
@@ -517,8 +565,6 @@ BuildMenus()
 		menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 		menu.InsData(MENURESOURCE_COMMAND,
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
-        menu.InsData(MENURESOURCE_COMMAND,
-            String("PLUGIN_CMD_")+String::IntToString(kCinecyclesRenderViewTestCommandId));
 #if defined(_WIN32)
         menu.InsData(MENURESOURCE_COMMAND,
             String("PLUGIN_CMD_")+String::IntToString(kCyclexViewportIprCommandId));
@@ -549,7 +595,6 @@ BuildMenus()
         break;
     }
     EnsureConverterCommand(*main,kCinecyclesStatusCommandId);
-    EnsureConverterCommand(*main,kCinecyclesRenderViewTestCommandId);
 #if defined(_WIN32)
     EnsureConverterCommand(*main,kCyclexViewportIprCommandId);
 #endif

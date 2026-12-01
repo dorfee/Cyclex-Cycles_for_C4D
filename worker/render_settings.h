@@ -32,6 +32,13 @@ inline render::Job RenderJob(const delta::Model* m,int w,int h){
  render::Job j;j.fullWidth=j.width=unsigned(w);j.fullHeight=j.height=unsigned(h);
  if(m)if(const auto* b=m->Get(delta::Settings,1,render::kJobField))
   if(!render::Decode(b->data(),unsigned(b->size()),j))throw std::runtime_error("Invalid render job");
+ // Interactive IPR frames are scaled down by the mailbox: scale the region window with them.
+ if(j.route==render::Ipr&&w>0&&h>0&&unsigned(w)<=j.width&&unsigned(h)<=j.height){
+  const auto scale=[](unsigned v,unsigned n,unsigned d){return unsigned((delta::U64(v)*n+d/2)/d);};
+  const unsigned fw=scale(j.fullWidth,unsigned(w),j.width),fh=scale(j.fullHeight,unsigned(h),j.height);
+  j.x=std::min(scale(j.x,unsigned(w),j.width),fw-unsigned(w));j.y=std::min(scale(j.y,unsigned(h),j.height),fh-unsigned(h));
+  j.fullWidth=fw;j.fullHeight=fh;j.width=unsigned(w);j.height=unsigned(h);
+ }
  if(j.width!=unsigned(w)||j.height!=unsigned(h))throw std::runtime_error("Render window differs from transport extent");
  return j;
 }

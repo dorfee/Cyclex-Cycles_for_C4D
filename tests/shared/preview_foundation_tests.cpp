@@ -54,20 +54,20 @@ int main()
 	Require(session.state == State::Failed, "late frame masks failure");
 
 	PresentationBudget budget;
-	Require(budget.Remaining(0, true) == 2000, "interactive allowance");
-	budget.Charge(2000);
-	for (unsigned long long tick = 1; tick < 100000; ++tick)
+	Require(budget.Remaining(0, true) == 6000, "interactive allowance");
+	budget.Charge(6000);
+	for (unsigned long long tick = 1; tick < 33000; ++tick)
 		Require(budget.Remaining(tick, true) == 0, "Draw/Timer duplicate refills budget");
-	Require(budget.Remaining(100000, true) == 2000, "next window");
-	budget.Charge(3000); // A single non-preemptible SDK operation overruns.
-	Require(budget.Remaining(100001, true) == 0, "overrun is charged");
-	Require(budget.Remaining(100002, false) == 5000, "idle shares existing spent budget");
-	budget.Charge(5000);
-	Require(budget.Remaining(100003, true) == 0 && budget.Remaining(100004, false) == 0,
+	Require(budget.Remaining(33000, true) == 6000, "next window");
+	budget.Charge(7000); // A single non-preemptible SDK operation overruns.
+	Require(budget.Remaining(33001, true) == 0, "overrun is charged");
+	Require(budget.Remaining(33002, false) == 1000, "idle shares existing spent budget");
+	budget.Charge(1000);
+	Require(budget.Remaining(33003, true) == 0 && budget.Remaining(33004, false) == 0,
 		"mode switch resets accounting");
 	Require(budget.Remaining(200000, false) == 8000, "idle allowance");
 	budget.Charge(7000);
 	Require(budget.Remaining(200001, true) == 0, "interaction cannot spend idle allowance again");
-	Require(budget.Remaining(9000000, true) == 2000, "hidden viewport resumes without accumulated credit");
+	Require(budget.Remaining(9000000, true) == 6000, "hidden viewport resumes without accumulated credit");
 	std::cout << "preview foundation checks passed\n";
 }

@@ -167,7 +167,18 @@ class Mailbox
 	U64 _referenceGeneration = 0;
 	volatile platform::Atomic32 _validation = 0;
 	bool _validating = false;
-	platform::Event _event;
+	platform::Waiter _event;
+	// Once the revision in flight has delivered a frame, the next one only waits for a clock tick.
+	// Before that first frame it is never replaced (750 ms, or 3 s cold), so navigation cannot starve it.
+	static constexpr unsigned kMinSendMs = 10;
+	// Full quality starts after this pause. A held button usually means that the drag continues, and
+	// restarting out of a full-resolution frame is what makes a drag hesitate. The longer delay is
+	// bounded, so a stale held state cannot keep the preview in interactive quality.
+	volatile platform::Atomic32 _held = 0;
+	U64 SettleMs() const
+	{
+		return platform::Load(&_held) ? 1500 : 300;
+	}
 	Quality _quality;
 	volatile platform::Atomic64 _generation = 0, _qualityGeneration = 0, _lastInput = 0;
 	volatile platform::Atomic64 _publishedAck = 0;
@@ -493,6 +504,11 @@ public:
 		_lock.Unlock();
 		return true;
 	}
+	void SetHeld(bool held)
+	{
+		if (platform::Exchange(&_held, held ? 1 : 0) != (held ? 1 : 0))
+			_event.Notify();
+	}
 	void Wait(unsigned ms)
 	{
 		_event.Wait(ms);
@@ -561,13 +577,13 @@ public:
 		const bool dirty = U64(platform::CompareExchange64(&_generation, 0, 0)) != _seenGeneration ||
 											 U64(platform::CompareExchange64(&_qualityGeneration, 0, 0)) != _seenQuality;
 		const U64 input = U64(platform::CompareExchange64(&_lastInput, 0, 0));
-		const bool settle = _interactive && now - input >= 300;
+		const bool settle = _interactive && now - input >= SettleMs();
 		bool validation = false;
 		_lock.LockShared();
 		validation = _reference != nullptr;
 		_lock.UnlockShared();
-		return (dirty || settle || validation) && now - _lastSend >= 150 &&
-					 (_samples || now - _lastSend >= (_currentCold ? 3000u : 750u));
+		return (dirty || settle || validation) && 
+					 now - _lastSend >= (_samples ? kMinSendMs : (_currentCold ? 3000u : 750u));
 	}
 	bool Next() // Transport only, including full serialization and geometry range diff.
 	{
@@ -640,7 +656,7 @@ public:
 		}
 		_validating = false;
 		LimitToChunk();
-		const bool interactive = _load || now - input < 300;
+		const bool interactive = _load || now - input < SettleMs();
 		if (!_load && !_sentCount && _sentQuality == _seenQuality && interactive == _interactive)
 		{
 			_seenGeneration = _sentGeneration;

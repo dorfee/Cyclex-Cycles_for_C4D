@@ -98,7 +98,7 @@ struct IncrementalScene
         String volumeWarning;FeedbackContext volumeContext;
         FeedbackContext particleContext;
 		UInt64 signature = 0, tags = 0, lastCheck = 0, lastChange = 0, missingCacheSince = 0;
-		UInt64 dataStamp = 0, lastMotionCheck = 0, lastDataCheck = 0;
+		UInt64 dataStamp = 0, lastMotionCheck = 0, lastDataCheck = 0, motionCostUs = 0;
 		UInt32 dirty = 0, cacheDirty = 0;
 		UInt32 layoutKind = 0; // none, native polygon, generated cache, deform cache
 		UChar category = 0; // Live-update category set by CheckRoot: 0 always live (camera/light/unknown), 1 geometry, 2 particles/instances
@@ -123,7 +123,7 @@ struct IncrementalScene
 	maxon::BaseArray<Int> dynamicRoots, recentRoots, lightRoots, generatedLightRoots;
 	UInt32 lastDocumentStamp = 0;
 	BaseTime lastTime;
-	UInt64 lastWalk = 0;
+	UInt64 lastWalk = 0, lastMotionSweep = 0;
 	UInt64 auditMs = 500; // Recovery audit period; the dialog stretches it while the scene is idle.
 	maxon::BaseArray<MaterialSource> materials;
 	maxon::BaseArray<MaterialImagePath> imagePaths; // One resolver cache per IPR epoch, no repeated filesystem lookup during polling.

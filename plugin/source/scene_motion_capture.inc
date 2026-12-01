@@ -29,17 +29,22 @@ maxon::Result<void> MotionBindings(Surface& surface, PolygonObject *mesh, const 
 }
 // A Draw observer only reads evaluated transforms and light values. It never
 // discovers entities, translates graphs, reads mesh/tag buffers or stops tasks.
-maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false)
+maxon::Result<void> MotionRoot(Root& root, UInt64 now, Bool force = false, UInt64 interval = 80)
 {
 	iferr_scope;
-	if (!root.active || !root.initialized || (!force && now - root.lastMotionCheck < 80))
+	if (!root.active || !root.initialized || (!force && now - root.lastMotionCheck < interval))
 		return maxon::OK;
 	auto *object = static_cast<BaseObject *>(root.link->GetLink(document));
 	if (!object) return maxon::OK;
 	root.lastMotionCheck = now;
 	const Bool wasMotion = motionOnly;
 	motionOnly = true;
-	finally { motionOnly = wasMotion; };
+	const UInt64 started = cinecycles::platform::NowMicroseconds();
+	finally
+	{
+		motionOnly = wasMotion;
+		root.motionCostUs = cinecycles::platform::NowMicroseconds() - started;
+	};
 	const Inherited inheritance = Inheritance(object);
     if(root.curveOn) {
         CurveObjectFields(root,object,inheritance) iferr_return;
@@ -104,13 +109,47 @@ Bool PollMotion()
 	AutoAlloc<AtomArray> selected;
 	if (!selected) return false;
 	document->GetActiveObjects(*selected, GETACTIVEOBJECTFLAGS::NONE);
+	// Edited objects follow the pointer. A root that is expensive to read (large generator cache) is
+	// read less often: about 1/8 of the time, but at least every 80 ms.
+	const auto direct = [&](BaseObject *object) -> maxon::Result<void>
+	{
+		iferr_scope;
+		if (Int *index = rootLookup.FindValue(object))
+		{
+			Root& root = roots[*index];
+			MotionRoot(root, now, false, ClampValue(UInt64(root.motionCostUs * 8 / 1000), UInt64(10), UInt64(80))) iferr_return;
+		}
+		return maxon::OK;
+	};
+	const UInt64 directStart = cinecycles::platform::NowMicroseconds();
 	for (Int32 i = 0; i < selected->GetCount(); ++i)
-		for (auto *object = static_cast<BaseObject *>(selected->GetIndex(i)); object; object = object->GetUp())
-			if (Int *index = rootLookup.FindValue(object)) MotionRoot(roots[*index], now) iferr_return;
+	{
+		BaseObject *first = static_cast<BaseObject *>(selected->GetIndex(i));
+		for (BaseObject *object = first; object; object = object->GetUp())
+			{ direct(object) iferr_return; }
+		// Children move with a selected parent. Whatever exceeds the budget is left to the sweep below.
+		BaseObject *object = first->GetDown();
+		while (object && cinecycles::platform::NowMicroseconds() - directStart < 3000)
+		{
+			direct(object) iferr_return;
+			if (object->GetDown())
+			{
+				object = object->GetDown();
+				continue;
+			}
+			while (object != first && !object->GetNext())
+				object = object->GetUp();
+			object = object == first ? nullptr : object->GetNext();
+		}
+	}
 	for (Int index : dynamicRoots) MotionRoot(roots[index], now) iferr_return;
 	for (Int index : recentRoots) MotionRoot(roots[index], now) iferr_return;
-	const UInt64 start = GetTickCount64();
-	for (Int visited = 0; visited < roots.GetCount() && GetTickCount64() - start < 2; ++visited)
+	// Every root keeps its 80 ms period, so one sweep per 80 ms is enough.
+	const UInt64 start = cinecycles::platform::NowMicroseconds();
+	const Bool sweep = now - lastMotionSweep >= 80;
+	if (sweep)
+		lastMotionSweep = now;
+	for (Int visited = 0; sweep && visited < roots.GetCount() && cinecycles::platform::NowMicroseconds() - start < 2000; ++visited)
 	{
 		if (motionCursor >= roots.GetCount()) motionCursor = 0;
 		MotionRoot(roots[motionCursor++], now) iferr_return;

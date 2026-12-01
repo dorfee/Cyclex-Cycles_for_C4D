@@ -16,17 +16,15 @@
 - Камера по умолчанию Render View; Stage используется в явном Final Camera.
   Normal/UV/selection/material slots и отрицательный/nonuniform scale сохраняются.
 
-## Два интерфейса
+## Интерфейс
 
 | Команда | Stable ID | Владение |
 |---|---|---|
-| Cyclex IPR | 1987654321 | Legacy UI/display/lifecycle, прежний RestoreLayout |
-| Cyclex RenderView (Test) | 1987654360 | Собственный диалог/RestoreLayout/frames и display task |
+| Cyclex IPR | 1987654321 | UI/display/lifecycle, RestoreLayout |
 
-Фасад preview.cpp регистрирует preview_legacy.inc и preview_test.inc. Низкоуровневые
-capture/worker APIs общие, UI/mailbox/owned scene независимы. Один editor observer
-обслуживает обе панели. Begin отклоняет второй IPR, пока первый захватывает сцену,
-рендерит или завершает cleanup. Final останавливает оба, auto-resume нет.
+Фасад preview.cpp регистрирует preview_legacy.inc (окно и backend) и viewport_ipr.inc.
+Второе окно (1987654360) удалено 2026-12-01, ID не переиспользовать.
+Final останавливает IPR, auto-resume нет.
 
 Test — native modeless/dockable GeDialog/GeUserArea, начальный размер 1280×780,
 три слоя по Cinecycles/Cyclex-RenderView-v2.html (source prepared, не собрано):
@@ -252,17 +250,3 @@ Settings delta при выключенном Follow scene edits. Отдельн�
 Worker на каждой ревизии выставляет режим именованного Combined-пасса по
 effective Denoise: ON → DENOISED, OFF → NOISY. Это восстанавливает желаемый
 режим после понижения в Film::finalize_passes при OFF в persistent IPR.
-
-## Cycles IPR (test), source 2026-11-16
-
-Прежняя тестовая команда RenderView (Test) сохраняет command ID и RestoreLayout,
-но отображается как Cycles IPR (test). preview_test.inc — отдельный клон текущего
-Cyclex IPR с native DescriptionCustomGui, собственной route и состоянием backend.
-Правая панель изначально скрыта: публичные GroupBeginInMenuLine + native
-BitmapButtonCustomGui, HideElement и GroupWeights управляют только UI.
-View > Settings panel — клавиатурная альтернатива. Native TabGroup переключает
-Color / Output, AOV, References, Render. Наша HistogramArea остаётся в kRightPanel
-над вкладками и скрывается вместе с ней; кадры/scene/settings не принадлежат панели.
-Иконка команды использует существующий RGB24 + alpha loader Cyclex Object.
-Внутренний sidebar toggle Node Editor не вызывается: он не предоставлен публичным
-GeDialog API; для кнопки используются системные стрелки Cinema.

@@ -75,16 +75,16 @@ Hair + Curves, V2 объёмы (Volume Builder/Fog → VDB, Volume-only вари
 ## P2 — гипотеза parsertest (ветка `parsertest`)
 
 Объём и границы — [ROADMAP: parsertest](ROADMAP.md#гипотеза-parsertest-описание-сцены--дифф).
-Сборки, host-запуски и Ghidra/REA-анализ сторонних бинарников — по отдельной команде.
+Сборки, host-запуски и анализ сторонних бинарников — по отдельной команде.
 
 | ID | Действие | Готово когда |
 |---|---|---|
-| SP0 | Проанализировать: U-Render (Ghidra/REA) и текущий IncrementalScene | U-Render-часть выполнена 2026-11-09 (Ghidra, Q1–Q6 с адресами — `local/research/urender/README.md`): live update из SceneHook::Execute по EXECUTIONFLAGS с масками категорий, хэш сырых Tpoint/Tpolygon/Tnormal/Tuvw до извлечения, инстансы через Oinstance render-instance mode, вьюпорт через SceneHook Draw + общий WGL context. Карта IncrementalScene записана там же; baseline D2 не снимался. Записано, что U-Render хэширует, как обходит cache/deform/Cloner, что запускает live update и как рисует во вьюпорт; карта текущих Root/Surface/stamps/cursor → таблицы описания; baseline D2 на 2–3 сценах (лёгкая, Cloner, 1–2 млн полигонов) по отдельному разрешению |
+| SP0 | Проанализировать: U-Render  и текущий IncrementalScene | U-Render-часть выполнена 2026-11-09 (Q1–Q6 с адресами — `local/research/urender/README.md`): live update из SceneHook::Execute по EXECUTIONFLAGS с масками категорий, хэш сырых Tpoint/Tpolygon/Tnormal/Tuvw до извлечения, инстансы через Oinstance render-instance mode, вьюпорт через SceneHook Draw + общий WGL context. Карта IncrementalScene записана там же; baseline D2 не снимался. Записано, что U-Render хэширует, как обходит cache/deform/Cloner, что запускает live update и как рисует во вьюпорт; карта текущих Root/Surface/stamps/cursor → таблицы описания; baseline D2 на 2–3 сценах (лёгкая, Cloner, 1–2 млн полигонов) по отдельному разрешению |
 | SP1 | Разработать SceneDescription + дифф за флагом | Описание заполняется существующим reader/Exporter; дифф даёт те же delta keys, что текущий путь; на тех же сценах incremental == independent full capture; стоимость хэширования измерена; старый путь по умолчанию |
 | SP2 | Разделить Mesh (prototype) и Instance | Instance/Cloner/Multi-Instance: один upload geometry, matrix-only без resend vertices, удаление/Undo/negative scale; основа G1 |
 | SP3 | Сверка с worker по манифесту | После reconnect/нового epoch worker сообщает (id, hash); досылается только недостающее, нет stale ACK и смешивания эпох |
 | SP4 | Политики live-обновления по категориям | Off/After Edit/On для Transforms/Camera/Lights/Materials/Geometry/Instances/Settings в IPR settings; After Edit не теряет правки до ACK |
-| VP1 | Спроектировать IPR прямо во вьюпорте C4D (после SP0 Q5) | Выбран механизм вывода кадра в editor view из публичного SDK (SceneHook/Draw, DrawTexture или иной), камера/размер/DPI вьюпорта, linear вход, HUD-статусы, Start/Pause; Draw не читает сцену (ADR 0011), один worker с RenderView; решение и риски записаны до реализации. Source 2026-12-01: прототип Cyclex IPR (Viewport), цвет и геометрия сетки PASS (124946-107), кадр IPR не проверен — см. STATE |
+| VP1 | Спроектировать IPR прямо во вьюпорте C4D (после SP0 Q5) | Выбран механизм вывода кадра в editor view из публичного SDK (SceneHook/Draw, DrawTexture или иной), камера/размер/DPI вьюпорта, linear вход, HUD-статусы, Start/Pause; Draw не читает сцену (ADR 0011), один worker с RenderView; решение и риски записаны до реализации. Source 2026-12-01: прототип Cyclex IPR (Viewport), цвет и геометрия сетки PASS (124946-107); рендер в размер вьюпорта и старт без окна — source, не собрано — см. STATE |
 | SP-gate | Решить go/no-go | D2 не хуже baseline, меньше пересылки geometry, код IncrementalScene не усложнился; иначе ветка закрывается без слияния |
 
 ## P2–P3 — расширение Blender/Cycles (исходники / будущий объём)

@@ -66,4 +66,29 @@ public:
  void Reset() {if(value_)ResetEvent(value_);}
  bool Wait(unsigned milliseconds) {return value_ && WaitForSingleObject(value_,milliseconds)==WAIT_OBJECT_0;}
 };
+
+// Auto-reset event with a millisecond timeout. Plain waits and Sleep() round up to the system
+// tick (15.6 ms); a high-resolution timer does not change the tick of the process or the system.
+// One waiting thread per Waiter; Notify from any thread.
+class Waiter {
+ HANDLE event_=nullptr,timer_=nullptr;
+public:
+ Waiter() {
+  event_=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+  timer_=CreateWaitableTimerExW(nullptr,nullptr,0x00000002,TIMER_MODIFY_STATE|SYNCHRONIZE); // HIGH_RESOLUTION, Windows 10 1803+
+ }
+ ~Waiter() {if(timer_)CloseHandle(timer_);if(event_)CloseHandle(event_);}
+ Waiter(const Waiter&)=delete;
+ Waiter& operator=(const Waiter&)=delete;
+ bool Valid() const {return event_!=nullptr;}
+ void Notify() {if(event_)SetEvent(event_);}
+ bool Wait(unsigned milliseconds) {
+  if(!event_){Sleep(milliseconds);return false;}
+  LARGE_INTEGER due;due.QuadPart=-10000ll*milliseconds;
+  if(!milliseconds || milliseconds==INFINITE || !timer_ || !SetWaitableTimer(timer_,&due,0,nullptr,nullptr,FALSE))
+   return WaitForSingleObject(event_,milliseconds)==WAIT_OBJECT_0;
+  const HANDLE handles[2]={event_,timer_};
+  return WaitForMultipleObjects(2,handles,FALSE,INFINITE)==WAIT_OBJECT_0;
+ }
+};
 }

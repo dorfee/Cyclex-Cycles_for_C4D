@@ -28,8 +28,7 @@ inline constexpr cinema::Int32 kCinecyclesAdvancedCommandId=1987654359;
 // Private completion notification, not a command or a worker protocol ID.
 inline constexpr cinema::Int32 kCinecyclesPreviewEventId = 1987654334;
 
-// Experimental UI command only. Original Preview command and layouts stay intact.
-inline constexpr cinema::Int32 kCinecyclesRenderViewTestCommandId=1987654360;
+// 1987654360: retired (second IPR window, removed 2026-12-01). Do not reuse.
 // Explicit creation only: does not assign or replace a particle group material.
 inline constexpr cinema::Int32 kCinecyclesParticleMaterialCommandId=1987654361;
 
@@ -56,3 +55,10 @@ inline constexpr cinema::Int32 kCyclexHairBsdfMaterialCommandId=1987654374;
 // VP1 prototype: IPR image inside the editor view (toggle and its message pump).
 inline constexpr cinema::Int32 kCyclexViewportIprCommandId=1987654375;
 inline constexpr cinema::Int32 kCyclexViewportIprEventId=1987654376;
+// Commands of the Cyclex IPR menu in the view panel: first ID + ViewportIprAction. IDs are permanent, append only.
+enum ViewportIprAction : cinema::Int32 {
+ kViewportPause,kViewportReload,kViewportStop,kViewportFinalQuality,kViewportDenoise,kViewportClay,
+ kViewportRgba,kViewportRgb,kViewportAlpha,kViewportGreyscale,
+ kViewportNav192,kViewportNav384,kViewportNav768,kViewportNavFull,kViewportCopyImage,kViewportActionCount
+};
+inline constexpr cinema::Int32 kCyclexViewportActionBase=1987654377; // ..391 used, keep free up to 410

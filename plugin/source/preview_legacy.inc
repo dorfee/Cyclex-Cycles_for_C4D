@@ -644,6 +644,8 @@ public:
 
 class HistogramArea final : public GeUserArea {
 public:
+	// No window (viewport IPR without the dialog): nothing to redraw.
+	void Redraw(Bool threaded=false) { GeDialog* dialog=GetDialog(); if(dialog && dialog->IsOpen())GeUserArea::Redraw(threaded); }
     static constexpr Int32 kBins=128;
     UInt32 bins[3][kBins]{};
     Float clipLow=0,clipHigh=0;
@@ -717,6 +719,7 @@ struct PreparedFrameInfo
 struct PreparedPreviewFrame {
  PreparedFrameInfo info;
  maxon::BaseArray<UChar> rgb;
+ maxon::BaseArray<Float32> view; // Display RGB as float, only while IPR (Viewport) is on.
  maxon::BaseArray<Float32> rgba;
  maxon::BaseArray<Float32> render; // Render-only display RGBA, kept only while a reference is composited (Snapshot source).
 };
@@ -770,7 +773,20 @@ struct IprRegion
 {
 	Bool active = false;
 	Int32 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+	Int32 fw = 0, fh = 0; // whole-frame size these pixels refer to
 };
+// Keeps the same part of the picture when the IPR frame size changes (IPR scale, resolution).
+inline void RescaleRegion(IprRegion& r, Int32 fw, Int32 fh)
+{
+	if (r.active && (r.fw != fw || r.fh != fh))
+	{
+		if (r.fw < 1 || r.fh < 1) { r = IprRegion(); return; }
+		const Float sx = Float(fw) / r.fw, sy = Float(fh) / r.fh;
+		r.x0 = ClampValue(Int32(r.x0 * sx + .5), Int32(0), fw - 1); r.x1 = ClampValue(Int32(r.x1 * sx + .5), r.x0 + 1, fw);
+		r.y0 = ClampValue(Int32(r.y0 * sy + .5), Int32(0), fh - 1); r.y1 = ClampValue(Int32(r.y1 * sy + .5), r.y0 + 1, fh);
+		r.fw = fw; r.fh = fh;
+	}
+}
 inline Bool SameRegion(const IprRegion& a, const IprRegion& b)
 {
 	return a.active == b.active && (!a.active || (a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1));
@@ -779,6 +795,8 @@ inline Bool SameRegion(const IprRegion& a, const IprRegion& b)
 class PreviewArea final : public GeUserArea
 {
 public:
+	// No window (viewport IPR without the dialog): nothing to redraw.
+	void Redraw(Bool threaded=false) { GeDialog* dialog=GetDialog(); if(dialog && dialog->IsOpen())GeUserArea::Redraw(threaded); }
 	AutoAlloc<BaseBitmap> bitmap;
 	IprRegion region;              // committed region (what the IPR session renders)
 	Bool regionMode = false;       // Region toolbar toggle: the next left drag selects a region
@@ -811,17 +829,27 @@ public:
             const Float ox=Float(Int32((GetWidth()-w)/2+panX)),oy=Float(Int32((GetHeight()-h)/2+panY));
             const Float bw=Float(bitmap->GetBw()),bh=Float(bitmap->GetBh());
             const Float baseX=Float(shown.active?shown.x0:0),baseY=Float(shown.active?shown.y0:0);
-            const Float baseW=Float(shown.active?shown.x1-shown.x0:bitmap->GetBw()),baseH=Float(shown.active?shown.y1-shown.y0:bitmap->GetBh());
+            // Never the bitmap size: interactive frames are smaller than the IPR frame.
+            const Int32 fw=shown.fw>0?shown.fw:bitmap->GetBw(),fh=shown.fh>0?shown.fh:bitmap->GetBh();
+            const Float baseW=Float(shown.active?shown.x1-shown.x0:fw),baseH=Float(shown.active?shown.y1-shown.y0:fh);
             const auto toX=[&](Float view)->Int32 {const Float px=ClampValue((view-ox)/scale,Float(0),bw);return Int32(baseX+px*baseW/bw+.5f);};
             const auto toY=[&](Float view)->Int32 {const Float px=ClampValue((view-oy)/scale,Float(0),bh);return Int32(baseY+px*baseH/bh+.5f);};
-            IprRegion next;next.active=true;
+            IprRegion next;next.active=true;next.fw=fw;next.fh=fh;
             next.x0=toX(Min(dragX0,dragX1));next.x1=toX(Max(dragX0,dragX1));
             next.y0=toY(Min(dragY0,dragY1));next.y1=toY(Max(dragY0,dragY1));
             const Bool whole=next.x0<=Int32(baseX) && next.y0<=Int32(baseY) && next.x1>=Int32(baseX+baseW) && next.y1>=Int32(baseY+baseH);
-            if(whole)region=IprRegion();                  // full frame selected: no region
+            if(whole){if(!shown.active)region=IprRegion();} // everything shown selected: nothing to crop
             else if(next.x1-next.x0>=2 && next.y1-next.y0>=2)region=next; // tiny drags are ignored
         }
         bitmapLock.UnlockShared();
+    }
+    // Pointer in view pixels. MouseDrag only paces the drag and reports Escape: the sign of its deltas
+    // in a user area is not documented, and adding them drew the region mirrored.
+    Bool DragPosition(Int32 channel,Float& x,Float& y) {
+        BaseContainer state;
+        if(!GetInputState(BFM_INPUT_MOUSE,channel,state))return false;
+        Int32 px=state.GetInt32(BFM_INPUT_X),py=state.GetInt32(BFM_INPUT_Y);Global2Local(&px,&py);
+        x=Float(px);y=Float(py);return true;
     }
     Bool InputEvent(const BaseContainer& msg) override {
         if(msg.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE)return false;
@@ -832,7 +860,7 @@ public:
             dragX0=dragX1=Float(sx);dragY0=dragY1=Float(sy);regionDragging=true;
             MouseDragStart(channel,msg.GetInt32(BFM_INPUT_X),msg.GetInt32(BFM_INPUT_Y),MOUSEDRAGFLAGS::DONTHIDEMOUSE);
             Float dx=0,dy=0;
-            while(MouseDrag(&dx,&dy,nullptr)==MOUSEDRAGRESULT::CONTINUE) {dragX1+=dx;dragY1+=dy;Redraw();}
+            while(MouseDrag(&dx,&dy,nullptr)==MOUSEDRAGRESULT::CONTINUE) {if(DragPosition(channel,dragX1,dragY1))Redraw();}
             const Bool cancelled=MouseDragEnd()==MOUSEDRAGRESULT::ESCAPE;
             regionDragging=false;
             if(!cancelled)CommitRegion();
@@ -849,13 +877,16 @@ public:
         }
         if(channel==BFM_INPUT_MOUSEMIDDLE || channel==BFM_INPUT_MOUSERIGHT) {
             const Float previousX=panX,previousY=panY;
+            Int32 startX=msg.GetInt32(BFM_INPUT_X),startY=msg.GetInt32(BFM_INPUT_Y);Global2Local(&startX,&startY);
             // SDK drag tracking waits for movement/cancellation; no manual input
             // busy-polling, sleeps, document access or render control is introduced.
             MouseDragStart(channel,msg.GetInt32(BFM_INPUT_X),msg.GetInt32(BFM_INPUT_Y),MOUSEDRAGFLAGS::DONTHIDEMOUSE);
             Float dx=0,dy=0;
             while(MouseDrag(&dx,&dy,nullptr)==MOUSEDRAGRESULT::CONTINUE) {
-                panX=ClampValue(panX+dx,Float(-1000000),Float(1000000));
-                panY=ClampValue(panY+dy,Float(-1000000),Float(1000000));Redraw();
+                Float x=0,y=0;
+                if(!DragPosition(channel,x,y))continue;
+                panX=ClampValue(previousX+x-startX,Float(-1000000),Float(1000000));
+                panY=ClampValue(previousY+y-startY,Float(-1000000),Float(1000000));Redraw();
             }
             if(MouseDragEnd()==MOUSEDRAGRESULT::ESCAPE){panX=previousX;panY=previousY;}
             Redraw();return true;
@@ -937,6 +968,7 @@ inline void IprExtra(BaseDocument* doc,save_here::ExtraLayout& out){
  if(!node){out.spec={};out.labels.Reset();out.layers.Reset();out.buffers.Reset();return;}
  iferr(save_here::BuildExtra(node->GetDataInstanceRef(),doc,out)){out.spec={};out.labels.Reset();}
 }
+Bool ViewportIprEnabled(); // viewport_ipr.inc
 class DisplayPreparation
 {
 	cxplat::RwLock _inputLock, _outputLock;
@@ -956,9 +988,12 @@ class DisplayPreparation
 	// slider drag still updates the image instead of cancelling forever.
 	static constexpr UInt32 kMaxViewPreemptions = 2;
 	UInt32 _viewPreemptions = 0;
+	volatile cxplat::Atomic64 _dropFull = 0; // Full frames up to this sequence lost their camera.
 	// 0 keep going, 1 newer interactive image (unbounded, as before), 2 newer Look (bounded).
 	Int32 Superseded(const PreparedFrameInfo& info, const maxon::StrongRef<presentation::Snapshot>& view, Bool allowView)
 	{
+		if (!info.interactive && info.sequence <= UInt64(cxplat::CompareExchange64(&_dropFull, 0, 0)))
+			return 1;
 		if (!cxplat::CompareExchange(&_inputReady, 0, 0))
 			return 0;
 		_inputLock.LockShared();
@@ -1017,6 +1052,8 @@ class DisplayPreparation
             prepared->info=info;
             prepared->rgb.Resize(pixels*3) iferr_return;
             prepared->rgba.Resize(pixels*4) iferr_return;
+            const Bool keepView=ViewportIprEnabled();
+            if(keepView){prepared->view.Resize(pixels*3) iferr_return;}
             const Bool keepRender=view->imageEnabled && view->reference;
             if(keepRender){prepared->render.Resize(pixels*4) iferr_return;}
 			// 0 running, 1 stop, 2 superseded by image, 3 non-finite input, 4 superseded by Look.
@@ -1117,7 +1154,10 @@ class DisplayPreparation
                         const Float32 ra=view->renderEnabled?presentation::Unit(view->renderOpacity*(view->useAlpha?presentation::Unit(inputPixel[3]):1)):0;
                         for(Int32 k=0;k<3;++k)own[k]=presentation::Unit(convertedBase[pixel][k])*ra;own[3]=ra;
                     }
-                    presentation::DisplayPixel(*view,convertedBase[pixel],inputPixel,rgba,x,y,prepared->rgb.GetFirst()+pixel*3);
+                    const Vector32 shown=presentation::DisplayColor(*view,convertedBase[pixel],inputPixel,rgba,x,y);
+                    UChar* bytes=prepared->rgb.GetFirst()+pixel*3;
+                    for(Int32 k=0;k<3;++k)bytes[k]=UChar(shown[k]*255+.5f);
+                    if(keepView){Float32* out=prepared->view.GetFirst()+pixel*3;for(Int32 k=0;k<3;++k)out[k]=shown[k];}
                 }
 				return maxon::OK;
 			}) iferr_return;
@@ -1150,6 +1190,7 @@ class DisplayPreparation
 			maxon::Swap(prepared, _output);
 			cxplat::Exchange(&_ready, 1);
 			_outputLock.Unlock();
+			SpecialEventAdd(kCinecyclesPreviewEventId); // Present now instead of at the next timer tick.
 			Trace(kTracePrepared, nullptr, 0, info.render, 0, 0, 0, info.sequence, info.epoch, 0, 0, info.scene);
 		}
 		return true;
@@ -1171,6 +1212,7 @@ public:
 		_working = false; // The old job has already joined in Shutdown.
 		_input=nullptr; if(!keepFrame)_latest=nullptr;
 		_output=nullptr;
+		cxplat::Exchange64(&_dropFull, 0);
 		cxplat::Exchange(&_inputReady, 0);
 		cxplat::Exchange(&_ready, 0);
 		cxplat::Exchange(&_failed, 0);
@@ -1218,6 +1260,13 @@ public:
 		_event.Notify();
 		return true;
 	}
+	// The camera moved: stop converting full frames received so far. Frames received later are not affected.
+	void DropFullFrames()
+	{
+		_inputLock.LockShared();
+		cxplat::Exchange64(&_dropFull, cxplat::Atomic64(_inputInfo.sequence));
+		_inputLock.UnlockShared();
+	}
     void ClearFrame() {
         _inputLock.Lock();_input=nullptr;_latest=nullptr;cxplat::Exchange(&_inputReady,0);_inputLock.Unlock();
         _outputLock.Lock();cxplat::Exchange(&_ready,0);_output=nullptr;_outputLock.Unlock();
@@ -1230,6 +1279,7 @@ public:
         if(!_started && !Start(view,true))return false;
         _inputLock.Lock();
         _view=view;
+        cxplat::Exchange64(&_dropFull, 0); // A Look change redraws whatever frame is current.
         if(_latest){_input=_latest;_inputInfo=_latest->info;cxplat::Exchange(&_inputReady,1);}
         _inputLock.Unlock();
         _event.Notify();return true;
@@ -1313,8 +1363,44 @@ struct ViewportFrameKey
 	}
 };
 
+// Defined in viewport_ipr.inc. Size of the rendered frame in the editor view while IPR (Viewport) is on.
+Bool ViewportIprSize(BaseDocument *document, Int32& width, Int32& height);
+Bool ViewportIprEnabled();
+
 class PreviewDialog final : public GeDialog
 {
+	// IPR (Viewport) can run this backend while the window is closed. Then gadgets are not touched and
+	// the session controls keep the values written by SyncRenderControls.
+	Bool _headless = false;
+	Int32 _controls[7] = { 0, 1, 1, 1024, 192, 4, 0 };
+	Int32 *ControlValue(Int32 id)
+	{
+		static constexpr Int32 ids[7] = { kCameraMode, kDevice, kScale, kSamples, kInteractiveEdge, kInteractiveSamples, kInputResolution };
+		for (Int32 i = 0; i < 7; ++i)
+			if (ids[i] == id) return &_controls[i];
+		return nullptr;
+	}
+	template <typename... A> Bool SetInt32(Int32 id, Int32 value, A... rest)
+	{
+		if (Int32 *control = ControlValue(id)) *control = value;
+		return _headless ? false : GeDialog::SetInt32(id, value, rest...);
+	}
+	Bool GetInt32(Int32 id, Int32& value)
+	{
+		if (!_headless) return GeDialog::GetInt32(id, value);
+		const Int32 *control = ControlValue(id);
+		if (control) value = *control;
+		return control != nullptr;
+	}
+	Bool GetBool(Int32 id, Bool& value) { return _headless ? false : GeDialog::GetBool(id, value); }
+	template <typename... A> Bool SetBool(Int32 id, A... rest) { return _headless ? false : GeDialog::SetBool(id, rest...); }
+	template <typename... A> Bool SetFloat(Int32 id, A... rest) { return _headless ? false : GeDialog::SetFloat(id, rest...); }
+	Bool SetString(Int32 id, const String& text) { return _headless ? false : GeDialog::SetString(id, text); }
+	Bool Enable(Int32 id, Bool enabled) { return _headless ? false : GeDialog::Enable(id, enabled); }
+	Bool FreeChildren(Int32 id) { return _headless ? false : GeDialog::FreeChildren(id); }
+	Bool AddChild(Int32 id, Int32 child, const String& text) { return _headless ? false : GeDialog::AddChild(id, child, text); }
+	void SetTimer(Int32 timer) { if (!_headless) GeDialog::SetTimer(timer); }
+
 	PreviewArea _area;
  HistogramArea _histogram;
  ReadoutArea _readout;
@@ -1529,7 +1615,7 @@ class PreviewDialog final : public GeDialog
 		options.height = client::Get32(packet->data + 12);
 		options.revision = client::Get64(packet->data);
 		options.incremental = true;
- options.required_features=render::kSettingsFeature|((self._aovMask||!extra::Empty(self._extraLayout.spec))?render::kDepthFeature:0u);
+ options.required_features=render::kSettingsFeature|((self._aovMask||!extra::Empty(self._extraLayout.spec))?render::kDepthFeature:0u)|(self._regionSession.active?render::kWindowFeature:0u);
 		const UInt32 flags = client::Get32(packet->data + 28);
 		options.message_type = (flags & delta::kValidateFlag)
 														 ? delta::kValidate
@@ -1640,6 +1726,14 @@ class PreviewDialog final : public GeDialog
 		const UInt64 sequence = self._incomingSequence ? self._incomingSequence : ++self._receivedSequence;
 		Trace(
 			kTraceFrame, nullptr, 0, revision, 0, 0, 0, sequence, self._incomingEpoch, 0, 0, self._incomingScene);
+		// A newer scene is waiting: do not copy and convert a full-resolution frame that it replaces.
+		// The last frame of a revision is kept, nothing may follow it.
+		if (!self._transportInteractive && self._mailbox.Ready() &&
+				cxplat::CompareExchange(&self._samplesDone, 0, 0) < cxplat::CompareExchange(&self._samplesTotal, 0, 0))
+		{
+			self._pendingPlanesValid = false;
+			return true;
+		}
 		PreparedFrameInfo info;
 		info.width = Int32(width);
 		info.height = Int32(height);
@@ -1700,13 +1794,13 @@ class PreviewDialog final : public GeDialog
         SyncConfigSource();
     }
     void ColorLists(BaseDocument* doc) {
-        PreviewUiPhase(PreviewRoute::Legacy, "color.lists.enter");
+        PreviewUiPhase("color.lists.enter");
         iferr_scope_handler {SetString(kColorSummary,String("OCIO: ")+String(err.ToString()));return;};
         _displays.Reset();_views.Reset();FreeChildren(kDisplayName);FreeChildren(kViewName);
         AddChild(kDisplayName,0,"Document display"_s);AddChild(kViewName,0,"Document view"_s);
         SetInt32(kDisplayName,0);SetInt32(kViewName,0);
         if(!_viewOptions.display || !_view || !_view->ocio) {
-            PreviewUiPhase(PreviewRoute::Legacy, "color.lists.ready");return;
+            PreviewUiPhase("color.lists.ready");return;
         }
         AutoAlloc<BaseDocument> scratch;
         presentation::Configure(doc,_viewOptions,scratch) iferr_return;
@@ -1720,7 +1814,7 @@ class PreviewDialog final : public GeDialog
         for(Int i=0;i<_displays.GetCount();++i)if(String(_displays[i])==_viewOptions.displayName)display=Int32(i+1);
         for(Int i=0;i<_views.GetCount();++i)if(String(_views[i])==_viewOptions.viewName)view=Int32(i+1);
         SetInt32(kDisplayName,display);SetInt32(kViewName,view);
-        PreviewUiPhase(PreviewRoute::Legacy, "color.lists.ready");
+        PreviewUiPhase("color.lists.ready");
     }
     Bool RefreshPresentation(BaseDocument* doc,Bool resubmit=true) {
         iferr_scope_handler {
@@ -1740,9 +1834,9 @@ class PreviewDialog final : public GeDialog
             presentation::UpdateAdjustments(*next,options);
         } else {
             LogPresentationInputs(doc);
-            PreviewUiPhase(PreviewRoute::Legacy, "color.profile.enter");
+            PreviewUiPhase("color.profile.enter");
             next=presentation::Make(doc,options) iferr_return;
-            PreviewUiPhase(PreviewRoute::Legacy, "color.profile.ready");
+            PreviewUiPhase("color.profile.ready");
         }
         _viewOptions=options;
         // Image layers are preview-only and are not passed to the worker or PV.
@@ -1917,7 +2011,7 @@ class PreviewDialog final : public GeDialog
         for(Int i=0;i<4;++i)ToolState(*chips[i],true,_chipOn[i]);
     }
     void ApplyPendingPanelLayout() {
-        if(!_panelLayoutPending || !GeIsMainThreadAndNoDrawThread())return;
+        if(_headless || !_panelLayoutPending || !GeIsMainThreadAndNoDrawThread())return;
         _panelLayoutPending=false;
         {   // Switch buttons: each pressed button shows its section (Color / Output, AOV, References, Render).
             static constexpr Int32 sections[4]={140,186,141,142};
@@ -1926,11 +2020,11 @@ class PreviewDialog final : public GeDialog
             if(changed)LayoutChanged(kRightPanel);
         }
         if(_panelLayoutInitialized && _rightPanelVisible==_wantedPanelVisible)return;
-        PreviewUiPhase(PreviewRoute::Legacy, "sidebar.apply.enter", kToggleSidebar);
+        PreviewUiPhase("sidebar.apply.enter", kToggleSidebar);
         if(!HideElement(kRightPanel,!_wantedPanelVisible))return;
         _rightPanelVisible=_wantedPanelVisible;_panelLayoutInitialized=true;
         LayoutChanged(kViewBody);_area.Redraw();
-        PreviewUiPhase(PreviewRoute::Legacy, "sidebar.apply.ready", kToggleSidebar);
+        PreviewUiPhase("sidebar.apply.ready", kToggleSidebar);
     }
     Bool AddSettingsToggle() {
         const Filename icons=GeGetPluginPath()+"res"_s+"icons"_s;
@@ -2176,7 +2270,7 @@ class PreviewDialog final : public GeDialog
 		}
 		_area.bitmapLock.Lock();
 		_area.frame = nullptr; // the IPR frame is no longer what the view shows
-		if (_area.bitmap) _finalFrame.bitmap->CopyTo(_area.bitmap);
+		if (_area.bitmap) { _finalFrame.bitmap->CopyTo(_area.bitmap); _area.shown.active = false; } // a Final frame is whole
 		_area.bitmapLock.Unlock();
 		_finalShown = true;
 		_area.Redraw();
@@ -2473,6 +2567,7 @@ class PreviewDialog final : public GeDialog
 		_area.bitmap.Assign(_backBitmap.Disconnect());
 		_backBitmap.Assign(previous);
         maxon::Swap(_area.frame,_displayFrame);
+		_area.shown = _regionSession; // what this frame covers
 		_area.bitmapRevision = _displayRevision;
 		_area.bitmapSequence = _displaySequence;
 		_area.bitmapEpoch = _displayEpoch;
@@ -2513,16 +2608,13 @@ class PreviewDialog final : public GeDialog
 
 	Bool Begin()
 	{
-        PreviewUiPhase(PreviewRoute::Legacy, "capture.begin");
+        PreviewUiPhase("capture.begin");
 		SetStatus(String()); // a failure below must not reuse an older status text
 		if (_capturing || _pending || _thread || !GeIsMainThreadAndNoDrawThread())
 		{
 			SetStatus("Previous IPR session is still active or closing."_s);
 			return false;
 		}
-        if(OtherPreviewActive(PreviewRoute::Legacy)) {
-            SetStatus("Stop the other IPR panel before starting this one."_s);return false;
-        }
         if(IsFinalRenderActive()){SetStatus("Final render is active. Start IPR manually after it finishes."_s);return false;}
 		_capturing = true;
 		_captureStage = "preview settings";
@@ -2606,6 +2698,8 @@ class PreviewDialog final : public GeDialog
 		}
 		_width = Max(1, Int32(xres / divisor + 0.5));
 		_height = Max(1, Int32(yres / divisor + 0.5));
+		if (!_area.region.active)
+			ViewportIprSize(active, _width, _height);
 		if (Int64(_width) * _height > 16777216)
 		{
 			SetStatus(
@@ -2661,8 +2755,9 @@ class PreviewDialog final : public GeDialog
         if(!RefreshPresentation(active,false))return false;
 
 		// The region is fixed for the session: the request and the worker window both come from it.
+		RescaleRegion(_area.region, _width, _height);
 		_regionSession = _area.region;
-		_area.shown = _regionSession;
+		_regionSession.fw = _width; _regionSession.fh = _height;
 		delta::Quality quality;
 		if (!ReadQuality(active, quality))
 			return false;
@@ -2847,6 +2942,8 @@ class PreviewDialog final : public GeDialog
 			return false;
 		_width = Max(1, Int32(x / divisor + 0.5));
 		_height = Max(1, Int32(y / divisor + 0.5));
+		if (!_regionSession.active) // Region coordinates belong to the Render Settings size.
+			ViewportIprSize(document, _width, _height);
 		if (Int64(_width) * _height > 16777216)
 			return false;
 		// The request is the region when one is rendered; the scene and camera stay on the full frame.
@@ -2867,7 +2964,8 @@ class PreviewDialog final : public GeDialog
 		const UInt64 now = cxplat::NowMilliseconds();
 		const Bool motionOnly = source == 1 || !GeIsMainThreadAndNoDrawThread();
 		auto& lastPoll = motionOnly ? _lastMotionPoll : _lastScenePoll;
-		if (now - lastPoll < 80)
+		// Camera and matrices follow every clock tick; the data/graph pass stays at 80 ms.
+		if (now - lastPoll < (motionOnly ? 10u : 80u))
 			return;
 		lastPoll = now;
 		BaseDocument *active = GetActiveDocument();
@@ -2900,6 +2998,13 @@ class PreviewDialog final : public GeDialog
 			RequireReload("Render settings are outside supported ranges."_s);
 			return;
 		}
+		if (_regionSession.active && (_regionSession.fw != _width || _regionSession.fh != _height))
+		{
+			// The worker window belongs to the old frame size: restart with the region rescaled.
+			RequestStop(StopReason::Reload);
+			return;
+		}
+		_mailbox.SetHeld(MouseHeld());
 		_mailbox.SetQuality(quality); // A busy mailbox is retried on the next observation.
         // Follow scene edits controls scene capture, not the IPR render controls.
         // Denoise and the other settings must still reach the running worker.
@@ -2915,7 +3020,10 @@ class PreviewDialog final : public GeDialog
         }
 		if (_monitor)
 		{
+			const UInt64 cameraBefore = _cameraGeneration;
 			ReadCamera(active, active->GetRenderBaseDraw(), false);
+			if (cameraBefore && cameraBefore != _cameraGeneration)
+				_prepare.DropFullFrames();
 			if (BaseVideoPost *liveNode = FindRenderSettings(active))
 			{
 				const BaseContainer& policy = liveNode->GetDataInstanceRef();
@@ -3090,10 +3198,6 @@ class PreviewDialog final : public GeDialog
 	}
 	void StartExplicit()
 	{
-        // Reject UI ownership conflicts before changing this backend lifecycle.
-        if(OtherPreviewActive(PreviewRoute::Legacy)) {
-            SetStatus("Stop the other IPR panel before starting this one."_s);return;
-        }
 		GetBool(kLive, _monitor);
 		_live = true;
 		GetInt32(kCameraMode, _cameraModeValue);
@@ -3145,25 +3249,92 @@ class PreviewDialog final : public GeDialog
 
 public:
  enum class ViewportCopy { Empty, Busy, Same, Copied };
+ // IPR (Viewport), main thread without a draw thread.
+ String StatusText() const { return _statusText; }
+ Bool Headless() const { return _headless; }
+ Bool SessionLive() const { return _live && _pending && !_stopRequested && !_reloadRequested; }
+ // Follows the window: gadgets are bypassed only while it is closed.
+ void SyncHeadless() { _headless = !IsOpen(); }
+ void StartForViewport()
+ {
+  SyncHeadless();
+  SyncRenderControls(GetActiveDocument());
+  Command(kRender,BaseContainer());
+ }
+ // The window owns its session; without a window the viewport stops what it started.
+ void StopForViewport() { if(_headless && _pending)Command(kStop,BaseContainer()); }
+ // Cyclex IPR menu of the view panel. Same handlers as the toolbar; no gadget is read.
+ Bool SessionPaused() const { return (cxplat::CompareExchange64(const_cast<volatile cxplat::Atomic64 *>(&_pauseRequest),0,0)&1)!=0; }
+ Bool PauseAvailable() const {
+  return SessionLive() && cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_pauseAvailable),0,0) &&
+   !cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_workerFault),0,0) && _life.state!=preview::State::ReloadRequired;
+ }
+ Bool ClayAvailable() const {
+  return SessionLive() && !PauseHeld() && !cxplat::CompareExchange(const_cast<volatile cxplat::Atomic32 *>(&_workerFault),0,0);
+ }
+ Bool Clay() const { return _clay; }
+ Bool Greyscale() const { return _blackWhite; }
+ Int32 Channel() const { return _selectedChannel; }
+ Bool HasImage() const { return _hasFrame; }
+ void ViewportCommand(Int32 action)
+ {
+  if(_inTick || _capturing || !GeIsMainThreadAndNoDrawThread())return;
+  SyncHeadless();
+  switch(action) {
+   case kViewportPause: Command(kPause,BaseContainer());break;
+   case kViewportReload: Command(kReload,BaseContainer());break;
+   case kViewportStop: Command(kStop,BaseContainer());break;
+   case kViewportClay: Command(kClay,BaseContainer());break;
+   case kViewportCopyImage: CopyImage();StatusSetText(_statusText);break;
+   case kViewportRgba: case kViewportRgb: case kViewportAlpha: case kViewportGreyscale:
+   {
+    BaseDocument *doc=GetActiveDocument();
+    if(!doc || !SessionLive() || doc!=_sourceDocument || !RefreshPresentation(doc,false))break;
+    if(action==kViewportGreyscale)SetBlackWhite(!_blackWhite);
+    else SelectChannel(action==kViewportRgba?2:action==kViewportRgb?0:1);
+    _view->channel=_selectedChannel;_view->blackWhite=_blackWhite;
+    _displayActive=false;
+    if(_prepare.SetView(_view))SetTimer(20);
+    break;
+   }
+   default: break;
+  }
+ }
+ void HeadlessTick() { if(_headless && BackendBusy())Timer(BaseContainer()); }
+ // Same cleanup as closing the window, once the viewport session has ended.
+ void FinishHeadless() { if(!_headless || BackendBusy())return; Shutdown();_headless=false; }
  // Main thread. Copies the finished image only; no scene access and no waiting.
- ViewportCopy CopyForViewport(const ViewportFrameKey& last,ViewportFrameKey& next,BaseBitmap& target,
+ // frame: display floats of the shown image (no copy); null = target holds the 8-bit bitmap.
+ ViewportCopy CopyForViewport(const ViewportFrameKey& last,ViewportFrameKey& next,BaseBitmap& target,maxon::StrongRef<PreparedPreviewFrame>& frame,
   const BaseDocument*& document,const BaseDraw*& view,Float& x0,Float& y0,Float& x1,Float& y1) {
   if(!_area.bitmapLock.TryLockShared())return ViewportCopy::Busy;
   finally {_area.bitmapLock.UnlockShared();};
-  if(!_sourceDocument || !_cameraView || !_area.bitmap || _area.bitmap->GetBw()<=0 || _area.bitmap->GetBh()<=0)
+  if(!_pending || !_hasFrame || !_sourceDocument || !_cameraView || !_area.bitmap || _area.bitmap->GetBw()<=0 || _area.bitmap->GetBh()<=0)
    return ViewportCopy::Empty;
   next.epoch=_area.bitmapEpoch;next.sequence=_area.bitmapSequence;next.presentation=_area.bitmapPresentation;
   next.frame=_area.frame?static_cast<const void*>(&*_area.frame):nullptr;next.valid=true;
   if(next==last && document==_sourceDocument && view==_cameraView)return ViewportCopy::Same;
-  if(!_area.bitmap->CopyTo(&target))return ViewportCopy::Empty;
+  frame=nullptr;
+  if(_area.frame && _area.frame->view.GetCount()==Int(_area.frame->info.width)*_area.frame->info.height*3)frame=_area.frame;
+  else if(!_area.bitmap->CopyTo(&target))return ViewportCopy::Empty;
   document=_sourceDocument;view=_cameraView;
   x0=y0=0;x1=y1=1;
   // A Final frame (no IPR frame object) is always full size.
-  if(_area.frame && _regionSession.active && _width>0 && _height>0) {
-   x0=Float(_regionSession.x0)/_width;x1=Float(_regionSession.x1)/_width;
-   y0=Float(_regionSession.y0)/_height;y1=Float(_regionSession.y1)/_height;
+  // The region of the image itself: during a restart the session already belongs to the next one.
+  const IprRegion& shown=_area.shown;
+  if(_area.frame && shown.active && shown.fw>0 && shown.fh>0) {
+   x0=Float(shown.x0)/shown.fw;x1=Float(shown.x1)/shown.fw;
+   y0=Float(shown.y0)/shown.fh;y1=Float(shown.y1)/shown.fh;
   }
   return ViewportCopy::Copied;
+ }
+ // A frame is ready: the message path of IPR (Viewport), with or without the window.
+ void PresentForViewport() {
+  if(_inTick || _capturing || !_pending || !GeIsMainThreadAndNoDrawThread())return;
+  _inTick=true;
+  finally {_inTick=false;};
+  ConsumeAck();
+  PumpPresentation();
  }
  Bool BackendBusy() const {return _pending || _capturing || bool(_thread);}
  Bool StopForFinal(){if(_pending){Command(kStop,BaseContainer());DrainCompletion();}return !_pending&&!_capturing&&!_thread;}
@@ -3313,6 +3484,11 @@ public:
 	Bool AskClose() override
 	{
 		if (_finalFrameRunning) { _finalFrame.End(true); _finalFrameRunning = false; BaseDocument::Free(_finalFrame.document); }
+		if (_pending && ViewportIprEnabled())
+		{
+			_headless = true; // IPR (Viewport) continues this session without the window.
+			return false;
+		}
 		if (_pending)
 		{
 			_closing = true;
@@ -3323,7 +3499,8 @@ public:
 		return false;
 	}
     Bool CreateLayout() override {
-        PreviewUiPhase(PreviewRoute::Legacy, "layout.enter");
+        _headless=false;
+        PreviewUiPhase("layout.enter");
         SetTitle("Cyclex IPR"_s);
         _panelLayoutInitialized=false;
         // Native C4D layout (Cyclex RenderView v4): menu bar / toolbar / image + inspector /
@@ -3365,7 +3542,7 @@ public:
         // Layer 1 - toolbar. Transport + copy first (top-left, as in other renderers),
         // then render toggles, then viewer-only settings that are never baked in.
         GroupBegin(132,BFH_SCALEFIT,0,1,String(),0);GroupBorderSpace(4,3,4,3);GroupSpace(6,0);
-        GroupBegin(136,BFH_LEFT|BFV_CENTER,5,1,String(),0);GroupSpace(2,0);
+        GroupBegin(136,BFH_LEFT|BFV_CENTER,6,1,String(),0);GroupSpace(2,0);
         const struct { Int32 id; SquareViewButton* button; SquareViewButton::Glyph glyph; } transport[] = {
             {kRender,&_playButton,SquareViewButton::Glyph::Play},
             {kStop,&_stopButton,SquareViewButton::Glyph::Stop},{kReload,&_reloadButton,SquareViewButton::Glyph::Reload},
@@ -3540,12 +3717,12 @@ public:
     }
 	Bool InitValues() override
 	{
-        PreviewUiPhase(PreviewRoute::Legacy, "init.enter");
+        PreviewUiPhase("init.enter");
 		SelectChannel(2);ZoomChoices();SetBool(kBlackWhite,_blackWhite);SetFloat(kImageSplit,_imageSplit*100,0,100,1);
         SetBool(kImageEnabled,true);SetBool(kRenderEnabled,true);SetBool(kUseAlpha,true);
         SetInt32(kImagePosition,1);SetInt32(kImageFit,0);SetFloat(kImageOpacity,50,0,100,1);SetFloat(kRenderOpacity,100,0,100,1);
         LogPresentationInputs(GetActiveDocument());
-        RefreshPresentation(GetActiveDocument(),false);
+        RefreshPresentation(GetActiveDocument(),_pending);
         SetBool(kLive, true);
 		SetInt32(kDevice, 1);
 		SetInt32(kSamples, 1024, 1, 1048576);
@@ -3566,7 +3743,7 @@ public:
 		Controls(_pending);
 		ShowState();
 		SetStatus("Start Live IPR. Reload Scene recovers an unsupported or out-of-sync update."_s);
-        PreviewUiPhase(PreviewRoute::Legacy, "init.ready");
+        PreviewUiPhase("init.ready");
         { // Cinema's ACES config used as the Look default.
             const Filename cinemaConfig=presentation::CinemaConfig();
             Feedback(FeedbackLevel::Info,"color.cinema_config"_s,(cinemaConfig.IsPopulated()?String("found ")+cinemaConfig.GetString():String("NOT FOUND (no Redshift folder in the Cinema install)"))+
@@ -3596,7 +3773,7 @@ public:
         // Toolbar preview scale mirrors Render > Preview scale; both run the kScale path below.
         if(id==kScaleBar){Int32 value=1;GetInt32(kScaleBar,value);SetInt32(kScale,value);id=kScale;}
         if(id==kScale){Int32 value=1;GetInt32(kScale,value);SetInt32(kScaleBar,value);}
-        if (id == kRender || id == kPause || id == kStop || id == kReload || id == kToggleSidebar || (id >= kDisplayEnabled && id <= kDocumentConfig)) PreviewUiPhase(PreviewRoute::Legacy, "command", id);
+        if (id == kRender || id == kPause || id == kStop || id == kReload || id == kToggleSidebar || (id >= kDisplayEnabled && id <= kDocumentConfig)) PreviewUiPhase("command", id);
         if(id==kPause)
         {
             if(!_pending || !_live || _stopRequested || _reloadRequested || !AcceptCallbacks() ||
@@ -3959,7 +4136,7 @@ public:
 	}
 	Bool Execute(BaseDocument *, GeDialog *) override
 	{
-        PreviewUiPhase(PreviewRoute::Legacy, "open.request");
+        PreviewUiPhase("open.request");
 		return _dialog.Open(DLG_TYPE::ASYNC, kCinecyclesStatusCommandId, -1, -1, 1280, 780);
 	}
 	Bool ExecuteSubID(BaseDocument *document, Int32 subid, GeDialog *parent) override
@@ -3970,7 +4147,7 @@ public:
 	}
 	Bool RestoreLayout(void *secret) override
 	{
-        PreviewUiPhase(PreviewRoute::Legacy, "restore.request");
+        PreviewUiPhase("restore.request");
 		return _dialog.RestoreLayout(kCinecyclesStatusCommandId, 0, secret);
 	}
 };
@@ -3978,13 +4155,11 @@ public:
 // Entry points used by preview.cpp; prototypes for -Wmissing-prototypes.
 Bool RegisterPreview();
 void ShutdownPreview();
-Bool BackendBusy();
 Bool StopBackendForFinal();
-void TraceBackendViewport(cinema::BaseDocument* document,cinema::BaseDraw* view,cinema::Int32 selected,cinema::Bool main);
 Bool
 RegisterPreview()
 {
-    // Same menu icon as Cycles IPR (test): the Cyclex Object tag icon.
+    // Menu icon: the Cyclex Object tag icon.
     AutoAlloc<BaseBitmap> icon;
     BaseBitmap* menuIcon=nullptr;
     if(icon && cinecycles::LoadCyclexObjectIcon(icon))menuIcon=icon;
@@ -4008,8 +4183,7 @@ ShutdownPreview()
 }
 
 namespace cinecycles_legacy {
-// Cyclex IPR now runs the RenderView code with the native Attribute Manager panel trial.
-// The editor probe keeps the viewport trace of this window and of the test RenderView alive.
+// The editor probe services the IPR and draws its image from Draw of the editor views.
 #include "viewport_ipr.inc"
 class PreviewEditorProbe final : public SceneHookData
 {
@@ -4023,7 +4197,6 @@ public:
 			g_dialog->TraceViewport(document, view, selected);
 		else
 			Trace(kTraceViewDraw, view, selected);
-		TraceRenderViewTestViewport(document,view,selected,main);
 		const Bool result = SceneHookData::Draw(node, document, view, helper, thread, flags);
 		DrawViewportIpr(document, view, flags);
 		return result;
@@ -4034,10 +4207,5 @@ Bool RegisterEditorProbe()
 {
 	return RegisterSceneHookPlugin(kCinecyclesEditorProbeId,"Cyclex Editor Probe"_s,PLUGINFLAG_HIDE,PreviewEditorProbe::Alloc,EXECUTIONPRIORITY_GENERATOR,1);
 }
- Bool BackendBusy() { return g_dialog && g_dialog->BackendBusy(); }
  Bool StopBackendForFinal() { return !g_dialog || g_dialog->StopForFinal(); }
- void TraceBackendViewport(cinema::BaseDocument* document,cinema::BaseDraw* view,cinema::Int32 selected,cinema::Bool main) {
-  if(main && g_dialog)g_dialog->TraceViewport(document,view,selected);
-  else Trace(kTraceViewDraw,view,selected);
- }
 }

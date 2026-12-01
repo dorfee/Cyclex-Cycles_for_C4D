@@ -33,7 +33,7 @@ Maxon examples_ocio.cpp и существующий DisplayPreparation: native p
 conversion, owned latest-frame queue, GeDialog/ScrollGroup/GeUserArea и
 BaseBitmap PNG saver. Public BaseDocument CopyLinearWorkflow/OCIO names/
 GetOcioProfiles и VideoPostData::GetColorProfileInfo адаптированы в
-`preview_display.h`, `preview_test.inc`, `render_commands.inc`, `renderer.cpp` и
+`preview_display.h`, `render_commands.inc`, `renderer.cpp` и
 `worker_bridge.cpp`. Собственный glue — immutable snapshots, generation,
 linear exposure/gamma/saturation и обычный alpha-over двух preview слоёв;
 никакого нового tonemapper/decoder/worker протокола. Иконки загружаются явным
@@ -43,7 +43,7 @@ resources прежние. Этот путь собран/установлен 20
 
 Две команды IPR (собраны/установлены local-20261102-213406-080, host не проверен): прежний GPL-3.0-or-later
 `preview.cpp` из source пакета 171814 сохранён в `preview_legacy.inc`; новый
-RenderView вынесен в `preview_test.inc`, фасад — `preview.cpp`/`preview_routes.h`.
+RenderView был вынесен в `preview_test.inc` (удалён 2026-12-01), фасад — `preview.cpp`/`preview_routes.h`.
 Каждый backend владеет состоянием отдельно, public GeDialog ASYNC/RestoreLayout
 и один existing scene hook остаются основой; добавлен только main-thread routing
 и запрет второго IPR. SDK2026.3 GeUserArea DrawRectangle/DrawBitmap/InputEvent/

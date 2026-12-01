@@ -64,6 +64,7 @@ enum class ReadStatus {Ok, Broken, Timeout, Failed};
 class Channel {
 #if defined(_WIN32)
   HANDLE pipe_=INVALID_HANDLE_VALUE;
+  ::cinecycles::platform::Waiter wait_; // Precise short sleep inside ReadExact.
 #else
   ::cinecycles::platform::darwin::Namespace space_;
   ::cinecycles::platform::darwin::Socket socket_;
@@ -124,7 +125,7 @@ public:
       DWORD available = 0;
       if (!PeekNamedPipe(pipe_, nullptr, 0, nullptr, &available, nullptr)) return ReadStatus::Broken;
       if (std::chrono::steady_clock::now() >= deadline) return ReadStatus::Timeout;
-      if (!available) { Sleep(5); continue; }
+      if (!available) { wait_.Wait(1); continue; }
       DWORD n = 0;
       if (!ReadFile(pipe_, output + received, (std::min)(available, DWORD(size) - received), &n, nullptr) || !n) return ReadStatus::Failed;
       received += n;

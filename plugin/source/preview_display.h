@@ -387,8 +387,9 @@ inline void ComposeRgba(const Snapshot& s,const Vector32& converted,const Float3
   out[k]=s.position==0?render+image[k]*(1-ra):image[k]+render*(1-image[3]);
  }
 }
-inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y,UChar* out) {
- if(s.channel==1){const UChar a=UChar(Unit(raw[3])*255+.5f);out[0]=out[1]=out[2]=a;return;}
+// Display values 0..1 as shown on screen; the viewport IPR draws them without the 8-bit step.
+inline Vector32 DisplayColor(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y) {
+ if(s.channel==1)return Vector32(Unit(raw[3]));
  Vector32 c=converted;
  // RGB shows the composite too while a reference is visible, so references work in every mode.
  if(s.channel==0 && s.imageEnabled && s.reference)for(Int32 k=0;k<3;++k)c[k]=rgba[k];
@@ -397,7 +398,12 @@ inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float
   for(Int32 k=0;k<3;++k)c[k]=rgba[k]+checker*(1-rgba[3]);
  }
  if(s.blackWhite)c=Vector32(c.x*.2126f+c.y*.7152f+c.z*.0722f);
- for(Int32 k=0;k<3;++k)out[k]=UChar(Unit(c[k])*255+.5f);
+ for(Int32 k=0;k<3;++k)c[k]=Unit(c[k]);
+ return c;
+}
+inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y,UChar* out) {
+ const Vector32 c=DisplayColor(s,converted,raw,rgba,x,y);
+ for(Int32 k=0;k<3;++k)out[k]=UChar(c[k]*255+.5f);
 }
 
 } // presentation

@@ -159,6 +159,8 @@ struct Job {
   // Session::set_pause while a revision is active. Control thread owns the pipe.
   std::atomic<std::uint64_t> pause_requested{0}, pause_applied{0};
   std::atomic<bool> final_written{false};
+  // wake: control loop (frame, scene applied, done). render_wake: render() (final tile, cancel, pause).
+  cinecycles::platform::Waiter wake,render_wake;
   std::thread thread;
   Bytes pixels;
   cinecycles::worker::PassBuffer pass,net_albedo,net_normal;
@@ -253,10 +255,17 @@ class FrameOutput final : public ccl::OutputDriver {
   int width, height;
   Clock::time_point last_update{};
   bool copy(const Tile& tile, bool final) {
+    // The client already has a frame of this revision and asked for the next one.
+    if (job.persistent && job.cancel.load() && job.generation.load()) return false;
     if (!final && (!job.progressive || Clock::now()-last_update < std::chrono::milliseconds(job.persistent ? 50 : 200))) return false;
-    const int x=tile.offset.x-int(job.window_x),bottom=tile.offset.y-int(job.window_y);
+    // Relative to the rendered buffer: Cycles keeps full_x/full_y out of the output tile offset.
+    const int x=tile.offset.x,bottom=tile.offset.y;
     const int w=tile.size.x,h=tile.size.y,y=height-bottom-h;
-    if(w<=0||h<=0||x<0||y<0||w>width-x||h>height-y){job.fail("Invalid output tile bounds");return false;}
+    if(w<=0||h<=0||x<0||y<0||w>width-x||h>height-y){
+      job.fail("Invalid output tile bounds: tile "+std::to_string(x)+","+std::to_string(bottom)+" "+std::to_string(w)+"x"+std::to_string(h)+
+        " frame "+std::to_string(width)+"x"+std::to_string(height)+" window "+std::to_string(job.window_x)+","+std::to_string(job.window_y));
+      return false;
+    }
     std::vector<float> pixels(size_t(w)*h*4),top(pixels.size());
     if(!tile.get_pass_pixels("combined",4,pixels.data())){job.fail("Combined pass unavailable");return false;}
     const size_t stride=size_t(w)*4;
@@ -317,7 +326,7 @@ class FrameOutput final : public ccl::OutputDriver {
     const unsigned completed=1u; // Do not report the max limit as actual samples after adaptive/time-limited completion.
     unsigned observed=job.samples.load(std::memory_order_relaxed);
     while(observed<completed && !job.samples.compare_exchange_weak(observed,completed,std::memory_order_relaxed)){}
-    if(job.progressive)job.generation.fetch_add(1,std::memory_order_release);
+    if(job.progressive){job.generation.fetch_add(1,std::memory_order_release);job.wake.Notify();}
     last_update=Clock::now();
     return true;
   }
@@ -326,6 +335,7 @@ public:
   void write_render_tile(const Tile& tile) override {
     copy(tile,true);
     job.final_written.store(true,std::memory_order_release);
+    job.render_wake.Notify();
   }
   bool update_render_tile(const Tile& tile) override { return copy(tile,false); }
 };
@@ -335,7 +345,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
             std::shared_ptr<const d::Model> delta_model, bool navigating) {
   struct Completion {
     Job& job;std::uint64_t revision;
-    ~Completion() {trace_timing("render_done",revision,job.error.empty()?0:job.error_code,job.error.c_str());job.done.store(true,std::memory_order_release);}
+    ~Completion() {trace_timing("render_done",revision,job.error.empty()?0:job.error_code,job.error.c_str());job.done.store(true,std::memory_order_release);job.wake.Notify();}
   } completion{job,revision};
   const bool gpu = device != cinecycles::backend::kCpu;
   try {
@@ -553,6 +563,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     if (delta_model) {
       job.applied_epoch=delta_model->epoch; job.applied_scene=delta_model->revision;job.applied_render=revision;
       job.applied.store(true,std::memory_order_release);
+      job.wake.Notify();
       trace_timing("scene_applied",revision);
     }
     trace_timing("reset",revision);
@@ -587,7 +598,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
             job.pause_applied.store(wanted,std::memory_order_release);
             trace_timing((wanted&1)?"pause_applied":"resume_applied",revision,0,("sequence="+std::to_string(wanted>>1)).c_str());
           }
-          cinecycles::worker::os::SleepMs(5);
+          job.render_wake.Wait(5); // Timeout only covers a session error.
         }
         if(job.cancel.load() && !job.cancel_observed.exchange(true))trace_timing("cancel_observed",revision);
         trace_timing("session_cancel_requested",revision,0,job.cancel.load()?"client superseded/cancelled":"final tile or error");
@@ -750,7 +761,7 @@ int main(int argc, char** argv) {
           // The client receives the first error and stops; only explicit Reload launches anew.
           // Keep the pipe readable until the client consumes the error and closes it.
           // Subsequent scene commands are rejected by the device-fault latch below.
-        } else if(!in_flight && (!done || !diagnostics_pending) && (done || (job.progressive && job.generation.load(std::memory_order_acquire)!=sent_generation))) {
+        } else if(!in_flight && !(persistent && pipe.Available()!=0) && (!done || !diagnostics_pending) && (done || (job.progressive && job.generation.load(std::memory_order_acquire)!=sent_generation))) {
           sent_generation=job.generation.load(std::memory_order_acquire);
           publish(done);
           if(done) notified=true;
@@ -760,7 +771,9 @@ int main(int argc, char** argv) {
       if (available < 0) break;
       if (!available) {
         if (!persistent && Clock::now() - last_activity > std::chrono::seconds(120)) break;
-        cinecycles::worker::os::SleepMs(5); continue;
+        // Render events wake the loop; the pipe itself is polled, finely only around activity.
+        const bool active=in_flight || (started && !notified) || Clock::now()-last_activity<std::chrono::seconds(1);
+        job.wake.Wait(active?1:5); continue;
       }
       last_activity = Clock::now();
       p::EncodedHeader header;
@@ -846,7 +859,7 @@ int main(int argc, char** argv) {
         if (h.type == p::MessageType::Stop) break;
         if (persistent && notified) continue; // Completion can race a replacement request.
         if (!started || notified) { send_error(pipe,session_id,h.request_id,3,"No active render"); continue; }
-        job.cancel_tick=cinecycles::worker::os::NowMs();job.cancel = true; continue;
+        job.cancel_tick=cinecycles::worker::os::NowMs();job.cancel = true; job.render_wake.Notify(); continue;
       }
       if(job.device_failed) {
         trace_timing("request_rejected_device_fault",revision);
@@ -866,7 +879,7 @@ int main(int argc, char** argv) {
         if((incoming>>1)==(previous>>1) && incoming!=previous)
         {send_error(pipe,session_id,start_request,3,"Conflicting PreviewControl sequence",revision);continue;}
         if(incoming==previous)pause_notified=0; // Idempotent retry may receive the ACK again.
-        else job.pause_requested.store(incoming,std::memory_order_release);
+        else {job.pause_requested.store(incoming,std::memory_order_release);job.render_wake.Notify();}
         trace_timing((incoming&1)?"pause_requested":"resume_requested",revision,0,("sequence="+std::to_string(incoming>>1)).c_str());
         continue;
       }
