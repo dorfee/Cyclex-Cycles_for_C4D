@@ -2,13 +2,17 @@
 # Full Windows build of Cyclex: dependencies -> Cycles + worker -> C4D plugin -> package.
 #   deps\   third-party downloads (Cycles, Blender libs, OptiX, CUDA)   - not in the repository
 #   build\  CMake build trees                                           - disposable
-#   dist\   ready plugin folder Cyclex-<version>\ to copy into a Cinema 4D plugins folder
+#   dist\   ready plugin folder Cyclex-<version>-win-<gpu>\ to copy into a Cinema 4D plugins folder
 # Settings come from .env in the repository root (see .env.example). Never installs and
 # never starts Cinema 4D.
+# -CudaArch (BUILD_ALL_RTX30.bat / BUILD_ALL_RTX40.bat) overrides CUDA_ARCH from .env. All
+# architectures share one build tree (only CUDA kernels differ); the package takes only the
+# kernel of the selected architecture and names the GPU generation.
 [CmdletBinding()]
 param(
     [ValidateSet('All', 'Deps', 'Worker', 'Plugin')][string]$Target = 'All',
-    [ValidateRange(1, 64)][int]$Jobs = 0
+    [ValidateRange(1, 64)][int]$Jobs = 0,
+    [ValidatePattern('^sm_\d+$')][string]$CudaArch = ''
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -62,6 +66,13 @@ function Copy-Tree([string]$Source, [string]$Destination, [scriptblock]$Skip) {
 
 try {
     $config = Read-Config
+    if ($CudaArch) { $config.CUDA_ARCH = $CudaArch }
+    if ($config.CUDA_ARCH -notmatch '^sm_\d+$') { throw "CUDA_ARCH must be a single sm_NN value, got '$($config.CUDA_ARCH)'" }
+    $arch = $config.CUDA_ARCH
+    $gpuNames = @{ 'sm_86' = 'rtx30'; 'sm_89' = 'rtx40'; 'sm_120' = 'rtx50' }
+    $gpu = if ($gpuNames.ContainsKey($arch)) { $gpuNames[$arch] } else { 'nvidia' }
+    $gpuText = if ($gpu -eq 'nvidia') { "NVIDIA CUDA $arch" } else { "NVIDIA RTX $($gpu.Substring(3))xx (CUDA $arch)" }
+    Write-Host "Cyclex Windows build for $gpuText" -ForegroundColor Cyan
     if ($Jobs -eq 0) { $Jobs = [int]$config.JOBS }
     $doDeps   = $Target -in @('All', 'Deps', 'Worker')
     $doWorker = $Target -in @('All', 'Worker')
@@ -133,12 +144,13 @@ try {
     # 4. Package: one self-contained folder (Cyclex.xdl64, res\, worker\, licenses\).
     if ($Target -eq 'All') {
         $version = Get-Date -Format 'yyyy.MM.dd-HHmm'
-        $package = Join-Path $Dist "Cyclex-$version"
+        $package = Join-Path $Dist "Cyclex-$version-win-$gpu-$arch"
         if (Test-Path -LiteralPath $package) { throw "Package already exists: $package" }
         $plugin = Join-Path $Build 'c4d\bin\Release\plugins\plugin\plugin.xdl64'
         $worker = Join-Path $Build 'cycles\cinecycles-worker\Release\cyclex_worker.exe'
         $openvdb = Join-Path $Deps 'windows_x64\openvdb\bin\openvdb.dll'
-        foreach ($file in @($plugin, $worker, $openvdb, (Join-Path $Build 'cycles-install\OpenImageIO.dll'))) {
+        $kernel = Join-Path $Build "cycles-install\lib\kernel_$arch.cubin.zst"
+        foreach ($file in @($plugin, $worker, $openvdb, $kernel, (Join-Path $Build 'cycles-install\OpenImageIO.dll'))) {
             if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Build output missing: $file" }
         }
         New-Item -ItemType Directory -Force -Path $package | Out-Null
@@ -146,7 +158,8 @@ try {
         Copy-Tree (Join-Path $Root 'src\plugin\res') (Join-Path $package 'res') $null
         $workerDir = Join-Path $package 'worker'
         Copy-Tree (Join-Path $Build 'cycles-install') $workerDir {
-            param($f) $f.Name -like 'cyclex_worker*.exe' -or $f.Name -like 'cinecycles_worker*.exe' -or $f.Extension -in @('.pdb', '.ilk')
+            param($f) $f.Name -like 'cyclex_worker*.exe' -or $f.Name -like 'cinecycles_worker*.exe' -or $f.Extension -in @('.pdb', '.ilk') -or
+                      ($f.Name -like 'kernel_sm_*' -and $f.Name -notlike "kernel_$arch.*")
         }
         Copy-Item -LiteralPath $worker -Destination (Join-Path $workerDir 'cyclex_worker.exe')
         Copy-Item -LiteralPath $openvdb -Destination (Join-Path $workerDir 'openvdb.dll') -Force
@@ -155,7 +168,8 @@ try {
         foreach ($language in @('en', 'ru')) {
             Copy-Item -LiteralPath (Join-Path $Root "docs\user\README.$language.md") -Destination (Join-Path $package "README.$language.md")
         }
-        $about = "Cyclex $version`r`nInstall: close Cinema 4D, copy this folder into its plugins folder " +
+        $about = "Cyclex $version`r`nPlatform: Windows x64, $gpuText`r`n" +
+                 "Install: close Cinema 4D, copy this folder into its plugins folder " +
                  "(replace an older Cyclex folder), start Cinema 4D.`r`n"
         [IO.File]::WriteAllText((Join-Path $package 'VERSION.txt'), $about, [Text.UTF8Encoding]::new($false))
         Write-Host "`nBUILD OK. Plugin folder: $package" -ForegroundColor Green

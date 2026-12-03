@@ -5,7 +5,7 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 
 ## Permissions
 
-- Every build (`BUILD_ALL.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
+- Every build (`BUILD_ALL_RTX30.bat`, `BUILD_ALL_RTX40.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
   `scripts/macos/build.sh`, any cmake build) and every test — unit, integration, render,
   host, UI — runs only on a separate explicit command from the user.
 - Editing code, reading, diffing and diagnostics do not authorize a build or a test.

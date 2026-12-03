@@ -22,7 +22,8 @@ with the unmodified Cycles engine (CUDA / OptiX on Windows, CPU / Metal on macOS
 
 ```
 Cyclex/
-├─ BUILD_ALL.bat          full build: dependencies -> worker -> plugin -> dist\ package
+├─ BUILD_ALL_RTX40.bat    full build for RTX 40xx (CUDA sm_89): dependencies -> worker -> plugin -> dist\ package
+├─ BUILD_ALL_RTX30.bat    full build for RTX 30xx (CUDA sm_86): same, package for sm_86
 ├─ BUILD_ALL_macOS.command  same on macOS (Finder double-click)
 ├─ .env.example           build settings (copy to .env)
 ├─ LICENSE                license in effect (GPL-3.0-or-later)
@@ -44,7 +45,8 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 
 ## Requirements
 
-- Windows 10/11 x64, NVIDIA GPU (CUDA kernels are precompiled for `CUDA_ARCH`, default `sm_89`)
+- Windows 10/11 x64, NVIDIA GPU (CUDA kernels are precompiled per architecture: `sm_89` for RTX 40xx
+  via `BUILD_ALL_RTX40.bat`, `sm_86` for RTX 30xx via `BUILD_ALL_RTX30.bat`)
 - Visual Studio 2022 or Build Tools 2022 with "Desktop development with C++" (toolset v143)
 - CMake 3.30+, Git with Git LFS, Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3 (download from Maxon developers site)
@@ -52,8 +54,10 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 
 ## Build
 
-1. Copy `.env.example` to `.env` and set `C4D_SDK_DIR` (and `CUDA_ARCH` for your GPU).
-2. Run `BUILD_ALL.bat`.
+1. Copy `.env.example` to `.env` and set `C4D_SDK_DIR`.
+2. Run `BUILD_ALL_RTX40.bat` (RTX 40xx) or `BUILD_ALL_RTX30.bat` (RTX 30xx). Each one builds
+   the package for its own architecture; `CUDA_ARCH` in `.env` is used only when `scripts\build.ps1`
+   is run directly.
 
 The first run downloads pinned dependencies into `deps\`:
 
@@ -65,14 +69,16 @@ The first run downloads pinned dependencies into `deps\`:
 | CUDA 12.8 redistributables | developer.download.nvidia.com | SHA-256 in `scripts/prepare_cuda.py` |
 
 Then it builds Cycles and the worker, then the plugin, and creates
-`dist\Cyclex-<date>\` containing `Cyclex.xdl64`, `res\`, `worker\`, `licenses\`.
+`dist\Cyclex-<date>-win-<gpu>-<arch>\` (e.g. `dist\Cyclex-2026.12.03-1530-win-rtx40-sm_89\`)
+containing `Cyclex.xdl64`, `res\`, `worker\`, `licenses\`. The package holds only the CUDA kernel
+of its architecture.
 The first Cycles build compiles GPU kernels and takes a long time.
 
 Partial runs: `powershell -File scripts\build.ps1 -Target Deps|Worker|Plugin`.
 
 ## Install
 
-Close Cinema 4D, copy `dist\Cyclex-<date>\` into the Cinema 4D `plugins` folder
+Close Cinema 4D, copy the matching `dist\Cyclex-<date>-win-<gpu>-<arch>\` (RTX 40 or RTX 30 package) into the Cinema 4D `plugins` folder
 (replace an older Cyclex folder), start Cinema 4D. The plugin finds the worker in its own
 `worker\` subfolder.
 
