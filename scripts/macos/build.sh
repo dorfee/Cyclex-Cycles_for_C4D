@@ -139,6 +139,8 @@ stage_package() {
   rsync -a --exclude '.DS_Store' "$WORKER_INSTALL/" "$package/worker/"
   rsync -a --exclude '.DS_Store' "$ROOT/licenses/" "$package/licenses/"
   cp "$ROOT/LICENSE" "$package/LICENSE"
+  cp "$ROOT/docs/user/README.en.md" "$package/README.en.md"
+  cp "$ROOT/docs/user/README.ru.md" "$package/README.ru.md"
   printf 'Cyclex %s (macOS arm64)\nInstall: close Cinema 4D, then run scripts/macos/install.sh, or copy this folder as plugins/Cyclex.\n' \
     "$version" >"$package/VERSION.txt"
   echo
