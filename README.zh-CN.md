@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">
-    <img src="https://img.youtube.com/vi/v-EJy0LoG8Q/maxresdefault.jpg" alt="Cyclex 视频预览" width="80%">
+    <img src="assets/readme/video-preview.png" alt="Cyclex 视频预览" width="80%">
   </a>
   <br>
   <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">▶ 在 YouTube 上观看 Cyclex 预览</a>
