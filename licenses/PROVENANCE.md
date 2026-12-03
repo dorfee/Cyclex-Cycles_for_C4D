@@ -1,5 +1,20 @@
 # Provenance of borrowed code
 
+## 2026-12-03 — blackbody fit for RS Color Temperature (source only)
+
+`KelvinRec709` in src/plugin/source/light_source.h copies the coefficient tables
+`blackbody_table_r/g/b` (kernel/tables.h) and the range logic of
+`svm_math_blackbody_color_rec709` (kernel/svm/math_util.h) from pinned Cycles
+a456b761034dda42c32eef9f4aae0fa5a5c9f604 (Apache-2.0). Changed: double precision, negative
+channels clamped to 0, result normalized to unit Rec.709 luminance. Source only, not built.
+
+## 2026-12-03 — README banner image
+
+assets/branding/cyclex-v7-hd.jpg (1920×1080) was supplied by the repository owner as project
+artwork for the README header. Not borrowed code. Its scene shows a green "C" mark and a
+monkey head similar to Blender's logo and Suzanne; confirm with the Blender Foundation
+logo/trademark policy before using it outside the repository README.
+
 ## 2026-11-26 — G3b adaptive subdivision, displacement nodes (source only)
 
 Worker subdivision sync follows Blender intern/cycles/blender/mesh.cpp (subdivision faces,

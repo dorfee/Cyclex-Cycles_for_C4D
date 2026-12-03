@@ -5,7 +5,7 @@
 #   dist\   ready plugin folder Cyclex-<version>-win-<gpu>\ to copy into a Cinema 4D plugins folder
 # Settings come from .env in the repository root (see .env.example). Never installs and
 # never starts Cinema 4D.
-# -CudaArch (BUILD_ALL_RTX30.bat / BUILD_ALL_RTX40.bat) overrides CUDA_ARCH from .env. All
+# -CudaArch (BUILD_ALL_RTX30/40/50.bat) overrides CUDA_ARCH from .env. All
 # architectures share one build tree (only CUDA kernels differ); the package takes only the
 # kernel of the selected architecture and names the GPU generation.
 [CmdletBinding()]

@@ -31,12 +31,31 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
      return Fail("Invalid light intensity/exposure/units."_s);
  if(rs && !ownEmission)
  {
-  light.warning="RS image/photometric units and color-temperature modes are approximated; verify emitted energy against the source. Texture color space uses Cycles/OIIO Auto unless Maps Override is enabled. "_s;
+  light.warning="Texture color space uses Cycles/OIIO Auto unless Maps Override is enabled. "_s;
+  if(SourceLightEmission(object).unverifiedUnits)
+      light.warning+="This RS intensity unit is converted with the RS 683 lm/W constant but is not yet measured against Redshift; Image units and Watts are. "_s;
+  const Int32 rsType=LightInteger(*object,REDSHIFT_LIGHT_TYPE);
+  if(rsType==REDSHIFT_LIGHT_TYPE_IES)light.warning+="RS IES intensity is not calibrated against Redshift. "_s;
+  if(rsType==REDSHIFT_LIGHT_TYPE_PHYSICALSUN)light.warning+="RS Physical Sun intensity is not calibrated against Redshift (RS adds its own sky). "_s;
   if(LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICALSUN)
       light.warning+="Physical Sun maps to Cycles Sun; atmosphere/Physical Sky is not translated. "_s;
-  if(lux::Real(*object,REDSHIFT_LIGHT_DIFFUSE_RAY_CONTRIBUTION_SCALE,1)!=1 ||
-     lux::Real(*object,REDSHIFT_LIGHT_REFLECTION_RAY_CONTRIBUTION_SCALE,1)!=1)
-      light.warning+="Per-lobe RS contribution scales are not translated. "_s;
+  Vector tint;Bool keepColor=true;
+  if(RsLightTemperature(object,tint,keepColor))
+      light.warning+="RS Color Temperature uses the Cycles blackbody fit (luminance-normalized); Emission Override uses Color only. "_s;
+ }
+ if(rs)
+ {
+  String lobes;
+  auto lobe=[&](Int32 id,const String& name){if(lux::Real(*object,id,1)!=1){if(lobes.IsPopulated())lobes+=", "_s;lobes+=name;}};
+  lobe(REDSHIFT_LIGHT_DIFFUSE_RAY_CONTRIBUTION_SCALE,"Diffuse"_s);lobe(REDSHIFT_LIGHT_REFLECTION_RAY_CONTRIBUTION_SCALE,"Reflection"_s);
+  lobe(REDSHIFT_LIGHT_TRANSMISSION_RAY_CONTRIBUTION_SCALE,"Transmission"_s);lobe(REDSHIFT_LIGHT_VOLUME_RAY_CONTRIBUTION_SCALE,"Volume"_s);
+  lobe(REDSHIFT_LIGHT_SINGLE_SCATTERING_RAY_CONTRIBUTION_SCALE,"Single Scattering"_s);
+  lobe(REDSHIFT_LIGHT_MULTIPLE_SCATTERING_RAY_CONTRIBUTION_SCALE,"Multiple Scattering"_s);
+  lobe(REDSHIFT_LIGHT_INDIRECT_RAY_CONTRIBUTION_SCALE,"Global Illumination"_s);
+  if(lobes.IsPopulated())
+  {light.warning+="RS ray contribution scales are not translated ("_s;light.warning+=lobes;light.warning+="); Cycles renders them at 1. "_s;}
+  if(LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA && LightInteger(*object,REDSHIFT_LIGHT_PHYSICAL_AREA_BIDIRECTIONAL))
+      light.warning+="RS Bi-Directional is not translated: the Cycles area light emits one side only (+Z). "_s;
  }
  if(rs && LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA &&
     LightInteger(*object,REDSHIFT_LIGHT_PHYSICAL_AREA_GEOMETRY)==REDSHIFT_LIGHT_AREA_GEOMETRY_SPHERE)
@@ -155,6 +174,12 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  if(readLightResources && light.image.IsPopulated() && type!=5)
      light.warning+="Light color image uses Cycles emitter UVs; source projection/texture graphs are not translated. "_s;
  rgb=Linear(rgb);
+ if(rs && !ownEmission)
+ {
+  // The blackbody tint is already linear Rec.709: apply it after linearizing Color.
+  Vector tint;Bool keepColor=true;
+  if(RsLightTemperature(object,tint,keepColor))rgb=keepColor?Vector(rgb.x*tint.x,rgb.y*tint.y,rgb.z*tint.z):tint;
+ }
  if(!LightColor(rgb.x,rgb.y,rgb.z))return Fail("Non-finite light color."_s);
  const Float unitScale=type==5 || type==4?1:units==0?100:units==2?3.141592653589793:1;
  light.strength=rgb*(intensity*unitScale*multiplier*Pow(2.0,exposure));

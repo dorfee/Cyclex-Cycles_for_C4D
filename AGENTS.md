@@ -5,14 +5,15 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 
 ## Permissions
 
-- Every build (`BUILD_ALL_RTX30.bat`, `BUILD_ALL_RTX40.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
+- Every build (`BUILD_ALL_RTX30.bat`, `BUILD_ALL_RTX40.bat`, `BUILD_ALL_RTX50.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
   `scripts/macos/build.sh`, any cmake build) and every test — unit, integration, render,
   host, UI — runs only on a separate explicit command from the user.
 - Editing code, reading, diffing and diagnostics do not authorize a build or a test.
 - Without a command do not start Cinema 4D or the worker, download dependencies, run local
   models, extra agents or services, push or publish anything.
 - Commits are allowed: commit finished, coherent steps with a clear message.
-  Branch `macos` commits are authored as `stilviktor`.
+  Work happens in `main` (commits authored as `dorfee`). Branch `macos` is the macOS port,
+  kept by `stilviktor` and any contributor who wants to work on it; it merges `main` in.
 - Do not ask again for a permission already given. Before installing, keep the working
   package (plugin + worker + res), make sure Cinema 4D is closed; never change prefs or
   other plugins. Never keep a plugin copy inside a `plugins` folder.
@@ -68,6 +69,8 @@ the `src/` layout depends on them.
 - Everything in the repository is English: docs, comments, commit messages, script output.
 - Only documentation for users of the built plugin (`docs/user/`, license texts for users) is
   written in English and Russian, as `*.en.md` + `*.ru.md` with the same content.
+- The root `README.md` has translations `README.ru.md` and `README.zh-CN.md` with the same
+  content and a language switcher at the top; update all three together.
 - Plugin UI localization stays in `src/plugin/res` (`strings_*`, `*.ru-RU.json`).
 
 ## Documentation

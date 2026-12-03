@@ -1,3 +1,27 @@
+<p align="center">
+  <img src="assets/branding/cyclex-v7-hd.jpg" alt="Cyclex" width="100%">
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/dorfee/Cyclex-Cycles_for_C4D/releases"><b>⬇ Download Cyclex (Releases)</b></a>
+  ·
+  <a href="https://boosty.to/dorfee"><b>♥ Support the project (Boosty)</b></a>
+  ·
+  <a href="https://t.me/+qPszehV-rnNmNzZi"><b>✈ Telegram chat</b></a>
+</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">
+    <img src="assets/readme/video-preview.png" alt="Cyclex video preview" width="80%">
+  </a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">▶ Watch the Cyclex preview on YouTube</a>
+</p>
+
 # Cyclex
 
 Blender Cycles renderer for Maxon Cinema 4D 2026.3 / 2027 (Windows; macOS arm64 on branch `macos`).
@@ -10,6 +34,7 @@ with the unmodified Cycles engine (CUDA / OptiX on Windows, CPU / Metal on macOS
 Cyclex/
 ├─ BUILD_ALL_RTX40.bat    full build for RTX 40xx (CUDA sm_89): dependencies -> worker -> plugin -> dist\ package
 ├─ BUILD_ALL_RTX30.bat    full build for RTX 30xx (CUDA sm_86): same, package for sm_86
+├─ BUILD_ALL_RTX50.bat    full build for RTX 50xx (CUDA sm_120): same, package for sm_120
 ├─ BUILD_ALL_macOS.command  same on macOS (Finder double-click)
 ├─ .env.example           build settings (copy to .env)
 ├─ LICENSE                license in effect (GPL-3.0-or-later)
@@ -32,7 +57,7 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 ## Requirements
 
 - Windows 10/11 x64, NVIDIA GPU (CUDA kernels are precompiled per architecture: `sm_89` for RTX 40xx
-  via `BUILD_ALL_RTX40.bat`, `sm_86` for RTX 30xx via `BUILD_ALL_RTX30.bat`)
+  via `BUILD_ALL_RTX40.bat`, `sm_86` for RTX 30xx via `BUILD_ALL_RTX30.bat`, `sm_120` for RTX 50xx via `BUILD_ALL_RTX50.bat`)
 - Visual Studio 2022 or Build Tools 2022 with "Desktop development with C++" (toolset v143)
 - CMake 3.30+, Git with Git LFS, Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3 (download from Maxon developers site)
@@ -41,7 +66,7 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 ## Build
 
 1. Copy `.env.example` to `.env` and set `C4D_SDK_DIR`.
-2. Run `BUILD_ALL_RTX40.bat` (RTX 40xx) or `BUILD_ALL_RTX30.bat` (RTX 30xx). Each one builds
+2. Run `BUILD_ALL_RTX40.bat` (RTX 40xx), `BUILD_ALL_RTX30.bat` (RTX 30xx) or `BUILD_ALL_RTX50.bat` (RTX 50xx). Each one builds
    the package for its own architecture; `CUDA_ARCH` in `.env` is used only when `scripts\build.ps1`
    is run directly.
 
@@ -114,10 +139,10 @@ Full steps for users: [docs/user/README.en.md](docs/user/README.en.md) / [README
 
 Not on macOS yet: OpenVDB volumes, OpenSubdiv, CUDA/OptiX.
 
-**Branch status:** the last macOS work is from 2026-11-10, the last known Mac build from 2026-11-06/07. About 60 later commits of the
-main line (nodes, V2 volumes, Hair/Fur, motion blur, AOV/Light Groups, instances, IPR) are in this branch
-but were never compiled or run on a Mac. Expect build errors; merge `main` into `macos` regularly.
-See `docs/TODO.md` (RP4, "macOS: lag behind the main line").
+**Branch status:** 2026-12-03 the Mac build compiles with clang (fixes in worker and plugin) and the
+user checked the installed package in Cinema 4D 2026 on Apple Silicon (user observation, not a full
+feature pass). Main-line features after 2026-11-10 are not yet checked one by one on the Mac;
+merge `main` into `macos` regularly. See `docs/TODO.md` (RP4, "macOS: lag behind the main line").
 
 ## Unit tests
 
