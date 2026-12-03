@@ -359,15 +359,15 @@ static maxon::Result<Int> RsExpression(Plan& p,const maxon::GraphNode& input,con
     asset==maxon::Id("com.redshift3d.redshift4c4d.nodes.core.rscolorinvert"))
  {
   // 1 - x, exact (Multiply -1, Offset 1).
-  const auto input=RsPort(node,asset,"input") iferr_return;
-  const Int a=valueOf(input,target,Vector(0),here+String(" / input")) iferr_return;
+  const auto invertInput=RsPort(node,asset,"input") iferr_return;
+  const Int a=valueOf(invertInput,target,Vector(0),here+String(" / input")) iferr_return;
   Expression invert;invert.kind=4;invert.a=a;invert.multiplier=Vector(-1);invert.value=Vector(1);
   return ExpressionNode(p,static_cast<Expression&&>(invert));
  }
  if(asset==maxon::Id("com.redshift3d.redshift4c4d.nodes.core.rsmathrange"))
  {
   // RS Change Range: newMin + (x - oldMin) / (oldMax - oldMin) * (newMax - newMin), as Multiply/Offset.
-  const auto input=RsPort(node,asset,"input") iferr_return;
+  const auto rangeInput=RsPort(node,asset,"input") iferr_return;
   Bool varying=false;
   const auto number=[&](const char *suffix,Float fallback)->maxon::Result<Float>
   {iferr_scope;const auto port=RsPort(node,asset,suffix) iferr_return;const Vector v=RsNumber(port,Vector(fallback),varying) iferr_return;return v.x;};
@@ -376,10 +376,10 @@ static maxon::Result<Int> RsExpression(Plan& p,const maxon::GraphNode& input,con
   const Float clamp=number("clamp",0) iferr_return;
   if(varying)Issue(p,here+String(" linked range bounds evaluated at their stored values."));
   const Float span=oldMax-oldMin;const Float m=span!=0?(newMax-newMin)/span:0;
-  const Int linked=RsExpression(p,input,target,here+String(" / input"),visiting,depth+1) iferr_return;
+  const Int linked=RsExpression(p,rangeInput,target,here+String(" / input"),visiting,depth+1) iferr_return;
   if(linked<0)
   {
-   const auto x=RsConstant(input,Vector(0)) iferr_return;Float t=span!=0?(x.x-oldMin)/span:0;
+   const auto x=RsConstant(rangeInput,Vector(0)) iferr_return;Float t=span!=0?(x.x-oldMin)/span:0;
    if(clamp!=0)t=ClampValue(t,Float(0),Float(1));
    return Constant(p,Vector(newMin+t*(newMax-newMin)));
   }

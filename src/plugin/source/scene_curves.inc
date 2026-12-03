@@ -218,7 +218,7 @@ maxon::Result<void> StrandGeometry(Root& root,BaseObject* object,HairGuides* gui
   for(Int32 j=0;j<n;++j){const UInt32 key=out*UInt32(n)+UInt32(j);const Float t=Float(j)/Float(n-1);
    PutVector(data+key*16,inverse*xyz[Int64(h)*n+j]*kScale);
    Float radius=strandRoot+(strandTip-strandRoot)*t;
-   if(fromMaterial&&tl>=0&&look){const Float width=look->GetThickness(strand,t);if(width>=0&&width<1e9)radius=width*.5*kScale;}
+   if(fromMaterial&&tl>=0&&look){const Float strandWidth=look->GetThickness(strand,t);if(strandWidth>=0&&strandWidth<1e9)radius=strandWidth*.5*kScale;}
    else if(fromMaterial&&tl>=0&&layers[tl].hasCurve){Float profile;sample(layers[tl].curve,t,profile);radius*=profile;}
    PutFloat(data+key*16+12,radius);
    if(colours) {
@@ -531,7 +531,7 @@ maxon::Result<void> CurveFields(Root& root,BaseObject* object,const Inherited& i
   for(BaseTag* hairTag=object->GetFirstTag();hairTag;hairTag=hairTag->GetNext()) { // Hair Material edits change thickness/colour
    if(hairTag->GetType()!=Thairmaterial)continue;
    stamp=stamp*1099511628211ull^UInt64(hairTag->GetDirty(DIRTYFLAGS::DATA));
-   if(const BaseList2D* material=hairTag->GetDataInstanceRef().GetLink(HAIRMATERIAL_TAG_LINK,static_cast<const BaseDocument*>(document)))stamp=stamp*1099511628211ull^UInt64(material->GetDirty(DIRTYFLAGS::DATA));
+   if(const BaseList2D* hairMaterial=hairTag->GetDataInstanceRef().GetLink(HAIRMATERIAL_TAG_LINK,static_cast<const BaseDocument*>(document)))stamp=stamp*1099511628211ull^UInt64(hairMaterial->GetDirty(DIRTYFLAGS::DATA));
   }
   stamp=stamp*1099511628211ull^UInt64(document->GetTime().GetFrame(document->GetFps())+(1<<30));
   if(force||!root.curveOn||root.curveStamp!=stamp||root.cacheDirty!=object->GetDirty(DIRTYFLAGS::CACHE)) {

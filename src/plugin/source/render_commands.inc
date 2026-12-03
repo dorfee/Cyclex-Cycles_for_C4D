@@ -186,10 +186,10 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  for(unsigned i=0;i<2;++i){BaseContainer p=GetCustomDataTypeDefault(DTYPE_BUTTON);p.SetString(DESC_NAME,i?"Team Render..."_s:"Cyclex Advanced Render..."_s);if(!desc->SetParameter(RenderDescId(i?kTeamButton:kAdvancedButton,DTYPE_BUTTON),p,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;}
  // Not connected yet: one row per item (a single long line overflowed the panel).
  {
-  const char* rows[]={"Not connected yet [X]:","  Stereo rendering","  User Multi-Pass","  OIDN","  Path guiding","  New volume / geometry pipelines","No automatic mode substitution."};
-  for(Int32 i=0;i<Int32(sizeof(rows)/sizeof(rows[0]));++i)
+  const char* notConnectedRows[]={"Not connected yet [X]:","  Stereo rendering","  User Multi-Pass","  OIDN","  Path guiding","  New volume / geometry pipelines","No automatic mode substitution."};
+  for(Int32 i=0;i<Int32(sizeof(notConnectedRows)/sizeof(notConnectedRows[0]));++i)
   {
-   BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,String(rows[i]));
+   BaseContainer info=GetCustomDataTypeDefault(DTYPE_STATICTEXT);info.SetString(DESC_NAME,String(notConnectedRows[i]));
    if(!desc->SetParameter(RenderDescId(kUnsupportedRows+i,DTYPE_STATICTEXT),info,RenderDescId(kTabSystem,DTYPE_GROUP)))return false;
   }
  }
