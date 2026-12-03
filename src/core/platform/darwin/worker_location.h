@@ -70,6 +70,30 @@ inline bool ResolveWorkerFolder(char *directory, size_t capacity)
 		if (size > 0 && size_t(size) < capacity && HasWorker(directory))
 			return true;
 	}
+	// Developer layout: the plugin is loaded from <repo>/build/manual-macos/<stamp>/Cyclex and
+	// tools/build_worker_macos.sh installs into <repo>/build/cycles-install-macos.
+	char ancestor[4096]{};
+	memcpy(ancestor, module, sizeof(ancestor));
+	for (int level = 0; level < 6; ++level)
+	{
+		const char *candidates[] = { "/cycles-install-macos", "/build/cycles-install-macos" };
+		for (const char *candidate : candidates)
+		{
+			const int size = snprintf(directory, capacity, "%s%s", ancestor, candidate);
+			if (size > 0 && size_t(size) < capacity && HasWorker(directory))
+				return true;
+		}
+		char *slash = strrchr(ancestor, '/');
+		if (!slash || slash == ancestor) break;
+		*slash = 0;
+	}
+	// Installed plugin (plugins/Cyclex) on a machine with the standard checkout.
+	if (const char *home = getenv("HOME"))
+	{
+		const int size = snprintf(directory, capacity, "%s/Dev/Cyclex-Cycles_for_C4D/build/cycles-install-macos", home);
+		if (size > 0 && size_t(size) < capacity && HasWorker(directory))
+			return true;
+	}
 	directory[0] = 0;
 	return false;
 }

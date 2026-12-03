@@ -571,6 +571,7 @@ MaterialNodeSpace::CreateGraph(const maxon::nodes::NodesGraphModelRef& graph)
 }
 // Native description finalization sets only new Ramp instances, never saved graph values.
 // Maxon example.nodes nodespace_impl.cpp uses the same hook for variadic defaults.
+static maxon::Result<void> SeedRampKnots(const maxon::nodes::MutableRoot& root)
 {
   iferr_scope;
   const auto bundle=root.GetInputs().FindPort(maxon::Id("gradient")) iferr_return;
@@ -584,6 +585,16 @@ MaterialNodeSpace::CreateGraph(const maxon::nodes::NodesGraphModelRef& graph)
    knot.FindPort(maxon::Id("interpolation")).SetPortValue(linear) iferr_return;
   }
   return maxon::OK;
+}
+MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
+{
+ objectId=maxon::Id("org.cinecycles.node.color_ramp");
+ return maxon::nodes::DescriptionFinalizers::EntryType(&SeedRampKnots);
+}
+MAXON_DECLARATION_REGISTER(maxon::nodes::DescriptionFinalizers, )
+{
+ objectId=maxon::Id("org.cinecycles.node.ramp");
+ return maxon::nodes::DescriptionFinalizers::EntryType(&SeedRampKnots);
 }
 #include "material_gradient_preview.inc"
 // N7: texture/color node previews use the viewport CPU evaluator (material_viewport.inc).
@@ -1160,6 +1171,8 @@ ShaderBallPreview::ComputeIteration(const maxon::JobRef parent)
 		}
 		if(++_retries<=3) return maxon::OK; // stage stays 1: the next poll re-adopts or re-queues
 		BallDiag("empty after retries (task never ok, no cached ball)",_graph!=nullptr,_size,_progressive);
+		// Keep one background ball in flight: when it lands, Completed() re-requests the
+		// thumbnail (Update -> cache hit), so the Material Manager fills in by itself.
 		if(_graph!=nullptr) SubmitBackgroundBall(_graph,_solo,_size,_stamp,true);
 		_stage=2;_final=true;
 		return maxon::OK;

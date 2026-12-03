@@ -307,6 +307,29 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
  }
  return maxon::OK;
 }
+// Ramp: one node like Redshift Ramp. Factor source:
+//   UV Map - Cycles Gradient Texture (Mapping = gradient type) on the UV/projection
+//            coordinates of the UV Context, as Image/Noise do;
+//   Alt    - the Alt Input value or wire;
+//   Auto   - Alt when Alt Input is connected, else UV Map.
+// Adjust (Exposure, Old/New Range, Invert) is one affine step a*f+b, done by the native
+// MULTIPLY_ADD node (ColorAdjust); identity adds no node. Then Color Ramp with the baked
+// knot table. No new wire node types: the worker already renders this chain.
+maxon::Result<Spec> VisitRamp(const maxon::GraphNode& node,const maxon::Id& outputId,const maxon::GraphNode& inherited,UInt32 role)
+{
+ iferr_scope;
+ namespace m=delta::material;
+ (void)role;
+ UInt32 out=0;
+ if(outputId==maxon::Id("color"))out=0;
+ else if(outputId==maxon::Id("alpha"))out=1;
+ else return RejectMaterialInput(&result.inputRejected,"Unsupported Ramp output."_s);
+ const maxon::GraphNode context=EffectiveContext(node,inherited) iferr_return;
+ maxon::GraphNode altWire;
+ {
+  const auto port=node.GetInputs().FindChild(maxon::Id("alt_input")) iferr_return;
+  if(port.IsValid()){altWire=ImageSource(port,&result.inputRejected) iferr_return;}
+ }
  // Switch: a wired Alt Input colours that input, otherwise the gradient (UV). Source
  // UV / Alt only force one side; any other value acts as Auto, never rejects the material.
  maxon::InternedId source;
@@ -320,7 +343,62 @@ maxon::Result<void> ExtraParameters(const maxon::GraphNode& node,UInt32 id,UInt3
   }
  }
  const Bool useAlt=source==maxon::Id("alt") || (source!=maxon::Id("uv") && altWire.IsValid());
+ // Adjust as a*f+b.
+ const Float exposure=OptionalValue<Float>(node,"exposure",0.0,false,&result.inputRejected) iferr_return;
+ const Float oldMin=OptionalValue<Float>(node,"old_min",0.0,false,&result.inputRejected) iferr_return;
+ const Float oldMax=OptionalValue<Float>(node,"old_max",1.0,false,&result.inputRejected) iferr_return;
+ const Float newMin=OptionalValue<Float>(node,"new_min",0.0,false,&result.inputRejected) iferr_return;
+ const Float newMax=OptionalValue<Float>(node,"new_max",1.0,false,&result.inputRejected) iferr_return;
+ const Bool invert=OptionalValue<Bool>(node,"invert",false,false,&result.inputRejected) iferr_return;
+ const Float span=oldMax-oldMin;
+ const Float scale=Abs(span)>1e-9?(newMax-newMin)/span:0.0;
+ Float a=Pow(2.0,exposure)*scale,b=newMin-oldMin*scale;
+ if(invert){a=-a;b=1.0-b;}
+ const Bool identity=Abs(a-1.0)<1e-9 && Abs(b)<1e-9;
+ // Color Ramp with the knots.
+ const UInt32 rampNode=AddNode(m::ColorRamp) iferr_return;
+ {
+  const auto gradient=node.GetInputs().FindChild(maxon::Id("gradient")) iferr_return;
+  if(!gradient.IsValid())return RejectMaterialInput(&result.inputRejected,"Ramp gradient bundle is missing."_s);
+  maxon::BaseArray<UChar> table;
+  iferr(ramp::Bake(gradient,table)) {result.inputRejected=true;return err;}
+  Parameter(rampNode,2,m::FloatTable,table.GetFirst(),table.GetCount()) iferr_return;
+  Word(rampNode,3,1) iferr_return;
+ }
+ // Factor source -> (adjust) -> ramp factor.
+ UInt32 target=rampNode,targetSocket=1;
+ if(!identity)
+ {
+  const UInt32 adjust=AddNode(m::ColorAdjust) iferr_return;
+  VectorValue(adjust,2,Vector(a,a,a),m::Color3) iferr_return;
+  VectorValue(adjust,3,Vector(b,b,b),m::Color3) iferr_return;
+  LinkTo(adjust,0,rampNode,1) iferr_return;
+  target=adjust;targetSocket=1;
+ }
+ if(useAlt)
+ {
   // A wired Alt Input (Image, Noise...) has no constant: reading its effective value
   // rejects the material (magenta). Read the constant only when unwired.
   Float alt=0.5;
   if(!altWire.IsValid()){alt=OptionalValue<Float>(node,"alt_input",0.5,false,&result.inputRejected) iferr_return;}
+  if(target==rampNode){Scalar(rampNode,1,alt) iferr_return;}
+  else {VectorValue(target,1,Vector(alt,alt,alt),m::Color3) iferr_return;}
+  if(altWire.IsValid()){Input(node,"alt_input",target,targetSocket,target==rampNode?m::Scalar:m::Color3,2,context) iferr_return;}
+ }
+ else
+ {
+  const UInt32 gradient=AddNode(m::GradientTexture) iferr_return;
+  const char *types[]={"linear","quadratic","easing","diagonal","spherical","quadratic_sphere","radial"};
+  const UInt32 mapping=ImageOption(node,"mapping",types,7,&result.inputRejected) iferr_return;
+  VectorValue(gradient,1,Vector(0)) iferr_return;
+  Word(gradient,2,mapping) iferr_return;
+  const UInt32 coordinates=Coordinates(context,true) iferr_return;
+  LinkTo(coordinates,0,gradient,1) iferr_return;
+  if(target==rampNode){Scalar(rampNode,1,0.5) iferr_return;}
+  else {VectorValue(target,1,Vector(0.5),m::Color3) iferr_return;}
+  LinkTo(gradient,1,target,targetSocket) iferr_return; // Gradient output 1 = Fac
+ }
+ if(target!=rampNode){Scalar(rampNode,1,0.5) iferr_return;}
+ if(result.pendingImages)return Spec{};
+ return Spec{rampNode,out};
+}
