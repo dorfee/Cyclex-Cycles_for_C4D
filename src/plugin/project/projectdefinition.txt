@@ -1,0 +1,23 @@
+# Build configuration for the Cyclex Cinema 4D module (stable internal ModuleId).
+Type=DLL
+
+APIS=\
+asset.framework;\
+cinema.framework;\
+cinema_hybrid.framework;\
+core.framework;\
+image.framework;\
+misc.framework;\
+crypt.framework;\
+math.framework;\
+command.framework;\
+corenodes.framework;\
+nodes.framework;\
+nodespace.framework;\
+exchange.framework;\
+volume.framework
+
+C4D=true
+stylecheck.level=3
+ModuleId=org.cinecycles.renderer
+

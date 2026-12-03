@@ -1,0 +1,61 @@
+# Standalone unit checks for shared/core/worker code, without Cinema 4D or Cycles.
+#   cmake -S tests -B build/tests && cmake --build build/tests --config Release && ctest --test-dir build/tests -C Release
+cmake_minimum_required(VERSION 3.30)
+project(CyclexUnitTests LANGUAGES CXX)
+enable_testing()
+find_package(Threads REQUIRED)
+
+set(CYCLEX_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+
+function(cyclex_warnings target)
+  set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_features(${target} PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /WX /permissive- /EHsc)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endfunction()
+
+function(cyclex_test name source)
+  add_executable(${name} ${source})
+  target_include_directories(${name} PRIVATE "${CYCLEX_SRC}")
+  target_link_libraries(${name} PRIVATE Threads::Threads)
+  cyclex_warnings(${name})
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+cyclex_test(protocol_v1_tests         shared/protocol_v1_tests.cpp)
+cyclex_test(scene_snapshot_tests      shared/scene_snapshot_tests.cpp)
+cyclex_test(preview_foundation_tests  shared/preview_foundation_tests.cpp)
+cyclex_test(scene_delta_tests         shared/scene_delta_tests.cpp)
+cyclex_test(platform_primitives_tests shared/platform_primitives_tests.cpp)
+# Built without warnings-as-errors, as in the original project.
+add_executable(render_settings_tests shared/render_settings_tests.cpp)
+target_include_directories(render_settings_tests PRIVATE "${CYCLEX_SRC}")
+target_compile_features(render_settings_tests PRIVATE cxx_std_20)
+set_target_properties(render_settings_tests PROPERTIES CXX_EXTENSIONS OFF)
+add_test(NAME render_settings_tests COMMAND render_settings_tests)
+
+# CCSycles pixel accumulator, isolated from SDK and Cycles.
+add_library(cyclex_pass_buffer STATIC "${CYCLEX_SRC}/worker/pass_buffer.cpp")
+target_include_directories(cyclex_pass_buffer PUBLIC "${CYCLEX_SRC}")
+target_link_libraries(cyclex_pass_buffer PUBLIC Threads::Threads)
+cyclex_warnings(cyclex_pass_buffer)
+cyclex_test(pass_buffer_tests worker/pass_buffer_tests.cpp)
+target_link_libraries(pass_buffer_tests PRIVATE cyclex_pass_buffer)
+
+# Native transport fixtures: built, not part of the fast CTest suite.
+if(WIN32)
+  foreach(name worker_client_tests delta_client_tests)
+    add_executable(${name} worker/${name}.cpp)
+    target_include_directories(${name} PRIVATE "${CYCLEX_SRC}")
+    cyclex_warnings(${name})
+  endforeach()
+endif()
+if(APPLE)
+  add_executable(darwin_transport_tests shared/darwin_transport_tests.cpp)
+  target_include_directories(darwin_transport_tests PRIVATE "${CYCLEX_SRC}")
+  target_link_libraries(darwin_transport_tests PRIVATE Threads::Threads)
+  cyclex_warnings(darwin_transport_tests)
+endif()

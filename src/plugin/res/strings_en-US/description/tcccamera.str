@@ -1,0 +1,48 @@
+STRINGTABLE tcccamera
+{
+ tcccamera "Cyclex Camera";
+ CC_CAMERA_TAG_ENABLED "Enable Cyclex Tag";
+ CC_CAMERA_NOTE "Override OFF: read source camera. Override ON: use this group. Transform stays on the object.";
+ CC_CAMERA_GROUP_LENS "Lens / Framing";
+ CC_CAMERA_OVERRIDE_LENS "Override";
+ CC_CAMERA_FOCAL "Focal Length (mm)";
+ CC_CAMERA_SENSOR "Effective Sensor Size (mm; selected fit axis)";
+ CC_CAMERA_FIT "Sensor Fit (source normalized to Horizontal)";
+ CC_CAMERA_SHIFT_X "Lens Shift X";
+ CC_CAMERA_SHIFT_Y "Lens Shift Y";
+ CC_CAMERA_GROUP_FOCUS "Depth of Field / Focus";
+ CC_CAMERA_OVERRIDE_FOCUS "Override";
+ CC_CAMERA_DOF "Depth of Field";
+ CC_CAMERA_FNUMBER "F-Number (DOF only)";
+ CC_CAMERA_DISTANCE "Focus Distance";
+ CC_CAMERA_TARGET "Focus Object";
+ CC_CAMERA_OFFSET "Focus Offset";
+ CC_CAMERA_GROUP_BOKEH "Bokeh";
+ CC_CAMERA_OVERRIDE_BOKEH "Override";
+ CC_CAMERA_BLADES "Blades (0 = circular, otherwise 3-128)";
+ CC_CAMERA_ROTATION "Blade Rotation";
+ CC_CAMERA_ASPECT "Aperture Aspect";
+ CC_CAMERA_PROJECTION "Projection";
+ CC_CAMERA_UNSUPPORTED "[X] Source projection requires an explicit supported choice";
+ CC_CAMERA_NATIVE "Perspective";
+ CC_CAMERA_PANORAMA "Panorama: Equirectangular";
+ CC_CAMERA_ORTHOGRAPHIC "Orthographic";
+ CC_CAMERA_FISHEYE_EQUIDISTANT "Panorama: Fisheye Equidistant";
+ CC_CAMERA_FISHEYE_EQUISOLID "Panorama: Fisheye Equisolid";
+ CC_CAMERA_MIRROR_BALL "Panorama: Mirror Ball";
+ CC_CAMERA_CYLINDRICAL "Panorama: Central Cylindrical";
+ CC_CAMERA_ORTHO_WIDTH "Orthographic Width (frame width)";
+ CC_CAMERA_FISHEYE_FOV "Fisheye FOV (Equidistant)";
+ CC_CAMERA_FISHEYE_LENS "Fisheye Lens mm (Equisolid)";
+ CC_CAMERA_LAT_MIN "Latitude Min (Equirect; Cylindrical height)";
+ CC_CAMERA_LAT_MAX "Latitude Max";
+ CC_CAMERA_LON_MIN "Longitude Min (Equirect / Cylindrical)";
+ CC_CAMERA_LON_MAX "Longitude Max";
+
+ CC_CAMERA_RESOURCE_GROUP_CAMERA "Unsupported camera features";
+ CC_CAMERA_RESOURCE_CAMERA_STEREO "[X] Stereo (two-eye render)";
+
+ CC_CAMERA_FIT_AUTO "Auto";
+ CC_CAMERA_FIT_HORIZONTAL "Horizontal";
+ CC_CAMERA_FIT_VERTICAL "Vertical";
+}

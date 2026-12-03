@@ -1,0 +1,31 @@
+STRINGTABLE vpcyclex
+{
+	vpcyclex "Cyclex";
+	CC_GROUP_SAMPLING "Cycles settings";
+	CC_STATUS "Render Settings v1. New routes require host acceptance.";
+	CC_DEVICE "Device";
+	CC_DEVICE_CPU "CPU";
+	CC_DEVICE_OPTIX "OptiX";
+	CC_TAB_SAVEHERE "Save Here";
+	CC_TAB_AOV "AOV";
+	CC_FINAL_SAMPLES "Final samples";
+	CC_PREVIEW_SAMPLES "IPR samples";
+	CC_PREVIEW_SCALE "IPR scale";
+
+ CC_FUTURE_GROUP_ADAPTIVE "Sampling / adaptive";
+ CC_FUTURE_GROUP_DENOISE "Denoising";
+ CC_FUTURE_GROUP_PATHS "Light paths";
+ CC_FUTURE_GROUP_FILM "Film / output";
+ CC_FUTURE_GROUP_PERFORMANCE "Performance / session";
+ CC_FUTURE_GROUP_GPU "Additional compute backends";
+ CC_FUTURE_GROUP_GEOMETRY "Geometry / volumes / curves";
+ CC_FUTURE_GROUP_SIMPLIFY "Simplify / culling";
+ CC_FUTURE_GROUP_MOTION "Motion blur";
+ CC_FUTURE_GROUP_WORLD "World / environment";
+ CC_FUTURE_GROUP_MATERIALS "Material / shader support roadmap";
+ CC_FUTURE_PHONG_SUPPORT "Phong / NormalTag export";
+ CC_FUTURE_MATERIAL_SLOTS "Uniform per-face material slots and emission";
+ CC_FUTURE_PRINCIPLED "Cycles (Blender names): create via Cyclex > Materials";
+ CC_FUTURE_GROUP_PASSES "Passes / AOV roadmap";
+ CC_FUTURE_GROUP_BAKING "Baking roadmap";
+}

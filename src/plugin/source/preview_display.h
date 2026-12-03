@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// Owned presentation snapshots. Public Maxon OCIO/ICC processors; no tone curves,
+// scene/graph reads, SDK bitmaps or file access on the preparation thread.
+#include "c4d.h"
+#include "../../shared/rgba.h"
+#include "ddoc.h"
+#include "c4d_shader.h"
+#include "maxon/gfx_image_colorprofile.h"
+#include "maxon/gfx_image_colorspaces.h"
+#include "maxon/gfx_image_pixelformats.h"
+namespace cinecycles {
+namespace presentation {
+using namespace cinema;
+constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3903,
+ ConfigSource=3911, // 0 document, 1 Cinema 4D / Redshift, 2 Blender, 3 custom; absent = Cinema (default)
+ // Per-stage switches inside the Corrections block (each ANDed with CorrectionsEnabled).
+ ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914, ConfigFileName=3915, ConfigBrowse=3916,
+ DocumentSettings=3917, // button: open Project Settings > Color Management (OCIO config = Document)
+ // Processing chain as a column: one read-only row per stage (StageRows .. StageRows+kStageCount-1).
+ ProcessingGroup=3918, StageRows=3920;
+constexpr Int32 kStageCount=6;
+struct Options {
+ Bool display=true, tone=true, corrections=true;
+ String displayName, viewName;
+ Filename config;
+ Float exposure=0, gamma=1, saturation=1;
+ Bool exposureOn=true, gammaOn=true, saturationOn=true;
+ Bool operator==(const Options& b) const {
+  return exposureOn==b.exposureOn && gammaOn==b.gammaOn && saturationOn==b.saturationOn && display==b.display && tone==b.tone && corrections==b.corrections && displayName==b.displayName && viewName==b.viewName &&
+   config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation;
+ }
+};
+// New Cyclex Render Settings (and settings that never chose a source) follow the document's
+// colour management, so the IPR shows what Cinema's own Save writes (same config/view/display).
+inline Options Defaults() {return Options();}
+inline Bool Valid(const Options& o) {
+ return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
+}
+inline Bool SameProfile(const Options& a,const Options& b) {
+ return a.display==b.display && a.tone==b.tone && a.config==b.config && a.displayName==b.displayName && a.viewName==b.viewName;
+}
+inline Bool HasSettings(const BaseContainer& bc) {
+ for(Int32 id=DisplayEnabled;id<=CorrectionsEnabled;++id)if(id!=Info && bc.GetDataPointer(id))return true;
+ return false;
+}
+inline UInt64 DocumentStamp(BaseDocument* doc) {
+ if(!doc)return 0;
+ maxon::CString render,display,view,thumbnail;doc->GetActiveOcioColorSpacesNames(render,display,view,thumbnail);
+ UInt64 stamp=UInt64(doc->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT));
+ for(const auto* name:{&render,&display,&view})stamp=(stamp*1099511628211ull)^UInt64(name->GetHashCode());
+ return stamp^UInt64(doc->GetOcioConfigPath().GetString().GetHashCode());
+}
+// Config source shown in the Render Settings menu (same values as ConfigSource).
+inline Int32 SourceOf(const BaseContainer& bc) {
+ const Int32 source=bc.GetInt32(ConfigSource,-1);
+ if(source>=0)return source;
+ return bc.GetFilename(ConfigFile).IsPopulated()?3:0;
+}
+inline Options Read(const BaseContainer* bc) {
+ o.display=bc->GetBool(DisplayEnabled,true);o.tone=bc->GetBool(ToneEnabled,true);o.corrections=bc->GetBool(CorrectionsEnabled,true);
+ o.displayName=bc->GetString(DisplayName);o.viewName=bc->GetString(ViewName);o.config=bc->GetFilename(ConfigFile);
+ // Settings saved before ConfigSource existed (or never set) with no file: Document (Defaults).
+ else if(source==0)o.config=Filename(); // Document: a leftover custom path must not apply
+ o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);
+ o.exposureOn=bc->GetBool(ExposureEnabled,true);o.gammaOn=bc->GetBool(GammaEnabled,true);o.saturationOn=bc->GetBool(SaturationEnabled,true);return o;
+}
+inline void Write(BaseContainer& bc,const Options& o) {
+ bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
+ bc.SetString(DisplayName,o.displayName);bc.SetString(ViewName,o.viewName);bc.SetFilename(ConfigFile,o.config);
+ bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
+ bc.SetBool(ExposureEnabled,o.exposureOn);bc.SetBool(GammaEnabled,o.gammaOn);bc.SetBool(SaturationEnabled,o.saturationOn);
+}
+inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
+ iferr_scope;
+ if(!source || !scratch)return maxon::NullptrError(MAXON_SOURCE_LOCATION,"Missing color document."_s);
+ BaseDocument::CopyLinearWorkflow(source,scratch,false);scratch->UpdateOcioColorSpaces();
+ if(o.config.IsPopulated()) {
+  if(!scratch->SetParameter(ConstDescIDLevel(DOCUMENT_COLOR_MANAGEMENT),GeData(Int32(DOCUMENT_COLOR_MANAGEMENT_OCIO)),DESCFLAGS_SET::NONE))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot enable OCIO on the color-only document."_s);
+  GeData previous;
+  if(!scratch->GetParameter(ConstDescIDLevel(DOCUMENT_OCIO_CONFIG),previous,DESCFLAGS_GET::NONE))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot read the native OCIO config parameter."_s);
+  if(previous.GetType()!=DA_STRING && previous.GetType()!=DA_FILENAME)
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unsupported native OCIO config datatype: ")+String::IntToString(previous.GetType()));
+  const GeData configValue=previous.GetType()==DA_STRING?GeData(o.config.GetString()):GeData(o.config);
+  if(!scratch->SetParameter(ConstDescIDLevel(DOCUMENT_OCIO_CONFIG),configValue,DESCFLAGS_SET::NONE))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot apply OCIO config to the color-only document."_s);
+  scratch->UpdateOcioColorSpaces();
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"The selected OCIO config could not be loaded."_s);
+ }
+ if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)!=DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+  if(o.displayName.IsPopulated() || o.viewName.IsPopulated())
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Choose an OCIO config before selecting a display/view."_s);
+  return maxon::OK;
+ }
+ // The public API returns a non-null dummy converter on an invalid config.
+ // Detect that documented fallback instead of advertising an OCIO view as ready.
+ if(!scratch->GetColorConverter()->IsOcioConverter())
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Document OCIO configuration is unavailable; no display/view substitution was made."_s);
+ for(Int32 category:{DOCUMENT_OCIO_DISPLAY_COLORSPACE,DOCUMENT_OCIO_VIEW_TRANSFORM}) {
+  const String& name=category==DOCUMENT_OCIO_DISPLAY_COLORSPACE?o.displayName:o.viewName;
+  if(name.IsEmpty())continue;
+  const Int32 index=scratch->GetColorSpaceIdFromName(category,maxon::CString(name));
+  if(index==NOTOK || !scratch->SetParameter(DescID::Create(DescLevel(category)),GeData(index),DESCFLAGS_SET::NONE))
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unavailable OCIO display/view: ")+name);
+  scratch->UpdateOcioColorSpaces();
+ }
+ return maxon::OK;
+}
+struct Reference {
+ Int32 width=0,height=0;
+ maxon::BaseArray<Float32> rgba; // decoded sRGB display image, straight alpha
+};
+struct Snapshot {
+ maxon::ColorProfileConvert converter;
+ Bool identity=false; // Output transform OFF: linear->linear, converter not initialized.
+ maxon::ColorProfile viewProfile,displayProfile;
+ maxon::StrongRef<Reference> reference;
+ Float gain=1,gamma=1,saturation=1,imageOpacity=.5,renderOpacity=1,split=.5; // split: wipe x, 0..1
+ Bool imageEnabled=true,renderEnabled=true,useAlpha=true;
+ Int32 channel=2,position=1,fit=0; // RGB/Alpha/RGBA, >=3: IPR AOV plane channel-3 (mask order); under/over/wipe; cover/contain/stretch
+ Bool blackWhite=false; // B/W toggle: Rec.709 luminance of the RGB or RGBA display
+ UInt64 generation=0;
+ String summary,displayLabel,viewLabel;
+ Bool ocio=false;
+};
+// Which of Exposure / Gamma / Saturation are active, e.g. "Corrections (Exposure, Saturation)".
+inline String CorrectionsText(const Options& o) {
+ if(!o.corrections)return String("Corrections OFF");
+ String list;
+ const auto add=[&](Bool on,const char* name){if(on){if(list.IsPopulated())list+=String(", ");list+=String(name);}};
+ add(o.exposureOn,"Exposure");add(o.gammaOn,"Gamma");add(o.saturationOn,"Saturation");
+ return list.IsEmpty()?String("Corrections (no active stage)"):String("Corrections (")+list+String(")");
+}
+inline void UpdateAdjustments(Snapshot& s,const Options& o) {
+ s.gain=o.corrections&&o.exposureOn?Pow(2.0,o.exposure):1;
+ s.gamma=o.corrections&&o.gammaOn?o.gamma:1;s.saturation=o.corrections&&o.saturationOn?o.saturation:1;
+ s.summary=String(o.display?"SDR preview | Scene Linear -> ":"Linear preview (screen clamped) | Scene Linear -> ")+
+  CorrectionsText(o)+String(" -> ")+
+  (o.display && o.tone && s.ocio?s.viewLabel:String("Tonemap OFF"))+String(" -> ")+
+  (o.display?s.displayLabel:String("Linear"));
+}
+inline String SettingsSummary(const Options& o) {
+ return String("Scene Linear -> ")+CorrectionsText(o)+
+  String(" -> ")+(o.display&&o.tone?String("OCIO view (when available)"):String("Tonemap OFF"))+
+  String(" -> ")+(o.display?(o.displayName.IsPopulated()?o.displayName:String("sRGB / document display")):String("Linear"))+
+  String(" | RGBA; alpha unchanged. Image layers: preview PNG only.");
+}
+// Short form for the Processing column: "Exposure, Gamma", "None" or "Off".
+inline String CorrectionsList(const Options& o) {
+ if(!o.corrections)return String("Off");
+ String list;
+ const auto add=[&](Bool on,const char* name){if(on){if(list.IsPopulated())list+=String(", ");list+=String(name);}};
+ add(o.exposureOn,"Exposure");add(o.gammaOn,"Gamma");add(o.saturationOn,"Saturation");
+ return list.IsEmpty()?String("None"):list;
+}
+// The same chain, one stage per row (Color / Output > Processing).
+inline const char* StageName(Int32 index) {
+ const char* names[kStageCount]={"Input","Corrections","View","Display","Channels","Layers"};
+ return index>=0 && index<kStageCount?names[index]:"";
+}
+inline String StageText(const Options& o,Int32 index) {
+ switch(index) {
+  case 0: return String("Scene Linear");
+  case 1: return CorrectionsList(o);
+  case 2: return o.display&&o.tone?String("OCIO view"):String("Off");
+  case 3: return o.display?(o.displayName.IsPopulated()?o.displayName:String("Document display")):String("Linear (off)");
+  case 4: return String("RGBA, alpha as is");
+  case 5: return String("Preview only");
+  default: return String();
+ }
+}
+inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Options& o) {
+ iferr_scope;
+ if(!Valid(o))
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid display exposure/gamma/saturation."_s);
+ maxon::StrongRef<Snapshot> s=NewObj(Snapshot) iferr_return;
+ const auto linear=maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile();
+ auto target=o.display?maxon::ColorSpaces::RGBspace().GetDefaultNonlinearColorProfile():linear;
+ String display="OFF (raw linear)"_s,view="OFF"_s;
+ if(o.display) {
+  // A disabled output transform must not load/validate an unused OCIO config.
+  // Keep the authored options for the next ON, without mutating source settings.
+  AutoAlloc<BaseDocument> scratch;
+  Configure(doc,o,scratch) iferr_return;
+  display="sRGB"_s;view="Standard"_s;
+   maxon::ColorProfile render,displayProfile,viewProfile,thumbnail;
+   scratch->GetOcioProfiles(render,displayProfile,viewProfile,thumbnail);
+   if(!render || !displayProfile || (o.tone && !viewProfile))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the required rendering/display/view profiles."_s);
+   target=o.tone?viewProfile:displayProfile;s->displayProfile=displayProfile;s->ocio=true;
+   maxon::CString renderName,displayName,viewName,thumbnailName;
+   scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
+   display=String(displayName);view=o.tone?String(viewName):"OFF"_s;
+  }
+ }
+ if(!s->displayProfile)s->displayProfile=target;
+ s->viewProfile=target;
+ s->identity=!o.display; // Same-profile ColorProfileConvert fails in Convert; copy instead.
+ if(!s->identity) {s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
+  maxon::PixelFormats::RGB::F32(),target,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,
+  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;}
+ s->displayLabel=display;s->viewLabel=view;UpdateAdjustments(*s,o);
+ return s;
+}
+// Scene-linear file output: common corrections, no view/display transform. OCIO
+// documents target the OCIO rendering space (e.g. ACEScg) through the public
+// GetOcioProfiles render profile; other documents stay linear Rec.709. The Cycles
+// source space is still assumed linear Rec.709 (open M2 question).
+inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* doc,const Options& o) {
+ iferr_scope;
+ Options linear=o;linear.tone=false;linear.display=false;
+ maxon::StrongRef<Snapshot> s=Make(doc,linear) iferr_return;
+ Options probe=o;probe.display=true;probe.displayName=String();probe.viewName=String();
+ AutoAlloc<BaseDocument> scratch;
+ Configure(doc,probe,scratch) iferr_return;
+ if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+  maxon::ColorProfile render,display,view,thumbnail;
+  scratch->GetOcioProfiles(render,display,view,thumbnail);
+  if(!render)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the rendering-space profile for scene-linear output."_s);
+  s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile(),
+   maxon::PixelFormats::RGB::F32(),render,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
+  s->viewProfile=render;s->displayProfile=render;s->ocio=true;s->identity=false;
+  maxon::CString renderName,displayName,viewName,thumbnailName;
+  scratch->GetActiveOcioColorSpacesNames(renderName,displayName,viewName,thumbnailName);
+  s->displayLabel=String(renderName);
+ } else s->displayLabel="Linear Rec.709"_s;
+ s->viewLabel="Scene Linear (no view)"_s;
+ return s;
+}
+inline maxon::Result<maxon::StrongRef<Reference>> LoadReference(const Filename& file) {
+ iferr_scope;
+ // Let the SDK loader choose the native bitmap depth; read float scanlines below.
+ BaseBitmap* bitmap=nullptr;
+ const IMAGERESULT loaded=BaseBitmap::Init(bitmap,file);
+ finally {BaseBitmap::Free(bitmap);};
+ if(loaded!=IMAGERESULT::OK || !bitmap)
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Cannot decode the reference image."_s);
+ const Int32 w=bitmap->GetBw(),h=bitmap->GetBh();
+ if(w<1 || h<1 || w>8192 || h>8192 || Int64(w)*h>16777216)
+  return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Reference image exceeds the 16 megapixel / 8192 edge preview limit."_s);
+ maxon::StrongRef<Reference> result=NewObj(Reference) iferr_return;
+ result->width=w;result->height=h;result->rgba.Resize(Int(w)*h*4) iferr_return;
+ const BaseBitmap* alpha=bitmap->GetInternalChannel();
+ const auto* embedded=bitmap->GetColorProfile();
+ const auto srgb=maxon::ColorSpaces::RGBspace().GetDefaultNonlinearColorProfile();
+ const auto inputProfile=embedded && embedded->GetInternalProfile()?embedded->GetInternalProfile():srgb;
+ const auto convert=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),inputProfile,
+  maxon::PixelFormats::RGB::F32(),srgb,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,
+  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
+ maxon::BaseArray<Vector32> input,output;input.Resize(w) iferr_return;output.Resize(w) iferr_return;
+ maxon::BaseArray<Float32> alphaRow;
+ if(alpha){alphaRow.Resize(w) iferr_return;}
+ for(Int32 y=0;y<h;++y) {
+  bitmap->GetPixelCnt(0,y,w,reinterpret_cast<UChar*>(input.GetFirst()),Int32(sizeof(Vector32)),COLORMODE::RGBf,PIXELCNT::NONE);
+  if(alpha)alpha->GetPixelCnt(0,y,w,reinterpret_cast<UChar*>(alphaRow.GetFirst()),Int32(sizeof(Float32)),COLORMODE::GRAYf,PIXELCNT::NONE);
+  for(Int32 x=0;x<w;++x) {
+   const Float32 a=alpha?alphaRow[x]:1;
+   if(!(a>-1e30f && a<1e30f))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Non-finite reference image alpha."_s);
+   for(Int32 c=0;c<3;++c)if(!(input[x][c]>-1e30f && input[x][c]<1e30f))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Non-finite reference image color."_s);
+   // Alpha is data: no ICC/view conversion and no 8-bit intermediate.
+   result->rgba[(Int(y)*w+x)*4+3]=ClampValue(a,Float32(0),Float32(1));
+  }
+  const maxon::ImageConstBuffer source(reinterpret_cast<const maxon::Pix*>(input.GetFirst()),maxon::PixelFormats::RGB::F32());
+  const maxon::ImageMutableBuffer target(reinterpret_cast<maxon::Pix*>(output.GetFirst()),maxon::PixelFormats::RGB::F32());
+  convert.Convert(source,target,w) iferr_return;
+  for(Int32 x=0;x<w;++x) {
+   auto* p=result->rgba.GetFirst()+(Int(y)*w+x)*4;
+   p[0]=output[x].x;p[1]=output[x].y;p[2]=output[x].z;
+  }
+ }
+ return result;
+}
+inline Float32 Unit(Float v) {return Float32(ClampValue(v,Float(0),Float(1)));}
+inline void ReferencePixel(const Snapshot& s,Int32 x,Int32 y,Int32 w,Int32 h,Float32* p,Float opacity) {
+ p[0]=p[1]=p[2]=p[3]=0;if(!s.imageEnabled || !s.reference)return;
+ const auto& r=*s.reference;Float u=(Float(x)+.5)/w,v=(Float(y)+.5)/h;
+ if(s.fit!=2) {
+  const Float scale=s.fit==0?Max(Float(w)/r.width,Float(h)/r.height):Min(Float(w)/r.width,Float(h)/r.height);
+  u=((Float(x)+.5)-(w-r.width*scale)*.5)/(r.width*scale);
+  v=((Float(y)+.5)-(h-r.height*scale)*.5)/(r.height*scale);
+ }
+ if(u<0 || v<0 || u>=1 || v>=1)return;
+ const auto* sample=r.rgba.GetFirst()+(Int(Min(r.height-1,Int32(v*r.height)))*r.width+Min(r.width-1,Int32(u*r.width)))*4;
+ p[3]=Unit(sample[3]*opacity);for(Int32 c=0;c<3;++c)p[c]=sample[c]*p[3];
+}
+inline Vector32 AdjustLinear(const Snapshot& s,const Vector32& color) {
+ Vector32 c=color*Float32(s.gain);
+ if(s.gamma!=1)for(Int32 k=0;k<3;++k)c[k]=Float32((c[k]<0?-1:1)*Pow(Abs(Float(c[k])),1.0/s.gamma));
+ if(s.saturation!=1) {
+  const Float32 luma=c.x*.2126f+c.y*.7152f+c.z*.0722f;
+  for(Int32 k=0;k<3;++k)c[k]=Float32(luma+(c[k]-luma)*s.saturation);
+ }
+ return c;
+}
+// Shared linear adjustment stage for RenderView and native Picture Viewer.
+// The display conversion is applied later by the preview converter or by Cinema.
+inline Vector32 PrepareStraight(const Snapshot& s,const Float32* rgba) {
+ const Float inverseAlpha=cinecycles::rgba::InverseAlpha(rgba[3]);
+ return AdjustLinear(s,Vector32(Float32(rgba[0]*inverseAlpha),Float32(rgba[1]*inverseAlpha),Float32(rgba[2]*inverseAlpha)));
+}
+inline Vector32 PrepareAssociated(const Snapshot& s,const Float32* rgba) {
+ return PrepareStraight(s,rgba)*rgba[3];
+}
+// Associated Float32 RGBA is the image; checker and channel inspection are display only.
+inline void ComposeRgba(const Snapshot& s,const Vector32& converted,const Float32* raw,Int32 x,Int32 y,Int32 w,Int32 h,Float32* out) {
+ // Wipe (position 2): reference at full strength left of the split, render right of it.
+ const Bool wipe=s.position==2;
+ Float32 image[4];ReferencePixel(s,x,y,w,h,image,wipe?1:s.imageOpacity);
+ const Float32 ra=s.renderEnabled?Unit(s.renderOpacity*(s.useAlpha?Unit(raw[3]):1)):0;
+ if(wipe) {
+  const Int32 edge=Int32(s.split*w+.5);
+  if(s.imageEnabled && s.reference && x==edge){out[0]=out[1]=out[2]=out[3]=1;return;} // 1 px divider
+  const Bool left=x<edge;
+  out[3]=left?image[3]+ra*(1-image[3]):ra;
+  for(Int32 k=0;k<3;++k){const Float32 render=Unit(converted[k])*ra;out[k]=left?image[k]+render*(1-image[3]):render;}
+  return;
+ }
+ out[3]=s.position==0?ra+image[3]*(1-ra):image[3]+ra*(1-image[3]);
+ for(Int32 k=0;k<3;++k) {
+  // Keep the existing SDR presentation clamp before alpha-over.
+  const Float32 render=Unit(converted[k])*ra;
+  out[k]=s.position==0?render+image[k]*(1-ra):image[k]+render*(1-image[3]);
+ }
+}
+// Display values 0..1 as shown on screen; the viewport IPR draws them without the 8-bit step.
+inline Vector32 DisplayColor(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y) {
+ if(s.channel==1)return Vector32(Unit(raw[3]));
+ Vector32 c=converted;
+ // RGB shows the composite too while a reference is visible, so references work in every mode.
+ if(s.channel==0 && s.imageEnabled && s.reference)for(Int32 k=0;k<3;++k)c[k]=rgba[k];
+ if(s.channel==2) { // RGBA composite; AOV planes (channel>=3) are shown opaque like RGB
+  const Float32 checker=((x/12+y/12)&1)? .18f:.25f;
+  for(Int32 k=0;k<3;++k)c[k]=rgba[k]+checker*(1-rgba[3]);
+ }
+ if(s.blackWhite)c=Vector32(c.x*.2126f+c.y*.7152f+c.z*.0722f);
+ for(Int32 k=0;k<3;++k)c[k]=Unit(c[k]);
+ return c;
+}
+inline void DisplayPixel(const Snapshot& s,const Vector32& converted,const Float32* raw,const Float32* rgba,Int32 x,Int32 y,UChar* out) {
+ const Vector32 c=DisplayColor(s,converted,raw,rgba,x,y);
+ for(Int32 k=0;k<3;++k)out[k]=UChar(c[k]*255+.5f);
+}
+
+} // presentation
+} // cinecycles

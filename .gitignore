@@ -1,0 +1,15 @@
+# Third-party downloads (scripts\fetch_deps.ps1)
+/deps/
+# Build trees and packages
+/build/
+/dist/
+# Local settings
+.env
+# IDE / OS
+/.vs/
+/.idea/
+/.vscode/
+CMakeUserPresets.json
+__pycache__/
+*.pyc
+.DS_Store

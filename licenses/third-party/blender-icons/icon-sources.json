@@ -1,0 +1,82 @@
+[
+  {
+    "file": "assets/icons/node_material.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\node_material.svg",
+    "sha256": "fa7c62469497c59eb1fc9e7c2c1b94b7fb4e1134a46be0f5de2b2a907fa21438"
+  },
+  {
+    "file": "assets/icons/file_image.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\file_image.svg",
+    "sha256": "c1be57706f8b05526575c3e516dc330a2ad36b106bf8f972bb77a0e8ac224031"
+  },
+  {
+    "file": "assets/icons/material.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\material.svg",
+    "sha256": "02d6e4195b49ba8d8d2b15d441de54997c27bf111724ae238f9765a59e093edf"
+  },
+  {
+    "file": "assets/icons/duplicate.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\duplicate.svg",
+    "sha256": "60ee3f673bf26af0c5a2e380a58f5f1505f2cd755b93031c6bdbf4b14a5a0ef6"
+  },
+  {
+    "file": "assets/icons/render_still.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\render_still.svg",
+    "sha256": "8243bd06361e79d4a1387d4664cef7bd7cba76412a6670aa076058c9ff88a5b7"
+  },
+  {
+    "file": "assets/icons/outliner_ob_light.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\outliner_ob_light.svg",
+    "sha256": "504a56d15387acec0ecaeb597135a06b8c58d19a5990415064bd260be2dff7ab"
+  },
+  {
+    "file": "assets/icons/outliner_ob_camera.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\outliner_ob_camera.svg",
+    "sha256": "dd0249df523823154967f72f7cfe8e34df1d0515947a822edac1501663fe1ed1"
+  },
+  {
+    "file": "assets/icons/color.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\color.svg",
+    "sha256": "80ca4b343e135037271566134a47f44f59e27452f868304bce4a4e1c44bb773d"
+  },
+  {
+    "file": "assets/icons/image_data.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\image_data.svg",
+    "sha256": "c1be57706f8b05526575c3e516dc330a2ad36b106bf8f972bb77a0e8ac224031"
+  },
+  {
+    "file": "assets/icons/forward.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\forward.svg",
+    "sha256": "3b043cd19674cd4170557d018691f489edc2c83a4fce31ea65ae6343645b8473"
+  },
+  {
+    "file": "assets/icons/preferences.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\preferences.svg",
+    "sha256": "bea8826fd38ade0825b3e86b0078788fa12c4cf68d1cf86eb7455d5c2a913809"
+  },
+  {
+    "file": "assets/icons/info.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\info.svg",
+    "sha256": "ede5a2d546b2052c7bcc85d5451d7f03d75c7a249bf62dd4ba51efb0fe468287"
+  },
+  {
+    "file": "assets/icons/linked.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\linked.svg",
+    "sha256": "e9179cafda0316f78afec0115b60a14277137130b87fe287e9473e2cffa854f7"
+  },
+  {
+    "file": "assets/icons/viewzoom.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\viewzoom.svg",
+    "sha256": "b2be162c445fb4fcd49fdbc4559ff10cb6f19468bf79e149d30212644f8fa630"
+  },
+  {
+    "file": "assets/icons/node.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\node.svg",
+    "sha256": "0e0b08f58ee4cf6050beb49589b3f5c48c6a8365183315eb653f8cae926328d3"
+  },
+  {
+    "file": "icons/shading_bbox.svg",
+    "source": "blender\\release\\datafiles\\icons_svg\\shading_bbox.svg",
+    "sha256": "2e30258e52bf3d85af7482396920928a8b0fda5759e7b7c8d1f4fa8d6b89a453"
+  }
+]

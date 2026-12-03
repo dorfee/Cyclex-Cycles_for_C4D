@@ -1,0 +1,82 @@
+[
+  {
+    "file": "converter_node_material.png",
+    "source": "licenses/third-party/blender-icons/icons/node_material.svg",
+    "source_sha256": "fa7c62469497c59eb1fc9e7c2c1b94b7fb4e1134a46be0f5de2b2a907fa21438",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_material.png",
+    "source": "licenses/third-party/blender-icons/icons/material.svg",
+    "source_sha256": "02d6e4195b49ba8d8d2b15d441de54997c27bf111724ae238f9765a59e093edf",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_duplicate.png",
+    "source": "licenses/third-party/blender-icons/icons/duplicate.svg",
+    "source_sha256": "60ee3f673bf26af0c5a2e380a58f5f1505f2cd755b93031c6bdbf4b14a5a0ef6",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_render_still.png",
+    "source": "licenses/third-party/blender-icons/icons/render_still.svg",
+    "source_sha256": "8243bd06361e79d4a1387d4664cef7bd7cba76412a6670aa076058c9ff88a5b7",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_outliner_ob_light.png",
+    "source": "licenses/third-party/blender-icons/icons/outliner_ob_light.svg",
+    "source_sha256": "504a56d15387acec0ecaeb597135a06b8c58d19a5990415064bd260be2dff7ab",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_outliner_ob_camera.png",
+    "source": "licenses/third-party/blender-icons/icons/outliner_ob_camera.svg",
+    "source_sha256": "dd0249df523823154967f72f7cfe8e34df1d0515947a822edac1501663fe1ed1",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_color.png",
+    "source": "licenses/third-party/blender-icons/icons/color.svg",
+    "source_sha256": "80ca4b343e135037271566134a47f44f59e27452f868304bce4a4e1c44bb773d",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_viewzoom.png",
+    "source": "licenses/third-party/blender-icons/icons/viewzoom.svg",
+    "source_sha256": "b2be162c445fb4fcd49fdbc4559ff10cb6f19468bf79e149d30212644f8fa630",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_node.png",
+    "source": "licenses/third-party/blender-icons/icons/node.svg",
+    "source_sha256": "0e0b08f58ee4cf6050beb49589b3f5c48c6a8365183315eb653f8cae926328d3",
+    "tint": "#B6BCC4",
+    "width": 64,
+    "height": 64
+  },
+  {
+    "file": "converter_brand.png",
+    "source": "licenses/third-party/blender-icons/icons/node_material.svg",
+    "source_sha256": "fa7c62469497c59eb1fc9e7c2c1b94b7fb4e1134a46be0f5de2b2a907fa21438",
+    "tint": "#00FFC4",
+    "width": 64,
+    "height": 64
+  }
+]

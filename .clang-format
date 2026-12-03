@@ -1,0 +1,12 @@
+BasedOnStyle: Mozilla
+BreakBeforeBraces: Allman
+IndentWidth: 2
+TabWidth: 2
+UseTab: Always
+PointerAlignment: Right
+ReferenceAlignment: Left
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+ColumnLimit: 110
+SortIncludes: Never
