@@ -62,6 +62,7 @@ maxon::Result<void> ExtendedLightFields(UInt64 id,PointLight& light,LightState& 
  UChar ext[delta::lighting::kBytes]{};
  Put32(ext,1);Put32(ext+4,light.flags);Put32(ext+8,light.bounces);Put32(ext+12,light.projection);Put32(ext+16,light.colorspace);
  PutFloat(ext+20,light.angle);PutFloat(ext+24,light.blend);PutFloat(ext+28,light.sunAngle);PutFloat(ext+32,light.iesStrength);
+ Put32(ext+36,light.falloff);PutFloat(ext+40,light.falloffRadius);
  if(!delta::lighting::Valid(ext,sizeof(ext)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Invalid LightDesc v1 values."_s);
  Add({id,delta::Light,delta::lighting::kField},ext,sizeof(ext)) iferr_return;
  // kSky goes with every extended light, so a light that stops being a sky clears it.

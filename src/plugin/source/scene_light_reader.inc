@@ -183,8 +183,14 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  if(!LightColor(rgb.x,rgb.y,rgb.z))return Fail("Non-finite light color."_s);
  const Float unitScale=type==5 || type==4?1:units==0?100:units==2?3.141592653589793:1;
  light.strength=rgb*(intensity*unitScale*multiplier*Pow(2.0,exposure));
- if(!LightColor(light.strength.x,light.strength.y,light.strength.z) || light.strength.x>1e9 || light.strength.y>1e9 || light.strength.z>1e9)
+ // Cinema Inverse Square lights as RS renders them reach 40*b*R[cm]^2 W (1e9 at R=50 m).
+ if(!LightColor(light.strength.x,light.strength.y,light.strength.z) || light.strength.x>1e15 || light.strength.y>1e15 || light.strength.z>1e15)
      return Fail("Light strength exceeds finite transport range."_s);
+ if(!ownEmission && !legacy)
+ {
+  const auto emission=SourceLightEmission(object);
+  if(type!=4 && type!=5){light.falloff=emission.falloff;light.falloffRadius=emission.falloffRadius*kScale;}
+ }
  if(!(light.radius>=0 && light.radius<=1e6 && light.spread>=0 && light.spread<=3.141592653589793) ||
     ((type==1 || type==2) && !(light.sizeU>0 && light.sizeU<=1e6 && light.sizeV>0 && light.sizeV<=1e6)))return Fail("Invalid light size/spread."_s);
  return true;

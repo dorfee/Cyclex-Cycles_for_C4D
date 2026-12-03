@@ -153,6 +153,10 @@ struct LightEmission
  cinema::Int32 units=0;
  cinema::Bool normalize=true;
  cinema::Bool unverifiedUnits=false;
+ // Distance falloff, delta::lighting::Falloff values (0 Physical, 1 Constant, 2 Linear);
+ // falloffRadius in scene units (cm), used by Linear.
+ cinema::UInt32 falloff=0;
+ cinema::Float falloffRadius=0;
 };
 // Redshift photometric constant: RS converts lumens to its radiometric scale with 683 lm/W
 // (an Image-unit point light is 683 cd). Watt-based RS units first pass through the light's
@@ -167,10 +171,34 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
  if(!o->IsInstanceOf(Orslight))
  {
   e.color=lux::Vector(*o,LIGHT_COLOR);e.intensity=lux::Real(*o,LIGHT_BRIGHTNESS,1);
-  // Redshift renders a Cinema Distant light pi times a Cycles Sun of the same value (measured
-  // 2026-12-03). Omni/Spot/Area depend on the Cinema falloff mode in RS (no falloff = no 1/r^2)
-  // and have no single Cycles factor; they keep the Relative scale (KNOWN_ISSUES L7).
-  if(LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_DISTANT)e.cyclesScale=3.141592653589793;
+  // Brightness as Redshift renders Cinema lights, measured 2026-12-03 (radial profiles on a
+  // gray card, b = Brightness, d = distance, R = Falloff Radius):
+  //  Distant: a Cycles Sun of pi*b.
+  //  Omni/Spot: irradiance (10/pi)*b*cos for Falloff None; *(1-d/R) for Linear; Inverse
+  //   Square, Inverse Square Clamped and Step all give the physical 1/d^2 with
+  //   (10/pi)*b*(R[cm]/d[m])^2, i.e. a normalized Cycles point of 40*b*R[cm]^2 W.
+  //   A Cycles point of S W with Constant falloff gives S/(4*pi)*cos, so S=40*b.
+  //  Area: Inverse Square family = radiance b (Cycles un-normalized strength pi*b, R has no
+  //   effect); None/Linear integrate cos*cos without 1/r^2 at radiance b/1000.
+  constexpr Float pi=3.141592653589793;
+  const Int32 type=LightInteger(*o,LIGHT_TYPE);
+  const Int32 mode=LightInteger(*o,LIGHT_DETAILS_FALLOFF,LIGHT_DETAILS_FALLOFF_NONE);
+  const Float radius=Max(0.0,lux::Real(*o,LIGHT_DETAILS_OUTERDISTANCE,500));
+  const Bool none=mode==LIGHT_DETAILS_FALLOFF_NONE,linear=mode==LIGHT_DETAILS_FALLOFF_LINEAR;
+  if(type==LIGHT_TYPE_DISTANT)e.cyclesScale=pi;
+  else if(type==LIGHT_TYPE_OMNI || type==LIGHT_TYPE_SPOT || type==LIGHT_TYPE_SPOTRECT || type==LIGHT_TYPE_AREA)
+  {
+   const Bool area=type==LIGHT_TYPE_AREA;
+   e.units=1;
+   if(area)e.normalize=false;
+   if(none || linear)
+   {
+    // Linear needs a positive radius; a zero radius (not measured in RS) falls back to None.
+    e.falloff=linear && radius>0?2:1;e.falloffRadius=radius;
+    e.cyclesScale=area?pi/1000:40;
+   }
+   else e.cyclesScale=area?pi:40*radius*radius;
+  }
   return e;
  }
  const Int32 type=LightInteger(*o,REDSHIFT_LIGHT_TYPE);
@@ -236,7 +264,9 @@ inline cinema::Bool NativeLightValue(cinema::BaseObject *o,cinema::Int32 p,cinem
    {
     const Bool sphere=rsLight?LightInteger(*o,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA && LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_AREA_GEOMETRY)==REDSHIFT_LIGHT_AREA_GEOMETRY_SPHERE:
         LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_AREA && LightInteger(*o,LIGHT_AREADETAILS_SHAPE)==LIGHT_AREADETAILS_SHAPE_SPHERE;
-    v=GeData(sphere?lux::Real(*o,rsLight?REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEX:LIGHT_AREADETAILS_SIZEX,20)*0.5:10.0);break;
+    // Constant/Linear falloff multiplies by the squared distance to the sampled point on the sphere,
+    // not to its centre: a 10 cm Omni/Spot came out 3-6 % darker than RS at 2 m. RS renders them as points.
+    v=GeData(sphere?lux::Real(*o,rsLight?REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEX:LIGHT_AREADETAILS_SIZEX,20)*0.5:emission.falloff!=0?0.0:10.0);break;
    }
    case CC_LIGHT_SPREAD:
    {

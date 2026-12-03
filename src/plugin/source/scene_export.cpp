@@ -122,6 +122,7 @@ struct PointLight
  UInt32 flags=delta::lighting::CastShadow|delta::lighting::Mis|delta::lighting::Normalize;
  UInt32 bounces=1024,projection=0,colorspace=0;
  Float angle=0.7853981633974483,blend=0,sunAngle=0.00918043,iesStrength=1;
+ UInt32 falloff=delta::lighting::Physical;Float falloffRadius=0; // metres, Linear only
  String image,ies,warning;
  // RS Sun & Sky -> Cycles Sky Texture (LightDesc kSky). Disabled for every other light.
  Bool sky=false,skySunDisc=true,skyFollowsObject=false; // follows: sun = -object Z (RS Viewport Widget)

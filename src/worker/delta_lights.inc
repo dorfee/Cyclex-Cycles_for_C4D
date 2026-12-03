@@ -45,6 +45,7 @@ ccl::unique_ptr<ccl::ShaderGraph> LampGraph(ccl::Scene& scene,const d::Model& mo
  auto *emission=graph->create_node<ccl::EmissionNode>();
  emission->set_color(ccl::make_float3(1,1,1));emission->set_strength(1);
  const std::string image=LightPath(model,id,d::lighting::kImage),ies=LightPath(model,id,d::lighting::kIes);
+ ccl::ShaderOutput *strength=nullptr; // IES distribution, when present
  if(!image.empty() && (retained?ccl::path_is_file(image):lights.at(id).image!=nullptr))
  {
   auto *texture=graph->create_node<ccl::ImageTextureNode>();
@@ -65,7 +66,7 @@ ccl::unique_ptr<ccl::ShaderGraph> LampGraph(ccl::Scene& scene,const d::Model& mo
   {
    auto *profile=graph->create_node<ccl::IESLightNode>();profile->set_filename(ccl::ustring(ies));profile->set_ies(ccl::ustring(text));
    profile->set_strength(LightFloat(model,id,32,1));
-   graph->connect(profile->output("Fac"),emission->input("Strength"));
+   strength=profile->output("Fac");
    if(retained)retained->ies=profile;
   }
   else
@@ -74,6 +75,31 @@ ccl::unique_ptr<ccl::ShaderGraph> LampGraph(ccl::Scene& scene,const d::Model& mo
    if(retained)Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,id,0,0,d::lighting::kIes,0,0,"IES profile missing, invalid or above 4 MiB; emitter disabled: "+ies);
   }
  }
+ // Non-physical distance falloff (Cinema light Falloff as Redshift renders it): Cycles Light
+ // Falloff "Constant" cancels 1/d^2; Linear also scales by clamp(1 - d/radius). Suns and
+ // Domes never reach here with a falloff (ray length is infinite for them).
+ const unsigned falloff=LightWord(model,id,36,d::lighting::Physical);
+ const unsigned type=d::R32(Data(model,d::Light,id,4));
+ if(falloff!=d::lighting::Physical && type!=d::lighting::Sun && type!=d::lighting::Dome)
+ {
+  auto *fall=graph->create_node<ccl::LightFalloffNode>();fall->set_strength(1);fall->set_smooth(0);
+  if(strength)graph->connect(strength,fall->input("Strength"));
+  strength=fall->output("Constant");
+  if(falloff==d::lighting::Linear)
+  {
+   auto *path=graph->create_node<ccl::LightPathNode>();
+   auto *ratio=graph->create_node<ccl::MathNode>();ratio->set_math_type(ccl::NODE_MATH_DIVIDE);
+   ratio->set_value2(std::max(LightFloat(model,id,40,1),1e-6f));
+   graph->connect(path->output("Ray Length"),ratio->input("Value1"));
+   auto *rest=graph->create_node<ccl::MathNode>();rest->set_math_type(ccl::NODE_MATH_SUBTRACT);
+   rest->set_value1(1);rest->set_use_clamp(true);
+   graph->connect(ratio->output("Value"),rest->input("Value2"));
+   auto *product=graph->create_node<ccl::MathNode>();product->set_math_type(ccl::NODE_MATH_MULTIPLY);
+   graph->connect(strength,product->input("Value1"));graph->connect(rest->output("Value"),product->input("Value2"));
+   strength=product->output("Value");
+  }
+ }
+ if(strength && emission->get_strength()>0)graph->connect(strength,emission->input("Strength"));
  graph->connect(emission->output("Emission"),graph->output()->input("Surface"));
  return graph;
 }

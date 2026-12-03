@@ -403,6 +403,11 @@ static void LightDescContract()
  auto bad=spec;d::W32(bad.data()+4,128);Require(!l::Valid(bad.data(),unsigned(bad.size())),"unknown light flags accepted");
  bad=spec;d::WF(bad.data()+24,std::numeric_limits<float>::quiet_NaN());Require(!l::Valid(bad.data(),unsigned(bad.size())),"NaN spot blend accepted");
  bad=spec;d::W32(bad.data()+8,1025);Require(!l::Valid(bad.data(),unsigned(bad.size())),"light bounce overflow accepted");
+ auto fall=spec;d::W32(fall.data()+36,l::Constant);Require(l::Valid(fall.data(),unsigned(fall.size())),"Constant falloff rejected");
+ d::W32(fall.data()+36,l::Linear);Require(!l::Valid(fall.data(),unsigned(fall.size())),"Linear falloff without radius accepted");
+ d::WF(fall.data()+40,5);Require(l::Valid(fall.data(),unsigned(fall.size())),"Linear falloff with radius rejected");
+ d::W32(fall.data()+36,3);Require(!l::Valid(fall.data(),unsigned(fall.size())),"unknown falloff accepted");
+ bad=spec;d::W32(bad.data()+44,1);Require(!l::Valid(bad.data(),unsigned(bad.size())),"reserved light word accepted");
  const char exact[]="worker=test LightDesc=1 protocol=1",wrong[]="worker=LightDesc=10 LightDesc=11";
  Require(l::HasCapability(exact,sizeof(exact)-1),"named light capability missing");
  Require(!l::HasCapability(wrong,sizeof(wrong)-1),"substring accepted as light capability");
