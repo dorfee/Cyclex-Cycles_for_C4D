@@ -34,6 +34,7 @@
 Cyclex/
 ├─ BUILD_ALL_RTX40.bat    полная сборка для RTX 40xx (CUDA sm_89): зависимости -> воркер -> плагин -> пакет dist\
 ├─ BUILD_ALL_RTX30.bat    полная сборка для RTX 30xx (CUDA sm_86): то же, пакет для sm_86
+├─ BUILD_ALL_RTX50.bat    полная сборка для RTX 50xx (CUDA sm_120): то же, пакет для sm_120
 ├─ BUILD_ALL_macOS.command  то же на macOS (двойной клик в Finder)
 ├─ .env.example           настройки сборки (скопировать в .env)
 ├─ LICENSE                действующая лицензия (GPL-3.0-or-later)
@@ -56,7 +57,7 @@ Cyclex/
 ## Требования
 
 - Windows 10/11 x64, видеокарта NVIDIA (ядра CUDA предкомпилируются для каждой архитектуры: `sm_89` для RTX 40xx
-  через `BUILD_ALL_RTX40.bat`, `sm_86` для RTX 30xx через `BUILD_ALL_RTX30.bat`)
+  через `BUILD_ALL_RTX40.bat`, `sm_86` для RTX 30xx через `BUILD_ALL_RTX30.bat`, `sm_120` для RTX 50xx через `BUILD_ALL_RTX50.bat`)
 - Visual Studio 2022 или Build Tools 2022 с компонентом «Desktop development with C++» (набор инструментов v143)
 - CMake 3.30+, Git с Git LFS, Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3 (скачивается с сайта разработчиков Maxon)
@@ -65,7 +66,7 @@ Cyclex/
 ## Сборка
 
 1. Скопируйте `.env.example` в `.env` и укажите `C4D_SDK_DIR`.
-2. Запустите `BUILD_ALL_RTX40.bat` (RTX 40xx) или `BUILD_ALL_RTX30.bat` (RTX 30xx).
+2. Запустите `BUILD_ALL_RTX40.bat` (RTX 40xx), `BUILD_ALL_RTX30.bat` (RTX 30xx) или `BUILD_ALL_RTX50.bat` (RTX 50xx).
    Каждый собирает пакет только для своей архитектуры;
    `CUDA_ARCH` в `.env` используется только при прямом запуске `scripts\build.ps1`.
 

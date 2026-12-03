@@ -34,6 +34,7 @@ with the unmodified Cycles engine (CUDA / OptiX on Windows, CPU / Metal on macOS
 Cyclex/
 ├─ BUILD_ALL_RTX40.bat    full build for RTX 40xx (CUDA sm_89): dependencies -> worker -> plugin -> dist\ package
 ├─ BUILD_ALL_RTX30.bat    full build for RTX 30xx (CUDA sm_86): same, package for sm_86
+├─ BUILD_ALL_RTX50.bat    full build for RTX 50xx (CUDA sm_120): same, package for sm_120
 ├─ BUILD_ALL_macOS.command  same on macOS (Finder double-click)
 ├─ .env.example           build settings (copy to .env)
 ├─ LICENSE                license in effect (GPL-3.0-or-later)
@@ -56,7 +57,7 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 ## Requirements
 
 - Windows 10/11 x64, NVIDIA GPU (CUDA kernels are precompiled per architecture: `sm_89` for RTX 40xx
-  via `BUILD_ALL_RTX40.bat`, `sm_86` for RTX 30xx via `BUILD_ALL_RTX30.bat`)
+  via `BUILD_ALL_RTX40.bat`, `sm_86` for RTX 30xx via `BUILD_ALL_RTX30.bat`, `sm_120` for RTX 50xx via `BUILD_ALL_RTX50.bat`)
 - Visual Studio 2022 or Build Tools 2022 with "Desktop development with C++" (toolset v143)
 - CMake 3.30+, Git with Git LFS, Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3 (download from Maxon developers site)
@@ -65,7 +66,7 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 ## Build
 
 1. Copy `.env.example` to `.env` and set `C4D_SDK_DIR`.
-2. Run `BUILD_ALL_RTX40.bat` (RTX 40xx) or `BUILD_ALL_RTX30.bat` (RTX 30xx). Each one builds
+2. Run `BUILD_ALL_RTX40.bat` (RTX 40xx), `BUILD_ALL_RTX30.bat` (RTX 30xx) or `BUILD_ALL_RTX50.bat` (RTX 50xx). Each one builds
    the package for its own architecture; `CUDA_ARCH` in `.env` is used only when `scripts\build.ps1`
    is run directly.
 

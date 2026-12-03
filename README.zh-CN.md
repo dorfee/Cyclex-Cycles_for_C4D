@@ -34,6 +34,7 @@
 Cyclex/
 ├─ BUILD_ALL_RTX40.bat    完整构建，适用于 RTX 40xx（CUDA sm_89）：依赖 -> worker -> 插件 -> dist\ 打包
 ├─ BUILD_ALL_RTX30.bat    完整构建，适用于 RTX 30xx（CUDA sm_86）：相同流程，打包为 sm_86
+├─ BUILD_ALL_RTX50.bat    完整构建，适用于 RTX 50xx（CUDA sm_120）：相同流程，打包为 sm_120
 ├─ BUILD_ALL_macOS.command  macOS 上的相同操作（在 Finder 中双击）
 ├─ .env.example           构建设置（复制为 .env）
 ├─ LICENSE                现行许可证（GPL-3.0-or-later）
@@ -56,7 +57,7 @@ Cyclex/
 ## 要求
 
 - Windows 10/11 x64，NVIDIA GPU（CUDA 内核按架构预编译：`sm_89` 用于 RTX 40xx，通过 `BUILD_ALL_RTX40.bat`；
-  `sm_86` 用于 RTX 30xx，通过 `BUILD_ALL_RTX30.bat`）
+  `sm_86` 用于 RTX 30xx，通过 `BUILD_ALL_RTX30.bat`；`sm_120` 用于 RTX 50xx，通过 `BUILD_ALL_RTX50.bat`）
 - Visual Studio 2022 或 Build Tools 2022，并安装“Desktop development with C++”（工具集 v143）
 - CMake 3.30+、带 Git LFS 的 Git、Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3（从 Maxon 开发者网站下载）
@@ -65,7 +66,7 @@ Cyclex/
 ## 构建
 
 1. 将 `.env.example` 复制为 `.env`，并设置 `C4D_SDK_DIR`。
-2. 运行 `BUILD_ALL_RTX40.bat`（RTX 40xx）或 `BUILD_ALL_RTX30.bat`（RTX 30xx）。
+2. 运行 `BUILD_ALL_RTX40.bat`（RTX 40xx）、`BUILD_ALL_RTX30.bat`（RTX 30xx）或 `BUILD_ALL_RTX50.bat`（RTX 50xx）。
    每个脚本只为其对应的架构构建打包；
    `.env` 中的 `CUDA_ARCH` 仅在直接运行 `scripts\build.ps1` 时使用。
 
