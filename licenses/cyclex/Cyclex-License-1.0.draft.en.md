@@ -110,7 +110,7 @@ licenses for those components.
 
 ## 9. Name
 
-This License grants no right to use the names "Cyclex" or "Cinecycles", or the
+This License grants no right to use the name "Cyclex" or the
 Licensor's logos, except to describe the origin of the Software truthfully. A
 Modified Version that you Distribute must not be presented as an official
 release of Cyclex.

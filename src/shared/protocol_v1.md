@@ -1,4 +1,4 @@
-# Cinecycles wire envelope v1
+# Cyclex wire envelope v1
 
 Actual encoding and permitted values — [protocol_v1.h](protocol_v1.h),
 scene delta — [scene_delta_wire.h](scene_delta_wire.h). Historical rationale —

@@ -1,13 +1,13 @@
 # Known issues and limitations
 
-Source: the original Cinecycles repository, commit ca96e6b. Entries were collected from its stability, materials-viewport, STATE and AGENTS files; nothing was re-verified in this repository, and no builds or tests were run here.
+Source: the original Cyclex repository, commit ca96e6b. Entries were collected from its stability, materials-viewport, STATE and AGENTS files; nothing was re-verified in this repository, and no builds or tests were run here.
 User observations are kept separate from agent runs. Statuses: "open", "cause found", "fixed in source, not built", "fix installed, not accepted". Existence of code does not mean acceptance.
 
 ## Stability
 
 - **S1, CUDA illegal address (P0).** Error at copy_from_device after integrator_shade_surface / prefix_sum (user trace, 2026-10-31). Status: open, cause not found; proximity to the Area size change does not prove the cause. Do not introduce auto-restart or a hidden backend fallback.
 - **S2, Stop / Session::wait hang (P0).** After User Stop → the cancel thread did not return from session_wait (user observation, 2026-10-31). Link to TDR and the nvlddmkm driver is not proven; the worker stack was not saved. Status: open. A cached partial dump on cancel stall >1 s exists in the source; its completeness and the exit on hang are not accepted.
-- **S3, Asset Browser execute-null crash (P0).** c0000005 in tool_system / c4d_assetbrowser (user dump, 2026-10-31). Cinecycles is not in the original fault stack; early state corruption by the integration is not ruled out. Status: open; the exact action and asset are not identified.
+- **S3, Asset Browser execute-null crash (P0).** c0000005 in tool_system / c4d_assetbrowser (user dump, 2026-10-31). Cyclex is not in the original fault stack; early state corruption by the integration is not ruled out. Status: open; the exact action and asset are not identified.
 - **S4, RenderView: crash on the gear button and after restart (P0).** User observation, 2026-11-02: crash when pressing Settings and "IPR does not start" after restart. Native report: c0000005 at Cinema4D.exe+0x33DC3; no direct Cyclex frames. Repeated 2026-11-02 22:01 on the same build with the same fault site. Status: cause not established; replacing the buttons and splitting the UI did not remove the repro. The new Test panel works according to the user's manual report, but this is not acceptance of S4.
 - **Project Color Management: ACCESS_VIOLATION (user observation, 2026-11-19).** Probable cause (not proven): SetObject from MSG_DESCRIPTION_COMMAND. Status: fixed in source (the button now queues only SetMode); verification not marked.
 - **Final stays on Preparing for ~120 s with an empty generator (user observation, 2026-11-26).** Cause found: the offline generator without a cache held waitingCache, and the render copy was not recomputed. Status: fixed, built, not installed.

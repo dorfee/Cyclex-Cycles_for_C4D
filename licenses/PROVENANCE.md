@@ -275,7 +275,7 @@ Public SDK2026.3 olight.h/orslight.h/drsfile.h, AssetData/MSG_GETALLASSETS and t
 existing SDK URL-file-cache / Team Render resolver supply source values/files.
 Existing attributed LuxC4D capture/tag hierarchy patterns remain in use. New
 source selection, light wire schema, capability guard, resource/state/World glue
-are original Cinecycles GPL-3.0-or-later. No SDK or reference checkout modified.
+are original Cyclex GPL-3.0-or-later. No SDK or reference checkout modified.
 [Contract and unverified acceptance](../docs/reference/light-settings.md).
 Source preparation performed no build/tests/launch. Release follow-up 2026-11-02:
 explicitly authorized build/install completed (local-20261102-153341-990, 2026.11.02.worker-lights-v1);
@@ -451,7 +451,7 @@ the actual installed SDK example files used here are identified separately below
 | `plugins/example.image/source/examples_color_management.cpp` | `9d16cef2bf310a4aee52f0176bcf44f18a93bdaea97bf3a22d1b27f6d7ba407d` |
 
 New snapshot structs, channel lowering, bounded UV sampling/evaluation and
-Reflectance Layer Mask adapter are Cinecycles GPL-3.0-or-later glue. Source edits
+Reflectance Layer Mask adapter are Cyclex GPL-3.0-or-later glue. Source edits
 to GraphCapture preserve the ready IPR lowering and add only viewport-domain URL/UV
 mode. Existing LuxC4D CreatePhongNormals adapter/provenance and pinned Cycles
 `a456b761034dda42c32eef9f4aae0fa5a5c9f604` remain unchanged. Cycles `kernel/svm/convert.h`
@@ -471,9 +471,9 @@ text or renderer code copied. No license grant inferred for local proprietary/un
 packages. No downloads, packages, archived binaries or reference sources modified/run.
 Detailed source paths and limitations: docs/reference/materials.md.
 
-| Files in Cinecycles | Source and SHA | Original license | Changes / notices |
+| Files in Cyclex | Source and SHA | Original license | Changes / notices |
 |---|---|---|---|
-| `plugin/source/scene_motion_capture.inc`, observer/buffer guards in scene_incremental/preview (.35) | Maxon SDK 2026.3 `c4d_general.h`, `c4d_baselist.h`, `ge_prepass.h`, `thread.h`/`threadservices.h`; existing Cinecycles CacheTree/SurfaceNode/LightFields/MoData, whose upstream provenance is retained below. | SDK API use; own glue GPL-3.0-or-later. | Reuse native dirty counters, matrices, thread barriers, redraw flags and existing capture paths. No vendor code, kernel, license file or reference repository modified; no new worker/IPC. Local .33 dump/PDB inspection supplies diagnostic evidence, not host test PASS. |
+| `plugin/source/scene_motion_capture.inc`, observer/buffer guards in scene_incremental/preview (.35) | Maxon SDK 2026.3 `c4d_general.h`, `c4d_baselist.h`, `ge_prepass.h`, `thread.h`/`threadservices.h`; existing Cyclex CacheTree/SurfaceNode/LightFields/MoData, whose upstream provenance is retained below. | SDK API use; own glue GPL-3.0-or-later. | Reuse native dirty counters, matrices, thread barriers, redraw flags and existing capture paths. No vendor code, kernel, license file or reference repository modified; no new worker/IPC. Local .33 dump/PDB inspection supplies diagnostic evidence, not host test PASS. |
 | `plugin/source/material_image_export.inc`, `material_context_type.inc`, node resources; `shared/material_graph_wire.h`; `worker/delta_scene.h` (.34 M8a) | Pinned Cycles `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, `src/scene/shader_nodes.{h,cpp}`, `src/util/image_metadata.cpp`, `src/kernel/svm/image.h`; Maxon SDK 2026.3 `node_spaces.h`/datatype APIs. Blender `3894a0daa57f61a2c73c20156ef50817c1808170` shader.cpp and CCSycles `b668554798df2545eae49e76a68669f015a12d5d` ShaderNodes were inspected as mapping references only. | Cycles API/kernel source Apache-2.0 (existing vendor notices preserved); Maxon SDK example/API terms; own adapter GPL-3.0-or-later. | Reuse native MixNode BLEND, Math MULTIPLY, MixClosure, Transparent, ImageAlpha IGNORE/Clip and ImageManager. No upstream kernel/C# source copied or modified. Shader token adapts the existing Context datatype pattern; own bounded DAG/IPC allowlist and explicit-output resolver. Source-only; no build/render/test PASS claimed. |
 | `third_party/cgltf/cgltf.h` | `jkuhlmann/cgltf`, `85cd62382dfea638278962690cf515023f33ed00` | MIT | Copied unchanged; Copyright Johannes Kuhlmann 2018–2021. |
 | `third_party/cgltf/LICENSE` | Same source and SHA | MIT | Original license copied unchanged. |
@@ -490,7 +490,7 @@ For every subsequent row, specify the exact files, source repository and commit 
 
 Own worker/main.cpp, CMake hook and IPC client use the public Session/OutputDriver APIs following the samples src/app/cycles_standalone.cpp and src/app/oiio_output_driver.cpp of the official Cycles SHA a456b761034dda42c32eef9f4aae0fa5a5c9f604 (Apache-2.0, Blender Foundation). src/app/cycles_xml.cpp is compiled directly from the pinned upstream without copying or changes, with original notices. Own IPC/Windows code — GPL-3.0-or-later; Cycles and its dependencies keep their own licenses. The XML fixture scene_monkey.xml and objects/suzanne.xml are read from the same upstream and are not modified.
 
-worker/scene_builder.h uses the public Mesh/Object/ShaderGraph/PointLight APIs following src/app/cycles_xml.cpp and src/scene/shader.cpp of the same pinned Cycles. Own schema 1, validator and tests were written for Cinecycles; upstream was not copied or modified.
+worker/scene_builder.h uses the public Mesh/Object/ShaderGraph/PointLight APIs following src/app/cycles_xml.cpp and src/scene/shader.cpp of the same pinned Cycles. Own schema 1, validator and tests were written for Cyclex; upstream was not copied or modified.
 
 ## C4D bridge: adaptation of ready-made solutions (2026-10-22)
 
@@ -498,7 +498,7 @@ worker/scene_builder.h uses the public Mesh/Object/ShaderGraph/PointLight APIs f
 |---|---|---|
 | `plugin/source/scene_export.cpp` | LuxC4D `7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`, `src/luxapiconverter.cpp` (Hierarchy callbacks/Run, visibility/material inheritance, camera selection, winding), `src/luxc4dcameratag.cpp` (FOV), `src/utilities.cpp` (external-process pattern) | GPL-3.0-or-later, Marcus Spranger (abstrax); full GPL notice retained. Updated to SDK 2026.3 enum/API and Maxon allocation/containers; the Lux output was replaced with snapshot schema 1, limited to the supported subset, with the world baked into one mesh. |
 | `plugin/source/worker_bridge.cpp` | Official Maxon SDK 2026.3, `plugins/example.image/source/examples_ocio.cpp`, OcioAwareRenderer::Execute; `frameworks/cinema.framework/source/c4d_shader.h` | Public APIs and SDK sample; SDK terms retained; SDK files are not copied or modified. The VPBUFFER_RGBA/SetLine/OcioConverter path and the ready InitRenderStruct/BasicTransformColor were used instead of a custom color implementation. |
-| `core/worker_client.h`, `tests/worker/worker_client_tests.cpp` | Own Windows adapter on top of the already verified Cinecycles IPC contract | GPL-3.0-or-later; one transport for the SDK plugin and the native test. Its creation is necessary for the separate worker; there is no ready compatible IPC in LuxC4D/CCSycles. Do not present this new glue as borrowed ready-made IPC. |
+| `core/worker_client.h`, `tests/worker/worker_client_tests.cpp` | Own Windows adapter on top of the already verified Cyclex IPC contract | GPL-3.0-or-later; one transport for the SDK plugin and the native test. Its creation is necessary for the separate worker; there is no ready compatible IPC in LuxC4D/CCSycles. Do not present this new glue as borrowed ready-made IPC. |
 
 ## Native parameter fix (2026-10-22)
 
@@ -517,37 +517,37 @@ renderer.cpp adapts the public SDK usage sequence in Maxon SDK specialist Manuel
 - `plugins/example.image/source/examples_ocio.cpp`: OcioConverter::Init and documented rendering-to-view color conversion; no hand-written gamma/tone curve.
 - `frameworks/core.framework/source/maxon/thread.h` in SDK 2026.3: dedicated ThreadRef::Create/Start/Cancel/Wait, rather than deprecated C4DThread or a custom OS thread. `c4d_plugin.h` ENDACTIVITY/SHUTDOWNTHREADS lifecycle is followed.
 
-SDK/upstream files are read-only and not copied wholesale. Existing Maxon SDK/sample conditions are retained; the SDK license is not replaced by the Cinecycles GPL notice. New panel/controller/copy/synchronization glue is Cinecycles GPL-3.0-or-later. Actual scene translation continues to use the existing attributed LuxC4D adaptation; actual renderer/IPC continues to use the already recorded Cycles worker/core client. No AYON or Qt code is included. AYON was inspected as a Qt integration reference only.
+SDK/upstream files are read-only and not copied wholesale. Existing Maxon SDK/sample conditions are retained; the SDK license is not replaced by the Cyclex GPL notice. New panel/controller/copy/synchronization glue is Cyclex GPL-3.0-or-later. Actual scene translation continues to use the existing attributed LuxC4D adaptation; actual renderer/IPC continues to use the already recorded Cycles worker/core client. No AYON or Qt code is included. AYON was inspected as a Qt integration reference only.
 
 ## Progressive output (2026-10-22)
 
 `worker/main.cpp` now reuses the existing attributed `worker/pass_buffer.{h,cpp}` from CCSycles (Apache-2.0, Robert McNeel and Associates, source SHA 492e2814a96ff7fbf35db3261c71321fd4926a09). It is compiled into the worker; its full original notice is retained. The ready mutex/tile-copy/snapshot buffer is used directly rather than reimplemented.
 
-`FrameOutput::update_render_tile` uses the public OutputDriver interface of pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0, Blender Foundation. Local `src/session/output_driver.h`, `src/integrator/path_trace.cpp`, `render_scheduler.cpp` and CCSycles `src/ccycles/ccsession.cpp` were consulted read-only. GitHub source: https://github.com/blender/cycles/tree/main/src/session . Session/OutputDriver are not forked, upstream files are not edited. New feature negotiation, immutable mapping/ACK loop and UI handoff are Cinecycles GPL-3.0-or-later glue. Existing Maxon panel/color provenance remains valid.
+`FrameOutput::update_render_tile` uses the public OutputDriver interface of pinned Cycles a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0, Blender Foundation. Local `src/session/output_driver.h`, `src/integrator/path_trace.cpp`, `render_scheduler.cpp` and CCSycles `src/ccycles/ccsession.cpp` were consulted read-only. GitHub source: https://github.com/blender/cycles/tree/main/src/session . Session/OutputDriver are not forked, upstream files are not edited. New feature negotiation, immutable mapping/ACK loop and UI handoff are Cyclex GPL-3.0-or-later glue. Existing Maxon panel/color provenance remains valid.
 
 ## Native tags, menus, multi-light and Live IPR (2026-10-22)
 
-- `plugin/source/tags.cpp`, `plugin/res/description/tcccamera.res`, `tcclight.res`, `tccobject.res`: TagData Init/GetDDescription/registration and description structure adapted from LuxC4D SHA `7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`, `src/luxc4dcameratag.cpp`, `src/luxc4dlighttag.cpp`, `src/luxc4dportaltag.cpp`, corresponding descriptions. Marcus Spranger (abstrax), GPL-3.0-or-later; notices retained. Fields/defaults/selection commands are Cinecycles adaptations for SDK2026.3.
+- `plugin/source/tags.cpp`, `plugin/res/description/tcccamera.res`, `tcclight.res`, `tccobject.res`: TagData Init/GetDDescription/registration and description structure adapted from LuxC4D SHA `7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164`, `src/luxc4dcameratag.cpp`, `src/luxc4dlighttag.cpp`, `src/luxc4dportaltag.cpp`, corresponding descriptions. Marcus Spranger (abstrax), GPL-3.0-or-later; notices retained. Fields/defaults/selection commands are Cyclex adaptations for SDK2026.3.
 - `plugin/source/scene_export.cpp::FindRenderTag`: LuxC4D same SHA, `src/utilities.cpp::findTagForParamObject`, GetTag/GetCacheParent loop, GPL-3.0-or-later. Object exclusion uses the existing attributed hierarchy inheritance mechanism.
-- Menu build uses public C4DPL_BUILDMENU/GetMenuResource/InsData API documented at https://developers.maxon.net/docs/cpp/2026_3_0/page_manual_module_functions.html and consulted in official Maxon examples `main.cpp`, local SHA `55bd2ff16df7e4ade24c5aed9aba8433dbfb5432`. Container iteration/selection commands are new Cinecycles glue. Object Manager resource names were read from the actual C4D2027 runtime; SDK/sample source remains read-only.
-- Live detection uses public GetHDirty/timer patterns consulted in official Maxon examples `plugins/example.main/source/gui/activeobject.cpp`, same SHA. Debounce/restart controller is new Cinecycles code, retaining the existing official Maxon panel/thread/color API use; no SDK implementation copied.
-- `worker/scene_builder.h`: existing direct Cycles PointLight/Object pattern extended to a loop, radius and camera panorama through public setters from pinned Cycles SHA `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, Apache-2.0, Blender Foundation (`src/scene/camera.{h,cpp}`, `src/scene/light.{h,cpp}`). No copied/reimplemented camera math or light kernels. Schema2/3 codec and capability negotiation are new Cinecycles glue. Existing CCSycles progressive buffer attribution still applies.
+- Menu build uses public C4DPL_BUILDMENU/GetMenuResource/InsData API documented at https://developers.maxon.net/docs/cpp/2026_3_0/page_manual_module_functions.html and consulted in official Maxon examples `main.cpp`, local SHA `55bd2ff16df7e4ade24c5aed9aba8433dbfb5432`. Container iteration/selection commands are new Cyclex glue. Object Manager resource names were read from the actual C4D2027 runtime; SDK/sample source remains read-only.
+- Live detection uses public GetHDirty/timer patterns consulted in official Maxon examples `plugins/example.main/source/gui/activeobject.cpp`, same SHA. Debounce/restart controller is new Cyclex code, retaining the existing official Maxon panel/thread/color API use; no SDK implementation copied.
+- `worker/scene_builder.h`: existing direct Cycles PointLight/Object pattern extended to a loop, radius and camera panorama through public setters from pinned Cycles SHA `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, Apache-2.0, Blender Foundation (`src/scene/camera.{h,cpp}`, `src/scene/light.{h,cpp}`). No copied/reimplemented camera math or light kernels. Schema2/3 codec and capability negotiation are new Cyclex glue. Existing CCSycles progressive buffer attribution still applies.
 
 ## Preview bulk conversion / bitmap reuse (2026-10-22)
 
-preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cinecycles GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/reference/materials.md.
+preview.cpp uses ready SDK2026.3 OcioConverter::TransformColors/BasicTransformColors from c4d_shader.h and AutoAlloc::Disconnect/Assign from ge_autoptr.h, extending the existing official Maxon OCIO example adaptation (Cinema-4D-Cpp-API-Examples SHA55bd2ff16df7e4ade24c5aed9aba8433dbfb5432). No SDK/upstream files copied or modified. Ownership-exchange, cached rows, scale selection and timing glue are Cyclex GPL-3.0-or-later. PrevizRender ideas only: no application source copied. Phong/Principled sources evaluated read-only; implementation planned in docs/reference/materials.md.
 
 ## Build2026.10.22.05 source-only: normals/materials and responsive display
 
 `plugin/source/scene_export.cpp` adapts `LuxC4D/src/luxapiconverter.cpp::convertAndCacheObject`, SHA7d0cc1fe6b4f5afd526d1b4ac7ec0df249b3d164, Marcus Spranger (abstrax), GPL-3.0-or-later: ready CreatePhongNormals retrieval/ownership. Original full Lux notice remains. Native NormalTag read uses public SDK2026.3 c4d_basetag.h; evaluated cache normals and assignment glue are adapted for our cloned document. Polygon selection/TextureTag use public C4D API on top of existing attributed Hierarchy inheritance.
 
-`worker/scene_builder.h` corner normals adapt Blender `intern/cycles/blender/mesh.cpp`, SHA3894a0daa57f61a2c73c20156ef50817c1808170, Copyright2011–2022 Blender Foundation, Apache-2.0 (verified SPDX header). Notice retained in the adapted file. Cycles pinned a456b761034dda42c32eef9f4aae0fa5a5c9f604 provides ready ATTR_STD_CORNER_NORMAL/packed_normal and ShaderGraph DiffuseBsdfNode/EmissionNode/AddClosureNode. No BSDF, normal generation or upstream codebase reimplemented/modified. SessionParams::threads public API used to reserve interactive CPU headroom. Single source version header, time slicing, lifecycle controller and schema4 glue are Cinecycles GPL-3.0-or-later. No PrevizRender application code included.
+`worker/scene_builder.h` corner normals adapt Blender `intern/cycles/blender/mesh.cpp`, SHA3894a0daa57f61a2c73c20156ef50817c1808170, Copyright2011–2022 Blender Foundation, Apache-2.0 (verified SPDX header). Notice retained in the adapted file. Cycles pinned a456b761034dda42c32eef9f4aae0fa5a5c9f604 provides ready ATTR_STD_CORNER_NORMAL/packed_normal and ShaderGraph DiffuseBsdfNode/EmissionNode/AddClosureNode. No BSDF, normal generation or upstream codebase reimplemented/modified. SessionParams::threads public API used to reserve interactive CPU headroom. Single source version header, time slicing, lifecycle controller and schema4 glue are Cyclex GPL-3.0-or-later. No PrevizRender application code included.
 
 Source changes only; not compiled, installed or host-verified at user's explicit request.
 
 ## Cycles capability catalogue / disabled placeholders (2026-10-23)
 
-docs/ROADMAP.md, docs/reference/cycles-features.json and future UI resource entries use https://docs.blender.org/manual/en/latest/render/cycles/index.html and linked render/object/camera/light/material/world/GPU/baking pages as a factual feature checklist (reviewed latest title Blender5.2LTS). Documentation prose/images not copied. Own grouping, phase/status classification, parameter IDs and disabled UI guards are Cinecycles GPL-3.0-or-later. These placeholders do not implement Cycles features or change SDK/upstream files. All previous LuxC4D resource/TagData/renderer notices retained.
+docs/ROADMAP.md, docs/reference/cycles-features.json and future UI resource entries use https://docs.blender.org/manual/en/latest/render/cycles/index.html and linked render/object/camera/light/material/world/GPU/baking pages as a factual feature checklist (reviewed latest title Blender5.2LTS). Documentation prose/images not copied. Own grouping, phase/status classification, parameter IDs and disabled UI guards are Cyclex GPL-3.0-or-later. These placeholders do not implement Cycles features or change SDK/upstream files. All previous LuxC4D resource/TagData/renderer notices retained.
 
 ## Phong correctness and Clay preview — 2026-10-23, build2026.10.23.02
 
@@ -568,9 +568,9 @@ No custom normal generator, integrator or BSDF is introduced.
 
 Clay ExportOptions, toggle button, schema-preserving override, reuse of the
 existing Scale cancellation/restart controller and focused regression test
-are Cinecycles GPL-3.0-or-later glue. Scene materials are not rewritten.
+are Cyclex GPL-3.0-or-later glue. Scene materials are not rewritten.
 
-## Own Cinecycles material node space — 2026-10-23, build2026.10.23.03
+## Own Cyclex material node space — 2026-10-23, build2026.10.23.03
 
 `plugin/source/material_nodes.cpp`, `material_nodes_components.h` and the JSON
 resource layout in `plugin/res/nodes` adapt official Maxon C++ examples at
@@ -595,7 +595,7 @@ public setters; Cycles SHA a456b761034dda42c32eef9f4aae0fa5a5c9f604, Apache-2.0.
 Blender shader.cpp at3894a0daa57f61a2c73c20156ef50817c1808170 remains the shader
 graph reference. No BSDF implementation or renderer core is copied/reimplemented.
 MaterialValues, schema5/feature128, validation, material deduplication, transport
-glue and new regression cases are Cinecycles GPL-3.0-or-later. Existing LuxC4D
+glue and new regression cases are Cyclex GPL-3.0-or-later. Existing LuxC4D
 assignment/Hierarchy/Phong and Maxon color handling notices remain in force.
 
 ## 2026-10-23 .05: geometry limits and transport
@@ -628,7 +628,7 @@ downloaded. PrevizRender code is not imported.
 # Host capture cache (.09, source only)
 
 `plugin/source/scene_export.cpp` reuses the existing attributed LuxC4D traversal,
-camera selection and Cinecycles material/light conversion. New cache/mapping and
+camera selection and Cyclex material/light conversion. New cache/mapping and
 invalidation glue is GPL-3.0-or-later project code. Design reference: Blender
 `intern/cycles/blender/sync.cpp` at `3894a0daa57f61a2c73c20156ef50817c1808170`,
 separate shading/transform/geometry dirty handling; no Blender dependency graph
@@ -651,14 +651,14 @@ synchronize for separate camera sync, ready_to_reset and try_lock semantics.
 No new upstream code imported. The fixed-size C4D camera observer reuses this
 project's attributed LuxC4D-derived Stage/Render View camera selection and
 existing wire matrix/FOV conversion in scene_export.cpp. Trace metadata,
-progress revision propagation and timing markers are Cinecycles GPL-3.0-or-later
+progress revision propagation and timing markers are Cyclex GPL-3.0-or-later
 glue. SDK and reference repositories remain unchanged. Direct camera transport
 is still planned; this observation work must not be described as that feature.
 
 ## 2026-10-24 — direct camera and presentation candidate .14
 
 `shared/camera_update.h`, fixed-slot host arbitration, optional protocol feature
-2048, compatibility callbacks and regression fixtures are original Cinecycles
+2048, compatibility callbacks and regression fixtures are original Cyclex
 GPL-3.0-or-later glue. No SDK/STL object layout is serialized. Existing LuxC4D
 camera selection and transform/FOV conversion are reused in the camera reader;
 the conservative dirty guard uses public SDK2026.3 object/tag/layer APIs.
@@ -684,7 +684,7 @@ HDIRTYFLAGS and ThreadRef::Wait(Seconds(0)) were checked in local headers.
 
 core/preview_foundation.h, its unit fixture, local UI epoch/state, manual Reload
 arbitration, shared time-window presentation accounting and trace additions are
-original Cinecycles GPL-3.0-or-later adapter glue. No new renderer, BSDF, scheduler
+original Cyclex GPL-3.0-or-later adapter glue. No new renderer, BSDF, scheduler
 or color transform implementation is introduced. Display retains the existing
 Maxon bulk OCIO/bitmap path. The new local epoch does not implement a wire ACK.
 
@@ -698,7 +698,7 @@ consulted; no SDK implementation or vendor repository was changed or copied.
 Reference behavior: https://help.maxon.net/c4d/2026/en-us/Content/html/TTEXTURE-ID_TAGPROPERTIES.html
 and https://developers.maxon.net/docs/cpp/2025_3_0/page_manual_texturetag.html .
 Field ordering, assignment resolution, tag stamps and generated polygon-path
-preflight are Cinecycles GPL-3.0-or-later glue. Existing LuxC4D notice is retained.
+preflight are Cyclex GPL-3.0-or-later glue. Existing LuxC4D notice is retained.
 Existing prepared r6 resolution/light/transport/model edits were preserved by
 three-way merge; their pending unit checks remain in tests/shared/scene_delta_tests.cpp.
 The merged plugin and worker were compiled successfully. Installation and host verification are pending; tests were not run at the user's explicit choice.
@@ -706,8 +706,8 @@ The merged plugin and worker were compiled successfully. Installation and host v
 ## PLAN-16 M1 UV attributes (2026-10-25, source only)
 
 Own versioned Mesh field 3, capability negotiation, validation and UV capture are
-Cinecycles GPL-3.0-or-later glue. The emitted polygon/corner map extends the existing
-attributed LuxC4D/Cinecycles triangulation in scene_export.cpp without changing its
+Cyclex GPL-3.0-or-later glue. The emitted polygon/corner map extends the existing
+attributed LuxC4D/Cyclex triangulation in scene_export.cpp without changing its
 winding, mirror or Phong conversion. UVWTag::GetDataAddressR/Get, String UTF-8
 conversion and tag dirty counters use public SDK 2026.3 c4d_basetag.h/c4d_string.h.
 No SDK implementation is copied. Cycles attribute APIs (TypeFloat2,
@@ -722,7 +722,7 @@ for this source-only checkpoint, and the installed plugin/worker were not replac
 ## PLAN-16 M2a MaterialDesc and socket deltas (2026-10-25, source only)
 
 Portable graph schema, generation-tagged values, allowlist validation, mailbox
-retired-socket filtering and negotiation are original Cinecycles GPL-3.0-or-later
+retired-socket filtering and negotiation are original Cyclex GPL-3.0-or-later
 glue. The adapter continues using the existing SDK effective constant reader and
 working-space material conversion; it does not implement a BSDF or color transform.
 Worker graph copying adapts the public clone/connect pattern in pinned Cycles
@@ -739,7 +739,7 @@ been executed; no compile, render, Cinema launch or installation took place.
 
 Group inheritance, new active parameter IDs, versioned container migration,
 portable Object fields 3-7, negotiation and Compositing diagnostics are original
-Cinecycles GPL-3.0-or-later adapter glue. Existing LuxC4D notices in tags.cpp and
+Cyclex GPL-3.0-or-later adapter glue. Existing LuxC4D notices in tags.cpp and
 the hierarchy exporter are retained. Public SDK2026.3 BaseContainer presets,
 NodeData::Message, MSG_MULTI_DOCUMENTIMPORTED and native Tcompositing defaults
 were read locally; no SDK implementation is copied or changed.
@@ -754,11 +754,11 @@ No build, Cinema launch, visual test or installation occurred.
 
 ## PLAN-16 M4a Material Tag / UV binding (2026-10-25, source only)
 
-The attributed LuxC4D/Cinecycles FaceMaterials precedence and BaseSelect range
+The attributed LuxC4D/Cyclex FaceMaterials precedence and BaseSelect range
 loops are reused in a common FaceAssignments resolver. Winning tag/owner metadata
 is retained without introducing a second assignment algorithm. Own binding IDs,
 split wire fields, status flags, validation and worker dispatch are original
-Cinecycles GPL-3.0-or-later glue. Native TextureTag::GetMl/GetScale and SDK2026.3
+Cyclex GPL-3.0-or-later glue. Native TextureTag::GetMl/GetScale and SDK2026.3
 Ttexture parameter IDs were consulted; vendor sources are unchanged.
 UVW ordering is documented by Maxon:
 https://help.maxon.net/c4d/en-us/Content/html/5748.html
@@ -777,7 +777,7 @@ use the already attributed Maxon SDK2026.3 example.nodes lazy-description and
 create_node_material patterns. GenerateTexturePath, MaxonConvert, URL schemes,
 and the URL GUI are public SDK mechanisms; vendor implementations are unchanged.
 The allowlist reader, MaterialDesc v2, path cache, enum mapping, and per-UV shader
-variant lifetime are original Cinecycles GPL-3.0-or-later glue.
+variant lifetime are original Cyclex GPL-3.0-or-later glue.
 
 Cycles is pinned to a456b761034dda42c32eef9f4aae0fa5a5c9f604. Ready
 scene/shader_nodes.cpp ImageTextureNode/RGBToBWNode/AttributeNode and
@@ -797,11 +797,11 @@ Cinema launch, visual check or installed-binary replacement was performed.
 
 ## Geometry auto-update .24 (2026-10-26, source only)
 
-This extends the already attributed LuxC4D/Cinecycles evaluated-cache exporter,
+This extends the already attributed LuxC4D/Cyclex evaluated-cache exporter,
 not a second geometry translator. Public SDK2026.3 DIRTYFLAGS DATA/CACHE/MATRIX,
 GetCache/GetDeformCache and existing main-thread traversal are reused. No SDK
 implementation or third-party tree was changed. Per-root replacement, fresh IDs,
-tombstone buffer retirement and trace counters are original Cinecycles GPL-3.0-or-later
+tombstone buffer retirement and trace counters are original Cyclex GPL-3.0-or-later
 glue. The existing worker paths use ready pinned Cycles Object/Mesh deletion,
 resize_mesh, tag_position_modified and tag_update for topology/attribute changes.
 Existing triangle winding, corner normals and Phong conversion are retained.
@@ -816,7 +816,7 @@ Ready MaterialDesc LegacyGraph/LegacyParameter, mailbox generation filtering and
 pinned Cycles Diffuse/Emission/AddClosure shaders provide the error placeholder.
 Existing Maxon GraphNode/Result, BaseArray move/resize and BaseLink mechanisms
 are reused. Explicit input-rejection marks, per-material staging, transition
-diagnostics and Clay material refresh are original Cinecycles GPL-3.0-or-later glue.
+diagnostics and Clay material refresh are original Cyclex GPL-3.0-or-later glue.
 No SDK/upstream/Cinema installation file or worker implementation was changed.
 Source review only: no compilation, automatic/host/render/UI test or installation.
 
@@ -831,7 +831,7 @@ No Redshift implementation, renderer, license code or external node space is use
 Virtual image paths use the ready public SDK2026.3 core.framework maxon/urlfile_cache.h
 FindOrCreateUrl/GetCacheUrl/GetSystemPath pattern, intended for libraries requiring
 a physical fopen path. SDK JobRef/StrongRef own the I/O work/cache lifetime; the
-bounded request queue and atomic publication are original Cinecycles GPL-3.0-or-later
+bounded request queue and atomic publication are original Cyclex GPL-3.0-or-later
 glue. Existing LuxC4D-style GenerateTexturePath handles ordinary files, while pinned
 Cycles ImageTextureNode/ImageManager/OIIO continue to handle pixels and filtering.
 Empty File bypasses an image link in our adapter; no Cycles sampler was modified.
@@ -850,13 +850,13 @@ Read-only CCSycles audit: mcneel/CCSycles b668554798df2545eae49e76a68669f015a12d
 cycles submodule 492e2814a96ff7fbf35db3261c71321fd4926a09. Its C# MappingNode
 and C-API mapping setters demonstrate reuse of ready Cycles coordinate nodes.
 CCSycles wrapper copyright Robert McNeel and Associates, Apache-2.0; no C#/Rhino
-implementation or modified kernel was copied into Cinecycles.
+implementation or modified kernel was copied into Cyclex.
 
 Worker uses the already linked pinned Cycles MappingNode (POINT), shader_nodes.cpp
 and kernel/svm/mapping_util.h, Blender Foundation Apache-2.0 notices retained.
 Signed scale and ready MappingNode do all sampling transformations; no sampler,
 projection kernel or normal conversion is reimplemented. Binding v2/capability,
-stable variant cache and invalid-input diagnostics are Cinecycles GPL-3.0-or-later glue.
+stable variant cache and invalid-input diagnostics are Cyclex GPL-3.0-or-later glue.
 No vendor/SDK/Cinema installation files changed. Source preparation and reading only:
 no compilation, automatic/host/render/UI test, scene mutation or binary replacement.
 
@@ -882,7 +882,7 @@ pattern, adapted for a connection-only UV Context token. Existing attributed
 node description/resource and GraphNode/transaction paths are reused. SDK
 example copyright/Apache-2.0 attribution already recorded above applies.
 
-Original Cinecycles GPL-3.0-or-later glue: bounded graph reader, effective local/
+Original Cyclex GPL-3.0-or-later glue: bounded graph reader, effective local/
 global Context lowering into native allowlist nodes, portable MaterialDesc v3,
 capability bit19, absolute socket fields, UV-name resolution and stable Binding
 variant versions. New nodes work through the existing ImageManager/ACK/delta paths.
@@ -891,7 +891,7 @@ No compilation, automatic/host/render/UI tests, application launch or install.
 
 ## Material converter .33 (2026-10-27, source only)
 
-Original Cinecycles GPL-3.0-or-later glue:
+Original Cyclex GPL-3.0-or-later glue:
 `plugin/source/material_converter{,_exchange}.inc`, options/report/Undo/menu wiring,
 portable MaterialDesc v4/capability bit20 and typed image-channel/color-adjust adapter.
 The Maxon SDK 2026.3 ready C++ `example.nodes/source/exchange/materialexport_command.cpp`
@@ -905,7 +905,7 @@ MULTIPLY_ADD reused through existing linked Cycles, ready ShaderGraph conversion
 No kernels, pixel split algorithm or external Python renderer wrappers are copied.
 
 Reference-only downloads under <local>/MatConverters are not vendored/distributed
-with Cinecycles. All source URLs, exact SHAs and local files are recorded in
+with Cyclex. All source URLs, exact SHAs and local files are recorded in
 DOWNLOADS.json/AUDIT.md. Read for concepts/API facts: renderEngine, TexToMatO,
 JV/AR scripts, DazToC4D (Apache-2.0), MMD Tool (GPL-3.0), fal generator (MIT),
 ColorToMaterial/ptrsuder/Maxon examples (Apache-2.0). No third-party module was imported,
@@ -923,7 +923,7 @@ No automatic/unit/host/render/UI tests or application launch performed.
 
 ## Converter source-image retention .36 — 2026-10-28
 
-Original Cinecycles GPL-3.0-or-later bounded glue in material_converter_images.inc
+Original Cyclex GPL-3.0-or-later bounded glue in material_converter_images.inc
 and material_converter_classic.inc. Uses existing public SDK2026.3 GetAllAssets /
 AssetEntry, Material/ReflectionLayer/GetParameter, stored GraphNode values and
 native B/C Image/GraphTransaction/Undo. No new renderer, bitmap codec or baking.
@@ -937,7 +937,7 @@ source was not compiled or run; no tests, scene conversion, renderer or installa
 
 ## Converter .37 native-normal correction — 2026-10-28, source only
 
-Original Cinecycles GPL-3.0-or-later glue: native Normal enable/link gating,
+Original Cyclex GPL-3.0-or-later glue: native Normal enable/link gating,
 omission of no-op/unsupported normal chains, full SDK GetClone source backup for
 Add Space, reuse of existing Undo/publication. No new BSDF, shader evaluator or IPC.
 Reference-only read: local Poliigon importer (explicit proprietary LICENSE.txt;
@@ -966,7 +966,7 @@ Cycles `a456b761034dda42c32eef9f4aae0fa5a5c9f604`, LuxC4D
   to verify asset/port identifiers (Standard/OpenPBR, texture, splitter/maker).
   No third-party converter code, proprietary scripts or assets copied/executed.
 - New neutral material description/expression readers, independent BuildInfo,
-  Feedback journal/queue/dialog and wire glue: original Cinecycles GPL-3.0-or-later.
+  Feedback journal/queue/dialog and wire glue: original Cyclex GPL-3.0-or-later.
   Renderer remains ready pinned Cycles nodes; no new BSDF/image/normal renderer.
 
 Status: source inspection and diff only, no build, runtime or tests.
@@ -994,7 +994,7 @@ the 2026.3/2027 launch requires host acceptance, not assumed compatibility.
 Cubic uses Maxon public GenerateUVW/UVWTag on a detached native tag clone, then the
 existing corner/topology UV serializer and worker binding. Native geometry is not
 reimplemented; SDK code is called, not copied. New cache/publication/retry glue is
-Cinecycles GPL-3.0-or-later. The published opmg/texopmg contract and actual texture
+Cyclex GPL-3.0-or-later. The published opmg/texopmg contract and actual texture
 axis/offset behavior still require host acceptance. No upstream files were modified.
 Details: internal docs (not included)..
 
