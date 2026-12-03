@@ -116,6 +116,7 @@ public:
         if(parameter==cinecycles::presentation::ConfigFileName||parameter==cinecycles::presentation::ConfigBrowse)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&cinecycles::presentation::SourceOf(bc)==3;
         if(parameter==cinecycles::presentation::DocumentSettings)return cinecycles::presentation::SourceOf(bc)==0;
         const auto* doc=node->GetDocument();
+        const cinema::Bool ocio=cinecycles::presentation::Read(&bc).config.IsPopulated() ||
           (doc && doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO);
         if(parameter==cinecycles::presentation::ToneEnabled || parameter==cinecycles::presentation::DisplayName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&ocio;
         if(parameter==cinecycles::presentation::ViewName)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&bc.GetBool(cinecycles::presentation::ToneEnabled,true)&&ocio;
