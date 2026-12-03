@@ -10,6 +10,16 @@
   <a href="https://github.com/dorfee/Cyclex-Cycles_for_C4D/releases"><b>⬇ 下载 Cyclex（发布版本）</b></a>
   ·
   <a href="https://boosty.to/dorfee"><b>♥ 支持项目（Boosty）</b></a>
+  ·
+  <a href="https://t.me/+qPszehV-rnNmNzZi"><b>✈ Telegram 群聊</b></a>
+</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">
+    <img src="https://img.youtube.com/vi/v-EJy0LoG8Q/maxresdefault.jpg" alt="Cyclex 视频预览" width="80%">
+  </a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">▶ 在 YouTube 上观看 Cyclex 预览</a>
 </p>
 
 # Cyclex

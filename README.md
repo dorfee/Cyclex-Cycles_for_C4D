@@ -10,6 +10,16 @@
   <a href="https://github.com/dorfee/Cyclex-Cycles_for_C4D/releases"><b>⬇ Download Cyclex (Releases)</b></a>
   ·
   <a href="https://boosty.to/dorfee"><b>♥ Support the project (Boosty)</b></a>
+  ·
+  <a href="https://t.me/+qPszehV-rnNmNzZi"><b>✈ Telegram chat</b></a>
+</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">
+    <img src="https://img.youtube.com/vi/v-EJy0LoG8Q/maxresdefault.jpg" alt="Cyclex video preview" width="80%">
+  </a>
+  <br>
+  <a href="https://www.youtube.com/watch?v=v-EJy0LoG8Q">▶ Watch the Cyclex preview on YouTube</a>
 </p>
 
 # Cyclex
