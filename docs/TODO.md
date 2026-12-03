@@ -19,6 +19,30 @@
 | RP2 P0 | Установить пакет в Cinema 2026.3 и 2027; smoke-проверка IPR и Final на простой тестовой сцене | Plugin и worker ставятся парой; IPR обновляет кадр, Final пишет результат, ошибок в Feedback нет. Не выполнено. |
 | B4 P0 (был P3) | Перевести новые версии на Cyclex License 1.0 (черновик в `licenses/`) | Переписать адаптации из LuxC4D (GPL-3.0) и заменить иконки Blender (GPL-2.0) по `licenses/PROVENANCE.md`; юрист проверил текст; LICENSE заменён. Выпущенные версии остаются GPL |
 | RP3 P1 | Первая mac-сборка (ветка `macos`): `scripts/macos/preflight.sh` → `BUILD_ALL_macOS.command` → `scripts/macos/install.sh` | Пакет `dist/Cyclex-macos-<дата>`: `Cyclex.xlib`, `res`, `worker` (`cyclex_worker` + `lib`); Cinema 2026/2027 на Apple Silicon загружает плагин, IPR на CPU и Metal. Скрипты перенесены из исходного `tools/*_macos.sh` под новую раскладку, не запускались |
+| RP4 P1 | Довести до Mac всё, что реализовано в основной ветке после последней mac-работы (10.11.2026) | См. раздел «macOS: отставание от основной ветки». Каждая группа собирается clang на Mac и проверяется в Cinema на CPU и Metal. Новые коммиты `main` регулярно вливать: `git merge main` в `macos` |
+
+## macOS: отставание от основной ветки
+
+Последняя mac-работа — 10.11.2026 (Ramp, шарики на Metal). Последняя известная сборка на Mac — 6–7.11.2026, правки 9–10.11 на Mac не собирались.
+После этого в основной ветке сделано около 60 коммитов: Windows-сборки и проверки агента в Cinema под Windows. Их код уже есть в этой ветке, но **clang на Mac его не компилировал и в Cinema на Mac не запускал**. Ожидаются ошибки компиляции и Windows-only места вне `src/core/platform`.
+
+| Группа (даты в основной ветке) | Что сделано | Что нужно для Mac |
+|---|---|---|
+| Ноды материалов (10.11–28.11) | Displacement method; Math/Vector Math; Fresnel/Layer Weight/Light Path/Geometry/Object Info; процедурные Checker/Wave/Magic/Brick/White Noise/Gabor, полные Noise/Voronoi; Wireframe; Triplanar; per-BSDF шарики; Vertex Color; исправление winding | Сборка, шарики и IPR на Metal |
+| Объёмы V1/V2 (10.11–13.11) | Principled Volume / Scatter / Absorption, Volume Builder/Fog → NanoVDB → Cycles VDB, Pyro Output, Volume Attribute, Volume-группа в теге | Mac worker собирается **без OpenVDB/NanoVDB**: включить их в `scripts/macos/build.sh` (есть ли в `lib/macos_arm64`) или проверить адресный отказ «Worker lacks VolumeDesc=1» |
+| Hair / Fur / Curves (12.11, 02.12) | Hair Material, Principled Hair, Cloner-сплайны, Fur, Hair and Fur в стиле Cinema | Сборка, IPR и Final на Metal |
+| Subdivision / displacement (G3) | Catmull-Clark через OpenSubdiv, true displacement | Mac worker **без OpenSubdiv**: включить в mac-сборке или проверить отказ |
+| Motion blur (17.11) | Shutter sampling, движение камеры/объектов/деформаций, Motion Vector AOV | Сборка, Final на Metal |
+| AOV, Light Groups, Puzzle Matte (10.11–17.11) | Z-Depth в Save Here, AOV в IPR, Light Groups (+Remainder), Puzzle Matte | Сборка, IPR/Final |
+| Камеры и инстансы (17.11, 01.12) | Проекции/clipping камеры, G1 shared-geometry instances, Multi-Instance, общие клоны, параллельный экспорт мешей | Сборка; память и скорость на unified memory |
+| Final render (16.11–17.11) | Ожидание main thread, staged transport >1 ГиБ, пропуск невидимых мешей, освобождение blobs | Проверить на Darwin shm/IPC (`src/core/platform/darwin`) |
+| Cyclex IPR / RenderView (11.11–01.12) | Инспектор, IPR Test со всеми вкладками, Final frame, Copy с alpha, Region, низкая задержка навигации, прогресс загрузки с Esc | Сборка, DPI/Retina, копирование в буфер на macOS |
+| VP1 viewport IPR (01.12) | IPR прямо во вьюпорте Cinema | Отдельная проверка на Mac (ранее Viewport IPR на Mac не регистрировался) |
+| SP1 события сцены (12.11) | Event-driven обновления, idle audit | Сборка |
+| Save Here (19.11) | Относительные папки, EXR chromaticities | Пути POSIX, сохранение на Mac |
+| Render Settings (17.11) | Use Default Light | Сборка |
+
+Порядок: сначала сборка worker + plugin без ошибок (RP3), затем группы по одной; результаты Mac-проверок записывать в этот раздел и в KNOWN_ISSUES.
 
 ## P1 — исправить и принять текущую реализацию
 

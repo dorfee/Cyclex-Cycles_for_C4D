@@ -77,6 +77,11 @@ Git + Git LFS, rsync, Maxon Cinema 4D C++ SDK 2026.3. Keep the repository outsid
 
 Not on macOS yet: OpenVDB volumes, OpenSubdiv, CUDA/OptiX.
 
+**Branch status:** the last macOS work is from 2026-11-10, the last known Mac build from 2026-11-06/07. About 60 later commits of the
+main line (nodes, V2 volumes, Hair/Fur, motion blur, AOV/Light Groups, instances, IPR) are in this branch
+but were never compiled or run on a Mac. Expect build errors; merge `main` into `macos` regularly.
+See `docs/TODO.md` (RP4, "macOS: отставание от основной ветки").
+
 ## Unit tests
 
 ```
