@@ -21,7 +21,7 @@ Cyclex/
 ├─ scripts/               build.ps1, fetch_deps.ps1, prepare_cuda.py
 │  └─ macos/              build.sh, install.sh, preflight.sh, common.sh
 ├─ licenses/              our licenses + third-party notices + PROVENANCE.md
-├─ docs/                  TODO.md (state + work queue), ROADMAP.md, KNOWN_ISSUES.md
+├─ docs/                  TODO.md (state + work queue), ROADMAP.md, KNOWN_ISSUES.md, user/ (EN + RU user guide)
 ├─ assets/branding/       Cyclex logos (sources)
 └─ AGENTS.md, CLAUDE.md   rules for AI coding agents
 ```
@@ -61,6 +61,10 @@ Partial runs: `powershell -File scripts\build.ps1 -Target Deps|Worker|Plugin`.
 Close Cinema 4D, copy `dist\Cyclex-<date>\` into the Cinema 4D `plugins` folder
 (replace an older Cyclex folder), start Cinema 4D. The plugin finds the worker in its own
 `worker\` subfolder.
+
+End-user guide (English / Russian): [docs/user/README.en.md](docs/user/README.en.md),
+[docs/user/README.ru.md](docs/user/README.ru.md). It is copied into every package as
+`README.en.md` / `README.ru.md`.
 
 ## macOS (Apple Silicon)
 

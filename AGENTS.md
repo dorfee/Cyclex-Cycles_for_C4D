@@ -1,77 +1,89 @@
-# Cyclex — правила для агентов
+# Cyclex — rules for coding agents
 
-Cyclex — рендер Blender Cycles для Cinema 4D 2026.3 / 2027. Начинать с `README.md`,
-`docs/TODO.md` (состояние и очередь), `docs/KNOWN_ISSUES.md`, `docs/ROADMAP.md`.
+Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `README.md`,
+`docs/TODO.md` (state and work queue), `docs/KNOWN_ISSUES.md` and `docs/ROADMAP.md`.
 
-## Разрешения
+## Permissions
 
-- Каждая сборка (`BUILD_ALL.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`, `scripts/macos/build.sh`, cmake build) и каждый тест —
-  unit, интеграционный, render, host, UI — только по отдельной явной команде пользователя.
-- Правки кода, чтение, diff и диагностика не разрешают сборку или тест.
-- Без команды не запускать Cinema 4D, worker, скачивание зависимостей, локальные модели,
-  дополнительные агенты, сервисы, коммиты, push и публикацию.
-- Уже данное разрешение повторно не запрашивать. Перед установкой сохранить рабочий
-  пакет (plugin + worker + res), убедиться, что Cinema закрыта; не менять prefs
-  и чужие плагины. Копию плагина не хранить внутри папки plugins.
+- Every build (`BUILD_ALL.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
+  `scripts/macos/build.sh`, any cmake build) and every test — unit, integration, render,
+  host, UI — runs only on a separate explicit command from the user.
+- Editing code, reading, diffing and diagnostics do not authorize a build or a test.
+- Without a command do not start Cinema 4D or the worker, download dependencies, run local
+  models, extra agents or services, push or publish anything.
+- Commits are allowed: commit finished, coherent steps with a clear message.
+  Branch `macos` commits are authored as `stilviktor`.
+- Do not ask again for a permission already given. Before installing, keep the working
+  package (plugin + worker + res), make sure Cinema 4D is closed; never change prefs or
+  other plugins. Never keep a plugin copy inside a `plugins` folder.
 
-## Структура
+## Layout
 
-| Путь | Что | Ограничения |
+| Path | Contents | Constraints |
 |---|---|---|
-| `src/plugin/` | модуль Cinema 4D: `source/`, `res/`, `project/` | C++20, контейнеры/строки Maxon, без нового `std` |
-| `src/worker/` | `cyclex_worker.exe`, Cycles Session | `std` допустим; Cycles не править |
-| `src/core/` | IPC, mailbox, platform layer | SDK-free, без Maxon/std объектов на wire |
-| `src/shared/` | протокол и контракты plugin ↔ worker | общий для обеих сторон |
-| `tests/` | C++ unit-тесты без Cinema и Cycles | include-корень `src/` |
-| `scripts/` | Windows: `build.ps1`, `fetch_deps.ps1`, `prepare_cuda.py`; macOS: `macos/build.sh`, `install.sh`, `preflight.sh` | SHA Cycles одинаков в `fetch_deps.ps1`, `build.ps1`, `macos/common.sh` и `src/shared/build_identity.h` |
-| `licenses/` | наши лицензии, third-party, `PROVENANCE.md` | |
-| `deps/`, `build/`, `dist/` | скачанное / сборка / пакеты | генерируются, в git не попадают |
+| `src/plugin/` | Cinema 4D module: `source/`, `res/`, `project/` | C++20, Maxon containers/strings, no new `std` |
+| `src/worker/` | `cyclex_worker`, Cycles Session | `std` allowed; do not modify Cycles |
+| `src/core/` | IPC, mailbox, platform layer | SDK-free, no Maxon/std objects on the wire |
+| `src/shared/` | protocol and plugin ↔ worker contracts | shared by both sides |
+| `tests/` | C++ unit tests without Cinema 4D and Cycles | include root is `src/` |
+| `scripts/` | Windows: `build.ps1`, `fetch_deps.ps1`, `prepare_cuda.py`; macOS: `macos/build.sh`, `install.sh`, `preflight.sh` | the Cycles SHA is identical in `fetch_deps.ps1`, `build.ps1`, `macos/common.sh` and `src/shared/build_identity.h` |
+| `licenses/` | our licenses, third-party notices, `PROVENANCE.md` | |
+| `docs/user/` | documentation for people who use the built plugin | English **and** Russian |
+| `deps/`, `build/`, `dist/` | downloads / build trees / packages | generated, never committed |
 
-Относительные include между `plugin/worker/core/shared` (`../../shared/…`) сохранять:
-на них держится раскладка `src/`.
+Keep the relative includes between `plugin/worker/core/shared` (`../../shared/…`):
+the `src/` layout depends on them.
 
-## Инварианты реализации
+## Implementation invariants
 
-- Максимально брать готовые механизмы Cycles/Blender, Maxon SDK и существующий код.
-  Перед новым модулем найти готовый API; собственный glue обосновать.
-- SDK 2026.3, целевые Cinema 2026.3/2027; общий ABI не доказывает runtime.
-  SDK и скачанные зависимости не менять. Cycles закреплён (`a456b761…`); SVM не форкать.
-- plugin → worker → IPC/shared memory. Не передавать указатели/SDK-объекты через
-  границу процесса. Сохранять epoch/revision/ACK и capabilities; retired bits не переиспользовать.
-- Читать Cinema только в разрешённом SDK-контексте. Из Draw не читать графы и массивы,
-  не запускать симуляцию. Владение, отмена, Undo и закрытие — часть задачи.
-- Штатные сцены/материалы/назначения сохраняются. Reader общий для IPR и конвертера.
-  Видимые семейства: Cyclex и Cycles (Blender names). Технические ID `org.cinecycles.*`,
-  plugin/asset/port IDs и совместимость сохранённых сцен не менять.
-- Display transform — ровно один раз. Цветовые и data-карты различать.
-- Неподдержанное диагностировать адресно; приближение/заглушку не выдавать за поддержку.
-- RS-only чёрный viewport при выбранном Cyclex принят: этот bridge без нового поручения не трогать.
+- Reuse ready mechanisms from Cycles/Blender, the Maxon SDK and existing project code.
+  Find an existing API before writing a new module; justify any custom glue.
+- SDK 2026.3, target Cinema 4D 2026.3/2027; a shared ABI does not prove runtime behaviour.
+  Never modify the SDK or downloaded dependencies. Cycles is pinned (`a456b761…`); do not fork SVM.
+- plugin → worker → IPC/shared memory. Never pass pointers or SDK objects across the process
+  boundary. Keep epoch/revision/ACK and capabilities; never reuse retired bits.
+- Read Cinema 4D only in an allowed SDK context. Never read graphs or arrays or run
+  simulations from Draw. Ownership, cancellation, Undo and shutdown are part of every task.
+- Native scenes/materials/assignments stay intact. One reader serves IPR and the converter.
+  Visible families: Cyclex and Cycles (Blender names). Technical IDs `org.cinecycles.*`,
+  plugin/asset/port IDs and compatibility of saved scenes must not change.
+- Apply the display transform exactly once. Distinguish color maps from data maps.
+- Diagnose anything unsupported precisely; never present an approximation or stub as support.
+- The black RS-only viewport with Cyclex selected is accepted: do not touch that bridge
+  without a new instruction.
 
-## Лицензии и происхождение
+## Licenses and provenance
 
-- Действующая лицензия — GPL-3.0-or-later. Новые файлы помечать
+- The license in effect is GPL-3.0-or-later. Mark new files with
   `// SPDX-License-Identifier: GPL-3.0-or-later`.
-- Любое заимствование (код, паттерн, иконка, конфиг) записать в `licenses/PROVENANCE.md`:
-  источник, SHA, лицензия, что изменено.
-- Не добавлять новый сторонний GPL-код: он блокирует переход на Cyclex License (B4).
-  Apache-2.0 / MIT / BSD / MPL-2.0 допустимы с сохранением уведомлений.
-- Третьи стороны не вендорить в репозиторий: зависимость скачивается
-  `scripts/fetch_deps.ps1` / `scripts/macos/build.sh deps` с закреплённой версией.
+- Record every borrowing (code, pattern, icon, config) in `licenses/PROVENANCE.md`:
+  source, SHA, license, what was changed.
+- Do not add new third-party GPL code: it blocks the move to the Cyclex License (B4).
+  Apache-2.0 / MIT / BSD / MPL-2.0 are fine with notices kept.
+- Do not vendor third-party code: dependencies are downloaded with a pinned version by
+  `scripts/fetch_deps.ps1` / `scripts/macos/build.sh deps`.
 
-## Документация
+## Language
 
-- Очередь — только `docs/TODO.md` (ID, приоритет, критерий приёмки; ID не переиспользовать) с разделом
-  «Состояние» наверху. Объём и порядок — `docs/ROADMAP.md`. Дефекты — `docs/KNOWN_ISSUES.md`.
-  Не создавать отдельные планы, PLAN-N, dated checkpoints или вторую очередь.
-- Различать: подготовлено в исходниках / собрано / установлено / проверено.
-  Наблюдения пользователя отделять от запусков агента, с датой.
-- После изменения обновить затронутые TODO / KNOWN_ISSUES / контракт в `src/shared`;
-  ROADMAP — когда меняются намерения или этапы. Историю сборок не копировать в несколько мест.
-- Не заявлять PASS по наличию сценария или по компиляции. Визуальные результаты
-  разрешённых проверок показывать пользователю, включая неудачи.
-- Личные пути, сцены, дампы и сторонние assets в репозиторий не добавлять.
+- Everything in the repository is English: docs, comments, commit messages, script output.
+- Only documentation for users of the built plugin (`docs/user/`, license texts for users) is
+  written in English and Russian, as `*.en.md` + `*.ru.md` with the same content.
+- Plugin UI localization stays in `src/plugin/res` (`strings_*`, `*.ru-RU.json`).
 
-## Работа с кодом
+## Documentation
 
-- Сначала `rg` и достаточный контекст, затем минимальный diff.
-- Не сбрасывать чужой staged/unstaged diff; коммит только по просьбе.
+- The work queue lives only in `docs/TODO.md` (ID, priority, acceptance criterion; never reuse
+  an ID) with a "State" section on top. Scope and order: `docs/ROADMAP.md`. Defects:
+  `docs/KNOWN_ISSUES.md`. No separate plans, PLAN-N files, dated checkpoints or second queues.
+- Distinguish: prepared in source / built / installed / verified. Keep user observations
+  separate from agent runs, with a date.
+- After a change update the affected TODO / KNOWN_ISSUES / contract in `src/shared`;
+  ROADMAP when intentions or stages change. Do not copy build history into several places.
+- Never claim PASS because a scenario exists or the code compiles. Show the user the visual
+  results of permitted checks, including failures.
+- Never add personal paths, scenes, dumps or third-party assets to the repository.
+
+## Working with code
+
+- `rg` and enough context first, then a minimal diff.
+- Never discard someone else's staged/unstaged changes.
