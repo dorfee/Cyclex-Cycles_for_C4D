@@ -58,7 +58,8 @@ User observations are kept separate from agent runs. Statuses: "open", "cause fo
 ## Lights, cameras, volumes, Hair/particles
 
 - **Cyclex node space: "initialization failed: illegalargument" (user observation, 2026-11-02).** Cause not established; fixes to the tag description resources are installed, runtime acceptance not performed. Status: fix installed, not accepted; the groups of all three tags and the CYCLE values need checking.
-- **RS Area Spread, Portal, ray scale, Color Mode Temperature.** Reading and visibility flags were added in source; Spread calibration against a reference image has not been done. Status: fixed in source, not built. TODO: L4.
+- **RS Area Spread, Portal, ray scale, Color Mode Temperature (agent check via MCP, 2026-12-03).** In the built package 2026.12.03-1509 RS Spread is ignored (always π) and Color Mode Temperature is ignored (Color is used). Re-done plugin-only in source 2026-12-03: Spread, Portal size/spread, Temperature; ray contribution scales and Bi-Directional give warnings only. Status: fixed in source, not built. TODO: L4.
+- **Light and emission brightness are not calibrated against Redshift.** Relative (Image) units use a ×100 factor without a reference measurement. Status: open. TODO: L7, L8.
 - **Include/Exclude, Light Linking, Tex1, Back Plate, Bi-Directional, mesh emitters.** Not implemented; warnings are issued for some. Status: not supported. TODO: L5.
 - **RS Sun & Sky.** Orssky is converted to the Cycles Sky Texture; the linked RS Sun remains a Cycles Sun, and the sky disc is off. Status: approximation, source not built.
 - **Sun & Sky stutters (user observation, 2026-11-27).** Status: open.
