@@ -60,6 +60,12 @@ containing `Cyclex.xdl64`, `res\`, `worker\`, `licenses\`. The package holds onl
 of its architecture.
 The first Cycles build compiles GPU kernels and takes a long time.
 
+> **Note — `WITH_CYCLES_NATIVE_ONLY=ON`.** `scripts/build.ps1` still configures Cycles with this
+> option, which Cycles marks "use for development only". With MSVC it builds only the baseline
+> CPU kernel (no separate SSE4.2/AVX2 kernels): packages run on any x64 CPU, but CPU rendering is
+> slower than in a release build. Decide before a public release whether to turn it off (the CPU
+> part of Cycles is then rebuilt).
+
 Partial runs: `powershell -File scripts\build.ps1 -Target Deps|Worker|Plugin`.
 
 ## Install
