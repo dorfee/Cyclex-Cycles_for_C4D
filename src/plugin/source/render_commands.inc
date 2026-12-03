@@ -166,7 +166,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   if(row.id==presentation::ConfigSource){
    BaseContainer cycle;cycle.SetString(0,"Document"_s);cycle.SetString(1,"C4D / Redshift (ACES)"_s);
    cycle.SetString(2,"Blender (AgX, Filmic)"_s);cycle.SetString(3,"Custom File..."_s);
-   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);
+   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,1); // C4D / Redshift (ACES)
   }
   if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,row.id==presentation::Gamma?.01:.05);if(row.id==presentation::Gamma){p.SetFloat(DESC_MINSLIDER,.5);p.SetFloat(DESC_MAXSLIDER,1.5);}}
   if(!desc->SetParameter(RenderDescId(row.id,row.type),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;

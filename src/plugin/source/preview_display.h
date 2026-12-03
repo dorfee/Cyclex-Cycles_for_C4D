@@ -52,9 +52,10 @@ inline Filename CinemaConfig() {
 }
 // Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
 inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
-// New Cyclex Render Settings (and settings that never chose a source) follow the document's
-// colour management, so the IPR shows what Cinema's own Save writes (same config/view/display).
-inline Options Defaults() {return Options();}
+// New Cyclex Render Settings (and settings that never chose a source) use the C4D / Redshift
+// ACES config installed with Cinema, so IPR and Picture Viewer match. Without that config
+// (Redshift not installed) the default falls back to the document's colour management.
+inline Options Defaults() {Options o;o.config=CinemaConfig();return o;}
 inline Bool Valid(const Options& o) {
  return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
 }
@@ -76,13 +77,15 @@ inline UInt64 DocumentStamp(BaseDocument* doc) {
 inline Int32 SourceOf(const BaseContainer& bc) {
  const Int32 source=bc.GetInt32(ConfigSource,-1);
  if(source>=0)return source;
- return bc.GetFilename(ConfigFile).IsPopulated()?3:0;
+ if(bc.GetFilename(ConfigFile).IsPopulated())return 3;
+ return Defaults().config.IsPopulated()?1:0;
 }
 inline Options Read(const BaseContainer* bc) {
  Options o; if(!bc)return Defaults(); // no Cyclex settings yet: same defaults as new Render Settings
  o.display=bc->GetBool(DisplayEnabled,true);o.tone=bc->GetBool(ToneEnabled,true);o.corrections=bc->GetBool(CorrectionsEnabled,true);
  o.displayName=bc->GetString(DisplayName);o.viewName=bc->GetString(ViewName);o.config=bc->GetFilename(ConfigFile);
- // Settings saved before ConfigSource existed (or never set) with no file: Document (Defaults).
+ // Settings saved before ConfigSource existed (or never set) with no file: Defaults
+ // (C4D / Redshift ACES when installed, otherwise Document).
  // Bundled sources are re-resolved to this machine's plugin folder, so a scene saved on
  // Windows opens on macOS (and back) with the same Look.
  const Int32 source=bc->GetInt32(ConfigSource,-1);
