@@ -14,7 +14,7 @@ Each build, install and any specific automatic, host or render run requires a se
 
 | ID | Action | Criterion |
 |---|---|---|
-| RP0 P0 | First full build via `BUILD_ALL_RTX40.bat` (or `BUILD_ALL_RTX30.bat`; both call `scripts/build.ps1`) | Package `dist\Cyclex-<date>-win-rtx40-sm_89`: `Cyclex.xdl64`, `res`, worker with `cyclex_worker.exe`, DLLs and kernels. Built 2026-12-03 (agent run, exit 0): `Cyclex-2026.12.03-1509-win-rtx40-sm_89`, 101 MB, `kernel_sm_89.cubin.zst` + OptiX PTX. Not installed, not tested. RTX 30 build not run |
+| RP0 P0 | First full build via `BUILD_ALL_RTX40.bat` (or `BUILD_ALL_RTX30.bat`; both call `scripts/build.ps1`) | Package `dist\Cyclex-<date>-win-rtx40-sm_89`: `Cyclex.xdl64`, `res`, worker with `cyclex_worker.exe`, DLLs and kernels. Built 2026-12-03 (agent run, exit 0): `Cyclex-2026.12.03-1509-win-rtx40-sm_89`, 101 MB, `kernel_sm_89.cubin.zst` + OptiX PTX. Not installed, not tested. RTX 30: built 2026-12-03 (agent run, exit 0): `Cyclex-2026.12.03-1558-win-rtx30-sm_86`, 101 MB, `kernel_sm_86.cubin.zst` only; first run of the new `-CudaArch` packaging. Not installed, not tested |
 | RP1 P0 | Run unit tests from `tests/` | ctest green. Not run. |
 | RP2 P0 | Install package in Cinema 2026.3 and 2027; smoke check IPR and Final on a simple test scene | Plugin and worker install as a pair; IPR updates the frame, Final writes the result, no errors in Feedback. Not done. |
 | B4 P0 (was P3) | Move new versions to Cyclex License 1.0 (draft in `licenses/`) | Rewrite adaptations from LuxC4D (GPL-3.0) and replace Blender icons (GPL-2.0) per `licenses/PROVENANCE.md`; lawyer reviewed the text; LICENSE replaced. Released versions remain GPL |
