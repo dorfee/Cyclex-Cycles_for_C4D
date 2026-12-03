@@ -86,6 +86,9 @@ private:
 	maxon::UInt _stamp = 0;          // graph modification stamp (cache freshness)
 	maxon::Float64 _setupMs = 0;     // CPU-ball setup time (diagnostics)
 	maxon::Int _retries = 0;         // re-queues after a superseded shared task
+	// Texture/colour wired straight into Material Output Surface: flat square of that node
+	// (the node texture preview) instead of a ball.
+	maxon::nodes::PreviewImageProviderRef _square;
 	void FlipRows();
 	void FinishQuick();
 };
