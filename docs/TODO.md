@@ -6,7 +6,7 @@ Each build, install and any specific automatic, host or render run requires a se
 
 ## State
 
-- Source moved from the Cinecycles repository, commit `ca96e6b`. The statuses "source / not built / installed / observed by user" below refer to the original repository.
+- Source moved from the Cyclex repository, commit `ca96e6b`. The statuses "source / not built / installed / observed by user" below refer to the original repository.
 - In this repository (Cyclex) nothing has been built, installed or verified.
 - First step — trial build `BUILD_ALL.bat` (RP0) on a separate user command.
 
