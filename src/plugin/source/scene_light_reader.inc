@@ -41,13 +41,14 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  if(rs)
  {
   String lobes;
-  auto lobe=[&](Int32 id,const String& name){if(lux::Real(*object,id,1)!=1)lobes+=(lobes.IsPopulated()?", "_s:String())+name;};
+  auto lobe=[&](Int32 id,const String& name){if(lux::Real(*object,id,1)!=1){if(lobes.IsPopulated())lobes+=", "_s;lobes+=name;}};
   lobe(REDSHIFT_LIGHT_DIFFUSE_RAY_CONTRIBUTION_SCALE,"Diffuse"_s);lobe(REDSHIFT_LIGHT_REFLECTION_RAY_CONTRIBUTION_SCALE,"Reflection"_s);
   lobe(REDSHIFT_LIGHT_TRANSMISSION_RAY_CONTRIBUTION_SCALE,"Transmission"_s);lobe(REDSHIFT_LIGHT_VOLUME_RAY_CONTRIBUTION_SCALE,"Volume"_s);
   lobe(REDSHIFT_LIGHT_SINGLE_SCATTERING_RAY_CONTRIBUTION_SCALE,"Single Scattering"_s);
   lobe(REDSHIFT_LIGHT_MULTIPLE_SCATTERING_RAY_CONTRIBUTION_SCALE,"Multiple Scattering"_s);
   lobe(REDSHIFT_LIGHT_INDIRECT_RAY_CONTRIBUTION_SCALE,"Global Illumination"_s);
-  if(lobes.IsPopulated())light.warning+="RS ray contribution scales are not translated ("_s+lobes+"); Cycles renders them at 1. "_s;
+  if(lobes.IsPopulated())
+  {light.warning+="RS ray contribution scales are not translated ("_s;light.warning+=lobes;light.warning+="); Cycles renders them at 1. "_s;}
   if(LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA && LightInteger(*object,REDSHIFT_LIGHT_PHYSICAL_AREA_BIDIRECTIONAL))
       light.warning+="RS Bi-Directional is not translated: the Cycles area light emits one side only (+Z). "_s;
  }
