@@ -147,10 +147,17 @@ inline cinema::String LightFileParameter(cinema::C4DAtom *o,cinema::Int32 id,cin
 struct LightEmission
 {
  cinema::Vector color=cinema::Vector(1);
- cinema::Float intensity=1,exposure=0;
+ // intensity is the source value as the user sees it (the Standard converter uses it);
+ // cyclesScale converts it into `units` for Cycles (Cyclex reads intensity*cyclesScale).
+ cinema::Float intensity=1,exposure=0,cyclesScale=1;
  cinema::Int32 units=0;
  cinema::Bool normalize=true;
+ cinema::Bool unverifiedUnits=false;
 };
+// Redshift photometric constant: RS converts lumens to its radiometric scale with 683 lm/W
+// (an Image-unit point light is 683 cd). Watt-based RS units first pass through the light's
+// Lumens per Watt. Measured against RS renders, see docs/KNOWN_ISSUES.md (L7).
+constexpr cinema::Float kRsLumensPerWatt=683.0;
 inline LightEmission SourceLightEmission(cinema::BaseObject *o)
 {
  using namespace cinema;
@@ -158,7 +165,14 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
  if(o->IsInstanceOf(Osky)){e.units=3;return e;}
  if(o->IsInstanceOf(Orssky)){e.intensity=lux::Real(*o,rssky::Multiplier,1);e.units=3;return e;}
  if(!o->IsInstanceOf(Orslight))
- {e.color=lux::Vector(*o,LIGHT_COLOR);e.intensity=lux::Real(*o,LIGHT_BRIGHTNESS,1);return e;}
+ {
+  e.color=lux::Vector(*o,LIGHT_COLOR);e.intensity=lux::Real(*o,LIGHT_BRIGHTNESS,1);
+  // Redshift renders a Cinema Distant light pi times a Cycles Sun of the same value (measured
+  // 2026-12-03). Omni/Spot/Area depend on the Cinema falloff mode in RS (no falloff = no 1/r^2)
+  // and have no single Cycles factor; they keep the Relative scale (KNOWN_ISSUES L7).
+  if(LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_DISTANT)e.cyclesScale=3.141592653589793;
+  return e;
+ }
  const Int32 type=LightInteger(*o,REDSHIFT_LIGHT_TYPE);
  const Bool dome=type==REDSHIFT_LIGHT_TYPE_DOME,ies=type==REDSHIFT_LIGHT_TYPE_IES,
      sun=type==REDSHIFT_LIGHT_TYPE_PHYSICALSUN,portal=type==REDSHIFT_LIGHT_TYPE_PORTAL;
@@ -166,15 +180,41 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
  e.intensity=lux::Real(*o,dome?REDSHIFT_LIGHT_DOME_MULTIPLIER:ies?REDSHIFT_LIGHT_IES_MULTIPLIER:sun?REDSHIFT_LIGHT_PHYSICALSUN_MULTIPLIER:portal?REDSHIFT_LIGHT_PORTAL_MULTIPLIER:REDSHIFT_LIGHT_PHYSICAL_INTENSITY,1);
  e.exposure=lux::Real(*o,dome?REDSHIFT_LIGHT_DOME_EXPOSURE0:ies?REDSHIFT_LIGHT_IES_EXPOSURE:portal?REDSHIFT_LIGHT_PORTAL_EXPOSURE:REDSHIFT_LIGHT_PHYSICAL_EXPOSURE,0);
  e.units=(dome||sun)?3:1;
- if(!dome&&!sun&&!ies&&!portal)
+ // RS keeps Area-only parameters (Normalize) on every light type: never read them for
+ // other shapes. A Cycles Sun or Point/Spot is always normalized here.
+ e.normalize=true;
+ if(!dome&&!sun&&!ies&&!portal&&type!=REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE)
  {
+  // Converted into Cycles Power (W, units=1) or, for surface units, Cycles un-normalized
+  // strength. Image units, Watts and the 683 lm/W constant were measured against RS
+  // (2026-12-03, center and per-pixel ratios within 1-2%); the other photometric units
+  // follow the same constants and are not measured yet.
+  constexpr Float pi=3.141592653589793;
+  const Bool area=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA;
   const Int32 units=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE);
   const Float efficacy=Max(0.001,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_LUMENSPERWATT,17));
-  if(units==REDSHIFT_LIGHT_UNITSTYPE_IMAGE)e.units=0;
-  if(units==REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM)e.intensity/=efficacy;
-  if(units==REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED){e.intensity/=efficacy;e.units=2;}
-  if(units==REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED)e.units=2;
-  e.normalize=e.units==2?false:LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_AREA_NORMALIZE,1)!=0;
+  const Float lm=1.0/kRsLumensPerWatt,w=efficacy/kRsLumensPerWatt;
+  e.units=1;
+  switch(units)
+  {
+   case REDSHIFT_LIGHT_UNITSTYPE_IMAGE:
+    // Point/Spot: radiant intensity (W/sr) -> power 4*pi*I. Area: radiance; Cycles area
+    // strength S emits radiance S/pi (un-normalized) or S/(pi*A) (normalized, like RS).
+    e.cyclesScale=area?pi:4*pi;
+    if(area)e.normalize=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_AREA_NORMALIZE,1)!=0;
+    break;
+   case REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM:e.cyclesScale=lm;e.unverifiedUnits=true;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W:e.cyclesScale=w;break;
+   case 5: // Luminous Intensity (cd); newer RS than the 2026.3 SDK header
+   e.cyclesScale=(area?pi:4*pi)*lm;e.unverifiedUnits=true;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED:e.cyclesScale=pi*lm;e.normalize=false;e.unverifiedUnits=true;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED:e.cyclesScale=pi*w;e.normalize=false;e.unverifiedUnits=true;break;
+   case 6: // Luminous Exitance (lm/m2); newer RS than the 2026.3 SDK header
+   e.cyclesScale=lm;e.normalize=false;e.unverifiedUnits=true;break;
+   default:e.unverifiedUnits=true;break;
+  }
+  // Surface units on a Point/Spot have no surface: keep the value, flag it.
+  if(!area && !e.normalize){e.normalize=true;e.unverifiedUnits=true;}
  }
  return e;
 }
@@ -188,7 +228,7 @@ inline cinema::Bool NativeLightValue(cinema::BaseObject *o,cinema::Int32 p,cinem
   switch(p)
   {
    case CC_LIGHT_COLOR:v=GeData(emission.color);break;
-   case CC_LIGHT_BRIGHTNESS:v=GeData(emission.intensity);break;
+   case CC_LIGHT_BRIGHTNESS:v=GeData(emission.intensity*emission.cyclesScale);break;
    case CC_LIGHT_EXPOSURE:v=GeData(emission.exposure);break;
    case CC_LIGHT_UNITS:v=GeData(emission.units);break;
    case CC_LIGHT_MULTIPLIER:v=GeData(1.0);break;
@@ -240,7 +280,15 @@ inline cinema::Bool NativeLightValue(cinema::BaseObject *o,cinema::Int32 p,cinem
    case CC_LIGHT_ENV_PROJECTION:v=GeData(Int32(rsLight && LightInteger(*o,REDSHIFT_LIGHT_DOME_ENVTYPE)==REDSHIFT_LIGHT_DOME_ENVTYPE_MIRROR_BALL?1:0));break;
    case CC_LIGHT_FLIP:v=GeData(Bool(rsLight && LightInteger(*o,REDSHIFT_LIGHT_DOME_FLIP_HORIZONTAL)));break;
    case CC_LIGHT_IES_STRENGTH:v=GeData(1.0);break;
-   case CC_LIGHT_EMITTER_VISIBLE:v=GeData(Bool(o->IsInstanceOf(Orssky)?LightInteger(*o,rssky::Background,1)!=0 && lux::Real(*o,rssky::Camera,1)>0:rsLight?lux::Real(*o,REDSHIFT_LIGHT_CAMERA_RAY_CONTRIBUTION_SCALE,kind==5?1:0)>0:kind==5 || (LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_AREA && LightInteger(*o,LIGHT_AREADETAILS_SHOWINRENDER))));break;
+   case CC_LIGHT_EMITTER_VISIBLE:
+   {
+    // RS Point/Spot/IES have no emitter surface and never show in camera; the Cycles
+    // point radius would otherwise render a visible sphere.
+    const Int32 rsType=rsLight?LightInteger(*o,REDSHIFT_LIGHT_TYPE):-1;
+    const Bool sizeless=rsType==REDSHIFT_LIGHT_TYPE_PHYSICAL_POINT || rsType==REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT || rsType==REDSHIFT_LIGHT_TYPE_IES;
+    v=GeData(Bool(!sizeless && (o->IsInstanceOf(Orssky)?LightInteger(*o,rssky::Background,1)!=0 && lux::Real(*o,rssky::Camera,1)>0:rsLight?lux::Real(*o,REDSHIFT_LIGHT_CAMERA_RAY_CONTRIBUTION_SCALE,kind==5?1:0)>0:kind==5 || (LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_AREA && LightInteger(*o,LIGHT_AREADETAILS_SHOWINRENDER)))));
+    break;
+   }
    case CC_LIGHT_EMISSION_ENABLED:v=GeData(Bool(o->GetDeformMode() && (rsLight||o->IsInstanceOf(Osky)||o->IsInstanceOf(Orssky)||!LightInteger(*o,LIGHT_NOLIGHTRADIATION))));break;
    default:return false;
   }
