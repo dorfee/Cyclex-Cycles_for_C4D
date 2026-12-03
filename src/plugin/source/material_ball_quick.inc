@@ -113,6 +113,7 @@ static maxon::Vector Sample(const QuickBall::Channel& c,Float u,Float v)
 {
 	const Int w=c.size.x,h=c.size.y;
 	if(!c.pixels || w<1 || h<1 || c.pixels->GetCount()<w*h) return maxon::Vector(0);
+	const Float fx=u*Float(w)-0.5,fy=(1-v)*Float(h)-0.5;
 	const Int x0=Int(Floor(fx)),y0=Max(Int(0),Min(h-1,Int(Floor(fy))));
 	const Float tx=fx-Floor(fx),ty=Max(0.0,Min(1.0,fy-Floor(fy)));
 	const Int y1=Min(h-1,y0+1);
@@ -170,6 +171,7 @@ maxon::Result<Bool> QuickBallRender(QuickBall& q,const maxon::JobRef& parent,con
 			maxon::Vector sum(0);
 			for(Int s=0;s<4;++s) // 2x2 supersampling for a clean silhouette
 			{
+				const Float px=(Float(x)+0.25+0.5*Float(s&1))/Float(size.x),py=(Float(y)+0.25+0.5*Float(s>>1))/Float(size.y);
 				const maxon::Vector backdrop=qb::Backdrop(px,py);
 				const Float nx=(px-cx)/radius,ny=(cy-py)/radius,r2=nx*nx+ny*ny;
 				if(r2>=1) {sum+=backdrop;continue;}

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 namespace cinecycles::platform {
 using Atomic32 = int32_t;
@@ -28,6 +29,23 @@ inline uint64_t NowMilliseconds() {
  timespec time{};
  if(clock_gettime(CLOCK_MONOTONIC,&time)!=0)return 0;
  return uint64_t(time.tv_sec)*1000+uint64_t(time.tv_nsec)/1000000;
+}
+inline uint64_t NowMicroseconds() {
+ timespec time{};
+ if(clock_gettime(CLOCK_MONOTONIC,&time)!=0)return 0;
+ return uint64_t(time.tv_sec)*1000000+uint64_t(time.tv_nsec)/1000;
+}
+inline uint64_t CurrentThreadId() {
+#if defined(__APPLE__)
+ uint64_t id=0;pthread_threadid_np(nullptr,&id);return id;
+#else
+ return uint64_t(gettid());
+#endif
+}
+inline uint64_t CurrentProcessId() {return uint64_t(getpid());}
+inline void SleepMilliseconds(unsigned milliseconds) {
+ timespec request{time_t(milliseconds/1000),long(milliseconds%1000)*1000000L},remaining{};
+ while(nanosleep(&request,&remaining)!=0 && errno==EINTR)request=remaining;
 }
 inline void* Allocate(size_t bytes,bool zero=false) {return zero?calloc(1,bytes):malloc(bytes);}
 inline void* Reallocate(void* memory,size_t bytes) {return realloc(memory,bytes);}

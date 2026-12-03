@@ -2784,6 +2784,7 @@ struct IncrementalScene
 	}
 #include "scene_light_resources.inc"
 	maxon::Result<void> LightFields(BaseObject *light, UInt64 id, LightState& lightState, const Inherited& inheritance,
+		const Matrix *world = nullptr, Bool *on = nullptr, UChar *previous = nullptr, Bool recordInitialized = false)
 	{
 		iferr_scope_handler
 		{
@@ -2830,6 +2831,7 @@ struct IncrementalScene
                 error=exporter.error.IsPopulated()?exporter.error:String("Light is not supported by Cycles.");
                 return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
             }
+            if(lightState.skipped || !lightState.haveLight)recordInitialized=false;
             value=exporter.lights[0];
             Bool pending=false;ExtendedLightFields(id,value,lightState,pending) iferr_return;
             if(pending)return maxon::OK;
@@ -2861,10 +2863,12 @@ struct IncrementalScene
         }
 		UChar record[84];
 		WriteLight(record, value);
+		if (!recordInitialized) { Word(delta::Light, id, 0, 1) iferr_return; }
 		const Int32 offsets[11] = { 0, 12, 24, 28, 32, 44, 56, 68, 72, 76, 80 };
 		for (UInt32 i = 0; i < 11; ++i)
 		{
 			const UInt32 size = delta::ScalarSize(delta::Light, i + 1);
+			if (!recordInitialized || !previous || memcmp(previous + offsets[i], record + offsets[i], size) != 0)
 				{ Add({ id, delta::Light, i + 1 }, record + offsets[i], size) iferr_return; }
 		}
 		if (previous) CopyMem(record, previous, sizeof(record));

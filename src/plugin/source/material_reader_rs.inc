@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Read public graph links; SDK Material Exchange remains the parameter adapter.
 // Port identifiers cross-checked against local public Redshift graph exports.
+static maxon::Result<maxon::Id> RsAsset(const maxon::GraphNode& node)
 { iferr_scope;const auto a=node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;return a.Get<0>(); }
+static maxon::Result<maxon::GraphNode> RsPort(const maxon::GraphNode& node,const maxon::Id& asset,const char *suffix)
 { return node.GetInputs().FindChild(maxon::Id::GetConcatenated(asset.GetCString(),".",suffix)); }
 // Maxon asset materials wrap RS nodes in groups (no asset id) and route values through
 // net.maxon.node.type / reroute pass-throughs. Follow a wire across those boundaries to
@@ -124,6 +126,7 @@ static maxon::Result<Vector> RsNumber(const maxon::GraphNode& port,const Vector&
 }
 // Collect connected ports, including nested bundle inputs. Count the actual
 // active wires before deciding whether a one-input approximation is unambiguous.
+static maxon::Result<void> RsLinkedInputs(const maxon::GraphNode& root,maxon::BaseArray<maxon::GraphNode>& inputs,UInt32 depth=0)
 {
  iferr_scope;
  if(depth>=16 || inputs.GetCount()>=128)
@@ -137,6 +140,7 @@ static maxon::Result<Vector> RsNumber(const maxon::GraphNode& port,const Vector&
  {iferr_scope;RsLinkedInputs(child,inputs,depth+1) iferr_return;return true;}) iferr_return;
  return maxon::OK;
 }
+static maxon::Result<Bool> RsFileField(Plan& p,const maxon::GraphNode& node,const maxon::Id& asset,Field& field,const String& path)
 {
  iferr_scope;
  const auto bundle=RsPort(node,asset,"tex0") iferr_return;
@@ -177,6 +181,7 @@ static maxon::Result<Vector> RsNumber(const maxon::GraphNode& port,const Vector&
  return true;
 }
 maxon::Result<void> RetainRsInputs(Plan&,const maxon::GraphNode&,const Field&,const String&,maxon::BaseArray<maxon::NodePath>&,UInt32);
+static maxon::Result<Int> RsExpression(Plan& p,const maxon::GraphNode& input,const Field& target,const String& sourcePath,maxon::BaseArray<maxon::NodePath>& visiting,UInt32 depth=0)
 {
  iferr_scope;
  if(!input.IsValid()) return -1;
@@ -478,6 +483,7 @@ maxon::Result<void> RetainRsInputs(Plan& p,const maxon::GraphNode& node,const Fi
  }
  return maxon::OK;
 }
+static maxon::Result<void> ReadRsInput(Plan& p,const maxon::GraphNode& surface,const maxon::Id& asset,Field& field,const char *suffix)
 {
  iferr_scope;
  const auto input=RsPort(surface,asset,suffix) iferr_return;
@@ -497,6 +503,7 @@ maxon::Result<void> RetainRsInputs(Plan& p,const maxon::GraphNode& node,const Fi
  if(String(field.port)==String("alpha") && (field.value.x!=field.value.y || field.value.x!=field.value.z))Issue(p,path+String(" RGB Opacity reduced to luminance."));
  return maxon::OK;
 }
+static maxon::Result<void> RsWeight(Plan& p,const maxon::GraphNode& surface,const maxon::Id& asset,Field& f,const char *port)
 {
  iferr_scope;
  Field weight;weight.port="weight";weight.value=Vector(1);weight.data=true;
@@ -507,6 +514,7 @@ maxon::Result<void> RetainRsInputs(Plan& p,const maxon::GraphNode& node,const Fi
  Expression e;e.kind=6;e.a=a;e.b=weight.expression;f.expression=ExpressionNode(p,static_cast<Expression&&>(e)) iferr_return;
  f.multiplier=Vector(1);f.offset=Vector(0);return maxon::OK;
 }
+static maxon::Result<void> ReadRsNormal(Plan& p,const maxon::GraphNode& input,const String& path,UInt32 depth=0)
 {
  iferr_scope;
  if(!input.IsValid())return maxon::OK;
@@ -547,6 +555,7 @@ maxon::Result<void> RetainRsInputs(Plan& p,const maxon::GraphNode& node,const Fi
  if(kind.x!=0 && kind.x!=1) {f->normalStrength=0;Issue(p,path+String(" object-space Normal is not translated."));}
  return maxon::OK;
 }
+static maxon::Result<void> ReadRsSurfaceFields(Plan& p,const maxon::GraphNode& surface,const maxon::Id& asset,Bool open)
 {
  iferr_scope;
  // Existing exchange normal must not be combined a second time with direct normal.
@@ -675,6 +684,7 @@ static maxon::Result<void> ReadRsDisplacement(Plan& p,const maxon::GraphNode& ou
  return maxon::OK;
 }
 struct RsAlternateSurface { maxon::GraphNode source;String path; };
+static maxon::Result<Bool> AuditRsGraph(Plan& p)
 {
  iferr_scope;
  if(p.space!=maxon::Id("com.redshift3d.redshift4c4d.class.nodespace"))return false;

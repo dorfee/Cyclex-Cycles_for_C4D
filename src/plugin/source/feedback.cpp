@@ -5,11 +5,16 @@
 #include "plugin_ids.h"
 #include "c4d_messagedata.h"
 #include "c4d_thread.h"
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <wchar.h>
+#else
+#include "diagnostic_file.h"
+#include "../../core/platform/win32_compat.h"
+#endif
 #include <string.h>
 namespace cinecycles
 {
@@ -21,8 +26,14 @@ struct Entry { FeedbackLevel level=FeedbackLevel::Info; String code,text; Feedba
 maxon::BaseArray<Entry> entries;
 UInt64 serial=0, viewSerial=0;
 Int warnings=0;
+#if defined(_WIN32)
 HANDLE journal=INVALID_HANDLE_VALUE;
 wchar_t journalPath[MAX_PATH]{};
+#else
+// UTF-8 JSONL journal in $TMPDIR; same name pattern as the Windows journal.
+diagnostics::File journal;
+String journalPath;
+#endif
 Bool stopping=false,flushing=false,dirtyRepeats=false;
 constexpr UInt64 kRepeatJournalIntervalMs=1000,kDrainSliceMs=4;
 struct Pending { char text[65536]{}; char document[4096]{}; UInt64 epoch=0; Bool error=false;
@@ -50,6 +61,7 @@ String Escape(const String& s)
  }
  return r;
 }
+#if defined(_WIN32)
 Bool WriteUtf8(HANDLE file,const String& s)
 {
  iferr_scope_handler { return false; };
@@ -59,6 +71,16 @@ Bool WriteUtf8(HANDLE file,const String& s)
  DWORD written=0;
  return WriteFile(file,bytes.GetFirst(),DWORD(n),&written,nullptr) && written==DWORD(n);
 }
+#else
+Bool WriteUtf8(diagnostics::File& file,const String& s)
+{
+ iferr_scope_handler { return false; };
+ const Int n=s.GetCStringLen(STRINGENCODING::UTF8);
+ maxon::BaseArray<Char> bytes; bytes.Resize(n+1) iferr_return;
+ s.GetCString(bytes.GetFirst(),n+1,STRINGENCODING::UTF8);
+ return file.Write(bytes.GetFirst(),n);
+}
+#endif
 String Json(const Entry& e,const String& action)
 {
  return String("{\"ms\":")+String::IntToString(Int64(e.ms))+String(",\"action\":\"")+action+String("\",\"level\":\"")+Level(e.level)+
@@ -70,6 +92,7 @@ String Json(const Entry& e,const String& action)
 }
 void Log(Entry& e,const String& action)
 {
+#if defined(_WIN32)
  if (journal==INVALID_HANDLE_VALUE && !journalPath[0])
  {
   wchar_t temp[MAX_PATH]{};
@@ -82,7 +105,20 @@ void Log(Entry& e,const String& action)
  }
  if (journal!=INVALID_HANDLE_VALUE && !WriteUtf8(journal,Json(e,action)))
   GePrint(String("Cyclex Feedback: journal write failed."));
+#else
+ if (!journal.IsOpen() && journalPath.IsEmpty())
+ {
+  const String temp=diagnostics::TempDirectory();
+  if (temp.IsPopulated())
+  {
    journalPath=temp+String("Cyclex-Feedback-")+String::IntToString(Int64(GetCurrentProcessId()))+String("-")+String::IntToString(Int64(GetTickCount64()))+String(".jsonl");
+   if (!journal.Open(journalPath,true)) journalPath=String(" "); // Do not retry every entry.
+  }
+  if (!journal.IsOpen()) GePrint(String("Cyclex Feedback: cannot create JSONL journal in Temp."));
+ }
+ if (journal.IsOpen() && !WriteUtf8(journal,Json(e,action)))
+  GePrint(String("Cyclex Feedback: journal write failed."));
+#endif
  e.loggedAt=GetTickCount64();e.loggedRepeats=e.repeats;
 }
 void FlushRepeats(Bool force=false)
@@ -146,6 +182,7 @@ public:
    Filename file;
    if (file.FileSelect(FILESELECTTYPE::ANYTHING,FILESELECT::SAVE,String("Export full Cyclex Feedback journal")))
    {
+#if defined(_WIN32)
     DrainFeedback(true);FlushRepeats(true); if (journal!=INVALID_HANDLE_VALUE) FlushFileBuffers(journal);
     maxon::Utf16CharBuffer path;
     iferr (file.GetString().GetUtf16(path)) { return true; }
@@ -154,6 +191,10 @@ public:
     for (Int i=0;i<path.GetCount();++i) wide[i]=wchar_t(path[i]);
     wide[path.GetCount()]=0;
     if (!CopyFileW(journalPath,wide.GetFirst(),FALSE)) GePrint(String("Cyclex Feedback: export failed."));
+#else
+    DrainFeedback(true);FlushRepeats(true); if (journal.IsOpen()) journal.Flush();
+    if (!journal.IsOpen() || !GeFCopyFile(Filename(journalPath),file,GE_FCOPY_OVERWRITE)) GePrint(String("Cyclex Feedback: export failed."));
+#endif
    }
   }
   Refresh();return true;
@@ -353,6 +394,13 @@ static void DrainFeedback(Bool force)
  FlushRepeats();
 }
 void FeedbackFlush() { DrainFeedback(false); }
+void FeedbackShutdown() { DrainFeedback(true);FlushRepeats(true);stopping=true;if(display)display->Close();
+#if defined(_WIN32)
+ if(journal!=INVALID_HANDLE_VALUE){CloseHandle(journal);journal=INVALID_HANDLE_VALUE;}
+#else
+ journal.Close();
+#endif
+}
 Int FeedbackWarnings() { return warnings; }
 Bool OpenFeedback() { return display && display->Open(DLG_TYPE::ASYNC,kCinecyclesFeedbackCommandId,-1,-1,820,500); }
 Bool RegisterFeedback()

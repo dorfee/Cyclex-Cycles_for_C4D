@@ -59,11 +59,13 @@ struct Plan
  maxon::BaseArray<Int32> nativeImageSlots;
  Bool supported = false, inserted = false, sourceEdited = false, imagesOnly = false, textureSet = false, applyTextureSet = false;
 };
+static void Issue(Plan& p, const String& text)
 {
  ++p.issues;
  p.details += String("  [!] ")+text+String("\n");
  iferr(p.notices.Append(ReaderNotice{true,p.diagnosticLayer,p.diagnosticParameter,p.diagnosticPath,text})){p.diagnosticFailure=err;}
 }
+static maxon::Result<const mx::PackedConstantParameter *> FindParameter(const mx::MaterialExchangeData& data, const maxon::Id& id)
 {
  iferr_scope;
  for (const auto& entry:data._parameters)
@@ -77,6 +79,7 @@ struct Plan
  }
  return nullptr;
 }
+static maxon::Result<maxon::Id> SourceSpace(BaseMaterial *material)
 {
  iferr_scope;
  const auto spaces=material->GetAllNimbusRefs() iferr_return;
@@ -91,6 +94,7 @@ struct Plan
  if(material->IsNodeBased() && !count) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Node material has no source graph."_s);
  return result; // Empty = classic material, not the current global target space.
 }
+static maxon::Result<Float> Number(const mx::MaterialExchangeData& data, const maxon::Id& id, Float fallback)
 {
  iferr_scope;
  const auto *p=FindParameter(data,id) iferr_return;
@@ -99,6 +103,7 @@ struct Plan
  if (!(v>=-1.0e9 && v<=1.0e9)) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Non-finite material parameter."_s);
  return Float(v);
 }
+static maxon::Result<Vector> Color(const mx::MaterialExchangeData& data, const maxon::Id& id, const Vector& fallback)
 {
  iferr_scope;
  const auto *p=FindParameter(data,id) iferr_return;
@@ -108,6 +113,7 @@ struct Plan
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Non-finite material color."_s);
  return Vector(c.r,c.g,c.b);
 }
+static maxon::Result<Bool> MathVector(const maxon::Data& value, Vector& out)
 {
  iferr_scope;
  if (value.GetType()==maxon::GetDataType<maxon::Float>()) { const auto v=value.Get<maxon::Float>() iferr_return; out=Vector(v); }
@@ -116,6 +122,7 @@ struct Plan
  else return false; } }
  return true;
 }
+static maxon::Result<void> Instructions(const mx::MaterialExchangeData& data, Field& f, Plan& p)
 {
  iferr_scope;
  const auto *set=data._instructions.Find(f.source);
@@ -182,6 +189,7 @@ struct Plan
  }
  return maxon::OK;
 }
+static maxon::Result<void> ReadField(const mx::MaterialExchangeData& data, Plan& plan, const char *target,
  const maxon::Id& id, const Vector& fallback, Bool color, Bool normal=false)
 {
  iferr_scope;
@@ -225,6 +233,7 @@ static Field *FieldByPort(Plan& p, const char *port)
  for (auto& f:p.fields) if (f.port && strcmp(f.port,port)==0) return &f;
  return nullptr;
 }
+static maxon::Result<void> UnsupportedWeight(const mx::MaterialExchangeData& data, Plan& p, const maxon::Id& id, const String& label, Float inactive=0)
 {
  iferr_scope;
  const auto *value=FindParameter(data,id) iferr_return;
@@ -237,6 +246,7 @@ static Field *FieldByPort(Plan& p, const char *port)
 }
 #include "material_converter_images.inc"
 #include "material_converter_classic.inc"
+static maxon::Result<void> ReadExchange(Plan& p)
 {
  iferr_scope;
  p.space=SourceSpace(p.source) iferr_return;
@@ -375,6 +385,7 @@ static Field *FieldByPort(Plan& p, const char *port)
  return maxon::OK;
 }
 #include "material_reader_rs.inc"
+static maxon::Result<void> NormalizeMaterial(Plan& p)
 {
  iferr_scope;
  for (auto& f:p.fields)
@@ -420,6 +431,7 @@ static Field *FieldByPort(Plan& p, const char *port)
  }
  return maxon::OK;
 }
+static maxon::Result<void> ReadMaterial(Plan& p)
 {
  iferr_scope;
  p.space=SourceSpace(p.source) iferr_return;

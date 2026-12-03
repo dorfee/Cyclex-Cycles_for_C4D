@@ -64,16 +64,44 @@
 // Maxon headers (gradientmath/graph_helper) must precede <windows.h>; the SDK
 // detect_win_macros check rejects a Maxon include after Windows macros.
 #include "material_gradient.h"
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include "../../core/platform/win32_compat.h"
+#endif
 #include "../../shared/material_graph_wire.h"
 
 namespace cinecycles
 {
 using namespace cinema;
 #include "material_context_type.inc"
+// Colour, vector or value outputs may be wired to a shader input (Material Output
+// Surface). The token carries no data: capture turns the wire into an Emission closure.
+static Bool ShaderConvertible(const maxon::DataType& src)
+{
+	return src==maxon::GetDataType<maxon::Color>() || src==maxon::GetDataType<maxon::Color32>() ||
+		src==maxon::GetDataType<maxon::ColorA>() || src==maxon::GetDataType<maxon::ColorA32>() ||
+		src==maxon::GetDataType<maxon::Vector>() || src==maxon::GetDataType<maxon::Float>() || src==maxon::GetDataType<maxon::Float32>();
+}
+maxon::Result<maxon::CONVERSION_FLAGS> MaterialNodeSystem::GetConversionFlags(const maxon::DataType& dest, const maxon::DataType& src) const
+{
+	if (dest==maxon::GetDataType<ShaderToken>() && ShaderConvertible(src)) return maxon::CONVERSION_FLAGS::WIDENING_LOSSY;
+	return super.GetConversionFlags(dest, src);
+}
+maxon::Result<maxon::Data> MaterialNodeSystem::Convert(const maxon::DataType& dest, const maxon::ConstDataPtr& value) const
+{
+	iferr_scope;
+	if (dest==maxon::GetDataType<ShaderToken>() && ShaderConvertible(value.GetType()))
+	{
+		maxon::Data token;
+		token.Set(ShaderToken()) iferr_return;
+		return token;
+	}
+	return super.Convert(dest, value);
+}
 namespace
 {
 const maxon::Id kSpace = maxon::Id("org.cinecycles.nodespace");
@@ -426,6 +454,7 @@ maxon::Result<Bool> ResolveLightResource(const String& source,BaseDocument *docu
  const auto url=cinema::MaxonConvert(Filename(source),MAXONCONVERTMODE::NONE);
  return ResolveImagePath(url,document,&paths,local,&rejected);
 }
+static UInt64 NativeShaderStamp(BaseShader *shader,UInt32 depth=0)
 {
  if(depth>=256)return 0;
  UInt64 h=14695981039346656037ull;
@@ -668,6 +697,7 @@ maxon::Result<Bool> ShaderBallSubject(const maxon::GraphNode& subject)
 		if(asset==maxon::Id(id)) return true;
 	return false;
 }
+static maxon::Result<maxon::Color32> SwatchColor(const maxon::GraphNode& subject)
 {
 	iferr_scope;
 	maxon::Color32 result(0.8f);

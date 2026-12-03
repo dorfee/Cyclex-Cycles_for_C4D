@@ -2,6 +2,7 @@
 // Optional approximate texture-set reconstruction; not a foreign graph adapter.
 // Public SDK strings/URLs + our existing native B/C nodes. Unknown/ambiguous
 // files remain loose. Sources and limits are recorded in REUSE_MAP.md.
+static String ImageDisplayName(const maxon::Url& url)
 {
  String name(url.GetName()), text(url.GetUrl());
  Int32 start=0,end=0;
@@ -13,6 +14,7 @@
  }
  return name;
 }
+static Bool TextureWord(const String& name,const char *word)
 {
  const String token(word);Int32 pos=0;Int start=0;
  const auto alnum=[](Utf32Char c)->Bool {return (c>='a' && c<='z') || (c>='0' && c<='9');};
@@ -26,6 +28,7 @@
 }
 // One unique candidate per slot. No nearest filename, material-name or layer
 // guessing, and no routing displacement/packed-channel/AO files as base color.
+static Int TextureRole(const SourceImage& image)
 {
  const String name=ImageDisplayName(image.url).ToLower();
  Bool roles[6] = {
@@ -41,6 +44,7 @@
  for (Int i=0;i<6;++i) if (roles[i]) {if (selected>=0) return -1;selected=i;}
  return selected;
 }
+static maxon::Result<void> ConnectTextureSet(Plan& p)
 {
  iferr_scope;
  if (!p.imagesOnly) return maxon::OK; // Existing translated values/wires win.

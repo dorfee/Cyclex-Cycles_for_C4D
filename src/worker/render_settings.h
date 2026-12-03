@@ -11,7 +11,17 @@
 #include "scene/scene.h"
 #include "scene/camera.h"
 #include "session/session.h"
+#include "device/denoise.h"
 namespace cinecycles::worker {
+// Same split as Blender: the OptiX denoiser with the OptiX backend (Windows),
+// OpenImageDenoise on macOS CPU/Metal (Cycles picks OIDN's Metal or CPU device).
+#if defined(__APPLE__)
+inline constexpr ccl::DenoiserType Denoiser(){return ccl::DENOISER_OPENIMAGEDENOISE;}
+inline constexpr const char kDenoiserMissing[]="Selected device cannot run the requested OpenImageDenoise denoiser; no fallback";
+#else
+inline constexpr ccl::DenoiserType Denoiser(){return ccl::DENOISER_OPTIX;}
+inline constexpr const char kDenoiserMissing[]="Selected device cannot run the requested OptiX denoiser; no fallback";
+#endif
 inline render::Settings RenderSettings(const delta::Model* m,int samples){
  render::Settings s;s.values[render::Samples]=float(samples);
  if(m)if(const auto* b=m->Get(delta::Settings,1,render::kSettingsField))
@@ -67,6 +77,7 @@ inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
  i->set_use_light_tree(s.b(LightTree));i->set_light_sampling_threshold(s.f(LightThreshold));
  i->set_use_direct_light(s.b(Direct));i->set_use_indirect_light(s.b(Indirect));i->set_use_diffuse(s.b(Diffuse));i->set_use_glossy(s.b(Glossy));i->set_use_transmission(s.b(Transmission));i->set_use_emission(s.b(Emission));
  i->set_ao_bounces(s.i(AoBounces));i->set_ao_factor(s.f(AoFactor));i->set_ao_distance(s.f(AoDistance));i->set_ao_additive_factor(s.f(AoAdditive));
+ i->set_use_denoise(s.b(Denoise));i->set_denoiser_type(Denoiser());i->set_denoise_start_sample(s.i(DenoiseStart));
  i->set_denoiser_passes(s.i(DenoiseInputs)==0?ccl::DENOISER_PASS_NONE:s.i(DenoiseInputs)==1?ccl::DENOISER_PASS_ALBEDO:ccl::DENOISER_PASS_ALBEDO|ccl::DENOISER_PASS_NORMAL);
  i->tag_update(&scene,ccl::Integrator::UPDATE_NONE);
  scene.film->set_exposure(s.f(Exposure));scene.film->set_filter_type(ccl::FilterType(s.i(Filter)));scene.film->set_filter_width(s.f(FilterWidth));

@@ -4,8 +4,14 @@
 #include "maxon/utilities/undef_win_macros.h"
 #include "preview_routes.h"
 #if !defined(_WIN32)
+#include "../../core/platform/win32_compat.h"
+#endif
 #include "preview_legacy.inc"
 namespace cinecycles {
+// Entry points called from main.cpp and other routes; prototypes for -Wmissing-prototypes.
+Bool RegisterPreview();
+Bool RegisterEditorProbe();
+void ShutdownPreview();
 Bool RegisterPreview() {
  if(!cinecycles_legacy::RegisterPreview())return false;
 #if defined(_WIN32)
@@ -17,7 +23,9 @@ Bool RegisterPreview() {
 Bool RegisterEditorProbe() {
 #if defined(_WIN32)
  return cinecycles_legacy::RegisterEditorProbe();
+#else
  return true; // macOS: camera and scene are observed by the window timer, as before.
+#endif
 }
 void ShutdownPreview() {
  cinecycles_legacy::ShutdownViewportIpr();cinecycles_legacy::ShutdownPreview();

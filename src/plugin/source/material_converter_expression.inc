@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Author the same neutral expressions used by Portable. Source links unchanged.
+static maxon::Result<maxon::GraphNode> ExpressionOutput(const maxon::nodes::NodesGraphModelRef& graph,const Plan& plan,Int index,maxon::BaseArray<ImageCache>& images,maxon::BaseArray<maxon::GraphNode>& outputs,UInt32 depth=0)
 {
  iferr_scope;
  if(index<0) return maxon::GraphNode();

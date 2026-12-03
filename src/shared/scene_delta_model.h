@@ -8,6 +8,7 @@
 #include "shared/subdivision_wire.h"
 #include "shared/scene_limits.h"
 #include "shared/protocol_v1.h"
+#include "shared/gpu_backend.h"
 #include <map>
 #include <memory>
 #include <set>
@@ -54,6 +55,7 @@ Decode(const unsigned char *p, unsigned size, Transaction& output, std::string& 
 	t.base = R64(p + 40);
 	t.scene = R64(p + 48);
 	if (!t.render || !t.epoch || !t.scene || !t.width || !t.height || U64(t.width) * t.height > 16777216 ||
+			!t.samples || t.samples > 1048576 || t.device > cinecycles::backend::kMetal)
 		return fail("Invalid render/epoch/settings");
 	const unsigned count = R32(p + 56);
 	if (count > (size - kHeader) / kOperation)

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // Worker-only observation glue. Never synchronizes a CUDA queue or changes device state.
+#include "worker/worker_platform.h"
+#include <cstdlib>
+#include <ctime>
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -23,6 +26,7 @@ inline std::string FaultJson(const std::string& value) {
   }
   return out+'"';
 }
+#if defined(_WIN32)
 // NVML v1 memory structure and public ABI. No redistributed vendor implementation.
 // https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html
 class FaultMemory {
@@ -74,6 +78,7 @@ public:
     const int result=device_ && memory_?memory_(device_,&value):-1;
     if(brief)*brief=result?"null":"["+std::to_string(value.free)+","+std::to_string(value.used)+"]";
     std::ostringstream out;
+    out<<"{\"tick_ms\":"<<os::NowMs()<<",\"source\":\"NVML device-wide; WDDM accounting may be limited\",\"status\":";
     out<<FaultJson(result==-1?status_:result?"nvmlDeviceGetMemoryInfo="+std::to_string(result):"ok");
     out<<",\"total_bytes\":"<<(result?"null":std::to_string(value.total));
     out<<",\"free_bytes\":"<<(result?"null":std::to_string(value.free));
@@ -81,6 +86,23 @@ public:
     return out.str();
   }
 };
+
+#else
+// No NVML outside Windows/NVIDIA. Unified-memory metrics belong to the Metal stage (B2.4);
+// an unavailable observation is reported as such, never as zero VRAM.
+class FaultMemory {
+public:
+  std::string driver="unknown";
+  FaultMemory()=default;
+  FaultMemory(const FaultMemory&)=delete;
+  FaultMemory& operator=(const FaultMemory&)=delete;
+  void Select(const std::string&) {}
+  std::string Snapshot(std::string* brief=nullptr) const {
+    if(brief)*brief="null";
+    return "{\"tick_ms\":"+std::to_string(os::NowMs())+",\"source\":\"none\",\"status\":\"unavailable: NVML is Windows/NVIDIA only\",\"total_bytes\":null,\"free_bytes\":null,\"used_bytes\":null}";
+  }
+};
+#endif
 
 class FaultDiagnostics {
   struct Event {
@@ -113,6 +135,7 @@ public:
         previous=revision;
       }
       Event& event=events_[next_];
+      event={++sequence_,os::NowMs(),revision==render_?epoch_:0,
         revision==render_?scene_:0,render_,revision,value,std::string(stage).substr(0,96),
         detail?std::string(detail).substr(0,1536):std::string()};
       next_=(next_+1)%events_.size();count_=(std::min)(count_+1,events_.size());
@@ -136,13 +159,27 @@ public:
   // Cached snapshot only: control thread may dump before render join/cancel timeout. No foreign scene data, pixels or GPU allocations.
   std::string Dump(const std::string& first_error,unsigned code,bool device_failed) noexcept {
     try {
+      const auto directory=os::TempDirectory();
+      if(directory.empty())return {};
+      const auto path=directory/("Cinecycles-worker-fault-"+
+        std::to_string(os::ProcessId())+"-"+std::to_string(os::NowMs())+".json");
       std::ostringstream out;
+      char time[64]{};
+#if defined(_WIN32)
+      SYSTEMTIME utc{};GetSystemTime(&utc);
       std::snprintf(time,sizeof(time),"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ",unsigned(utc.wYear),
         unsigned(utc.wMonth),unsigned(utc.wDay),unsigned(utc.wHour),unsigned(utc.wMinute),unsigned(utc.wSecond),unsigned(utc.wMilliseconds));
+#else
+      timespec now{};clock_gettime(CLOCK_REALTIME,&now);std::tm utc{};gmtime_r(&now.tv_sec,&utc);
+      std::snprintf(time,sizeof(time),"%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",utc.tm_year+1900,utc.tm_mon+1,
+        utc.tm_mday,utc.tm_hour,utc.tm_min,utc.tm_sec,int(now.tv_nsec/1000000));
+#endif
       std::unique_lock<std::mutex> lock(mutex_);
       const auto& cause=device_error_.empty()?first_error:device_error_;
       const auto begin=cause.find('('),end=cause.rfind(')');
       const std::string reported=begin!=std::string::npos && end>begin?cause.substr(begin+1,end-begin-1):"unknown";
+      char blocking[128]{};std::size_t env=0;
+      if(const char* value=std::getenv("CUDA_LAUNCH_BLOCKING")){env=std::strlen(value);if(env<sizeof(blocking))std::memcpy(blocking,value,env+1);}
       out<<"{\"schema\":1,\"utc\":"<<FaultJson(time)<<",\"worker_build\":"<<FaultJson(CINECYCLES_WORKER_BUILD_ID)
         <<",\"cycles_sha\":"<<FaultJson(CINECYCLES_CYCLES_SHA)<<",\"protocol\":1,\"first_error\":"<<FaultJson(first_error)
         <<",\"code\":"<<code<<",\"device_failed\":"<<(device_failed?"true":"false")
@@ -164,6 +201,7 @@ public:
       for(size_t i=tail;i<count_;++i){if(i!=tail)out<<',';WriteEvent(out,events_[(first+i)%events_.size()]);}
       out<<"]}\n";const std::string bytes=out.str();lock.unlock();
       std::ofstream file(path,std::ios::binary|std::ios::trunc);if(!file)return {};file<<bytes;file.close();if(!file)return {};
+      return os::PathUtf8(path);
     }catch(...){return {};}
   }
   std::string Summary() const {

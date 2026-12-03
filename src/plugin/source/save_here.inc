@@ -11,6 +11,7 @@
 #include "feedback.h"
 namespace cinecycles::save_here {
 namespace {
+#if defined(_WIN32)
 maxon::Result<void> NativePath(const Filename& file,wchar_t (&out)[32768]) {
  iferr_scope;maxon::Utf16CharBuffer text;file.GetString().GetUtf16(text) iferr_return;
  if(text.GetCount()>=32768)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output path is too long."));
@@ -28,6 +29,43 @@ maxon::Result<Filename> Canonical(const Filename& file,const Filename& base) {
  if(!count||count>=32768)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot resolve output path."));
  return Filename(String(reinterpret_cast<const maxon::Utf16Char*>(path)));
 }
+#else
+// UTF-8 POSIX path; tokens must already be resolved, as on Windows.
+maxon::Result<void> NativePath(const Filename& file,char (&out)[32768]) {
+ const String text=file.GetString();
+ Int32 position=0;
+ if(text.FindFirst(String("$"),&position))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unresolved output token."));
+ const Int32 size=text.GetCString(out,sizeof(out),STRINGENCODING::UTF8);
+ if(size<=0||size>=Int32(sizeof(out))-1)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output path is too long."));
+ return maxon::OK;
+}
+// Lexical normalisation like GetFullPathNameW: resolves "." and "..", no symlink or
+// existence check (the output file usually does not exist yet).
+maxon::Result<Filename> Canonical(const Filename& file,const Filename& base) {
+ iferr_scope;
+ char source[32768]{};NativePath(file,source) iferr_return;
+ if(source[0]!='/') {
+  if(!base.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Use an absolute path for an unsaved document."));
+  const Filename resolved=base+file.GetString();NativePath(resolved,source) iferr_return;
+  if(source[0]!='/')return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot resolve output path."));
+ }
+ char path[32768]{};Int length=0;
+ const char* p=source;
+ while(*p) {
+  while(*p=='/')++p;
+  const char* start=p;while(*p&&*p!='/')++p;
+  const Int part=Int(p-start);
+  if(!part||(part==1&&start[0]=='.'))continue;
+  if(part==2&&start[0]=='.'&&start[1]=='.'){while(length>0&&path[length-1]!='/')--length;if(length>0)--length;continue;}
+  if(length+1+part>=Int(sizeof(path)))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output path is too long."));
+  path[length++]='/';memcpy(path+length,start,size_t(part));length+=part;
+ }
+ if(!length)path[length++]='/';
+ path[length]=0;
+ String text;text.SetCString(path,length,STRINGENCODING::UTF8);
+ return Filename(text);
+}
+#endif
 }
 // ---- Description (first Render Settings tab "Save Here") -------------------------------
 namespace {
@@ -446,12 +484,23 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
   }
   if(job.separate){ownAlpha=true;image_output::SaveAlpha(job.raw.GetFirst(),w,h,alphaTemporary,job.format,job.depth,thread) iferr_return;}
   if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
+#if defined(_WIN32)
   wchar_t from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;
   if(!MoveFileExW(from,to,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot publish output file; the prior destination was retained."));
   if(job.separate) {
    NativePath(alphaTemporary,from) iferr_return;NativePath(job.alphaFile,to) iferr_return;
    if(!MoveFileExW(from,to,job.overwrite?MOVEFILE_REPLACE_EXISTING:0))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
+  }
+#else
+  // Atomic rename; without Overwrite an existing destination is kept (RENAME_EXCL).
+  char from[32768]{},to[32768]{};NativePath(temporary,from) iferr_return;NativePath(job.file,to) iferr_return;
+  if(renamex_np(from,to,job.overwrite?0:RENAME_EXCL)!=0)
+   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot publish output file; the prior destination was retained."));
+  if(job.separate) {
+   NativePath(alphaTemporary,from) iferr_return;NativePath(job.alphaFile,to) iferr_return;
+   if(renamex_np(from,to,job.overwrite?0:RENAME_EXCL)!=0)
     return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Beauty was published, but separate alpha publication failed. This frame is incomplete."));
   }
 #endif

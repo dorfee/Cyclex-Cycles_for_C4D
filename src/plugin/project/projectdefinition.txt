@@ -1,4 +1,5 @@
 # Build configuration for the Cyclex Cinema 4D module (stable internal ModuleId).
+Platform=windows;macos
 Type=DLL
 
 APIS=\

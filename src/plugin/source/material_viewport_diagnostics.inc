@@ -17,6 +17,9 @@ alignas(8) volatile LONG64 nextId = 0;
 UInt64 deadline = 0, capture = 0, counts[StageCount]{};
 String captureDocument;
 
+static UInt64 NewId() { return UInt64(InterlockedIncrement64(&nextId)); }
+static Bool Enabled() { return InterlockedCompareExchange(&active, 0, 0) != 0; }
+static void Owner(const maxon::nodes::NodesGraphModelRef& graph, FeedbackContext& context)
 {
  if (!GeIsMainThreadAndNoDrawThread() || context.path.IsPopulated()) return;
  auto *material = NodeMaterial::GetMaterial(graph);
@@ -26,6 +29,7 @@ String captureDocument;
 }
 // Counters include every observed call; only the first eight of each stage
 // enter Feedback. An idle redraw must not emit a JSONL line indefinitely.
+static Bool Reserve(Stage stage, UInt64& serial)
 {
  if (!Enabled()) return false;
  AcquireSRWLockExclusive(&lock);
@@ -35,6 +39,7 @@ String captureDocument;
  ReleaseSRWLockExclusive(&lock);
  return live && number <= 8;
 }
+static void Record(Stage stage, UInt64 instance, const String& detail, const FeedbackContext& context)
 {
  UInt64 serial = 0;
  if (!Reserve(stage, serial)) return;
@@ -43,6 +48,7 @@ String captureDocument;
  FeedbackDeferred(stage == Failure ? FeedbackLevel::Warning : FeedbackLevel::Info,
   String("viewport.v0.") + String(names[stage]), text, context);
 }
+static void Error(UInt64 instance, const char *where, const maxon::Error& error, const FeedbackContext& context)
 {
  if (Enabled()) Record(Failure, instance, String(where) + String(": ") + String(error.ToString()), context);
  // Addressed historical status also survives outside an explicitly enabled V0
@@ -50,6 +56,7 @@ String captureDocument;
  FeedbackDeferred(FeedbackLevel::Info, String("viewport.exchange.error.") + String(where),
   String(where) + String(": ") + String(error.ToString()) + String(" | viewport uses available fallback"), context);
 }
+static void Stop(const String& reason)
 {
  if (!GeIsMainThreadAndNoDrawThread() || !Enabled()) return;
  UInt64 snapshot[StageCount]{};
@@ -65,6 +72,7 @@ String captureDocument;
  FeedbackContext context; context.document = captureDocument;
  Feedback(FeedbackLevel::Info, "viewport.v0.summary"_s, text, context);
 }
+static void ParametersSnapshot(UInt64 instance, const maxon::DataDictionary& parameters, UInt stamp,
  const FeedbackContext& context)
 {
  iferr_scope_handler { Error(instance, "parameter diagnostic", err, context); return; };
@@ -86,6 +94,7 @@ String captureDocument;
  }
  FeedbackDeferred(FeedbackLevel::Info, "viewport.v0.exchange.parameters"_s, text, context);
 }
+static maxon::Result<void> Space(const maxon::Id& id, const FeedbackContext& context)
 {
  iferr_scope;
  namespace ns = maxon::nodes::NODESPACE;
@@ -107,6 +116,7 @@ String captureDocument;
  Feedback(FeedbackLevel::Info, String("viewport.v0.space.") + String(id.ToString()), text, context);
  return maxon::OK;
 }
+static maxon::Result<void> Material(BaseMaterial *material, BaseDocument *document)
 {
  iferr_scope;
  FeedbackContext context; context.document = document->GetDocumentName().GetString(); context.path = material->GetName();
@@ -190,10 +200,12 @@ public:
 // The main-thread timer keeps the active document folder for relative image paths.
 maxon::Spinlock previewDirectoryLock;
 Filename previewDirectory;
+static Filename PreviewDocumentDirectory()
 {
  previewDirectoryLock.Lock();const Filename directory=previewDirectory;previewDirectoryLock.Unlock();
  return directory;
 }
+static void RefreshPreviewDocumentDirectory()
 {
  if (!GeIsMainThreadAndNoDrawThread()) return;
  BaseDocument *document = GetActiveDocument();

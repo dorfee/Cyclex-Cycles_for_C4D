@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <string.h>
+#include "gpu_backend.h"
 
 // Fixed wire values shared by the SDK adapter and native worker. No STL/SDK
 // types, pointers or native struct dumps cross this interface.
@@ -65,6 +66,7 @@ inline bool Decode(const unsigned char* bytes, unsigned size, Update& result) {
   value.flags=Read32(bytes+kFlags);
   if (!value.revision || !value.base_revision || value.revision<=value.base_revision ||
       !value.width || !value.height || static_cast<unsigned long long>(value.width)*value.height>16777216 ||
+      !value.samples || value.samples>1048576 || value.device>cinecycles::backend::kMetal || (value.flags&~3u)) return false;
   for (unsigned i=0;i<12;++i) value.matrix[i]=ReadFloat(bytes+kMatrix+4*i);
   value.fov=ReadFloat(bytes+kFov); value.projection=Read32(bytes+kProjection);
   result=value; return true;

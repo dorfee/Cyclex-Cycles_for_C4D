@@ -569,6 +569,7 @@ Bool AddCyclexObject(BaseDocument* doc, AddKind kind, String& status)
 }
 // RegisterTagPlugin requires RGB24 plus a separate alpha channel (SDK 2026.3).
 // Resolve each path component explicitly and report decoder/path errors at startup.
+static Bool LoadTagIcon(BaseBitmap* target, const String& name)
 {
     if (!target) return false;
     const Filename file = GeGetPluginPath() + "res"_s + "icons"_s + (name + String(".png"));
@@ -607,6 +608,9 @@ public:
     }
 };
 
+// Entry points called from main.cpp (declared there); prototypes for -Wmissing-prototypes.
+Bool RegisterTags();
+Bool BuildMenus();
 Bool
 RegisterTags()
 {

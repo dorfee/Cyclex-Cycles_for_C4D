@@ -75,6 +75,7 @@
 #include "material_nodes.h"
 #include "xbitmap.h"
 #include "xslafilter.h"
+#include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
 #include "xslacolorizer.h"
 #include "lux_parameter_access.h"
 #include "ttexture.h"

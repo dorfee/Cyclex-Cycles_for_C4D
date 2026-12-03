@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Public Maxon ReflectionLayer + Layer Shader API. No shader evaluation/baking.
+static maxon::Result<Int> ExpressionNode(Plan& p,Expression&& e)
 {
  iferr_scope;
  if(p.expressions.GetCount()>=256) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Material expression limit exceeded."));
  const Int id=p.expressions.GetCount();p.expressions.Append(static_cast<Expression&&>(e)) iferr_return;return id;
 }
+static maxon::Result<Int> Constant(Plan& p,const Vector& value)
 { Expression e;e.kind=3;e.value=value;return ExpressionNode(p,static_cast<Expression&&>(e)); }
 // Use an existing ColorAdjust identity as a visible approximation marker.
 // The same neutral expression is used by IPR and editable B/C authoring.
+static maxon::Result<Int> PreservedBypass(Plan& p,Int input,const String& path)
 {
  iferr_scope;
  if(input<0)return -1;
  Expression e;e.kind=4;e.a=input;e.label=String("[Approx] ")+path;
  return ExpressionNode(p,static_cast<Expression&&>(e));
 }
+static maxon::Result<void> RetainBranch(Plan& p,Int input,const String& path)
 {
  iferr_scope;
  if(input<0)return maxon::OK;
@@ -24,6 +28,7 @@
  auto& entry=p.retainedBranches.Append() iferr_return;entry.expression=input;entry.path=label;
  return maxon::OK;
 }
+static maxon::Result<BaseShader*> ShaderLink(BaseList2D *owner,Int32 id,BaseDocument *doc)
 {
  iferr_scope;
  const auto v=NativeParameter(owner,id) iferr_return;
@@ -35,6 +40,7 @@
 }
 maxon::Result<Int> ClassicShader(Plan&,BaseShader*,const Field&,const String&,maxon::BaseArray<BaseShader*>&,UInt32);
 struct LayerSource { BaseShader *shader=nullptr;String path;Float blend=1;Int32 mode=BlendNormal,flags=0; };
+static maxon::Result<void> LayerSources(Plan& p,LayerShaderLayer *layer,const String& path,maxon::BaseArray<LayerSource>& sources,UInt32 depth)
 {
  iferr_scope;
  if(depth>32) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Layer Shader depth limit exceeded."));
@@ -212,6 +218,7 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
  }
  Issue(p,here+String(" ambiguous/no shader input; slot constant; available linked chains retained for editing."));return -1;
 }
+static maxon::Result<void> Slot(Plan& p,Field& field,Int32 parameter,const String& path)
 {
  iferr_scope;
  p.diagnosticParameter=parameter;p.diagnosticPath=path;field.path=path;field.layer=p.diagnosticLayer;field.parameter=parameter;
@@ -221,10 +228,12 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
  if(field.expression>=0) { p.nativeImageSlots.Append(parameter) iferr_return; }
  return maxon::OK;
 }
+static maxon::Result<Field*> AddField(Plan& p,const char *port,const maxon::Id& source,const Vector& value,Bool color=false)
 {
  iferr_scope;
  auto& f=p.fields.Append() iferr_return;f.port=port;f.source=source;f.value=value;f.color=color;f.data=!color;return &f;
 }
+static maxon::Result<void> DefaultFields(Plan& p)
 {
  iferr_scope;
  AddField(p,"base_color",ss::BASE_COLOR.GetId(),Vector(.8),true) iferr_return;
@@ -254,6 +263,7 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
  AddField(p,"subsurface_scale",ss::SUBSURFACE_SCALE.GetId(),Vector(.01)) iferr_return; // 1 cm in metres.
  return maxon::OK;
 }
+static maxon::Result<void> ColorSlot(Plan& p,Field& f,Int32 texture,Int32 color,Int32 brightness,Int32 mode,Int32 strength,const String& path)
 {
  iferr_scope;
  const auto tint=NativeColor(p.source,color) iferr_return;
@@ -270,6 +280,7 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
 }
 // Reflectance Layer Mask is distinct from Material Tag layering. Reuse the
 // neutral expression IR so automatic IPR and converter apply the same coverage.
+static maxon::Result<Int> FieldExpression(Plan& p,const Field& field)
 {
  iferr_scope;
  if(field.expression<0) return Constant(p,field.value);
@@ -277,6 +288,7 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
  Expression e;e.kind=4;e.a=field.expression;e.multiplier=field.multiplier;e.value=field.offset;
  return ExpressionNode(p,static_cast<Expression&&>(e));
 }
+static maxon::Result<void> ApplyReflectanceMask(Plan& p,Field& target,Int32 base,const String& label)
 {
  iferr_scope;
  Field mask;mask.port="Reflectance Layer Mask";mask.data=true;mask.value=Vector(1);
@@ -312,6 +324,7 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
  return maxon::OK;
 }
  #include "material_reader_inventory.inc"
+static maxon::Result<void> ReadClassic(Plan& p)
 {
  iferr_scope;
  DefaultFields(p) iferr_return;

@@ -4,6 +4,7 @@
 #include "plugin_ids.h"
 #include "preview_display.h"
 #include "../../shared/render_settings.h"
+#include "../../shared/gpu_backend.h"
 #include "../res/description/vpcyclex.h"
 #include "drendersettings.h"
 #include "save_here.h"
@@ -18,6 +19,7 @@ constexpr Int32 kRenderPvButton=3800,kAdvancedButton=3801,kUnsupportedText=3802,
 constexpr Int32 kInteractiveEdgeId=3810,kInteractiveSamplesId=3811,kInputResolutionId=3812,kIprCameraId=3813;
 // IPR "Final quality" preview: IPR uses every Final value, IPR-only fields stay stored.
 constexpr Int32 kIprUseFinalId=3814;
+constexpr Int32 kOptixUnavailableId=3815; // macOS: read-only "OptiX" row, NVIDIA-only denoiser
 // IPR-only live update policy per category (0 Live, 1 On Release, 2 Manual). Plugin-side only, never sent to the worker.
 constexpr Int32 kLiveGeometryId=3816,kLiveInstancesId=3817,kLiveMaterialsId=3818;
 inline Int32 SettingId(render::Field f,Bool ipr){if(f==render::Samples)return ipr?CC_PREVIEW_SAMPLES:CC_FINAL_SAMPLES;return (ipr?kIprBase:kFinalBase)+Int32(f);}

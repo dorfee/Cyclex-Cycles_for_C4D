@@ -33,6 +33,7 @@ struct Options {
    config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation;
  }
 };
+// OCIO configs offered by the Config source menu (paths, so documents stay plain data).
 // Cinema 4D / Redshift: the ACES config installed with Cinema (Redshift/res/core/Data/
 // OCIO/config.ocio; sRGB / ACES 1.0 SDR-video), referenced in place, never copied.
 // GeGetStartupPath is the install folder (checked on macOS 2027); the resource folder is
@@ -49,6 +50,8 @@ inline Filename CinemaConfig() {
  }
  return Filename();
 }
+// Bundled Blender config: Standard, AgX, Filmic, False Color, ACES ...
+inline Filename BlenderConfig() {return GeGetPluginPath()+"res"_s+"ocio"_s+"blender"_s+"config.ocio"_s;}
 // New Cyclex Render Settings (and settings that never chose a source) follow the document's
 // colour management, so the IPR shows what Cinema's own Save writes (same config/view/display).
 inline Options Defaults() {return Options();}

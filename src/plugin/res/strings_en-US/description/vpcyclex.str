@@ -6,6 +6,7 @@ STRINGTABLE vpcyclex
 	CC_DEVICE "Device";
 	CC_DEVICE_CPU "CPU";
 	CC_DEVICE_OPTIX "OptiX";
+	CC_DEVICE_METAL "Metal";
 	CC_TAB_SAVEHERE "Save Here";
 	CC_TAB_AOV "AOV";
 	CC_FINAL_SAMPLES "Final samples";

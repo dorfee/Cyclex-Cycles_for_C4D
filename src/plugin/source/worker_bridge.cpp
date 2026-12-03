@@ -16,6 +16,7 @@
 #include "team_render.h"
 #include "maxon/thread.h"
 #include "maxon/job.h"
+#include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
 namespace cinecycles {
 using namespace cinema;
 namespace {
@@ -44,6 +45,15 @@ void Progress(void* p,unsigned samples,unsigned total){auto& o=*static_cast<Outp
 }
 void WorkerError(void* p,unsigned code,const char* text,unsigned size){auto& o=*static_cast<Output*>(p);if(code==9||o.failed)return;o.failed=true;
  o.error=Utf8Text(text,size);FeedbackDeferred(FeedbackLevel::Error,"worker.error"_s,o.error,o.context);}
+String PathText(const client::PathChar* path){
+#if defined(_WIN32)
+ return String(reinterpret_cast<const maxon::Utf16Char*>(path));
+#else
+ String text;text.SetCString(path?path:"",-1,STRINGENCODING::UTF8);return text;
+#endif
+}
+void Identity(void* p,const client::PathChar* executable,const char* text,unsigned size,unsigned caps){auto& o=*static_cast<Output*>(p);
+ FeedbackDeferred(FeedbackLevel::Info,"worker.identity"_s,Utf8Text(text,size)+String(" executable=")+PathText(executable)+String(" capabilities=")+String::UIntToString(caps),o.context);}
 void Diagnostic(void* p,const unsigned char* bytes,unsigned size){auto& o=*static_cast<Output*>(p);char name[1024]{};o.context.document.GetCString(name,sizeof(name),STRINGENCODING::UTF8);FeedbackWorkerDiagnostic(bytes,size,name);}
 // Staged final scene: next kPartial part after Options::payload (scenes above the 1 GiB single-buffer limit).
 bool FinalChunk(void* context,const unsigned char** data,unsigned* size){return NextFinalSceneChunk(static_cast<Output*>(context)->capture,data,size);}
@@ -202,6 +212,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   String("Timed out after 120 seconds waiting for main-thread IPR shutdown; no final worker was started.")+
   (lastWaitError.IsPopulated()?String(" Last SDK error: ")+lastWaitError:String()));
  if(waitReported)FeedbackDeferred(FeedbackLevel::Info,"render.main_thread_wait"_s,"Main-thread IPR shutdown request completed; continuing final render preparation."_s,output.context);
+ Bool captured=false,pending=true,colorLogged=false;String lastPending;
  while(pending&&!Cancelled(&output)&&GetTickCount64()<deadline){
  const auto result=maxon::ExecuteOnMainThread([&]()->maxon::Result<Bool>{
   iferr_scope;
@@ -216,7 +227,11 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   }
   if(!output.ocio&&lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){output.ocio=OcioConverter::Init(vps->doc) iferr_return;}
   else {const InitRenderStruct init(vps->doc);output.basicNonlinear=!init.linear_workflow;}
+  if(!colorLogged){colorLogged=true; // which colour path writes the Picture Viewer buffer (see WriteFrame)
+   const Bool ocioDoc=lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO;
+   FeedbackDeferred(FeedbackLevel::Info,"render.color_path"_s,String("document=")+String(ocioDoc?"OCIO":"Basic")+String(" path=")+
     String(output.viewSnapshot?"Cyclex linear corrections; view/display supplied as PV profiles":output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform")+
+    String(" | PV profiles: rendering=linear default, view/display=Cyclex Look"),output.context);}
   return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending,&output.extraLayout.spec,!IsTeamSingleFrame(vps));
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
  // Preparation errors (Save Here / AOV settings, colour setup) carry their own text: show it, not a generic timeout.
@@ -290,7 +305,13 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
   String("Combined associated RGB + separate Float32 alpha; RGB depth=")+String::IntToString(output.buffer->GetBt())+
   String(". Straight Alpha/output encoding are handled by Cinema Save."),output.context);
  FeedbackDeferred(FeedbackLevel::Info,"plugin.identity"_s,String("plugin=" CINECYCLES_BUILD_ID " cycles=" CINECYCLES_CYCLES_SHA " protocol=1 MaterialDesc=6 RenderSettings=1"),output.context);
+ client::PathChar directory[16000]{},executable[16384]{};
+ Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
+#if defined(_WIN32)
  workerFound=workerFound&&swprintf_s(executable,L"%s\\cyclex_worker.exe",directory)>=0;
+#else
+ workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
+#endif
  if(!workerFound){Fail(output,"render.worker"_s,"Cyclex worker not found: the plugin folder must contain worker/. Reinstall the complete Cyclex folder."_s);return RENDERRESULT::FAILED;}
  Bytes payload;
  if(!Prepare(output,node,payload))return (Cancelled(&output)||maxon::JobInterface::IsCurrentJobCancelled())?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
@@ -323,6 +344,16 @@ bool BallApplied(void*,unsigned long long epoch,unsigned long long scene,unsigne
 void BallDiagnostic(void*,const unsigned char* bytes,unsigned size){FeedbackWorkerDiagnostic(bytes,size,"Cyclex material preview");}
 maxon::Spinlock g_ballLock;
 }
+// res/preview/Shaderball.c4d keeps the render device it was saved with (OptiX on
+// Windows). On macOS that device does not exist, so the preview uses Metal; Windows
+// keeps the document's value unchanged.
+static void BallDevice(Bytes& bytes){
+#if defined(__APPLE__)
+ if(bytes.GetCount()>=24 && delta::R32(bytes.GetFirst()+20)==backend::kOptix)delta::W32(bytes.GetFirst()+20,backend::kMetal);
+#else
+ (void)bytes;
+#endif
+}
 Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*cancelled)(void*),void* owner,maxon::BaseArray<Float32>& rgba,String& error,Int32 maxSamples){
  iferr_scope_handler{error=String(err.ToString());return false;};
  // Main thread: the material clone and scene are owned here and freed there too.
@@ -338,7 +369,13 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
  while(!g_ballLock.AttemptLock()){if(cancelled&&cancelled(owner))return false;GeSleep(20);}
  finally {g_ballLock.Unlock();};
  if(cancelled&&cancelled(owner))return false;
+ client::PathChar directory[16000]{},executable[16384]{};
+ Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
+#if defined(_WIN32)
  workerFound=workerFound&&swprintf_s(executable,L"%s\\cyclex_worker.exe",directory)>=0;
+#else
+ workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
+#endif
  if(!workerFound){error="Cyclex worker not found in the plugin folder (worker/)."_s;return false;}
  render::Settings settings;render::Job job;job.route=render::PictureViewer;
  job.fullWidth=job.width=unsigned(width);job.fullHeight=job.height=unsigned(height);
@@ -379,6 +416,7 @@ Bool RenderMaterialBall(BaseMaterial* material,Int32 width,Int32 height,Bool (*c
   if(!ok){if(error.IsEmpty())error="Material preview capture failed."_s;return false;}
   if(pending)GeSleep(20);
  }
+ BallDevice(payload);
  BallOutput output;output.cancelled=cancelled;output.owner=owner;output.rgba=&rgba;
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
  // Same frame layout as the Final route (progressive): the last published frame is the result.
@@ -636,6 +674,7 @@ Bool CaptureBall(BallSession& s,MaterialBallTask& task)
  }
  s.captureMs+=GeGetMilliSeconds()-started;
  if(capture.GetCount()<64) return false;
+ BallDevice(capture);
  ++s.serial;
  if(s.loaded)
  {

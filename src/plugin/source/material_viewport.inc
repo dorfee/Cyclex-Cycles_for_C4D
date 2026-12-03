@@ -18,9 +18,14 @@ const maxon::Id kOperation("operation"), kFactor("factor");
 const maxon::Id kPresentedFallback("presentedfallback"), kScalar("scalar");
 const maxon::Id kNodePreview("org.cinecycles.nodepreview"), kNodePreviewChannel("org.cinecycles.nodepreview.color");
 
+static Sample Pixel(const Vector& v, Float a=1)
 {
 	return Sample(Float32(v.x), Float32(v.y), Float32(v.z), Float32(a));
 }
+static Vector SampleRgb(const Sample& s) { return Vector(s.x,s.y,s.z); }
+static Float Grey(const Sample& s) { return .2126*s.x+.7152*s.y+.0722*s.z; }
+static Float Unit(Float v) { return Max(0.0,Min(1.0,v)); }
+static Sample Blend(const Sample& a,const Sample& b,Float t)
 {
 	return Sample(Float32(a.x+(b.x-a.x)*t),Float32(a.y+(b.y-a.y)*t),
 		Float32(a.z+(b.z-a.z)*t),Float32(a.w+(b.w-a.w)*t));
@@ -158,17 +163,21 @@ static Float MapRange(Float value,Float fromMin,Float fromMax,Float toMin,Float 
 	if(clamp && type<=1)result=toMin>toMax?ClampRange(result,toMax,toMin):ClampRange(result,toMin,toMax);
 	return result;
 }
+static Bool Enabled()
 {
 	Char value[8]{};
 	return GetEnvironmentVariableA("CYCLEX_VIEWPORT_TEXTURES",value,8)==0 || value[0]!='0';
 }
+static void Hash(UInt64& h,const void *bytes,Int count)
 {
 	const UChar *p=static_cast<const UChar *>(bytes);
 	for(Int i=0;i<count;++i) h=(h^p[i])*1099511628211ull;
 }
+static void HashVector(UInt64& h,const Vector& v)
 {
 	const Float values[]={v.x,v.y,v.z};Hash(h,values,sizeof(values));
 }
+static maxon::Result<maxon::DataDictionary> Snapshot(GraphCapture& capture,UInt32 root,
 	UInt32 socket,UInt32 output,const Vector& fallback,UInt64& hash,Bool planePreview=false)
 {
 	iferr_scope;
@@ -250,12 +259,14 @@ static Float MapRange(Float value,Float fromMin,Float fromMax,Float toMin,Float 
 	program.Set(kDynamic,capture.nodes.GetCount()>1 || socket==0) iferr_return;
 	return program;
 }
+static maxon::Result<maxon::DataDictionary> ConstantProgram(const Vector& fallback,UInt64& hash)
 {
 	iferr_scope;
 	maxon::DataDictionary constant;
 	constant.Set(kFallback,maxon::Vector(fallback)) iferr_return;
 	constant.Set(kDynamic,false) iferr_return;HashVector(hash,fallback);return constant;
 }
+static maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode& surface,
 	const char *port,UInt32 socket,const Vector& fallback,UInt64& hash,Bool enabled,BaseDocument *document,Bool& sequence)
 {
 	iferr_scope_handler
@@ -334,13 +345,16 @@ maxon::Result<void> ScalarChannel(maxon::DataDictionary& parameters,ViewportBake
 }
 
 MAXON_METHOD maxon::Result<void> MaterialViewport::Initialize(const maxon::Id& intent,
+	const maxon::Id& nodeType,const maxon::nodes::NodesGraphModelRef& graph,
 	const maxon::NodePath& end,const maxon::NodePath& solo)
 {
+	_type=nodeType;_intent=intent;_graph=graph;_end=end;_solo=solo;
 	_diagnosticId=viewportdiag43::NewId();_diagnosticContext=FeedbackContext();
 	// Owner access is restricted to the safe main context; never infer it from
 	// whichever document is active while a job or Draw callback is running.
 	viewportdiag43::Owner(graph,_diagnosticContext);
 	if(viewportdiag43::Enabled()) viewportdiag43::Record(viewportdiag43::ExchangeInit,_diagnosticId,
+		String("intent=")+String(intent.ToString())+String(" type=")+String(nodeType.ToString())+String(" end=")+String(end.ToString())+String(" solo=")+String(solo.ToString()),_diagnosticContext);
 	return maxon::OK;
 }
 MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialParameters()
@@ -395,16 +409,23 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
 	{
 		// Solo is explicitly unlit. Only known portable outputs are evaluated;
 		// a closure mixture is not advertised as an exact viewport BRDF.
+		const UInt32 surfaceType=GraphCapture::NodeType(surfaceAsset);
 		// New BSDF nodes (Glass/Metallic/Toon/Translucent/Principled Extended) have a
 		// closure output: neither the end path nor Solo can bake them; say so in both.
+		const Bool newClosure=delta::material::IsNewNode(surfaceType) &&
+			delta::material::OutputType(surfaceType,0)==delta::material::Closure;
 		if(_solo.IsEmpty() || newClosure) {
             if(newClosure)
                 FeedbackDeferred(FeedbackLevel::Info,"viewport.closure.approximation"_s,
                     "This BSDF is evaluated by Cycles IPR/Final. Native viewport uses the default material; exact closure exchange is not connected."_s,_diagnosticContext);
             return defaults(_solo.IsEmpty()?"end source is not a Cyclex or Cycles (Blender names) surface":"solo BSDF has no portable viewport output");
         }
+		const char *output=surfaceType==v::Wire::ImageTexture||surfaceType==v::Wire::ParticleColor?"color":
+			surfaceType==v::Wire::ParticleAlpha?"alpha":surfaceType==v::Wire::MaskMultiply?"value":
+			surfaceType==v::Wire::NormalMap||surfaceType==v::Wire::Bump?"normal":"color";
 		maxon::DataDictionary program;
 		program.Set(v::kFallback,maxon::Vector(.8)) iferr_return;program.Set(v::kDynamic,false) iferr_return;
+		if(enabled && surfaceType && surfaceType!=v::Wire::MixClosure && surfaceType!=v::Wire::Transparent)
 		{
 			if(_end.IsPopulated())
 			{
@@ -670,6 +691,7 @@ maxon::Result<void> ViewportTextureProvider::Decode(ViewportDecodedImage& image,
 	const Int width=texture.GetWidth(),height=texture.GetHeight();
 	if(width<1 || height<1 || width>65536 || height>65536) return maxon::OK;
 	const Float reduction=Min(1.0,1024.0/Float(Max(width,height)));
+	image.size=maxon::IntVector2d(Max(Int(1),Int(Float(width)*reduction)),Max(Int(1),Int(Float(height)*reduction)));
 	const auto format=maxon::PixelFormats::RGBA::F32();
 	const auto original=texture.Get(maxon::IMAGEPROPERTIES::IMAGE::COLORPROFILE,texture.GetPixelFormat().GetDefaultColorProfile());
 	const Bool color=image.colorspace==0 || image.colorspace==1;
@@ -682,10 +704,12 @@ maxon::Result<void> ViewportTextureProvider::Decode(ViewportDecodedImage& image,
 	for(Int y=0;y<image.size.y;++y)
 	{
 		if(parent.IsCancelled()) return maxon::OK;
+		const Int sourceY=Min(height-1,Int((Float(y)+.5)*Float(height)/Float(image.size.y)));
 		maxon::ImageMutableBuffer target(reinterpret_cast<maxon::Pix *>(row.GetFirst()),format.GetBitsPerPixel(),format.GetChannelOffsets(),format);
 		reader.GetPixel(maxon::ImagePos(0,sourceY,width),target,maxon::GETPIXELFLAGS::NONE) iferr_return;
 		for(Int x=0;x<image.size.x;++x)
 		{
+			const Int sx=Min(width-1,Int((Float(x)+.5)*Float(width)/Float(image.size.x)))*4;
 			Float32 r=row[sx],g=row[sx+1],b=row[sx+2];
 			if(image.colorspace==4)
 			{
@@ -719,9 +743,11 @@ maxon::Result<void> ViewportTextureProvider::Prepare(const maxon::JobRef& parent
 	if(_resize==Int(maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::OFF)) size=maxon::IntVector2d(width,height);
 	else if(_resize==Int(maxon::nodes::PREVIEWIMAGEREQUEST::TextureResize::DONT_ENLARGE)) size=maxon::IntVector2d(Min(size.x,width),Min(size.y,height));
 	// Source cache <= 8 * 1024^2 RGBA floats; pending output <= 128 MiB.
+	const Float outputBytes=Float(size.x)*Float(size.y)*16*Float(Max(Int(1),_programs.GetCount()));
 	if(outputBytes>128.0*1024*1024)
 	{
 		const Float scale=Sqrt((128.0*1024*1024)/outputBytes);
+		size=maxon::IntVector2d(Max(Int(1),Int(Float(size.x)*scale)),Max(Int(1),Int(Float(size.y)*scale)));
 	}
 	maxon::BaseArray<maxon::IntVector2d> reversed;
 	reversed.Append(size) iferr_return;
@@ -791,6 +817,7 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
         if(!(factor>=0))factor=0;else if(factor>1)factor=1;
         const Float value=factor*(m::kRampSamples-1);
         const Int a=ClampValue(Int(Floor(value)),Int(0),Int(m::kRampSamples-1)),b=Min(Int(m::kRampSamples-1),a+1);
+        const auto sample=n.values[3].x!=0?q::Blend(n.ramp[a],n.ramp[b],value-Float(a)):n.ramp[a];
         return output==1?q::Pixel(Vector(sample.w)):sample;
     }
 	if(n.type==m::GradientTexture)
@@ -928,6 +955,7 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 			const Float tile=Floor(a),fraction=a-tile;
 			return n.extension==3 && (Int64(tile)&1)?1-fraction:fraction;
 		};
+		x=wrap(x)*Float(image.size.x)-.5;y=wrap(y)*Float(image.size.y)-.5;
 		auto texel=[&](Int a,Int b)->q::Sample
 		{
 			if(n.extension==2 && (a<0 || b<0 || a>=image.size.x || b>=image.size.y)) return q::Sample(0,0,0,0);
@@ -945,6 +973,7 @@ maxon::nodes::SampleFloat32 ViewportTextureProvider::EvaluateNode(const Viewport
 		else
 		{
 			const Int a=Int(Floor(x)),b=Int(Floor(y));
+			sample=q::Blend(q::Blend(texel(a,b),texel(a+1,b),x-Float(a)),q::Blend(texel(a,b+1),texel(a+1,b+1),x-Float(a)),y-Float(b));
 		}
 		// The Image API supplies its decoded alpha. Explicit premultiplied mode
 		// is unassociated here; auto follows SDK decoding, packed/ignore stay raw.
@@ -1091,6 +1120,7 @@ void ViewportTextureProvider::ComputeRow(const ViewportChannelProgram& program,V
 {
 			for(Int x=0;x<size.x;++x)
 			{
+				const Float u=(Float(x)+.5)/Float(size.x),v=(Float(y)+.5)/Float(size.y);
 				++cache.generation;
 				auto sample=viewport39::Pixel(program.presentedFallback);
 				if(program.ready)
