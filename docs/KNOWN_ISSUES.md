@@ -1,121 +1,121 @@
-# Известные проблемы и ограничения
+# Known issues and limitations
 
-Источник: исходный репозиторий Cinecycles, коммит ca96e6b. Записи собраны из его файлов stability, materials-viewport, STATE и AGENTS; в этом репозитории ничего не перепроверено, сборок и тестов здесь не было.
-Наблюдения пользователя отделены от запусков агента. Статусы: «открыто», «причина найдена», «исправление в исходниках, не собрано», «исправление установлено, не принято». Наличие кода не означает приёмку.
+Source: the original Cinecycles repository, commit ca96e6b. Entries were collected from its stability, materials-viewport, STATE and AGENTS files; nothing was re-verified in this repository, and no builds or tests were run here.
+User observations are kept separate from agent runs. Statuses: "open", "cause found", "fixed in source, not built", "fix installed, not accepted". Existence of code does not mean acceptance.
 
-## Стабильность
+## Stability
 
-- **S1, CUDA illegal address (P0).** Ошибка на copy_from_device после integrator_shade_surface / prefix_sum (трасса пользователя, 2026-10-31). Статус: открыто, причина не найдена; соседство с изменением размера Area не доказывает причину. Auto-restart и скрытый backend fallback не вводить.
-- **S2, Stop / Session::wait hang (P0).** После User Stop → cancel поток не вернулся из session_wait (наблюдение пользователя, 2026-10-31). Связь с TDR и драйвером nvlddmkm не доказана, стек worker не сохранён. Статус: открыто. Cached partial dump при cancel stall >1 с есть в исходниках; его полнота и выход при hang не приняты.
-- **S3, Asset Browser execute-null crash (P0).** c0000005 в tool_system / c4d_assetbrowser (дамп пользователя, 2026-10-31). Cinecycles нет в исходном fault stack, ранняя порча состояния интеграцией не исключена. Статус: открыто; точное действие и asset не выяснены.
-- **S4, RenderView: вылет по шестерёнке и после restart (P0).** Наблюдение пользователя, 2026-11-02: crash при нажатии Settings и «не запускается IPR» после restart. Native report: c0000005 в Cinema4D.exe+0x33DC3, прямых кадров Cyclex нет. Повтор 2026-11-02 22:01 на той же сборке с тем же fault site. Статус: причина не установлена; замена кнопок и разделение UI повтор не устранили. Новая Test-панель, по ручному сообщению пользователя, работает, но это не приёмка S4.
-- **Project Color Management: ACCESS_VIOLATION (наблюдение пользователя, 2026-11-19).** Вероятная причина (не доказана): SetObject из MSG_DESCRIPTION_COMMAND. Статус: исправление в исходниках (кнопка ставит в очередь только SetMode), проверка не отмечена.
-- **Final висит на Preparing ~120 с при пустом генераторе (наблюдение пользователя, 2026-11-26).** Причина найдена: offline-генератор без кэша держал waitingCache, render-копия не пересчитывалась. Статус: исправление собрано, не установлено.
-- **Final: остановка на render.main_thread (наблюдение пользователя, 2026-11-16, LAMP_3line).** Статус: исправление собрано, не установлено; приёмка — R1.
-- **Отсутствующий asset останавливал IPR (журнал CyclexV5, без даты в источнике).** Image asset not found, затем «No asset found for Url» останавливал IPR; повторный Start отказывал на initial capture. Статус: исправление в исходниках (любой отказ ресурса, кроме OutOfMemory, — предупреждение и константа), не собрано; класс ошибки Maxon не установлен.
-- **Cloner Instance 20 000 × 39 тыс. треугольников: захват 613 с и «Initial state publication did not finish».** Причина не установлена (предположительно память: одинаковые меши не объединяются). Статус: открыто.
-- **Feedback повторяет camera до 3030 и reflective-layer (D1).** Причина аварии не установлена; размер JSONL не доказывает потерю. Статус: открыто; host/performance-приёмка D1 не выполнена.
-- **Старые crash r7 / cache / material (2026-10-25).** Новой сборкой не объявлены устранёнными. Статус: не подтверждено.
-- **Закрытие PV и Cinema, два Final, Final после IPR, документы/Undo, teardown/VRAM, сетевые отказы.** Не приняты; до объявления стабильного релиза требуют приёмки. Статус: открыто.
-- **Сцена больше лимита snapshot (наблюдение пользователя, 2026-11-04).** Документ 1,87 млн полигонов давал «Delta transport state is invalid» при лимите 256 МБ. Лимит поднят до 1 ГиБ, поэтапная отправка в исходниках; компактный shading record — отдельная задача. Статус: исправление в исходниках, не собрано.
+- **S1, CUDA illegal address (P0).** Error at copy_from_device after integrator_shade_surface / prefix_sum (user trace, 2026-10-31). Status: open, cause not found; proximity to the Area size change does not prove the cause. Do not introduce auto-restart or a hidden backend fallback.
+- **S2, Stop / Session::wait hang (P0).** After User Stop → the cancel thread did not return from session_wait (user observation, 2026-10-31). Link to TDR and the nvlddmkm driver is not proven; the worker stack was not saved. Status: open. A cached partial dump on cancel stall >1 s exists in the source; its completeness and the exit on hang are not accepted.
+- **S3, Asset Browser execute-null crash (P0).** c0000005 in tool_system / c4d_assetbrowser (user dump, 2026-10-31). Cinecycles is not in the original fault stack; early state corruption by the integration is not ruled out. Status: open; the exact action and asset are not identified.
+- **S4, RenderView: crash on the gear button and after restart (P0).** User observation, 2026-11-02: crash when pressing Settings and "IPR does not start" after restart. Native report: c0000005 at Cinema4D.exe+0x33DC3; no direct Cyclex frames. Repeated 2026-11-02 22:01 on the same build with the same fault site. Status: cause not established; replacing the buttons and splitting the UI did not remove the repro. The new Test panel works according to the user's manual report, but this is not acceptance of S4.
+- **Project Color Management: ACCESS_VIOLATION (user observation, 2026-11-19).** Probable cause (not proven): SetObject from MSG_DESCRIPTION_COMMAND. Status: fixed in source (the button now queues only SetMode); verification not marked.
+- **Final stays on Preparing for ~120 s with an empty generator (user observation, 2026-11-26).** Cause found: the offline generator without a cache held waitingCache, and the render copy was not recomputed. Status: fixed, built, not installed.
+- **Final: stop at render.main_thread (user observation, 2026-11-16, LAMP_3line).** Status: fixed, built, not installed; acceptance — R1.
+- **Missing asset stopped IPR (CyclexV5 log, undated in source).** "Image asset not found", then "No asset found for Url" stopped IPR; a repeated Start refused at the initial capture. Status: fixed in source (any resource failure other than OutOfMemory is now a warning and a constant), not built; the Maxon error class is not established.
+- **Cloner Instance 20 000 × 39k triangles: capture 613 s and "Initial state publication did not finish".** Cause not established (presumably memory: identical meshes are not merged). Status: open.
+- **Feedback repeats camera up to 3030 and reflective-layer (D1).** Cause of the crash not established; JSONL size does not prove data loss. Status: open; host/performance acceptance of D1 not done.
+- **Old r7 / cache / material crashes (2026-10-25).** Not declared fixed by the new build. Status: not confirmed.
+- **Closing PV and Cinema, two Final runs, Final after IPR, documents/Undo, teardown/VRAM, network failures.** Not accepted; they require acceptance before a stable release is declared. Status: open.
+- **Scene larger than the snapshot limit (user observation, 2026-11-04).** A 1.87 M-polygon document gave "Delta transport state is invalid" with a 256 MB limit. The limit was raised to 1 GiB, staged sending is in the source; a compact shading record is a separate task. Status: fixed in source, not built.
 
-## IPR и вьюпорт
+## IPR and viewport
 
-- **Камера подтормаживает, особенно Alt+ПКМ (наблюдение пользователя, 2026-12-01).** Старт движения после паузы >300 мс: p50 около 150 мс. Статус: исправление в исходниках (полное качество через 1,5 с при зажатой мыши, DropFullFrames и др.), не собрано. Политики On Release / Manual пока не действуют в PollMotion.
-- **Регион IPR: зеркальная рамка и «Invalid output tile bounds» (наблюдение пользователя, worker 2026-12-01).** Причина найдена: из позиции региона вычитался Tile::offset. Статус: исправление в исходниках, не собрано; та же строка обслуживает Team Render single frame.
-- **Денойз после повторного включения остаётся шумным (наблюдение пользователя, 2026-11-16).** Причина найдена: при Denoise OFF Combined понижался до NOISY и сохранялся. Статус: исправление в исходниках, не собрано; приёмка — I8.
-- **Цвет вьюпорта: 8-битная текстура срезает белый около 208 (VP1, 2026-12-01).** Float-текстура дала агентский замер сетки; нижняя строка рамки 222 вместо 255, причина не установлена. Статус: открыто, кадр IPR не проверен.
-- **Вьюпорт: Triplanar давал белый объект.** Причина найдена: Snapshot отвергает MappingTyped / VectorTransform. Статус: исправление в исходниках, не собрано.
-- **Событие SpecialEvent при модальном перетаскивании не проверено.** Статус: риск, открыто.
-- **Изменение клонов без роста dirty-счётчиков видно только на аудите, до 15 с.** Статус: известное ограничение, открыто.
-- **Esc при чтении сцены: отмена сработала через 8,8 с (сборка 192654-003).** Отказ по памяти, очистка строки состояния и Esc в другом приложении не подтверждены. Статус: частично подтверждено.
+- **Camera stutters, especially Alt+RMB (user observation, 2026-12-01).** Start of motion after a pause >300 ms: p50 about 150 ms. Status: fixed in source (full quality after 1.5 s with the mouse held, DropFullFrames and others), not built. The On Release / Manual policies do not yet act in PollMotion.
+- **IPR region: mirrored frame and "Invalid output tile bounds" (user observation, worker 2026-12-01).** Cause found: Tile::offset was subtracted from the region position. Status: fixed in source, not built; the same line serves Team Render single frame.
+- **Denoise stays noisy after re-enabling (user observation, 2026-11-16).** Cause found: with Denoise OFF, Combined was downgraded to NOISY and saved. Status: fixed in source, not built; acceptance — I8.
+- **Viewport color: 8-bit texture clips white near 208 (VP1, 2026-12-01).** A float texture gave an agent measurement of the grid; the bottom border row reads 222 instead of 255; cause not established. Status: open, IPR frame not checked.
+- **Viewport: Triplanar gave a white object.** Cause found: Snapshot rejects MappingTyped / VectorTransform. Status: fixed in source, not built.
+- **SpecialEvent during modal dragging not verified.** Status: risk, open.
+- **Clone changes without growth of dirty counters are visible only on audit, up to 15 s.** Status: known limitation, open.
+- **Esc during scene read: cancel took effect after 8.8 s (build 192654-003).** Memory-related failure, clearing the status line, and Esc in another application are not confirmed. Status: partly confirmed.
 
-## Материалы и текстуры
+## Materials and textures
 
-- **M9, чёрный Base Color после отсоединения Gradient Texture (наблюдение пользователя, 2026-11-08).** Причина найдена: смена shader в used_shaders не инвалидировала device shader ID (worker, delta_scene.h). Статус: исправление в исходниках, не собрано; участие в симптоме не подтверждено. TODO: M9.
-- **M1, Cyclex-материалы сначала белые без текстур (наблюдение пользователя, без даты в источнике).** Найден путь TakeOutput, объявлявший final раньше Compute; в описанном случае не доказан. Статус: исправление в исходниках, не собрано; первая загрузка текстур не принята. TODO: M1.
-- **M2, часть IPR светлее (наблюдение пользователя, без даты в источнике).** RS-вьюпорт верный; IPR с RS и с converted материалами светлее, Hydrangea выглядит нормально. Причина не установлена; исправления передачи RS space и Linear profile в исходниках, не собраны. TODO: M2.
-- **M3, Corn Plant magenta (наблюдение пользователя, 2026-10-31).** Binding с MissingUv, selected_uv_ordinal = -1; место потери UV из source / cache не локализовано. Статус: открыто; диагностика UV provenance в исходниках, не собрана. TODO: M3.
-- **Ramp без подключённых входов — магента (наблюдение пользователя, 2026-11-27).** Статической причины не найдено; переключатель упрощён. Статус: исправление в исходниках, не собрано; если останется, нужна строка причины из консоли Cinema.
-- **Sponge на подразбиваемом меше с UV — магента MissingUv (наблюдение пользователя, 2026-11-26).** Причина найдена: UV в subd_attributes не учитывался. Статус: исправление в исходниках, не собрано. ID: G3b.
-- **Aixterior Rock после RS-конвертации: «Material exceeds 255 translated nodes».** Причина найдена: 5 Triplanar по ~55 нод. Статус: исправление в исходниках (переиспользование проекции), не собрано.
-- **Aixterior Rock в шейдерболе чёрный: «Stale or unknown material socket delta».** Причина найдена: остаточное поле Emission нейтрального дескриптора. Статус: исправление в исходниках, не собрано.
-- **Шарик материала с относительными image-путями — магента (наблюдение пользователя, 2026-11-19).** Статус: исправление в исходниках (папка документа владельца), не собрано.
-- **Fresnel / Layer Weight / Glass: жёсткие границы (наблюдение пользователя, 2026-11-27).** Причина найдена: порядок вершин (a,c,b) давал обратные грани. Статус: исправление в исходниках, не собрано; нужна проверка мягких границ, Backfacing = 0 снаружи и Displacement.
-- **Attribute / Color Attribute с пустым именем.** Attribute берёт первый Vertex Color (исходники). Статическая причина отказа Color Attribute не найдена. Статус: Attribute — исправление в исходниках; Color Attribute — открыто.
-- **Превью части нод в Node Editor; Dicing Rate «вроде не работает» (наблюдение пользователя, 2026-11-27).** Список превью расширен в исходниках. Статус: частично; Dicing Rate — открыто.
-- **Office / Funny Face: проекции.** Визуальная приёмка axis / offset / tiling и projected Normal / Bump не закрыта; назначение по index или имени не выводится. Статус: открыто. TODO: M4.
-- **Проекции тега Spatial и Camera Mapping: магента.** Frontal, шов вокруг оси и рендер не сверены численно. Статус: открыто. Ссылка: HV7.
-- **Phong / Normal Tag, nonuniform и negative scale, hard edges, UV seam shading.** Исправления есть, нужна общая parity/Undo-приёмка. Статус: открыто. TODO: M4.
-- **Missing asset PSD (LENS_IMG).** Вместо отказа capture — constant fallback с предупреждением; resource-ready не означает найденный asset. Статус: поведение (исходники).
-- **Приближения нод.** Sprite, RaySwitch, сложные procedural, Color Layer и nested classic conversions могут быть приближениями; полная C4D Layers композиция не сделана. Статус: ограничение, не полная поддержка.
-- **Цветовые профили.** ACES2065-1 и прочие неподдержанные профили конвертер переводит в Auto с предупреждением; неизвестный explicit profile — приближение. Статус: ограничение.
-- **Viewport приближает ноды.** Glass, Metallic, Toon, Translucent и Noise/Voronoi на CPU не равны Cycles. Статус: приближение.
-- **Triplanar 1:1 с RS не проверен.** RS в C4D 2027 не рендерит (лог: Maxon App 2024.1.1 < 2024.5). Статус: не проверено.
-- **Конвертер Standard Render не переносит:** displacement, UV Context, coat / sheen / SSS, Color Adjust, экспозицию и bokeh камеры, значения Light / Camera tags; яркость ламп приближена. Undo не возвращает внешние ссылки на заменённые камеры и лампы. Статус: ограничение, указывается в отчёте конвертера.
-- **Конвертер Standard, In place: старый node-материал после RemoveGraph не принимал каналы (наблюдение агента через MCP, рендер чёрный).** Исправление в исходниках: материалы заменяются новыми. Статус: исправление в исходниках, не собрано.
+- **M9, black Base Color after detaching Gradient Texture (user observation, 2026-11-08).** Cause found: changing the shader in used_shaders did not invalidate the device shader ID (worker, delta_scene.h). Status: fixed in source, not built; its role in the symptom is not confirmed. TODO: M9.
+- **M1, Cyclex materials initially white without textures (user observation, undated in source).** A TakeOutput path was found that declared final before Compute; in the described case it is not proven. Status: fixed in source, not built; first texture load not accepted. TODO: M1.
+- **M2, part of IPR is lighter (user observation, undated in source).** The RS viewport is correct; IPR with RS and with converted materials is lighter, Hydrangea looks normal. Cause not established; fixes for RS space transfer and the Linear profile are in source, not built. TODO: M2.
+- **M3, Corn Plant magenta (user observation, 2026-10-31).** Binding with MissingUv, selected_uv_ordinal = -1; where the UV is lost from source / cache is not localized. Status: open; UV provenance diagnostics are in source, not built. TODO: M3.
+- **Ramp with no connected inputs — magenta (user observation, 2026-11-27).** No static cause found; the switch was simplified. Status: fixed in source, not built; if it persists, the cause line from the Cinema console is needed.
+- **Sponge on a subdivided mesh with UV — magenta MissingUv (user observation, 2026-11-26).** Cause found: UV in subd_attributes was not considered. Status: fixed in source, not built. ID: G3b.
+- **Aixterior Rock after RS conversion: "Material exceeds 255 translated nodes".** Cause found: 5 Triplanar nodes of ~55 nodes each. Status: fixed in source (projection reuse), not built.
+- **Aixterior Rock black in the shaderball: "Stale or unknown material socket delta".** Cause found: a leftover Emission field of the neutral descriptor. Status: fixed in source, not built.
+- **Material ball with relative image paths — magenta (user observation, 2026-11-19).** Status: fixed in source (the owner document's folder), not built.
+- **Fresnel / Layer Weight / Glass: hard edges (user observation, 2026-11-27).** Cause found: vertex order (a,c,b) produced inverted faces. Status: fixed in source, not built; soft-edge check, Backfacing = 0 outside and Displacement are needed.
+- **Attribute / Color Attribute with an empty name.** Attribute takes the first Vertex Color (source). Static cause of the Color Attribute failure not found. Status: Attribute — fixed in source; Color Attribute — open.
+- **Preview of some nodes in Node Editor; Dicing Rate "seems not to work" (user observation, 2026-11-27).** The preview list was extended in source. Status: partial; Dicing Rate — open.
+- **Office / Funny Face: projections.** Visual acceptance of axis / offset / tiling and projected Normal / Bump is not closed; assignment by index or name is not inferred. Status: open. TODO: M4.
+- **Spatial and Camera Mapping tag projections: magenta.** Frontal, the seam around the axis, and the render are not checked numerically. Status: open. Reference: HV7.
+- **Phong / Normal Tag, nonuniform and negative scale, hard edges, UV seam shading.** Fixes exist; a combined parity/Undo acceptance is needed. Status: open. TODO: M4.
+- **Missing asset PSD (LENS_IMG).** Instead of a capture failure, a constant fallback with a warning is used; resource-ready does not mean the asset was found. Status: behavior (source).
+- **Node approximations.** Sprite, RaySwitch, complex procedurals, Color Layer and nested classic conversions may be approximations; the full C4D Layers composition is not implemented. Status: limitation, not full support.
+- **Color profiles.** ACES2065-1 and other unsupported profiles are converted by the converter to Auto with a warning; an unknown explicit profile is an approximation. Status: limitation.
+- **Viewport approximates nodes.** Glass, Metallic, Toon, Translucent and Noise/Voronoi on CPU do not equal Cycles. Status: approximation.
+- **Triplanar 1:1 with RS not verified.** RS does not render in C4D 2027 (log: Maxon App 2024.1.1 < 2024.5). Status: not verified.
+- **The Standard Render converter does not transfer:** displacement, UV Context, coat / sheen / SSS, Color Adjust, camera exposure and bokeh, Light / Camera tag values; lamp brightness is approximated. Undo does not restore external references to replaced cameras and lamps. Status: limitation, reported by the converter.
+- **Standard converter, In place: an old node material after RemoveGraph did not accept channels (agent observation via MCP, black render).** Fix in source: materials are replaced with new ones. Status: fixed in source, not built.
 
-## Свет, камеры, объёмы, Hair/частицы
+## Lights, cameras, volumes, Hair/particles
 
-- **Node space Cyclex: «initialization failed: illegalargument» (наблюдение пользователя, 2026-11-02).** Причина не установлена; исправления ресурсов tag description установлены, runtime-приёмка не выполнена. Статус: исправление установлено, не принято; нужна проверка групп всех трёх тегов и CYCLE-значений.
-- **RS Area Spread, Portal, ray scale, Color Mode Temperature.** Чтение и флаги видимости добавлены в исходниках; калибровка Spread по картинке не проведена. Статус: исправление в исходниках, не собрано. TODO: L4.
-- **Include/Exclude, Light Linking, Tex1, Back Plate, Bi-Directional, меш-эмиттеры.** Не реализованы; для части выдаются предупреждения. Статус: не поддерживается. TODO: L5.
-- **RS Sun & Sky.** Orssky переводится в Cycles Sky Texture; связанный RS Sun остаётся Cycles Sun, диск неба выключен. Статус: приближение, исходники не собраны.
-- **Sun & Sky подтормаживает (наблюдение пользователя, 2026-11-27).** Статус: открыто.
-- **RS Dome HDRI: «EXR не подтягивается» (сообщение пользователя, 2026-11-03).** Журнал показал загрузку asset; студийная HDRI почти чёрная. Статус: не подтверждено; нужна проверка обычной HDRI.
-- **Единицы и проекции света частично приблизительны.** Статус: приближение; host/NET-приёмка открыта.
-- **Volume: velocity / motion blur не подключены.** Отложено по решению пользователя. Статус: не реализовано.
-- **Volume: объёмы внутри Cloner / Instance, NET / Team Render, macOS не подключены.** На macOS worker без OpenVDB — отказ «Worker lacks VolumeDesc=1». Статус: не реализовано.
-- **Volume Set с двумя гридами density: второй пропускается (предупреждение).** Статус: поведение, известно.
-- **Плотность объёмов переведена в см (масштаб объекта 0.01).** Существующие материалы объёмов станут плотнее примерно в 100 раз. Статус: изменение поведения в исходниках; приёмка не отмечена.
-- **Pyro Output: IPR с «On (Export)» съедал VRAM симуляции.** Исправлено переключением каналов в On для IPR; Final проверен агентом через MCP (кадр 41, 51). Статус: исправление установлено, IPR вживую не проверен; надёжный путь через VDB-кэш не проверен.
-- **Hair с Curves: падение при старте рендера (наблюдение пользователя, 2026-11-12).** Причина найдена: SplineObject::GetLineObject на nullptr для Ohair. Статус: исправление установлено; агентский Final без ошибок, IPR и галочка Curves не проверены.
-- **Fur-объект: падение «Curves: generator cache is not ready» (наблюдение пользователя, 2026-11-12).** Статус: Fur не рендерится полностью, даёт одно предупреждение; эмуляция Fur — TODO H3.
-- **Fur: Length Variation, Randomize, Comb, Density — приближения; рост на первом меше; Comb / Density шейдером, текстуры Hair Material, Feathers не сделаны.** Статус: приближение / не реализовано.
-- **Hair: потеря цвета при Hair Material на родителе (агентский MCP-замер, сборка 222756).** Причина найдена: наследование материала родителя. Статус: исправление в исходниках, не собрано.
-- **Hair: выключенный Hair рендерился (наблюдение пользователя, сборка 222756).** Последняя запись: исправление в исходниках, не собрано.
-- **Hair Material: Percent не равен случайному выбору Cinema; Selection требует Hair Selection tag; Clump и Shader-назначения пропускаются; thickness shader, variation, back color, lighting и specular не читаются.** Статус: приближение / не реализовано.
-- **Hair Cloning без Set Roots: клоны берут root UV (0,0).** Причина найдена; исправление в исходниках, не собрано. Display → Hair Polygons геометрии в кэше не создаёт.
-- **Hair и Curves: motion blur не реализован; лимиты 4 194 304 пряди, 16 777 216 ключей, 512 МиБ.** Статус: не реализовано. Ссылка: ROADMAP G3 / R8.
-- **Principled Hair в режиме Huang при Aspect Ratio не 1.** Может требовать vertex normal, которой у curves нет. Статус: риск, не проверено.
-- **Particles: цвет частиц, fisheye и эффекты Hair tag не работают (наблюдение пользователя, 2026-11-27).** Статус: открыто.
-- **Particles: Custom Objects и typed User Data не реализованы.** Статус: не реализовано.
-- **Cloner: Flat на вложенном Cloner — магента UnresolvedAxis (наблюдение пользователя, 2026-12-01).** Статус: открыто; поведение Flat на Cloner уточняется.
+- **Cyclex node space: "initialization failed: illegalargument" (user observation, 2026-11-02).** Cause not established; fixes to the tag description resources are installed, runtime acceptance not performed. Status: fix installed, not accepted; the groups of all three tags and the CYCLE values need checking.
+- **RS Area Spread, Portal, ray scale, Color Mode Temperature.** Reading and visibility flags were added in source; Spread calibration against a reference image has not been done. Status: fixed in source, not built. TODO: L4.
+- **Include/Exclude, Light Linking, Tex1, Back Plate, Bi-Directional, mesh emitters.** Not implemented; warnings are issued for some. Status: not supported. TODO: L5.
+- **RS Sun & Sky.** Orssky is converted to the Cycles Sky Texture; the linked RS Sun remains a Cycles Sun, and the sky disc is off. Status: approximation, source not built.
+- **Sun & Sky stutters (user observation, 2026-11-27).** Status: open.
+- **RS Dome HDRI: "EXR does not load" (user report, 2026-11-03).** The log showed the asset loaded; the studio HDRI is nearly black. Status: not confirmed; a check with a regular HDRI is needed.
+- **Light units and projections are partly approximate.** Status: approximation; host/NET acceptance open.
+- **Volume: velocity / motion blur not connected.** Deferred by user decision. Status: not implemented.
+- **Volume: volumes inside Cloner / Instance, NET / Team Render, macOS not connected.** On macOS the worker without OpenVDB fails with "Worker lacks VolumeDesc=1". Status: not implemented.
+- **Volume Set with two density grids: the second is skipped (warning).** Status: behavior, known.
+- **Volume density converted to cm (object scale 0.01).** Existing volume materials become about 100 times denser. Status: behavior change in source; acceptance not marked.
+- **Pyro Output: IPR with "On (Export)" consumed simulation VRAM.** Fixed by switching the channels to On for IPR; Final checked by the agent via MCP (frames 41, 51). Status: fix installed, IPR not checked live; the reliable path via VDB cache is not verified.
+- **Hair with Curves: crash at render start (user observation, 2026-11-12).** Cause found: SplineObject::GetLineObject on nullptr for Ohair. Status: fix installed; agent Final without errors, IPR and the Curves checkbox not verified.
+- **Fur object: crash "Curves: generator cache is not ready" (user observation, 2026-11-12).** Status: Fur does not render fully, gives one warning; Fur emulation — TODO H3.
+- **Fur: Length Variation, Randomize, Comb, Density — approximations; growth on the first mesh; Comb / Density by shader, Hair Material textures, Feathers not done.** Status: approximation / not implemented.
+- **Hair: loss of color with Hair Material on the parent (agent MCP measurement, build 222756).** Cause found: inheritance of the parent's material. Status: fixed in source, not built.
+- **Hair: disabled Hair was rendered (user observation, build 222756).** Latest record: fixed in source, not built.
+- **Hair Material: Percent does not equal Cinema's random selection; Selection requires a Hair Selection tag; Clump and Shader assignments are skipped; thickness shader, variation, back color, lighting and specular are not read.** Status: approximation / not implemented.
+- **Hair Cloning without Set Roots: clones take root UV (0,0).** Cause found; fix in source, not built. Display → Hair Polygons does not create geometry in the cache.
+- **Hair and Curves: motion blur not implemented; limits 4 194 304 strands, 16 777 216 keys, 512 MiB.** Status: not implemented. Reference: ROADMAP G3 / R8.
+- **Principled Hair in Huang mode with Aspect Ratio not 1.** May require a vertex normal, which curves do not have. Status: risk, not verified.
+- **Particles: particle color, fisheye and Hair tag effects do not work (user observation, 2026-11-27).** Status: open.
+- **Particles: Custom Objects and typed User Data not implemented.** Status: not implemented.
+- **Cloner: Flat on a nested Cloner — UnresolvedAxis magenta (user observation, 2026-12-01).** Status: open; Flat behavior on Cloner is being clarified.
 
-## Рендер, AOV, сохранение, Team Render
+## Render, AOV, saving, Team Render
 
-- **AOV: файл `Funny_aov_1.0001` вместо имени из поля (наблюдение пользователя, 2026-11-10).** Исправление в исходниках (MultipassBitmap::SetName), render-приёмка предыдущей версии не пройдена. Статус: исправление не принято; реальные suffix / channel names не подтверждены.
-- **AOV в IPR: показываются только подключённые пассы (исходники, сборка 002932).** Per-pass Z Near/Far из Save Here не применяются; каждый progressive-апдейт копирует все плоскости. Статус: исправление установлено по сборке, не проверено в IPR.
-- **AOV Multi-Pass: нужен Post Effects в списке Cinema; Team Render отказывает; File пишется после финального рендера.** Статус: не принято. Ссылка: R6.
-- **AOV: Multi-Part EXR, Auto-Crop, Compression / Storage, AOV Manager, Batch Only и остальные пассы не сделаны.** Статус: не реализовано. Ссылка: R6.
-- **Save Here EXR: нет tone mapping (наблюдение пользователя, 2026-11-11).** Причина не установлена; исправление displayProfile в исходниках, не проверено. Статус: открыто.
-- **Save Here: IPR темнее файла и PV (наблюдение пользователя, 2026-11-19).** Подозрение: IPR по умолчанию берёт OCIO-конфиг Redshift, проект — ACES 2.0. Look по умолчанию = Document в исходниках, не собрано. Статус: причина не установлена.
-- **Save Here EXR без chromaticities (наблюдение пользователя, 2026-11-19).** Тег EXR установлен; агентом не проверен, путь с подпапками агентом тоже не проверен. Статус: исправление установлено, не принято.
-- **Альфа: native alpha association, Straight Alpha, PNG16 и EXR не подтверждены.** Ссылка: I2 (gate).
-- **Save Here: Region, NET, post layers и dithering не подключены.** Ссылка: R5. Статус: не реализовано.
-- **Final-кадр в IPR: view transform запекается; двойное преобразование не проверено.** Статус: исправление в исходниках, не собрано.
-- **Team Render: проверка на двух машинах не принята.** Статус: открыто.
-- **Scene Converter: Undo / Redo, копирование RenderData branches и RS mappings требуют host-приёмки.** Статус: открыто.
+- **AOV: file `Funny_aov_1.0001` instead of the name from the field (user observation, 2026-11-10).** Fix in source (MultipassBitmap::SetName); render acceptance of the previous version did not pass. Status: fix not accepted; real suffix / channel names not confirmed.
+- **AOV in IPR: only connected passes are shown (source, build 002932).** Per-pass Z Near/Far from Save Here are not applied; every progressive update copies all planes. Status: fix installed per build, not verified in IPR.
+- **AOV Multi-Pass: requires Post Effects in the Cinema list; Team Render refuses; File is written after the final render.** Status: not accepted. Reference: R6.
+- **AOV: Multi-Part EXR, Auto-Crop, Compression / Storage, AOV Manager, Batch Only and the remaining passes are not done.** Status: not implemented. Reference: R6.
+- **Save Here EXR: no tone mapping (user observation, 2026-11-11).** Cause not established; displayProfile fix in source, not verified. Status: open.
+- **Save Here: IPR is darker than the file and PV (user observation, 2026-11-19).** Suspicion: IPR by default takes the Redshift OCIO config, while the project is ACES 2.0. Default Look = Document in source, not built. Status: cause not established.
+- **Save Here EXR without chromaticities (user observation, 2026-11-19).** EXR tag installed; not checked by the agent, and the subfolder path was also not checked by the agent. Status: fix installed, not accepted.
+- **Alpha: native alpha association, Straight Alpha, PNG16 and EXR not confirmed.** Reference: I2 (gate).
+- **Save Here: Region, NET, post layers and dithering not connected.** Reference: R5. Status: not implemented.
+- **Final frame in IPR: view transform is baked in; double transform not verified.** Status: fixed in source, not built.
+- **Team Render: verification on two machines not accepted.** Status: open.
+- **Scene Converter: Undo / Redo, copying RenderData branches and RS mappings require host acceptance.** Status: open.
 
-## Платформы и поставка
+## Platforms and delivery
 
-- **Ветка `macos` отстаёт по проверке от основной.** Около 60 коммитов основной ветки после 10.11.2026 (ноды, объёмы V2, Hair/Fur, motion blur, AOV/Light Groups, инстансы, IPR/VP1) на Mac не компилировались и не запускались. Статус: открыто, TODO RP4, список групп — TODO «macOS: отставание от основной ветки».
-- **Plugin и worker поставляются только парой.** Новые поля и уровни (CurveDesc=2, MaterialNodes, VolumeDesc=1, лимиты Curves) старый worker отклоняет. Статус: ограничение поставки.
-- **Старый manual_build.ps1 не устанавливал ядра Cycles** (после пересборки kernel_sm_89 cubin копировали вручную, 2026-11-12). Новый `scripts/build.ps1` собирает target `install`, поэтому ядра должны попадать в `build/cycles-install` и в пакет. Статус: не проверено (RP0).
-- **openvdb.dll должен лежать рядом с cyclex_worker.exe.** Без него Volume не работает; `scripts/build.ps1` кладёт его в `worker\`. Статус: ограничение поставки.
-- **Агентские MCP-проверки шли в C4D 2026.4 и 2027.0; приёмка пользователя — на его версиях.** Подтверждения на всех целевых версиях (2026.3 / 2027) нет. Статус: открыто.
-- **macOS: Viewport IPR и editor probe не регистрируются; legacy Cyclex IPR собран, но на Mac не проверен.** Статус: не проверено.
-- **macOS: PV цвет неверный (наблюдение пользователя, 2026-11-06).** Совпадение с Redshift-конфигом (2026-11-07) — обходной вариант; общая причина не установлена. Статус: причина не найдена.
-- **macOS: шарики материалов с OptiX в Shaderball.c4d не рендерились.** Исправление в исходниках (подмена на Metal), не собрано.
-- **macOS: worker без OpenVDB и OpenSubdiv.** Статус: не реализовано на Mac.
-- **macOS: первая компиляция Metal-ядер занимает около 90 с (наблюдение пользователя, 2026-11-06).** Статус: наблюдение.
-- **macOS: Surface ← цвет (Emission) и Solo не проверены в Cinema.** Статус: открыто.
-- **Windows: CPU и OptiX; Metal и OIDN только на macOS.** Устройство 2 на Windows-worker даёт явный отказ. Статус: ограничение.
+- **The `macos` branch lags behind the main line in verification.** About 60 main-line commits after 2026-11-10 (nodes, V2 volumes, Hair/Fur, motion blur, AOV/Light Groups, instances, IPR/VP1) were never compiled or run on a Mac. Status: open, TODO RP4; groups are listed in TODO "macOS: lag behind the main line".
+- **Plugin and worker are delivered only as a pair.** New fields and levels (CurveDesc=2, MaterialNodes, VolumeDesc=1, Curves limits) are rejected by an old worker. Status: delivery limitation.
+- **The old manual_build.ps1 did not install the Cycles kernels** (after rebuilding, kernel_sm_89 cubins were copied by hand, 2026-11-12). The new `scripts/build.ps1` builds the `install` target, so the kernels must reach `build/cycles-install` and the package. Status: not verified (RP0).
+- **openvdb.dll must sit next to cyclex_worker.exe.** Without it Volume does not work; `scripts/build.ps1` places it into `worker\`. Status: delivery limitation.
+- **Agent MCP checks ran in C4D 2026.4 and 2027.0; user acceptance is on the user's versions.** No confirmation on all target versions (2026.3 / 2027). Status: open.
+- **macOS: Viewport IPR and the editor probe are not registered; legacy Cyclex IPR is built but not tested on Mac.** Status: not verified.
+- **macOS: PV color is wrong (user observation, 2026-11-06).** Matching the Redshift config (2026-11-07) is a workaround; the common cause is not established. Status: cause not found.
+- **macOS: material balls with OptiX in Shaderball.c4d did not render.** Fix in source (switch to Metal), not built.
+- **macOS: worker without OpenVDB and OpenSubdiv.** Status: not implemented on Mac.
+- **macOS: first compilation of Metal kernels takes about 90 s (user observation, 2026-11-06).** Status: observation.
+- **macOS: Surface ← color (Emission) and Solo not checked in Cinema.** Status: open.
+- **Windows: CPU and OptiX; Metal and OIDN only on macOS.** Device 2 on the Windows worker gives an explicit refusal. Status: limitation.
 
-## Принятые ограничения
+## Accepted limitations
 
-Принятые пользователем ограничения; они не являются дефектами, которые нужно исправлять в текущей очереди.
+Limitations accepted by the user; they are not defects to be fixed in the current queue.
 
-- **RS-only чёрный вьюпорт при выбранном Cyclex.** Принято пользователем (AGENTS.md). Bridge V1 / V1a не возвращать в активную работу без нового поручения.
-- **SP1, задержка Live IPR.** Observe→queued p95 около 100 мс (цель <50 мс), frame→commit p95 около 176 мс (цель <150 мс). Ветка закрыта по решению пользователя (2026-11-12); сравнение с U-Render пользователь счёл не нужным.
-- **Velocity / motion blur для объёмов отложены по решению пользователя.** Статус: принято как отложенное.
+- **RS-only black viewport with Cyclex selected.** Accepted by the user (AGENTS.md). Do not bring Bridge V1 / V1a back into active work without a new assignment.
+- **SP1, Live IPR latency.** Observe→queued p95 about 100 ms (target <50 ms), frame→commit p95 about 176 ms (target <150 ms). Branch closed by user decision (2026-11-12); the user considered a comparison with U-Render unnecessary.
+- **Velocity / motion blur for volumes deferred by user decision.** Status: accepted as deferred.

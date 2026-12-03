@@ -152,6 +152,9 @@ try {
         Copy-Item -LiteralPath $openvdb -Destination (Join-Path $workerDir 'openvdb.dll') -Force
         Copy-Tree (Join-Path $Root 'licenses') (Join-Path $package 'licenses') $null
         Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination (Join-Path $package 'LICENSE')
+        foreach ($language in @('en', 'ru')) {
+            Copy-Item -LiteralPath (Join-Path $Root "docs\user\README.$language.md") -Destination (Join-Path $package "README.$language.md")
+        }
         $about = "Cyclex $version`r`nInstall: close Cinema 4D, copy this folder into its plugins folder " +
                  "(replace an older Cyclex folder), start Cinema 4D.`r`n"
         [IO.File]::WriteAllText((Join-Path $package 'VERSION.txt'), $about, [Text.UTF8Encoding]::new($false))

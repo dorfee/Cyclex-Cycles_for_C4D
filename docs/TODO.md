@@ -1,292 +1,292 @@
-# Очередь работы
+# Work queue
 
-Единая очередь ID, приоритетов и критериев приёмки. Объём и порядок — [ROADMAP](ROADMAP.md), известные дефекты — [KNOWN_ISSUES](KNOWN_ISSUES.md).
-Приоритет в таблицах раздела указан в ID; если не указан, берётся приоритет раздела.
-Каждая сборка, установка и конкретный автоматический, host или render-запуск требуют отдельной явной команды пользователя; таблицы и сценарии сами по себе этого не разрешают.
+Single queue of IDs, priorities and acceptance criteria. Scope and order — [ROADMAP](ROADMAP.md), known defects — [KNOWN_ISSUES](KNOWN_ISSUES.md).
+Priority in the tables of a section is given in the ID; if not given, the section priority applies.
+Each build, install and any specific automatic, host or render run requires a separate explicit user command; the tables and scenarios do not authorize them by themselves.
 
-## Состояние
+## State
 
-- Исходники перенесены из репозитория Cinecycles, коммит `ca96e6b`. Статусы «source / не собрано / установлено / наблюдал пользователь» ниже относятся к исходному репозиторию.
-- В этом репозитории (Cyclex) ничего не собрано, не установлено и не проверено.
-- Первый шаг — пробная сборка `BUILD_ALL.bat` (RP0) по отдельной команде пользователя.
+- Source moved from the Cinecycles repository, commit `ca96e6b`. The statuses "source / not built / installed / observed by user" below refer to the original repository.
+- In this repository (Cyclex) nothing has been built, installed or verified.
+- First step — trial build `BUILD_ALL.bat` (RP0) on a separate user command.
 
-## P0 — новый репозиторий
+## P0 — new repository
 
-| ID | Действие | Критерий |
+| ID | Action | Criterion |
 |---|---|---|
-| RP0 P0 | Первая полная сборка через `BUILD_ALL.bat` (вызывает `scripts/build.ps1`) | Пакет `dist\Cyclex-<дата>`: `Cyclex.xdl64`, `res`, worker с `cyclex_worker.exe`, DLL и kernels. Не выполнено |
-| RP1 P0 | Прогнать unit-тесты из `tests/` | ctest зелёный. Не запускалось. |
-| RP2 P0 | Установить пакет в Cinema 2026.3 и 2027; smoke-проверка IPR и Final на простой тестовой сцене | Plugin и worker ставятся парой; IPR обновляет кадр, Final пишет результат, ошибок в Feedback нет. Не выполнено. |
-| B4 P0 (был P3) | Перевести новые версии на Cyclex License 1.0 (черновик в `licenses/`) | Переписать адаптации из LuxC4D (GPL-3.0) и заменить иконки Blender (GPL-2.0) по `licenses/PROVENANCE.md`; юрист проверил текст; LICENSE заменён. Выпущенные версии остаются GPL |
-| RP3 P1 | Первая mac-сборка (ветка `macos`): `scripts/macos/preflight.sh` → `BUILD_ALL_macOS.command` → `scripts/macos/install.sh` | Пакет `dist/Cyclex-macos-<дата>`: `Cyclex.xlib`, `res`, `worker` (`cyclex_worker` + `lib`); Cinema 2026/2027 на Apple Silicon загружает плагин, IPR на CPU и Metal. Скрипты перенесены из исходного `tools/*_macos.sh` под новую раскладку, не запускались |
-| RP4 P1 | Довести до Mac всё, что реализовано в основной ветке после последней mac-работы (10.11.2026) | См. раздел «macOS: отставание от основной ветки». Каждая группа собирается clang на Mac и проверяется в Cinema на CPU и Metal. Новые коммиты `main` регулярно вливать: `git merge main` в `macos` |
+| RP0 P0 | First full build via `BUILD_ALL.bat` (calls `scripts/build.ps1`) | Package `dist\Cyclex-<date>`: `Cyclex.xdl64`, `res`, worker with `cyclex_worker.exe`, DLLs and kernels. Not done |
+| RP1 P0 | Run unit tests from `tests/` | ctest green. Not run. |
+| RP2 P0 | Install package in Cinema 2026.3 and 2027; smoke check IPR and Final on a simple test scene | Plugin and worker install as a pair; IPR updates the frame, Final writes the result, no errors in Feedback. Not done. |
+| B4 P0 (was P3) | Move new versions to Cyclex License 1.0 (draft in `licenses/`) | Rewrite adaptations from LuxC4D (GPL-3.0) and replace Blender icons (GPL-2.0) per `licenses/PROVENANCE.md`; lawyer reviewed the text; LICENSE replaced. Released versions remain GPL |
+| RP3 P1 | First mac build (branch `macos`): `scripts/macos/preflight.sh` → `BUILD_ALL_macOS.command` → `scripts/macos/install.sh` | Package `dist/Cyclex-macos-<date>`: `Cyclex.xlib`, `res`, `worker` (`cyclex_worker` + `lib`); Cinema 2026/2027 on Apple Silicon loads the plugin, IPR on CPU and Metal. Scripts ported from original `tools/*_macos.sh` to the new layout, not run |
+| RP4 P1 | Bring to the Mac everything implemented on the main line after the last macOS work (2026-11-10) | See "macOS: lag behind the main line". Each group compiles with clang on a Mac and is checked in Cinema 4D on CPU and Metal. Merge new `main` commits regularly: `git merge main` into `macos` |
 
-## macOS: отставание от основной ветки
+## macOS: lag behind the main line
 
-Последняя mac-работа — 10.11.2026 (Ramp, шарики на Metal). Последняя известная сборка на Mac — 6–7.11.2026, правки 9–10.11 на Mac не собирались.
-После этого в основной ветке сделано около 60 коммитов: Windows-сборки и проверки агента в Cinema под Windows. Их код уже есть в этой ветке, но **clang на Mac его не компилировал и в Cinema на Mac не запускал**. Ожидаются ошибки компиляции и Windows-only места вне `src/core/platform`.
+Last macOS work: 2026-11-10 (Ramp, Metal shader balls). Last known Mac build: 2026-11-06/07; the 2026-11-09/10 changes were never built on a Mac.
+Since then the main line got about 60 commits, built and checked by the agent in Cinema 4D on Windows only. Their code is already in this branch, but **it was never compiled with clang or run in Cinema 4D on a Mac**. Expect build errors and Windows-only code outside `src/core/platform`.
 
-| Группа (даты в основной ветке) | Что сделано | Что нужно для Mac |
+| Group (dates on the main line) | What was done | What the Mac needs |
 |---|---|---|
-| Ноды материалов (10.11–28.11) | Displacement method; Math/Vector Math; Fresnel/Layer Weight/Light Path/Geometry/Object Info; процедурные Checker/Wave/Magic/Brick/White Noise/Gabor, полные Noise/Voronoi; Wireframe; Triplanar; per-BSDF шарики; Vertex Color; исправление winding | Сборка, шарики и IPR на Metal |
-| Объёмы V1/V2 (10.11–13.11) | Principled Volume / Scatter / Absorption, Volume Builder/Fog → NanoVDB → Cycles VDB, Pyro Output, Volume Attribute, Volume-группа в теге | Mac worker собирается **без OpenVDB/NanoVDB**: включить их в `scripts/macos/build.sh` (есть ли в `lib/macos_arm64`) или проверить адресный отказ «Worker lacks VolumeDesc=1» |
-| Hair / Fur / Curves (12.11, 02.12) | Hair Material, Principled Hair, Cloner-сплайны, Fur, Hair and Fur в стиле Cinema | Сборка, IPR и Final на Metal |
-| Subdivision / displacement (G3) | Catmull-Clark через OpenSubdiv, true displacement | Mac worker **без OpenSubdiv**: включить в mac-сборке или проверить отказ |
-| Motion blur (17.11) | Shutter sampling, движение камеры/объектов/деформаций, Motion Vector AOV | Сборка, Final на Metal |
-| AOV, Light Groups, Puzzle Matte (10.11–17.11) | Z-Depth в Save Here, AOV в IPR, Light Groups (+Remainder), Puzzle Matte | Сборка, IPR/Final |
-| Камеры и инстансы (17.11, 01.12) | Проекции/clipping камеры, G1 shared-geometry instances, Multi-Instance, общие клоны, параллельный экспорт мешей | Сборка; память и скорость на unified memory |
-| Final render (16.11–17.11) | Ожидание main thread, staged transport >1 ГиБ, пропуск невидимых мешей, освобождение blobs | Проверить на Darwin shm/IPC (`src/core/platform/darwin`) |
-| Cyclex IPR / RenderView (11.11–01.12) | Инспектор, IPR Test со всеми вкладками, Final frame, Copy с alpha, Region, низкая задержка навигации, прогресс загрузки с Esc | Сборка, DPI/Retina, копирование в буфер на macOS |
-| VP1 viewport IPR (01.12) | IPR прямо во вьюпорте Cinema | Отдельная проверка на Mac (ранее Viewport IPR на Mac не регистрировался) |
-| SP1 события сцены (12.11) | Event-driven обновления, idle audit | Сборка |
-| Save Here (19.11) | Относительные папки, EXR chromaticities | Пути POSIX, сохранение на Mac |
-| Render Settings (17.11) | Use Default Light | Сборка |
+| Material nodes (11-10…11-28) | Displacement method; Math/Vector Math; Fresnel/Layer Weight/Light Path/Geometry/Object Info; procedural Checker/Wave/Magic/Brick/White Noise/Gabor, full Noise/Voronoi; Wireframe; Triplanar; per-BSDF shader balls; Vertex Color; face winding fix | Build, shader balls and IPR on Metal |
+| Volumes V1/V2 (11-10…11-13) | Principled Volume / Scatter / Absorption, Volume Builder/Fog → NanoVDB → Cycles VDB, Pyro Output, Volume Attribute, tag Volume group | The Mac worker is built **without OpenVDB/NanoVDB**: enable them in `scripts/macos/build.sh` (if present in `lib/macos_arm64`) or verify the explicit "Worker lacks VolumeDesc=1" refusal |
+| Hair / Fur / Curves (11-12, 12-02) | Hair Material, Principled Hair, Cloner splines, Fur, Hair and Fur with Cinema styling | Build, IPR and Final on Metal |
+| Subdivision / displacement (G3) | Catmull-Clark via OpenSubdiv, true displacement | The Mac worker is built **without OpenSubdiv**: enable it or verify the refusal |
+| Motion blur (11-17) | Shutter sampling, camera/object/deformation motion, Motion Vector AOV | Build, Final on Metal |
+| AOV, Light Groups, Puzzle Matte (11-10…11-17) | Z-Depth in Save Here, AOVs in IPR, Light Groups (+Remainder), Puzzle Matte | Build, IPR/Final |
+| Cameras and instances (11-17, 12-01) | Camera projections/clipping, G1 shared-geometry instances, Multi-Instance, shared clones, parallel mesh export | Build; memory and speed on unified memory |
+| Final render (11-16…11-17) | Main-thread wait, staged transport >1 GiB, skipping invisible meshes, releasing blobs | Check on Darwin shm/IPC (`src/core/platform/darwin`) |
+| Cyclex IPR / RenderView (11-11…12-01) | Inspector, IPR Test with all tabs, Final frame, Copy with alpha, Region, low-latency navigation, load progress with Esc | Build, DPI/Retina, clipboard copy on macOS |
+| VP1 viewport IPR (12-01) | IPR directly in the Cinema 4D viewport | Separate check on the Mac (Viewport IPR did not register on the Mac before) |
+| SP1 scene events (11-12) | Event-driven updates, idle audit | Build |
+| Save Here (11-19) | Relative folders, EXR chromaticities | POSIX paths, saving on the Mac |
+| Render Settings (11-17) | Use Default Light | Build |
 
-Порядок: сначала сборка worker + plugin без ошибок (RP3), затем группы по одной; результаты Mac-проверок записывать в этот раздел и в KNOWN_ISSUES.
+Order: first a clean worker + plugin build (RP3), then one group at a time; record Mac results in this section and in KNOWN_ISSUES.
 
-## P1 — исправить и принять текущую реализацию
+## P1 — fix and accept current implementation
 
-| ID | Действие | Критерий |
+| ID | Action | Criterion |
 |---|---|---|
-| M12 | Принять отдельную Triplanar (source) | Image Texture → Triplanar.Image → материал; XYZ/Same Image, Scale/Offset/Rotation, World/Object/Reference, ошибки missing/duplicate/singular. Reference Object — по уникальному имени; chooser не сделан |
-| I2 | Принять RGBA/alpha, этап 1 | Восемь сценариев ниже; Save > Alpha Channel даёт прозрачный фон в IPR/PV/файле/Team; Float32 до кодирования; без checker и ошибок ассоциации. Не пройдено |
-| I1 | Принять два IPR и PV profiles | Пять сценариев ниже; lifecycle/CM/Undo без stale frame и второго worker |
-| M9 | Принять фикс чёрного Base Color при отсоединении Gradient Texture (source) | В живом IPR отсоединение последней текстуры возвращает заданный цвет без Reload; Undo/Redo; общий материал у двух объектов. Не собрано. Причина — KNOWN_ISSUES |
-| M1 | Принять source-fix раннего final; локализовать initial texture load | Empty provider poll не финален; текстуры без чужого объекта и Reload; корректная инвалидация и освобождение |
-| M2 | Принять source-space handling; объяснить высветление IPR | sRGB/Raw/Linear Rec.709 сохраняются; неподдержанный профиль адресен. Причина найдена (source): повторное кодирование sRGB; приёмка не проведена |
-| M3 | Принять UV provenance; исправить Corn Plant MissingUv | Доказан путь source → Cloner/cache → binding/UV; нет magenta и потери назначений |
-| A0 | Принять исправление пустых tag descriptions | Три layouts/choices/границы и Undo; numeric IDs сохранены |
-| A1 | Принять native drop/category/names | Сценарии authoring ниже; EN/RU; совместимость со старыми сценами |
-| A2 | Принять Scene Converter: native макет + Source/Auto (source) | Вкладки и аудит; Source sRGB/Linear/Raw, Auto, Non-Color; Analyze без изменений; Convert с Undo. Известно: Convert вешает Cyclex Object (Volume) на каждый Pyro Output без тега |
-| T1 | Принять Camera/Light/Object Override и иконки | Source/OFF → seed/ON → OFF/ON, наследование, анимация, Undo; IPR/Final; три иконки |
-| L1 | Принять native/RS Spot/Sun/Dome/IES | Units, projection, resources, generated lights; CPU/OptiX/NET; без повторной отправки geometry |
-| L4 | Принять RS-свет: Spread, Portal, Temperature, ray-контрибуции, warnings. Откачено 2026-11-19 | Spread = π·значение; RS Portal как Area Portal; Temperature → Kelvin→RGB; ray-флаги света; Dome grade; прочее — warning. Перед возвратом выяснить, почему IPR слал дельты в статичной сцене. Нужны plugin и worker вместе |
-| R1 P1 | Принять Picture Viewer/Render Settings | Output/Region/camera/color/alpha, миграция settings, два Final, отмена и закрытие. Source: ожидание до 120 с, USERBREAK при отмене. Установка и runtime не проверены |
-| R2 P1 | Принять Team animation/single-frame | Два и более машин; frames/tiles/assets/version/retry/cancel/denoise/VRAM |
-| P1 | Принять PointCloud fixes | Counts/channels/tombstones/late ACK; matrix/material/rays; IPR/Final/.47 |
+| M12 | Accept standalone Triplanar (source) | Image Texture → Triplanar.Image → material; XYZ/Same Image, Scale/Offset/Rotation, World/Object/Reference, missing/duplicate/singular errors. Reference Object — by unique name; chooser not done |
+| I2 | Accept RGBA/alpha, stage 1 | Eight scenarios below; Save > Alpha Channel gives transparent background in IPR/PV/file/Team; Float32 before encoding; no checker and no association errors. Not passed |
+| I1 | Accept two IPR and PV profiles | Five scenarios below; lifecycle/CM/Undo without stale frame and second worker |
+| M9 | Accept black Base Color fix when disconnecting Gradient Texture (source) | In live IPR, disconnecting the last texture returns the set color without Reload; Undo/Redo; shared material between two objects. Not built. Cause — KNOWN_ISSUES |
+| M1 | Accept source fix for early final; localize initial texture load | Empty provider poll is not final; textures without foreign object and Reload; correct invalidation and release |
+| M2 | Accept source-space handling; explain IPR brightening | sRGB/Raw/Linear Rec.709 preserved; unsupported profile reported specifically. Cause found (source): repeated sRGB encoding; acceptance not performed |
+| M3 | Accept UV provenance; fix Corn Plant MissingUv | Path source → Cloner/cache → binding/UV proven; no magenta and no loss of assignments |
+| A0 | Accept fix for empty tag descriptions | Three layouts/choices/bounds and Undo; numeric IDs preserved |
+| A1 | Accept native drop/category/names | Authoring scenarios below; EN/RU; compatibility with older scenes |
+| A2 | Accept Scene Converter: native layout + Source/Auto (source) | Tabs and audit; Source sRGB/Linear/Raw, Auto, Non-Color; Analyze makes no changes; Convert with Undo. Known: Convert attaches Cyclex Object (Volume) to each untagged Pyro Output |
+| T1 | Accept Camera/Light/Object Override and icons | Source/OFF → seed/ON → OFF/ON, inheritance, animation, Undo; IPR/Final; three icons |
+| L1 | Accept native/RS Spot/Sun/Dome/IES | Units, projection, resources, generated lights; CPU/OptiX/NET; no re-sending geometry |
+| L4 | Accept RS lighting: Spread, Portal, Temperature, ray contributions, warnings. Rolled back 2026-11-19 | Spread = π·value; RS Portal as Area Portal; Temperature → Kelvin→RGB; light ray flags; Dome grade; other — warning. Before returning, find out why IPR sent deltas in a static scene. Plugin and worker needed together |
+| R1 P1 | Accept Picture Viewer/Render Settings | Output/Region/camera/color/alpha, settings migration, two Finals, cancel and close. Source: wait up to 120 s, USERBREAK on cancel. Installation and runtime not verified |
+| R2 P1 | Accept Team animation/single-frame | Two or more machines; frames/tiles/assets/version/retry/cancel/denoise/VRAM |
+| P1 | Accept PointCloud fixes | Counts/channels/tombstones/late ACK; matrix/material/rays; IPR/Final/.47 |
 
-## P1 — тяжёлые сцены IPR
+## P1 — heavy IPR scenes
 
-Перед каждым прогоном сохранить сцену; после блока — Stop в IPR.
+Save the scene before each run; after the block — Stop in IPR.
 
-| ID | Действие | Критерий |
+| ID | Action | Criterion |
 |---|---|---|
-| HV1 | Проверить режим Instance | 500 → 5 тыс. → 20 тыс. клонов: старт, строка состояния, Esc, отказ по памяти; разные объекты, Vertex Color и деформация не склеиваются |
-| HV2 | Проверить экспорт геометрии | Phong, Normal tag, scale −1, вырожденные полигоны: IPR и Final как прежде |
-| HV3 | Измерить деформацию ~1 млн полигонов | Трасса анимированного Bend до решения о Phong и записи в worker |
-| HV4 | Проверить регресс | Reload, Stop во время загрузки, Picture Viewer после IPR, смена документа; Validate |
-| HV5 | Вложенный Cloner с Flat на внутреннем | Нет мадженты UnresolvedAxis; Flat на внутреннем и внешнем; Instance и Multi-Instance |
-| HV6 | Материал UVW на самом Cloner | Multi-Instance идёт массивом (быстро), вид прежний |
-| HV7 | Принять проекции тега в шейдере (source, не собрано) | Flat/Cubic и др. с тега вне меша: единая проекция на все клоны без отдельного меша на клон |
-| HV8 | Объединение одинаковых мешей между объектами | Правка или удаление владельца отцепляет остальных; нет чужого меша и stale ACK |
-| HV9 | Массив инстансов для Final | Motion blur и Team Render не теряют клоны; память Final ниже |
-| HV10 | Live Update при перетаскивании | On Release и Manual действуют в PollMotion; выбранный объект всегда живой |
+| HV1 | Check Instance mode | 500 → 5k → 20k clones: start, status line, Esc, memory refusal; different objects, Vertex Color and deformation are not merged |
+| HV2 | Check geometry export | Phong, Normal tag, scale −1, degenerate polygons: IPR and Final as before |
+| HV3 | Measure deformation of ~1 million polygons | Trace of animated Bend before deciding on Phong and writing into worker |
+| HV4 | Check regression | Reload, Stop during loading, Picture Viewer after IPR, document switch; Validate |
+| HV5 | Nested Cloner with Flat on inner | No UnresolvedAxis magenta; Flat on inner and outer; Instance and Multi-Instance |
+| HV6 | UVW material on the Cloner itself | Multi-Instance goes as array (fast), look unchanged |
+| HV7 | Accept tag projections in shader (source, not built) | Flat/Cubic etc. from tag outside mesh: single projection for all clones without separate mesh per clone |
+| HV8 | Merge identical meshes between objects | Editing or deleting the owner detaches the rest; no foreign mesh and no stale ACK |
+| HV9 | Instance array for Final | Motion blur and Team Render do not lose clones; Final memory lower |
+| HV10 | Live Update while dragging | On Release and Manual act in PollMotion; selected object always live |
 
-### Hair/Fur, проекции и служебные меши
+### Hair/Fur, projections and service meshes
 
-До начала сохранить сцену; plugin и worker ставятся парой; после каждого пункта Stop.
+Save the scene before starting; plugin and worker install as a pair; Stop after each item.
 
-| ID | Что проверить | Приёмка |
+| ID | What to check | Acceptance |
 |---|---|---|
-| HF1 | Fur базовый: Sphere + Fur, Hair Material по умолчанию | Мех виден, цвет и толщина как в Cinema |
-| HF2 | Укладка Frizz, Curl, Clump, Kink в IPR | Форма Fur и Hair меняется сразу |
-| HF3 | Fur: Variation, Randomize, Density, Comb (карты вершин) по одному | Frizz сохраняется (ApplyMaterials); предупреждение о приближении |
-| HF4 | 100 тыс. и 1 млн прядей | Время, Esc, память; лимиты дают сообщение, не падение |
-| HF5 | Деформер и анимация источника | Пряди следуют; укладка не прыгает |
-| HF6 | Fur по выделению полигонов; Fur без источника | Только выделение; без источника предупреждение, рендер идёт |
-| HF7 | Hair без тега Cyclex Object | Рендерится с укладкой; тег только уточняет |
-| HF8 | Материал Cyclex на Hair/Fur; прозрачность Hair Material | Тег на самом объекте действует; Strand Colour, Alpha |
-| HF9 | Скрыть, удалить, Undo; выключить и включить Hair, Fur | Исчезает и возвращается |
-| HF10 | Hair внутри меша с материалом (Hairstyle Man; Simple Giraffe) | Цвет из Hair Material, материал родителя не наследуется; IPR и Final |
-| HF11 | Cloning: Clone 0 и 3, Set Roots, Root/Tip/Scale/Variation | Цвет и толщина одинаковые, форма меняется; текстура Color повторяется |
-| HF12 | Толщина Root/Tip, кривая и Variation, Clone 0 и 3 | Как в рендере Cinema |
-| HF13 | Два Hair Material, второй через Hair Selection | Каждый на своих прядях, включая клоны |
-| HF14 | Цвет и толщина во время IPR | Обновляется, Cinema не падает; Hair Material не перечитывается раз в 2 с |
-| HF15 | Final (Picture Viewer) для Hair и Fur | Как IPR; служебные меши `__hair_dummy_ignore__` не видны |
-| HF16 | Яркость волос против Standard (Hairstyle Man) | Отделить свет от Principled Hair; в Cyclex Final волосы темнее |
-| PJ1–PJ2 | Simple Giraffe Spherical; Sphere и Cube: Spherical, Cylindrical, Flat, Cubic, Frontal, Shrink, ось повёрнута | Нет мадженты; совпадает с Cinema |
-| PJ3–PJ4 | Spherical/Cylindrical Offset U 20%, Tiles 2, отрицательные Tiles; Flat и Cubic на Cloner (Instance, Multi-Instance) | Шов как в Cinema; картинка одинаковая, Multi-Instance быстрый |
-| PJ5–PJ7 | Движение Cloner с проекцией; тег на примитиве внутри Cloner; Normal Map с Flat, Cubic, Spherical | Текстура едет с Cloner (плавность оценить); у клонов своя текстура, меш общий; рельеф не вывернут |
-| PJ8 | Frontal при повороте камеры | IPR и Final одинаковы |
-| DG1 | Разобрать `__hair_dummy_ignore__` | В Final прочитаны как меши с тегом Material (источник не подтверждён); исключить из захвата |
-| DG2 | Ошибка IPR при перезапуске (`cuModuleGetGlobal kernel_params: Invalid handle`) | Наблюдалась после остановки IPR; повторить |
+| HF1 | Basic fur: Sphere + Fur, default Hair Material | Fur visible, color and thickness as in Cinema |
+| HF2 | Styling Frizz, Curl, Clump, Kink in IPR | Fur and Hair shape changes immediately |
+| HF3 | Fur: Variation, Randomize, Density, Comb (vertex maps) one at a time | Frizz preserved (ApplyMaterials); warning on approach |
+| HF4 | 100k and 1M strands | Time, Esc, memory; limits give a message, not a crash |
+| HF5 | Deformer and source animation | Strands follow; styling does not jump |
+| HF6 | Fur on polygon selection; Fur without source | Only selection; without source a warning, render proceeds |
+| HF7 | Hair without Cyclex Object tag | Renders with styling; tag only refines |
+| HF8 | Cyclex material on Hair/Fur; Hair Material transparency | Tag on the object itself applies; Strand Colour, Alpha |
+| HF9 | Hide, delete, Undo; disable and enable Hair, Fur | Disappears and returns |
+| HF10 | Hair inside a mesh with material (Hairstyle Man; Simple Giraffe) | Color from Hair Material, parent material not inherited; IPR and Final |
+| HF11 | Cloning: Clone 0 and 3, Set Roots, Root/Tip/Scale/Variation | Color and thickness identical, shape changes; Color texture repeats |
+| HF12 | Root/Tip thickness, curve and Variation, Clone 0 and 3 | As in Cinema render |
+| HF13 | Two Hair Materials, second via Hair Selection | Each on its own strands, including clones |
+| HF14 | Color and thickness during IPR | Updates, Cinema does not crash; Hair Material not re-read every 2 s |
+| HF15 | Final (Picture Viewer) for Hair and Fur | As IPR; service meshes `__hair_dummy_ignore__` not visible |
+| HF16 | Hair brightness vs Standard (Hairstyle Man) | Separate light from Principled Hair; in Cyclex Final hair is darker |
+| PJ1–PJ2 | Simple Giraffe Spherical; Sphere and Cube: Spherical, Cylindrical, Flat, Cubic, Frontal, Shrink, axis rotated | No magenta; matches Cinema |
+| PJ3–PJ4 | Spherical/Cylindrical Offset U 20%, Tiles 2, negative Tiles; Flat and Cubic on Cloner (Instance, Multi-Instance) | Seam as in Cinema; image identical, Multi-Instance fast |
+| PJ5–PJ7 | Cloner motion with projection; tag on primitive inside Cloner; Normal Map with Flat, Cubic, Spherical | Texture travels with Cloner (assess smoothness); clones have own texture, mesh shared; relief not inverted |
+| PJ8 | Frontal when camera rotates | IPR and Final identical |
+| DG1 | Figure out `__hair_dummy_ignore__` | In Final read as meshes with Material tag (source not confirmed); exclude from capture |
+| DG2 | IPR error on restart (`cuModuleGetGlobal kernel_params: Invalid handle`) | Observed after IPR stop; repeat |
 
-## P2–P3 — работа над рендером
+## P2–P3 — render work
 
-| ID | Действие | Критерий |
+| ID | Action | Criterion |
 |---|---|---|
-| L5 P2 | Недостающие RS-свет → Cycles (Dome Tex1, Back Plate, Bi-Directional, Area Mesh/Cylinder, Sun Saturation, Horizon) | Include/Exclude → Light/Shadow Linking (уникальные наборы ≤63; нужен object id в проводе); Back Plate как camera-only фон; legacy snapshot-путь без Portal |
-| I3 P2 | Принять native tabs, этап 2 (source) | Вкладки и Cyclex без Prototype; только подключённые controls; значения старых сцен сохраняются |
-| I4 P2 | Принять общий Look/corrections toggle, этап 3 (source) | Одни настройки и processor документа; Linear/sRGB/OCIO; одно преобразование; alpha неизменна |
-| R5 P2 | Принять Save Here, этап 4 (установлено в исходном; source-fixes) | Сохранение `<project>/renhrere/0000.exr`; IPR→EXR с OCIO view; PNG8/16, EXR16/32, Separate Alpha; alpha association gate открыт |
-| R6 P2 | Подключить AOV после базового Saver | IPR-просмотр AOV в меню каналов, перезапуск IPR при смене набора; Source: 21 пасс, нативный Cinema AOV. Не подключены ID, cryptomatte, motion, shadow catcher, light groups |
-| I6 P2 | HTML inspector спайк | Закрыт: DPI и вёрстка неприемлемы (наблюдение пользователя); выбран нативный UI |
-| I7 P2 | RenderView v2 и Post-FX пины | Этап 1 установлен; принять DPI, dock, Look→frame p95 <100 мс на 1920²; этап 2 — Look-цепочка в Render Settings, 3D LUT, пин «в файл» |
-| I9 P1 | Принять RenderView v4 | Меню Cyclex/Add/Material; References Over/Under/Wipe, Snapshot A/B; Add Save Here + Undo; show/hide во время IPR; сборка и host не выполнялись |
-| I8 P2 | Принять один профиль Render Settings + IPR only (установлено) | Final quality даёт IPR = Final; Final/PV/Team не изменились. Denoise OFF→ON→OFF→ON во время IPR, Pause→Denoise→Resume, Undo — source 2026-11-16, не проверено |
-| M5 P1 | Принять фикс чёрного нового материала | Add → Cyclex Material на выделенный куб в живом IPR сразу даёт серый 0.8 без Reload; то же для Particle/pointcloud |
-| A3 P2 | Принять Add-кнопки, вкладки тегов, слайдеры нодов | Add: Material, Camera из вида, Area/Dome RS и native fallback; вкладки Emission/Shape в тегах; слайдеры 0.001; UV по умолчанию |
-| A4 P2 | Секвенции в Image Texture (группа Animation) | Собрано, не установлено. Mode Off/Once/Loop/Ping-Pong, Timing, Range, Loops, Start Offset; Start=End — автодиапазон по папке; меняется при скрабе таймлайна |
-| L6 P1 | Принять RS Sun & Sky → Cycles Sky Texture (source) | Dome-источник с kSky → Sky Texture (Hosek/Preetham/Clear Sky); солнце = связанный RS Sun или Altitude/Azimuth; небо и направление сверены с RS. Пользователь 2026-11-27: работает, но подтормаживает — разобрать, что IPR пересылает при правке. ID повторяется с L2 P2 |
-| L2 P2 | Проверить RS Dome с HDRI | Обычная уличная HDRI видна в фоне и освещает; rotation/flip/mirror ball; asset:// URL и локальный EXR |
-| I5 P2 | Принять подготовленный Pause/resume Test | Native pause + latest request/ACK; тот же worker/Session/samples; безопасный Stop |
-| M4 P2 | Материалы, проекции, C4D Layers | Livery/Monstera/Office; nested shaders; projected Normal/Bump; selection/tag-stack; native↔converted parity |
-| D1 P2 | Принять Feedback, polling/readiness и расписание материалов | Adjacent counts/order/severity верны; здоровые материалы не ре-транслируются чаще 30 с; нет IO spin/starvation |
-| D2 P2 | Измерить интерактивность IPR | Метрики ниже; P0 важнее FPS. Source: бюджет 6 мс/опрос для тяжёлых анимированных корней; сцена с тяжёлой симуляцией не подвисает. Политики Live Update (Live / On Release / Manual) |
-| P2 P2 | Принять Color/Alpha/preset; реализовать typed User Data | Явная команда, Undo, EN/RU; Color/Alpha в IPR/Final. Scalar/Color/Vector User Data не реализованы. Пользователь 2026-11-27: цвет частиц не передаётся; в меню IPR Add нет материала частиц |
-| P3 P2 | Custom Objects и cache/Cloner audit | Native prototypes; конфликт Cloner согласован; Download On/Auto/Off и render-copy; нет молчаливых сфер |
-| R3 P2 | Distributed frame-wide Time Limit | Общий бюджет кадра; до реализации отклонять только эту опцию |
-| R4 P2 | Stereo / штатный Multi-Pass, scripts/CLI/Queue | Отдельный safe capture, capability и acceptance; без тихой подмены Combined |
+| L5 P2 | Missing RS lights → Cycles (Dome Tex1, Back Plate, Bi-Directional, Area Mesh/Cylinder, Sun Saturation, Horizon) | Include/Exclude → Light/Shadow Linking (unique sets ≤63; object id needed in the wire); Back Plate as camera-only background; legacy snapshot path without Portal |
+| I3 P2 | Accept native tabs, stage 2 (source) | Tabs and Cyclex without Prototype; only connected controls; values of old scenes preserved |
+| I4 P2 | Accept shared Look/corrections toggle, stage 3 (source) | One settings set and processor per document; Linear/sRGB/OCIO; one conversion; alpha unchanged |
+| R5 P2 | Accept Save Here, stage 4 (installed in source; source fixes) | Saving to `<project>/renhrere/0000.exr`; IPR→EXR with OCIO view; PNG8/16, EXR16/32, Separate Alpha; alpha association gate open |
+| R6 P2 | Connect AOV after basic Saver | IPR view of AOV in channel menu, IPR restart on set change; Source: 21 passes, native Cinema AOV. Not connected: ID, cryptomatte, motion, shadow catcher, light groups |
+| I6 P2 | HTML inspector spike | Closed: DPI and layout unacceptable (user observation); native UI chosen |
+| I7 P2 | RenderView v2 and Post-FX pins | Stage 1 installed; accept DPI, dock, Look→frame p95 <100 ms at 1920²; stage 2 — Look chain in Render Settings, 3D LUT, "to file" pin |
+| I9 P1 | Accept RenderView v4 | Menu Cyclex/Add/Material; References Over/Under/Wipe, Snapshot A/B; Add Save Here + Undo; show/hide during IPR; build and host not run |
+| I8 P2 | Accept single Render Settings profile + IPR only (installed) | Final quality gives IPR = Final; Final/PV/Team unchanged. Denoise OFF→ON→OFF→ON during IPR, Pause→Denoise→Resume, Undo — source 2026-11-16, not verified |
+| M5 P1 | Accept black new material fix | Add → Cyclex Material on selected cube in live IPR immediately gives gray 0.8 without Reload; same for Particle/pointcloud |
+| A3 P2 | Accept Add buttons, tag tabs, node sliders | Add: Material, Camera from view, Area/Dome RS and native fallback; Emission/Shape tabs in tags; sliders 0.001; UV by default |
+| A4 P2 | Sequences in Image Texture (Animation group) | Built, not installed. Mode Off/Once/Loop/Ping-Pong, Timing, Range, Loops, Start Offset; Start=End — auto range by folder; changes on timeline scrub |
+| L6 P1 | Accept RS Sun & Sky → Cycles Sky Texture (source) | Dome source with kSky → Sky Texture (Hosek/Preetham/Clear Sky); sun = linked RS Sun or Altitude/Azimuth; sky and direction checked against RS. User 2026-11-27: works, but stutters — find what IPR sends on edit. ID repeats with L2 P2 |
+| L2 P2 | Check RS Dome with HDRI | Ordinary street HDRI visible in background and lights; rotation/flip/mirror ball; asset:// URL and local EXR |
+| I5 P2 | Accept prepared Pause/resume Test | Native pause + latest request/ACK; same worker/Session/samples; safe Stop |
+| M4 P2 | Materials, projections, C4D Layers | Livery/Monstera/Office; nested shaders; projected Normal/Bump; selection/tag-stack; native↔converted parity |
+| D1 P2 | Accept Feedback, polling/readiness and material schedule | Adjacent counts/order/severity correct; healthy materials not re-transmitted more often than 30 s; no IO spin/starvation |
+| D2 P2 | Measure IPR interactivity | Metrics below; P0 more important than FPS. Source: budget 6 ms/poll for heavy animated roots; scene with heavy simulation does not hang. Live Update policies (Live / On Release / Manual) |
+| P2 P2 | Accept Color/Alpha/preset; implement typed User Data | Explicit command, Undo, EN/RU; Color/Alpha in IPR/Final. Scalar/Color/Vector User Data not implemented. User 2026-11-27: particle color not transmitted; IPR Add menu has no particle material |
+| P3 P2 | Custom Objects and cache/Cloner audit | Native prototypes; Cloner conflict resolved consistently; Download On/Auto/Off and render-copy; no silent spheres |
+| R3 P2 | Distributed frame-wide Time Limit | Shared frame budget; until implemented, reject only this option |
+| R4 P2 | Stereo / native Multi-Pass, scripts/CLI/Queue | Separate safe capture, capability and acceptance; no silent substitution of Combined |
 
-## P2 — гипотеза parsertest
+## P2 — parsertest hypothesis
 
-Объём и границы — ROADMAP (раздел parsertest). Сборки и host-запуски — по отдельной команде.
+Scope and boundaries — ROADMAP (parsertest section). Builds and host runs — on a separate command.
 
-| ID | Действие | Готово когда |
+| ID | Action | Done when |
 |---|---|---|
-| SP0 | Анализ U-Render и текущего IncrementalScene | Source-анализ записан (live update по EXECUTIONFLAGS, хэш сырых данных, инстансы, вьюпорт через Draw). Baseline D2 не снимался |
-| SP1 | Разработать SceneDescription + дифф за флагом | Описание заполняется существующим reader; дифф даёт те же delta keys; incremental == full capture; старый путь по умолчанию |
-| SP2 | Разделить Mesh (prototype) и Instance | Один upload geometry; matrix-only без resend vertices; удаление/Undo/negative scale; основа G1 |
-| SP3 | Сверка с worker по манифесту | После reconnect/нового epoch досылается только недостающее; нет stale ACK и смешивания эпох |
-| SP4 | Политики live-обновления по категориям | Off / After Edit / On для Transforms, Camera, Lights, Materials, Geometry, Instances, Settings; After Edit не теряет правки до ACK |
-| VP1 | Спроектировать IPR во вьюпорте C4D (после SP0) | Механизм вывода кадра из публичного SDK; Draw не читает сцену; один worker с RenderView. Source: прототип, цвет и геометрия сетки PASS по одному наблюдению; рендер в размер вьюпорта — source, не собрано |
-| SP-gate | Решить go/no-go | D2 не хуже baseline, меньше пересылки geometry, IncrementalScene не усложнился; иначе ветка закрывается без слияния |
+| SP0 | Analysis of U-Render and current IncrementalScene | Source analysis recorded (live update by EXECUTIONFLAGS, raw data hash, instances, viewport via Draw). D2 baseline not captured |
+| SP1 | Develop SceneDescription + diff behind a flag | Description filled by existing reader; diff gives same delta keys; incremental == full capture; old path default |
+| SP2 | Split Mesh (prototype) and Instance | One geometry upload; matrix-only without resending vertices; delete/Undo/negative scale; basis of G1 |
+| SP3 | Reconcile with worker by manifest | After reconnect/new epoch only missing items sent; no stale ACK and no epoch mixing |
+| SP4 | Live update policies by category | Off / After Edit / On for Transforms, Camera, Lights, Materials, Geometry, Instances, Settings; After Edit does not lose edits before ACK |
+| VP1 | Design IPR in C4D viewport (after SP0) | Frame output mechanism from public SDK; Draw does not read scene; one worker with RenderView. Source: prototype, color and grid geometry PASS from one observation; render at viewport size — source, not built |
+| SP-gate | Decide go/no-go | D2 not worse than baseline, less geometry resending, IncrementalScene not more complex; otherwise branch closed without merge |
 
-## P2–P3 — расширение Blender/Cycles
+## P2–P3 — Blender/Cycles extension
 
-Сверка и зависимости — ROADMAP (раздел Blender/Cycles). Эта очередь не разрешает сборки и тесты.
+Reconciliation and dependencies — ROADMAP (Blender/Cycles section). This queue does not authorize builds or tests.
 
-| ID | Действие | Критерий / статус |
+| ID | Action | Criterion / status |
 |---|---|---|
-| M6 P2 | Принять source-only Ramp/Noise/Voronoi; продолжить utilities | Gradient→RGBRamp, Noise 3D fBM, Voronoi 3D F1 и capability. Сборки нет. Math/Fresnel и остальные modes — будущие |
-| M7 P2 | Принять source-only расширенный Principled | 14 дополнительных inputs, type22/31 sockets; neutral → старый type1/17; old worker отказывает до вычислений. Thin Wall не подключён |
-| M8 P3 | Принять source-only Translucent/Glass/Metallic/Toon | Assets и native factories; IPR/Final/CPU/OptiX не проверены. Refraction/Glossy/Holdout — будущие отдельные узлы |
-| M13 P3 | Отдельные closures Glossy/Refraction/Sheen/Holdout + Ray Portal BSDF | После M8. Ray Portal отделён от Light Portal; старый worker отклоняет до вычислений. ID повторяет M9 P1 — различать по разделу |
-| M10 P2 | Утилиты Advanced Graph: Light Path, Geometry, Math, Vector Math, Fresnel/Layer Weight, Object Info | Math (41 режим) и Vector Math (30) — source+build 2026-11-10, не приняты в host. Fresnel/Light Path/Geometry/Object Info — source+build; CPU-превью для них нет |
-| M11 P3 | OSL Script node | Изолированный конвейер с OSL (только CPU, capability OSL); ошибки компиляции в Feedback; при OptiX явный отказ, без CPU fallback |
-| N7 P1 | Принять source-only превью текстурных нодов | Image, Gradient→Ramp, Color Ramp, Mix Color, Normal Map, Bump и др. — Solo-превью CPU-evaluator. Пользователь 2026-11-27: превью есть не у всех нод; проверить какие нет |
-| N8 P1 | Принять source-only CPU Noise/Voronoi | Порт ядер pinned Cycles в evaluator; превью и вьюпорт вместо константы; по строкам на всех ядрах. При detail 15 редактор не подвисает, отмена работает |
-| N12 P1 | Принять source-only процедурные текстуры (MaterialNodes=11) | 8 нод: Noise 1D–4D, Voronoi, Wave, Brick, Gabor; IPR/Final против Blender; старые Noise/Voronoi сцены — прежний вид. Source, не собрано |
-| N9 P1 | Принять source-only превью материала шариком (Cycles) | Shaderball рендерится отдельным процессом, по одному рендеру, задержка 300 мс; ошибка → свотч. Пользователь 2026-11-27: шарики в порядке |
-| N10 P1 | Мгновенный CPU-шарик (уровень 0), source-only | Миниатюры за доли секунды; металл, глянец, текстура узнаваемы; нет зависаний Material Manager. Normal map не учитывается |
-| N11 P1 | Постоянный preview-worker для шарика (уровень 1) + кэш | Одна сессия, закрытие через 30 с простоя; кэш по отпечатку графа; уступка GPU при IPR. Source 2026-11-09/17: приоритет активной сцены. Цель: миниатюра ≤0.3 с после прогрева |
-| N13 P3 | Классические шейдеры Cyclex для слотов C4D (Displacer, Fields) | Отложено. Подменю Cyclex: Noise, Voronoi, Checker, Wave и др. Нужны новые plugin ID и ресурсы |
-| N14 P3 | Остальные ноды Cycles | Приоритеты внутри: Attribute/Color Attribute (пустое имя — первый Vertex Color; Пользователь 2026-11-27: Vertex Color работает), RGB Curves высокий, остальные средний/низкий. OSL, Raycast — по запросу |
-| G3b P1 | Принять ноды смещения и адаптивное подразбиение (MaterialNodes=12) | Пользователь 2026-11-27: Displacement ок, маджента на подразбиваемом меше с UV ок, Dicing Rate «вроде не работает» — разобрать. Source: IPR и Final, Object Tag Subdivision |
-| G3 P3 | True displacement + adaptive subdivision | G3a source+build 2026-11-10: Bump/True/Both в Material Output; True перезаливает меш из модели без накопления. G3b — см. выше. Память и время на контрольных сценах |
-| LL1 P2 | Light Linking / Shadow Linking (Cycles 3.2+) | В worker нет receiver_light_set/light_set_membership/blocker_shadow_set; нужны UI, поле в delta-протоколе с capability, Final-сверка с Blender. Скрытые меши в Final не экспортируются |
-| G1 P2 | Общая geometry и native mesh instances | Этап 1 source, не собрано. Повторный визит полигона = инстанс: Mesh/UV не пересылаются, один ccl::Mesh. Не сделано: дедуп между корнями, Cloner в Instance-режиме |
-| C1 P2 | Проекции камеры и клиппинг | Source, не собрано. Perspective, Ortho, Equirectangular, Fisheye, Mirror Ball, Cylindrical; Near/Far → Cycles. Пользователь 2026-11-27: fisheye-камеру исправлять |
-| R7 P2 | Cryptomatte Object/Material/Asset | Часть этапа 5 после R6: stable names из C4D; multilayer EXR с манифестом; совместимость с Nuke/AE; не проходит Look и denoise |
-| R8 P2 | Motion blur (transform/deformation/camera) + Motion Vector AOV | Source 2026-11-17, не собрано. Final: N захватов в моментах шаттера → Object/Camera motion; IPR без blur. Не подключено: per-object steps, движение света. Приёмка: вращающийся куб, деформер, камера, Rolling Shutter, Vector в EXR |
-| R9 P3 | Видео MP4 после покадровой секвенции (Save Here → File) | Галочка (по умолчанию выкл.); кодирование встроенным кодировщиком Cinema, без ffmpeg; при ошибке кадры целы с предупреждением. Не начато |
-| R10 P2 | Light Groups + Puzzle Matte (IPR и Final) | Source 2026-11-17, не собрано. Light Group в теге света → `LG_<имя>`; Puzzle Matte 8 слотов по Pass Index; приёмка: 2+ группы и матт в IPR и Final, сумма ≈ Combined. Team не подключён |
-| G2 P3 | Scatter на готовых C4D генераторах | После G1/P3: Cloner/Matrix/Custom Objects с density/masks/seed; без дубликатов памяти; публичный evaluated output |
-| H1 P2 | Native Spline + Hair → Cycles Curves (CurveDesc=2) | Установлено в исходном репо; Final-рендер Hair через MCP ок; host-приёмка не запускалась; UV/image bindings, cache и attrs не подключены |
-| H2 P3 | C4D Hair + Principled Hair Material | H2a–H2c source; Final через MCP ок; IPR-проверка галочки не сделана. Пользователь 2026-11-27: работают не все эффекты Hair tag — составить список и доделать |
-| H3 P2 | Принять Cinema Fur (Ofur) и укладку Hair | Source 2026-12-01. Fur на Sphere и деформируемом меше; все каналы Hair Material; ошибка одного объекта не останавливает рендер |
-| V1 P3 | Homogeneous volume materials | Principled Volume/Scatter/Absorption + Volume output; source+build 2026-11-10; Attribute/VDB-гриды (V2) не подключены; приёмки нет |
-| V2 P3 | VDB / volume grids | Установлено в исходном репо; Volume Builder Fog рендерится через MCP. IPR и приёмка не проверены; готовые Cycles/OpenVDB механизмы, без нового solver |
+| M6 P2 | Accept source-only Ramp/Noise/Voronoi; continue utilities | Gradient→RGBRamp, Noise 3D fBM, Voronoi 3D F1 and capability. No build. Math/Fresnel and other modes — future |
+| M7 P2 | Accept source-only extended Principled | 14 additional inputs, type22/31 sockets; neutral → old type1/17; old worker rejects before computation. Thin Wall not connected |
+| M8 P3 | Accept source-only Translucent/Glass/Metallic/Toon | Assets and native factories; IPR/Final/CPU/OptiX not verified. Refraction/Glossy/Holdout — future separate nodes |
+| M13 P3 | Separate Glossy/Refraction/Sheen/Holdout closures + Ray Portal BSDF | After M8. Ray Portal separate from Light Portal; old worker rejects before computation. ID repeats M9 P1 — distinguish by section |
+| M10 P2 | Advanced Graph utilities: Light Path, Geometry, Math, Vector Math, Fresnel/Layer Weight, Object Info | Math (41 modes) and Vector Math (30) — source+build 2026-11-10, not accepted in host. Fresnel/Light Path/Geometry/Object Info — source+build; no CPU preview for them |
+| M11 P3 | OSL Script node | Isolated pipeline with OSL (CPU only, OSL capability); compile errors in Feedback; with OptiX explicit refusal, no CPU fallback |
+| N7 P1 | Accept source-only texture node previews | Image, Gradient→Ramp, Color Ramp, Mix Color, Normal Map, Bump etc. — Solo preview via CPU evaluator. User 2026-11-27: not all nodes have a preview; check which ones lack it |
+| N8 P1 | Accept source-only CPU Noise/Voronoi | Port of pinned Cycles kernels into evaluator; preview and viewport instead of constant; by rows on all cores. At detail 15 editor does not hang, cancel works |
+| N12 P1 | Accept source-only procedural textures (MaterialNodes=11) | 8 nodes: Noise 1D–4D, Voronoi, Wave, Brick, Gabor; IPR/Final vs Blender; old Noise/Voronoi scenes — same look. Source, not built |
+| N9 P1 | Accept source-only ball material preview (Cycles) | Shaderball rendered by separate process, one render at a time, delay 300 ms; error → swatch. User 2026-11-27: balls fine |
+| N10 P1 | Instant CPU ball (level 0), source-only | Thumbnails in fractions of a second; metal, gloss, texture recognizable; no Material Manager freezes. Normal map not considered |
+| N11 P1 | Persistent preview-worker for ball (level 1) + cache | One session, closes after 30 s idle; cache keyed by graph fingerprint; yields GPU during IPR. Source 2026-11-09/17: active scene priority. Goal: thumbnail ≤0.3 s after warm-up |
+| N13 P3 | Cyclex classic shaders for C4D slots (Displacer, Fields) | Postponed. Cyclex submenu: Noise, Voronoi, Checker, Wave etc. Requires new plugin IDs and resources |
+| N14 P3 | Other Cycles nodes | Priorities inside: Attribute/Color Attribute (empty name — first Vertex Color; User 2026-11-27: Vertex Color works), RGB Curves high, others medium/low. OSL, Raycast — on request |
+| G3b P1 | Accept displacement nodes and adaptive subdivision (MaterialNodes=12) | User 2026-11-27: Displacement OK, magenta on subdivided mesh with UV OK, Dicing Rate "seems not to work" — investigate. Source: IPR and Final, Object Tag Subdivision |
+| G3 P3 | True displacement + adaptive subdivision | G3a source+build 2026-11-10: Bump/True/Both in Material Output; True re-fills mesh from model without accumulation. G3b — see above. Memory and time on control scenes |
+| LL1 P2 | Light Linking / Shadow Linking (Cycles 3.2+) | No receiver_light_set/light_set_membership/blocker_shadow_set in worker; need UI, field in delta protocol with capability, Final reconciliation with Blender. Hidden meshes not exported in Final |
+| G1 P2 | Shared geometry and native mesh instances | Stage 1 source, not built. Repeat polygon visit = instance: Mesh/UV not sent, one ccl::Mesh. Not done: dedup between roots, Cloner in Instance mode |
+| C1 P2 | Camera projections and clipping | Source, not built. Perspective, Ortho, Equirectangular, Fisheye, Mirror Ball, Cylindrical; Near/Far → Cycles. User 2026-11-27: fisheye camera to be fixed |
+| R7 P2 | Cryptomatte Object/Material/Asset | Part of stage 5 after R6: stable names from C4D; multilayer EXR with manifest; compatibility with Nuke/AE; does not pass Look and denoise |
+| R8 P2 | Motion blur (transform/deformation/camera) + Motion Vector AOV | Source 2026-11-17, not built. Final: N captures at shutter moments → Object/Camera motion; IPR without blur. Not connected: per-object steps, light motion. Acceptance: rotating cube, deformer, camera, Rolling Shutter, Vector in EXR |
+| R9 P3 | MP4 video after frame sequence (Save Here → File) | Checkbox (default off); encoding with built-in Cinema encoder, no ffmpeg; on error frames intact with warning. Not started |
+| R10 P2 | Light Groups + Puzzle Matte (IPR and Final) | Source 2026-11-17, not built. Light Group in light tag → `LG_<name>`; Puzzle Matte 8 slots by Pass Index; acceptance: 2+ groups and matte in IPR and Final, sum ≈ Combined. Team not connected |
+| G2 P3 | Scatter on native C4D generators | After G1/P3: Cloner/Matrix/Custom Objects with density/masks/seed; no duplicate memory; public evaluated output |
+| H1 P2 | Native Spline + Hair → Cycles Curves (CurveDesc=2) | Installed in original repo; Final render of Hair via MCP ok; host acceptance not run; UV/image bindings, cache and attrs not connected |
+| H2 P3 | C4D Hair + Principled Hair Material | H2a–H2c source; Final via MCP ok; IPR check of the checkbox not done. User 2026-11-27: not all Hair tag effects work — make a list and finish |
+| H3 P2 | Accept Cinema Fur (Ofur) and Hair styling | Source 2026-12-01. Fur on Sphere and deformable mesh; all Hair Material channels; error on one object does not stop render |
+| V1 P3 | Homogeneous volume materials | Principled Volume/Scatter/Absorption + Volume output; source+build 2026-11-10; Attribute/VDB grids (V2) not connected; no acceptance |
+| V2 P3 | VDB / volume grids | Installed in original repo; Volume Builder Fog rendered via MCP. IPR and acceptance not verified; ready Cycles/OpenVDB mechanisms, no new solver |
 
-## B2 — этапы порта macOS
+## B2 — macOS port stages
 
-Объём и решения — ROADMAP. Первая цель — arm64 / Cinema 2027; на Mac переносится только RenderView, legacy IPR не собирается. Source-снимок перенесён 2026-11-05; preflight на Mac не выполнялся.
+Scope and decisions — ROADMAP. First target arm64 / Cinema 2027; only RenderView moves to Mac, legacy IPR not built. Source snapshot transferred 2026-11-05; preflight on Mac not run.
 
-| Этап | Действие | Критерий завершения |
+| Stage | Action | Completion criterion |
 |---|---|---|
-| B2 P3 | Порт Apple Silicon / Cinema 2027 | OS adapter → CPU → Metal → OIDN → arm64 package; статусы source/build/install/runtime раздельно; build не принят |
-| B2.0 | Зафиксировать sources и Mac preflight | Commit + dirty receipt; chip/RAM/macOS/Xcode/Metal/SDK/CMake/Python/Cinema; pinned libs и deployment target |
-| B2.1 | Выделить Windows OS adapter | Windows IPC/ACK/mailbox сохраняются; shared targets без windows.h; проверки только по отдельным командам |
-| B2.2 | Darwin transport/OS glue, native CPU build | Запуск, HELLO, scene load, RGBA, ACK; partial I/O, timeout, cancel, EOF, child reap; пути с пробелами и кириллицей |
-| B2.3 | Принять локальные CPU IPR/Picture Viewer | Камера/свет/материалы/геометрия, Pause/Resume/Stop/Reload; два Final; checker не попадает в файл |
-| B2.4 | Подключить и принять Metal | Device/MetalRT/kernel status, BackendMetal=1; отказ при отсутствии GPU без fallback на CPU; CPU/Metal color и alpha сопоставлены |
-| B2.5 | Подключить и принять OIDN | DenoiseOIDN=1; clean/noisy fixtures; alpha неизменна; ошибка видна, без тихого отключения |
-| B2.6 | Полный runtime и повторяемый Mac build | arm64 .xlib, worker, dylibs, Metal resources, res, licenses, manifest, dSYM; пакет работает вне build-деревьев; pair install/rollback |
+| B2 P3 | Apple Silicon / Cinema 2027 port | OS adapter → CPU → Metal → OIDN → arm64 package; statuses source/build/install/runtime separately; build not accepted |
+| B2.0 | Fix sources and Mac preflight | Commit + dirty receipt; chip/RAM/macOS/Xcode/Metal/SDK/CMake/Python/Cinema; pinned libs and deployment target |
+| B2.1 | Isolate Windows OS adapter | Windows IPC/ACK/mailbox preserved; shared targets without windows.h; checks only on separate commands |
+| B2.2 | Darwin transport/OS glue, native CPU build | Launch, HELLO, scene load, RGBA, ACK; partial I/O, timeout, cancel, EOF, child reap; paths with spaces and Cyrillic characters |
+| B2.3 | Accept local CPU IPR/Picture Viewer | Camera/light/materials/geometry, Pause/Resume/Stop/Reload; two Finals; checker does not reach file |
+| B2.4 | Connect and accept Metal | Device/MetalRT/kernel status, BackendMetal=1; refusal without GPU, no CPU fallback; CPU/Metal color and alpha compared |
+| B2.5 | Connect and accept OIDN | DenoiseOIDN=1; clean/noisy fixtures; alpha unchanged; error visible, no silent disable |
+| B2.6 | Full runtime and reproducible Mac build | arm64 .xlib, worker, dylibs, Metal resources, res, licenses, manifest, dSYM; package works outside build trees; pair install/rollback |
 
-## P3 — поставка
+## P3 — delivery
 
-| ID | Действие | Критерий |
+| ID | Action | Criterion |
 |---|---|---|
-| B1 P3 | Принять source receipts; продолжить воспроизводимую Windows сборку | Helper source-only: archive/hash/worker ID/input guards. Остаются clean checkout, matching PDB, installer/rollback, presets; CI отдельно |
-| B3 P3 | Подготовить публичную поставку | Maxon-issued IDs и совместимая миграция; licensing; подпись; полный runtime package |
+| B1 P3 | Accept source receipts; continue reproducible Windows build | Helper source-only: archive/hash/worker ID/input guards. Remaining: clean checkout, matching PDB, installer/rollback, presets; CI separately |
+| B3 P3 | Prepare public release | Maxon-issued IDs and compatible migration; licensing; signing; full runtime package |
 
-## Сценарии приёмки
+## Acceptance scenarios
 
-Общее для всех маршрутов: удаление, смена документа и Stop; совместимость worker и прежних сцен; нет stale ACK и лишней пересылки geometry. Конкретные запуски и численные baseline согласуются отдельно; PASS по этим сценариям не выставлен.
+Common to all routes: deletion, document switch and Stop; compatibility of worker and older scenes; no stale ACK and no extra geometry sending. Specific runs and numeric baselines are agreed separately; no PASS is claimed for these scenarios.
 
 ### I2 (alpha)
-- Alpha 0 / 0.5 / 1 и текстурный cutout: Float32 без 8-битной ступени; RGB и alpha одного epoch/generation.
-- Transparent Background + HDRI: A=0 на фоне, окружение продолжает освещать; края на белом и чёрном без ореолов.
-- Cinema PNG8/PNG16/EXR × Straight Alpha ON/OFF отдельно для 2026.3 и 2027; Save во время кадров и после Stop — целая публикация.
+- Alpha 0 / 0.5 / 1 and texture cutout: Float32 without 8-bit step; RGB and alpha of one epoch/generation.
+- Transparent Background + HDRI: A=0 on background, environment keeps lighting; edges on white and black without halos.
+- Cinema PNG8/PNG16/EXR × Straight Alpha ON/OFF separately for 2026.3 and 2027; Save during frames and after Stop — whole publication.
 
 ### I1 (IPR/PV)
-- Два окна и RestoreLayout при одном observer и worker; второй Start отклоняется до cleanup; dock/resize/show-hide при IPR и loading.
-- RGB/Alpha/BW, под/над, opacity, cover/contain/stretch, missing/oversized/ICC; пути с пробелами и кириллицей.
-- CM из IPR и Render Settings, Undo/Redo, AgX/ACES, display/view OFF; IPR↔PV color parity; последний кадр после Stop без stale generation.
+- Two windows and RestoreLayout with one observer and worker; second Start rejected before cleanup; dock/resize/show-hide during IPR and loading.
+- RGB/Alpha/BW, under/over, opacity, cover/contain/stretch, missing/oversized/ICC; paths with spaces and Cyrillic characters.
+- CM from IPR and Render Settings, Undo/Redo, AgX/ACES, display/view OFF; IPR↔PV color parity; last frame after Stop without stale generation.
 
-### A0–A2 (authoring, конвертер)
-- A0: три descriptions/choices/границы; значения после Undo, save/load.
-- A1: PNG/JPEG/EXR drop на canvas; несколько stills с пробелами и кириллицей; UDIM — warning; старая сцена после reopen без изменений ID и links.
-- A2: Analyze не меняет сцену; Convert — одна Undo-группа и rollback; скрытые и вложенные объекты; existing Override; renderer OFF/ON; compact dock/DPI.
+### A0–A2 (authoring, converter)
+- A0: three descriptions/choices/bounds; values after Undo, save/load.
+- A1: PNG/JPEG/EXR drop on canvas; several stills with spaces and Cyrillic characters; UDIM — warning; old scene after reopen without changes to IDs and links.
+- A2: Analyze does not change scene; Convert — one Undo group and rollback; hidden and nested objects; existing Override; renderer OFF/ON; compact dock/DPI.
 
 ### T1
-- Source/OFF → seed/ON → OFF/ON, наследование, анимация, Undo; lens fit landscape/portrait; Override атомарно заменяет ancestor state.
-- Иконки трёх тегов; edits без unchanged geometry; .47 сцены сохраняют animated/native source behavior.
+- Source/OFF → seed/ON → OFF/ON, inheritance, animation, Undo; lens fit landscape/portrait; Override atomically replaces ancestor state.
+- Icons of three tags; edits without unchanged geometry; .47 scenes preserve animated/native source behavior.
 
-### L1 (свет)
-- CPU/OptiX Point/Spot/Area/Sphere/Sun/Dome/Portal/IES; cone, blend, Sun angle и EV сверены с независимой моделью; без скрытой energy compensation.
-- Multiple Domes, HDRI rotation, mirror-ball; missing/invalid IO; Stop/cancel/close во время loading.
-- Старый worker отклоняет extended revision адресно; Team ≥2 hosts; Override OFF / first ON / Undo / .47.
+### L1 (light)
+- CPU/OptiX Point/Spot/Area/Sphere/Sun/Dome/Portal/IES; cone, blend, Sun angle and EV checked against an independent model; no hidden energy compensation.
+- Multiple Domes, HDRI rotation, mirror ball; missing/invalid IO; Stop/cancel/close during loading.
+- Old worker rejects extended revision with a specific error; Team ≥2 hosts; Override OFF / first ON / Undo / .47.
 
-### M1–M4 (материалы, UV)
-- M1: первый TakeOutput до Compute не завершает запрос; последняя iteration и terminal failure завершают; cancel и close без утечек.
-- M2/M4: RS image spaces sRGB/Raw, explicit Linear Rec.709; URL и links сохраняются; IPR/native parity без слепого gamma fix.
-- M3: на Corn Plant сопоставить object/binding IDs и exported_uv_count; missing tag, count mismatch, non-finite карты; diagnostic packet валиден UTF-8.
-- M4 (Livery, Monstera, Office): nested Bitmap/Normal; Flat/Cubic offsets; GetMaterial()/ID вместо index; Undo и live edits. Не обещание полной поддержки промежуточных узлов.
+### M1–M4 (materials, UV)
+- M1: first TakeOutput before Compute does not complete request; last iteration and terminal failure complete; cancel and close without leaks.
+- M2/M4: RS image spaces sRGB/Raw, explicit Linear Rec.709; URL and links preserved; IPR/native parity without blind gamma fix.
+- M3: on Corn Plant compare object/binding IDs and exported_uv_count; missing tag, count mismatch, non-finite maps; diagnostic packet valid UTF-8.
+- M4 (Livery, Monstera, Office): nested Bitmap/Normal; Flat/Cubic offsets; GetMaterial()/ID instead of index; Undo and live edits. Not a promise of full support for intermediate nodes.
 
 ### R1, R2, R5–R6, P2, P1
-- R1: settings migration, CPU/OptiX, два Final; close PV, exit и cancel без host-crash; first-error context сохранён.
-- R2: frame distribution и tiles без швов и пропусков; retry/disconnect/cancel; без silent fallback.
-- R5: Save Here — Stop до/после encoding не даёт false success; temporary files удаляются; пара Beauty/Alpha не атомарна.
-- R6: Z/Normal/Emission и 21 AOV без Post Effects; Undo/Off; EXR32 Multi-Layer ON/OFF. Пользователь подтвердил дефект имени `…_aov_1.0001`: проверить отдельные файлы, Unicode и повторный кадр.
-- P2 (Color/Alpha): один Undo/Redo, без reassign в обоих меню; Color/Alpha из ParticleGroup в IPR/Final.
-- P1 (PointCloud): counts/channels; late ACK; IPR/Final и старый worker.
+- R1: settings migration, CPU/OptiX, two Finals; close PV, exit and cancel without host crash; first-error context preserved.
+- R2: frame distribution and tiles without seams or gaps; retry/disconnect/cancel; no silent fallback.
+- R5: Save Here — Stop before/after encoding gives no false success; temporary files removed; Beauty/Alpha pair not atomic.
+- R6: Z/Normal/Emission and 21 AOVs without Post Effects; Undo/Off; EXR32 Multi-Layer ON/OFF. User confirmed the defect in name `…_aov_1.0001`: check individual files, Unicode and repeated frame.
+- P2 (Color/Alpha): one Undo/Redo, no reassign in both menus; Color/Alpha from ParticleGroup in IPR/Final.
+- P1 (PointCloud): counts/channels; late ACK; IPR/Final and old worker.
 
-### D1 и I4 (Feedback, polling, Look)
-- Feedback: одинаковые code/text/context с новой серьёзностью дают новый entry; repeats не чаще 1 с/entry; Export JSONL сохраняет counts.
-- Material polling: selected + registry обрабатывают материал один раз за проход; ready-карты будят ожидающие; expired material освобождает pending counter.
-- I4: OCIO config failure или пустой required profile — адресный отказ до публикации Look; Display OFF с недоступным config даёт linear target.
+### D1 and I4 (Feedback, polling, Look)
+- Feedback: identical code/text/context with new severity gives new entry; repeats not more than once per 1 s/entry; Export JSONL keeps counts.
+- Material polling: selected + registry process material once per pass; ready maps wake waiting ones; expired material releases pending counter.
+- I4: OCIO config failure or empty required profile — specific refusal before Look publication; Display OFF with unavailable config gives linear target.
 
 ### I5 (Pause/Resume)
-- CPU и OptiX: пауза на loading и между samples; быстрые Pause→Resume→Pause; duplicate/unknown ACK не показывает новое намерение выполненным.
-- Камера, материал, свет меняются во время паузы без capture и resend; после Resume применено текущее состояние.
-- Stop, Reload, close, выход из паузы: cancel будит wait, cleanup освобождает ресурсы; старый worker без PreviewControl — Pause недоступен, IPR работает.
+- CPU and OptiX: pause during loading and between samples; fast Pause→Resume→Pause; duplicate/unknown ACK does not show new intent as completed.
+- Camera, material, light change during pause without capture and resend; after Resume current state applied.
+- Stop, Reload, close, exit from pause: cancel wakes wait, cleanup frees resources; old worker without PreviewControl — Pause unavailable, IPR works.
 
-### D2 (метрики)
-- Цели, не измеренные результаты: warm observation→ACK P95 ≤150 мс; ≥5 кадров/с; при drag ≥2 новых кадра за 2 с.
-- Burst, Undo, Stop, Reload и IPC loss не теряют данные до ACK; incremental scene совпадает с independent full capture.
-- Process.Responding и повтор старого кадра не доказывают отзывчивость.
+### D2 (metrics)
+- Targets, not measured results: warm observation→ACK P95 ≤150 ms; ≥5 frames/s; during drag ≥2 new frames in 2 s.
+- Burst, Undo, Stop, Reload and IPC loss do not lose data before ACK; incremental scene matches independent full capture.
+- Process.Responding and repeated old frame do not prove responsiveness.
 
-### N1–N6 (ноды, source)
-- N1: Asset Browser — Cyclex в Nodes, 6 подкатегорий EN/RU. N2: Standard Surface → Output; пресеты Toon/Glass/Metallic/Translucent.
-- N3: группы портов сворачиваются; старые материалы без потерь. N4: Gradient → Ramp Fac; Noise следует tiling и проекции тега.
-- N5: Glass/Metallic во вьюпорте приближённо. N6: Noise/Image → Displacement даёт Bump; старый worker (MaterialNodes=1) отклоняет адресно.
+### N1–N6 (nodes, source)
+- N1: Asset Browser — Cyclex in Nodes, 6 subcategories EN/RU. N2: Standard Surface → Output; presets Toon/Glass/Metallic/Translucent.
+- N3: port groups collapse; old materials without loss. N4: Gradient → Ramp Fac; Noise follows tiling and tag projection.
+- N5: Glass/Metallic in viewport approximate. N6: Noise/Image → Displacement gives Bump; old worker (MaterialNodes=1) rejects specifically.
 
-### M6–M8 (материалы, source)
-- Ramp Fac от Image/Noise/Voronoi; hard stops, 1/64 knots, nonfinite и truncated payload; LUT quantization на резких переходах.
-- Principled: neutral → старый type1/17; каждый extra → type22/31; defaults, копирование, converter preserve; SSS units, anisotropy, coat normal.
-- Старый worker отклоняет новый граф до вычислений; Stop, удаление и Undo без stale кадров и утечек.
+### M6–M8 (materials, source)
+- Ramp Fac from Image/Noise/Voronoi; hard stops, 1/64 knots, nonfinite and truncated payload; LUT quantization on sharp transitions.
+- Principled: neutral → old type1/17; each extra → type22/31; defaults, copying, converter preserve; SSS units, anisotropy, coat normal.
+- Old worker rejects new graph before computation; Stop, delete and Undo without stale frames and leaks.
 
 ### H1 (Curves)
-- Curves OFF на старых сценах — прежний вид; open/closed, Bezier/B-Spline, углы, negative и nonuniform scale.
-- Удаление тега, смена документа, Undo — retirement, VRAM на плато; malformed, NaN, truncated данные — нет partial ACK и out-of-bounds.
-- Runtime не принят; host-приёмка не запускалась.
+- Curves OFF on old scenes — same look; open/closed, Bezier/B-Spline, angles, negative and nonuniform scale.
+- Tag removal, document switch, Undo — retirement, VRAM plateau; malformed, NaN, truncated data — no partial ACK and out-of-bounds.
+- Runtime not accepted; host acceptance not run.
 
-### Приёмка 2026-11-10 (M2, G3a, M10, V1)
-- M2: тёмная sRGB-текстура не светлее прежнего вида в IPR и Final; Linear/Raw/ACEScg и HDRI без изменений.
-- G3a: Displacement True/Both на плотном меше; правка Scale 5–10 раз не накапливает; возврат в Bump восстанавливает меш.
-- M10 и V1: Math, Vector Math, Fresnel, Layer Weight, Light Path, Object Info; Principled Volume — туман внутри куба; Emission/Blackbody светятся; старые сцены не меняются.
+### Acceptance 2026-11-10 (M2, G3a, M10, V1)
+- M2: dark sRGB texture not brighter than before in IPR and Final; Linear/Raw/ACEScg and HDRI unchanged.
+- G3a: Displacement True/Both on dense mesh; Scale edit 5–10× does not accumulate; return to Bump restores mesh.
+- M10 and V1: Math, Vector Math, Fresnel, Layer Weight, Light Path, Object Info; Principled Volume — fog inside cube; Emission/Blackbody glow; old scenes unchanged.
 
-### B1, B2 (упаковка и macOS)
-- B1: CheckOnly не меняет package и IDs; неверный pin или compiler failure — нет complete=true, прежние пара и latest.json целы; matching PDB проверяется отдельно.
-- B2: local IPR/PV — первый gate; Mac NET не объявлять поддержанным до отдельных запусков; статусы Windows и macOS раздельно.
+### B1, B2 (packaging and macOS)
+- B1: CheckOnly does not change package and IDs; wrong pin or compiler failure — no complete=true, previous pair and latest.json intact; matching PDB checked separately.
+- B2: local IPR/PV — first gate; Mac NET not declared supported until separate runs; Windows and macOS statuses kept separate.
