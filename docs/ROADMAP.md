@@ -15,7 +15,7 @@ support, a build, or permission to test.
 
 ## 0. New repository and license
 
-1. Clean build from this repository (`BUILD_ALL.bat`), unit tests, installation and smoke check.
+1. Clean build from this repository (`BUILD_ALL_RTX40.bat` or `BUILD_ALL_RTX30.bat`), unit tests, installation and smoke check.
 2. Switch new versions to Cyclex License 1.0 (drafts in `licenses/cyclex/`): rewrite the
    LuxC4D adaptations, replace Blender icons/graphics, legal review.
    Released versions remain GPL-3.0-or-later.
