@@ -22,7 +22,8 @@
 
 ```
 Cyclex/
-├─ BUILD_ALL.bat          完整构建：依赖 -> worker -> 插件 -> dist\ 打包
+├─ BUILD_ALL_RTX40.bat    完整构建，适用于 RTX 40xx（CUDA sm_89）：依赖 -> worker -> 插件 -> dist\ 打包
+├─ BUILD_ALL_RTX30.bat    完整构建，适用于 RTX 30xx（CUDA sm_86）：相同流程，打包为 sm_86
 ├─ BUILD_ALL_macOS.command  macOS 上的相同操作（在 Finder 中双击）
 ├─ .env.example           构建设置（复制为 .env）
 ├─ LICENSE                现行许可证（GPL-3.0-or-later）
@@ -44,7 +45,8 @@ Cyclex/
 
 ## 要求
 
-- Windows 10/11 x64，NVIDIA GPU（CUDA 内核针对 `CUDA_ARCH` 预编译，默认 `sm_89`）
+- Windows 10/11 x64，NVIDIA GPU（CUDA 内核按架构预编译：`sm_89` 用于 RTX 40xx，通过 `BUILD_ALL_RTX40.bat`；
+  `sm_86` 用于 RTX 30xx，通过 `BUILD_ALL_RTX30.bat`）
 - Visual Studio 2022 或 Build Tools 2022，并安装“Desktop development with C++”（工具集 v143）
 - CMake 3.30+、带 Git LFS 的 Git、Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3（从 Maxon 开发者网站下载）
@@ -52,8 +54,10 @@ Cyclex/
 
 ## 构建
 
-1. 将 `.env.example` 复制为 `.env`，并设置 `C4D_SDK_DIR`（以及适合您显卡的 `CUDA_ARCH`）。
-2. 运行 `BUILD_ALL.bat`。
+1. 将 `.env.example` 复制为 `.env`，并设置 `C4D_SDK_DIR`。
+2. 运行 `BUILD_ALL_RTX40.bat`（RTX 40xx）或 `BUILD_ALL_RTX30.bat`（RTX 30xx）。
+   每个脚本只为其对应的架构构建打包；
+   `.env` 中的 `CUDA_ARCH` 仅在直接运行 `scripts\build.ps1` 时使用。
 
 首次运行会将固定版本的依赖下载到 `deps\`：
 
@@ -64,15 +68,23 @@ Cyclex/
 | OptiX 头文件 | github.com/NVIDIA/optix-dev | `fff65c2a7c592f1ea5f1661ad7d2381cf965f9bd` |
 | CUDA 12.8 再发行组件 | developer.download.nvidia.com | `scripts/prepare_cuda.py` 中的 SHA-256 |
 
-之后会构建 Cycles 和 worker，再构建插件，并创建 `dist\Cyclex-<date>\`，其中包含
-`Cyclex.xdl64`、`res\`、`worker\`、`licenses\`。
+之后会构建 Cycles 和 worker，再构建插件，并创建
+`dist\Cyclex-<date>-win-<gpu>-<arch>\`（例如 `dist\Cyclex-2026.12.03-1530-win-rtx40-sm_89\`），
+其中包含 `Cyclex.xdl64`、`res\`、`worker\`、`licenses\`。该包仅包含
+其架构对应的 CUDA 内核。
 首次构建 Cycles 时需要编译 GPU 内核，耗时较长。
+
+> **注意 — `WITH_CYCLES_NATIVE_ONLY=ON`。** `scripts/build.ps1` 仍使用此选项配置 Cycles，
+> Cycles 将其标记为“仅供开发使用”。使用 MSVC 时只构建基线 CPU 内核（不包含单独的 SSE4.2/AVX2 内核）：
+> 打包文件可在任何 x64 CPU 上运行，但 CPU 渲染比发布版本慢。
+> 公开发布前请决定是否关闭此选项
+> （届时需重新构建 Cycles 的 CPU 部分）。
 
 部分构建：`powershell -File scripts\build.ps1 -Target Deps|Worker|Plugin`。
 
 ## 安装
 
-关闭 Cinema 4D，将 `dist\Cyclex-<date>\` 复制到 Cinema 4D 的 `plugins` 文件夹中
+关闭 Cinema 4D，将对应的 `dist\Cyclex-<date>-win-<gpu>-<arch>\`（RTX 40 或 RTX 30 包）复制到 Cinema 4D 的 `plugins` 文件夹中
 （替换旧的 Cyclex 文件夹），然后启动 Cinema 4D。插件会在其自身的
 `worker\` 子文件夹中查找 worker。
 

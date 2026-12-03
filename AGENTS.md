@@ -12,7 +12,8 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 - Without a command do not start Cinema 4D or the worker, download dependencies, run local
   models, extra agents or services, push or publish anything.
 - Commits are allowed: commit finished, coherent steps with a clear message.
-  Branch `macos` commits are authored as `stilviktor`.
+  Work happens in `main` (commits authored as `dorfee`). Branch `macos` is the macOS port,
+  kept by `stilviktor` and any contributor who wants to work on it; it merges `main` in.
 - Do not ask again for a permission already given. Before installing, keep the working
   package (plugin + worker + res), make sure Cinema 4D is closed; never change prefs or
   other plugins. Never keep a plugin copy inside a `plugins` folder.
