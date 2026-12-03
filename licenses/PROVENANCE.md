@@ -1,5 +1,12 @@
 # Provenance of borrowed code
 
+## 2026-12-03 — README banner image
+
+assets/branding/cyclex-v7-hd.jpg (1920×1080) was supplied by the repository owner as project
+artwork for the README header. Not borrowed code. Its scene shows a green "C" mark and a
+monkey head similar to Blender's logo and Suzanne; confirm with the Blender Foundation
+logo/trademark policy before using it outside the repository README.
+
 ## 2026-11-26 — G3b adaptive subdivision, displacement nodes (source only)
 
 Worker subdivision sync follows Blender intern/cycles/blender/mesh.cpp (subdivision faces,

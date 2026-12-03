@@ -1,3 +1,17 @@
+<p align="center">
+  <img src="assets/branding/cyclex-v7-hd.jpg" alt="Cyclex" width="100%">
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/dorfee/Cyclex-Cycles_for_C4D/releases"><b>⬇ Download Cyclex (Releases)</b></a>
+  ·
+  <a href="https://boosty.to/dorfee"><b>♥ Support the project (Boosty)</b></a>
+</p>
+
 # Cyclex
 
 Blender Cycles renderer for Maxon Cinema 4D 2026.3 / 2027 (Windows; macOS arm64 on branch `macos`).

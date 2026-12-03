@@ -68,6 +68,8 @@ the `src/` layout depends on them.
 - Everything in the repository is English: docs, comments, commit messages, script output.
 - Only documentation for users of the built plugin (`docs/user/`, license texts for users) is
   written in English and Russian, as `*.en.md` + `*.ru.md` with the same content.
+- The root `README.md` has translations `README.ru.md` and `README.zh-CN.md` with the same
+  content and a language switcher at the top; update all three together.
 - Plugin UI localization stays in `src/plugin/res` (`strings_*`, `*.ru-RU.json`).
 
 ## Documentation
