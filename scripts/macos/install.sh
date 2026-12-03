@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Installs a macOS package into the user plugins folder of Cinema 4D.
+# Developer install from this repository; other Macs use Install.command inside the package.
 # Layout (flat, as on Windows):  plugins/Cyclex/{Cyclex.xlib,res/,worker/{cyclex_worker,lib/,source/}}
 # The plugin finds worker/ beside itself.
 # Safety: refuses while Cinema runs; moves an existing plugins/Cyclex into build/backups/;
@@ -9,7 +10,10 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 VERSION="${1:-2026}"
-PACKAGE="${2:-$(ls -d "$DIST"/Cyclex-macos-* 2>/dev/null | sort | tail -1)}"
+PACKAGE="${2:-$(ls -d "$DIST"/Cyclex-macos-*/ 2>/dev/null | sort | tail -1)}"
+PACKAGE="${PACKAGE%/}"
+# Packages contain the plugin folder as Cyclex/ (older packages were flat).
+[ -d "$PACKAGE/Cyclex" ] && PACKAGE="$PACKAGE/Cyclex"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 
 [ -n "$PACKAGE" ] && [ -f "$PACKAGE/Cyclex.xlib" ] && [ -d "$PACKAGE/res" ] && [ -x "$PACKAGE/worker/cyclex_worker" ] ||

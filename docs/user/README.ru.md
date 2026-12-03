@@ -10,7 +10,8 @@ Cyclex рендерит сцены Cinema 4D движком Blender Cycles. Пл
 
 | | Windows | macOS |
 |---|---|---|
-| Cinema 4D | 2026.3 или 2027, x64 | 2026.3 или 2027, Apple Silicon (arm64) |
+| Cinema 4D | 2026.3 или 2027, x64 | 2026.3 или 2027, macOS 14 Sonoma или новее |
+| Процессор | x64 | только Apple Silicon (M1 и новее); Mac на Intel не поддерживаются |
 | Рендер на GPU | NVIDIA, CUDA / OptiX | GPU Apple, Metal |
 | Рендер на CPU | да | да |
 | Денойзер | OptiX | OpenImageDenoise |
@@ -21,16 +22,36 @@ Cyclex рендерит сцены Cinema 4D движком Blender Cycles. Пл
 
 ## Установка
 
+### Windows
+
 1. Закройте Cinema 4D.
-2. Скопируйте папку пакета (`Cyclex-<версия>`) в папку `plugins` Cinema 4D. В Windows в имени пакета
-   указано поколение GPU (`-win-rtx30-sm_86` или `-win-rtx40-sm_89`): возьмите пакет, соответствующий
-   вашей видеокарте NVIDIA. Например, в
-   пользовательскую (Cinema 4D → Настройки → *Открыть папку настроек…* → `plugins`).
-   Структуру папки не меняйте: `Cyclex.xdl64` (Windows) или `Cyclex.xlib` (macOS),
-   `res/`, `worker/`, `licenses/`.
-3. Если macOS блокирует плагин, снимите карантин:
-   `xattr -dr com.apple.quarantine <путь>/Cyclex-<версия>`.
-4. Запустите Cinema 4D.
+2. Скопируйте папку пакета (`Cyclex-<версия>-win-<gpu>-<arch>`) в папку `plugins` Cinema 4D.
+   В имени указано поколение GPU (`-win-rtx30-sm_86` или `-win-rtx40-sm_89`): возьмите пакет,
+   соответствующий вашей видеокарте NVIDIA. Например, в пользовательскую папку (Cinema 4D → Настройки →
+   *Открыть папку настроек…* → `plugins`). Структуру папки не меняйте: `Cyclex.xdl64`, `res/`,
+   `worker/`, `licenses/`.
+3. Запустите Cinema 4D.
+
+### macOS (Apple Silicon)
+
+Пакет — архив `Cyclex-macos-<версия>.zip`. Внутри: папка `Cyclex` (сам плагин: `Cyclex.xlib`, `res/`,
+`worker/`, `licenses/`) и `Install.command`.
+
+1. Закройте Cinema 4D. Если на этом Mac Cinema 4D ещё ни разу не запускали, запустите её один раз
+   (так создаётся папка настроек).
+2. Распакуйте архив, например в `Загрузки`.
+3. Снимите карантин загрузки. Плагин не подписан сертификатом Apple, поэтому без этого шага macOS
+   заблокирует `Install.command` и процесс рендера (worker). В Терминале:
+   `xattr -dr com.apple.quarantine ~/Downloads/Cyclex-macos-<версия>`
+   (или наберите `xattr -dr com.apple.quarantine ` и перетащите распакованную папку в окно Терминала).
+4. Дважды щёлкните `Install.command`. Он скопирует `Cyclex` в
+   `~/Library/Preferences/Maxon/Maxon Cinema 4D <версия>_<id>/plugins/Cyclex`; если версий Cinema 4D
+   несколько, спросит, в какую. Старый Cyclex переносится рядом с `plugins` как `Cyclex-backup-<дата>`.
+5. Запустите Cinema 4D.
+
+Вручную вместо шага 4: Cinema 4D → Настройки → *Открыть папку настроек…*, скопируйте папку `Cyclex`
+в `plugins` (если её нет — создайте), затем снимите карантин со скопированной папки:
+`xattr -dr com.apple.quarantine <папка настроек>/plugins/Cyclex`.
 
 Плагин ищет процесс рендера только в своей подпапке `worker`. Плагин и worker всегда идут парой —
 не смешивайте файлы разных версий.

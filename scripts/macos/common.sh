@@ -14,6 +14,10 @@ CYCLES_SHA="a456b761034dda42c32eef9f4aae0fa5a5c9f604"
 MAC_LIBS_REMOTE="https://projects.blender.org/blender/lib-macos_arm64.git"
 MAC_LIBS_SHA="5a140a8ccc8c070221b1b06e2c6f89f136c5758d"
 
+# Oldest macOS the plugin loads on: Cinema 4D 2026 requires macOS 14 (Sonoma). Without it
+# Xcode targets the build machine's own macOS and the plugin refuses to load on older systems.
+MACOS_DEPLOYMENT_TARGET="14.0"
+
 CYCLES_SOURCE="$DEPS/cycles-source"
 MAC_LIBS="$CYCLES_SOURCE/lib/macos_arm64"
 WORKER_BUILD="$BUILD/cycles-macos"

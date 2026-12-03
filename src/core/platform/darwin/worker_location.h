@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Darwin counterpart of platform/windows/worker_location.h: CYCLEX_WORKER_DIR (development)
-// -> worker/ inside the plugin folder -> module dir -> developer checkout layouts. UTF-8 paths.
+// Darwin counterpart of platform/windows/worker_location.h, same order: CYCLEX_WORKER_DIR
+// (development) -> worker/ inside the plugin folder -> the plugin folder itself. No fixed
+// machine paths: the worker ships with the plugin (plugins/Cyclex/worker). UTF-8 paths.
 #pragma once
 #include <dlfcn.h>
 #include <errno.h>
@@ -47,6 +48,8 @@ inline bool ModuleDirectory(char *directory, size_t capacity)
 	return true;
 }
 
+// The worker ships inside the plugin folder (<plugins>/Cyclex/worker), wherever that folder is
+// installed. A development build gets a worker/ symlink beside plugin.xlib from build.sh.
 inline bool ResolveWorkerFolder(char *directory, size_t capacity)
 {
 	if (!directory || capacity < 4)
@@ -67,30 +70,6 @@ inline bool ResolveWorkerFolder(char *directory, size_t capacity)
 	for (const char *suffix : suffixes)
 	{
 		const int size = snprintf(directory, capacity, "%s%s", module, suffix);
-		if (size > 0 && size_t(size) < capacity && HasWorker(directory))
-			return true;
-	}
-	// Developer layout: the plugin is loaded from <repo>/build/manual-macos/<stamp>/Cyclex and
-	// tools/build_worker_macos.sh installs into <repo>/build/cycles-install-macos.
-	char ancestor[4096]{};
-	memcpy(ancestor, module, sizeof(ancestor));
-	for (int level = 0; level < 6; ++level)
-	{
-		const char *candidates[] = { "/cycles-install-macos", "/build/cycles-install-macos" };
-		for (const char *candidate : candidates)
-		{
-			const int size = snprintf(directory, capacity, "%s%s", ancestor, candidate);
-			if (size > 0 && size_t(size) < capacity && HasWorker(directory))
-				return true;
-		}
-		char *slash = strrchr(ancestor, '/');
-		if (!slash || slash == ancestor) break;
-		*slash = 0;
-	}
-	// Installed plugin (plugins/Cyclex) on a machine with the standard checkout.
-	if (const char *home = getenv("HOME"))
-	{
-		const int size = snprintf(directory, capacity, "%s/Dev/Cyclex-Cycles_for_C4D/build/cycles-install-macos", home);
 		if (size > 0 && size_t(size) < capacity && HasWorker(directory))
 			return true;
 	}

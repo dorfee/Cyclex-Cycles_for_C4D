@@ -10,7 +10,8 @@ separate render process (the *worker*) that runs the unmodified Cycles engine.
 
 | | Windows | macOS |
 |---|---|---|
-| Cinema 4D | 2026.3 or 2027, x64 | 2026.3 or 2027, Apple Silicon (arm64) |
+| Cinema 4D | 2026.3 or 2027, x64 | 2026.3 or 2027, macOS 14 Sonoma or later |
+| Processor | x64 | Apple Silicon only (M1 or newer); Intel Macs are not supported |
 | GPU rendering | NVIDIA, CUDA / OptiX | Apple GPU, Metal |
 | CPU rendering | yes | yes |
 | Denoiser | OptiX | OpenImageDenoise |
@@ -21,16 +22,36 @@ On macOS the first Metal render compiles GPU kernels; this can take a few minute
 
 ## Install
 
+### Windows
+
 1. Close Cinema 4D.
-2. Copy the package folder (`Cyclex-<version>`) into a Cinema 4D `plugins` folder. On Windows the name
-   contains the GPU generation (`-win-rtx30-sm_86` or `-win-rtx40-sm_89`): take the package that matches
-   your NVIDIA card. For example
-   the user plugins folder (Cinema 4D → Preferences → *Open Preferences Folder…* → `plugins`).
-   Keep the folder structure as is: `Cyclex.xdl64` (Windows) or `Cyclex.xlib` (macOS),
-   `res/`, `worker/`, `licenses/`.
-3. On macOS, if the system blocks the plugin, remove the quarantine flag:
-   `xattr -dr com.apple.quarantine <path-to>/Cyclex-<version>`.
-4. Start Cinema 4D.
+2. Copy the package folder (`Cyclex-<version>-win-<gpu>-<arch>`) into a Cinema 4D `plugins` folder.
+   The name contains the GPU generation (`-win-rtx30-sm_86` or `-win-rtx40-sm_89`): take the package
+   that matches your NVIDIA card. For example the user plugins folder (Cinema 4D → Preferences →
+   *Open Preferences Folder…* → `plugins`). Keep the folder structure as is: `Cyclex.xdl64`, `res/`,
+   `worker/`, `licenses/`.
+3. Start Cinema 4D.
+
+### macOS (Apple Silicon)
+
+The package is the archive `Cyclex-macos-<version>.zip`. Inside: the `Cyclex` folder (the plugin
+itself: `Cyclex.xlib`, `res/`, `worker/`, `licenses/`) and `Install.command`.
+
+1. Close Cinema 4D. Start it once beforehand if it was never started on this Mac (this creates the
+   preferences folder).
+2. Unpack the archive, e.g. in `Downloads`.
+3. Remove the download quarantine. The plugin is not signed with an Apple certificate, so without this
+   step macOS blocks `Install.command` and the render worker. In Terminal:
+   `xattr -dr com.apple.quarantine ~/Downloads/Cyclex-macos-<version>`
+   (or type `xattr -dr com.apple.quarantine ` and drag the unpacked folder into the Terminal window).
+4. Double-click `Install.command`. It copies `Cyclex` into
+   `~/Library/Preferences/Maxon/Maxon Cinema 4D <version>_<id>/plugins/Cyclex`; with several Cinema 4D
+   versions it asks which one. An older Cyclex is moved next to `plugins` as `Cyclex-backup-<date>`.
+5. Start Cinema 4D.
+
+Manual install instead of step 4: Cinema 4D → Settings → *Open Preferences Folder…*, copy the `Cyclex`
+folder into `plugins` (create `plugins` if missing), then run step 3 for the copied folder:
+`xattr -dr com.apple.quarantine <preferences folder>/plugins/Cyclex`.
 
 The plugin finds its render worker only in its own `worker` subfolder. Plugin and worker always
 come as a pair — do not mix files from different versions.

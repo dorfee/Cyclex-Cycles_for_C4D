@@ -100,6 +100,7 @@ stage_plugin() {
   echo "==> Plugin log: $LOG"
   cmake -S "$SDK" -B "$PLUGIN_BUILD" -G Xcode \
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_DEPLOYMENT_TARGET" \
     -DCMAKE_CXX_FLAGS="-ferror-limit=0" \
     -DMAXON_SDK_CUSTOM_PATHS_FILE="$PATHS" >>"$LOG" 2>&1 &
   local pid=$!
@@ -129,23 +130,37 @@ stage_plugin() {
 }
 
 stage_package() {
+  # Layout: dist/Cyclex-macos-<version>/{Cyclex/,Install.command} + the same folder as .zip.
+  # Cyclex/ is the plugin folder as installed: Cyclex.xlib, res/, worker/, licenses/.
   local version; version="$(date +%Y.%m.%d-%H%M)"
   local package="$DIST/Cyclex-macos-$version"
+  local plugin="$package/Cyclex"
   [ ! -e "$package" ] || { echo "Package already exists: $package"; exit 1; }
-  [ -x "$WORKER_INSTALL/cyclex_worker" ] && [ -d "$WORKER_INSTALL/lib" ] || { echo "Worker install incomplete: $WORKER_INSTALL"; exit 1; }
-  mkdir -p "$package/worker"
-  cp "$PLUGIN_BINARY" "$package/Cyclex.xlib"
-  rsync -a --exclude '.DS_Store' "$ROOT/src/plugin/res/" "$package/res/"
-  rsync -a --exclude '.DS_Store' "$WORKER_INSTALL/" "$package/worker/"
-  rsync -a --exclude '.DS_Store' "$ROOT/licenses/" "$package/licenses/"
-  cp "$ROOT/LICENSE" "$package/LICENSE"
+  [ -x "$WORKER_INSTALL/cyclex_worker" ] && [ -d "$WORKER_INSTALL/lib" ] && [ -d "$WORKER_INSTALL/source" ] ||
+    { echo "Worker install incomplete: $WORKER_INSTALL"; exit 1; }
+  mkdir -p "$plugin/worker"
+  cp "$PLUGIN_BINARY" "$plugin/Cyclex.xlib"
+  rsync -a --exclude '.DS_Store' "$ROOT/src/plugin/res/" "$plugin/res/"
+  # Only what the worker needs at runtime; older binaries left in the install tree stay out.
+  cp "$WORKER_INSTALL/cyclex_worker" "$plugin/worker/cyclex_worker"
+  for dir in lib source license; do
+    [ -d "$WORKER_INSTALL/$dir" ] && rsync -a --exclude '.DS_Store' "$WORKER_INSTALL/$dir/" "$plugin/worker/$dir/"
+  done
+  rsync -a --exclude '.DS_Store' "$ROOT/licenses/" "$plugin/licenses/"
+  cp "$ROOT/LICENSE" "$plugin/LICENSE"
+  cp "$ROOT/docs/user/README.en.md" "$plugin/README.en.md"
+  cp "$ROOT/docs/user/README.ru.md" "$plugin/README.ru.md"
+  printf 'Cyclex %s (macOS, Apple Silicon only, macOS %s or later)\nInstall: double-click Install.command, or copy the Cyclex folder into the Cinema 4D plugins folder.\n' \
+    "$version" "$MACOS_DEPLOYMENT_TARGET" >"$plugin/VERSION.txt"
+  cp "$ROOT/scripts/macos/Install.command" "$package/Install.command"
+  chmod +x "$package/Install.command"
   cp "$ROOT/docs/user/README.en.md" "$package/README.en.md"
   cp "$ROOT/docs/user/README.ru.md" "$package/README.ru.md"
-  printf 'Cyclex %s (macOS arm64)\nInstall: close Cinema 4D, then run scripts/macos/install.sh, or copy this folder as plugins/Cyclex.\n' \
-    "$version" >"$package/VERSION.txt"
+  ditto -c -k --sequesterRsrc --keepParent "$package" "$package.zip"
   echo
   echo "BUILD OK. Package: $package"
-  echo "Not installed and not run. Install: bash scripts/macos/install.sh [2026|2027]"
+  echo "Archive for other Macs: $package.zip"
+  echo "Not installed and not run. Install here: bash scripts/macos/install.sh [2026|2027]"
 }
 
 case "$TARGET" in

@@ -20,7 +20,7 @@ Cyclex/
 │  └─ shared/             wire protocol and data contracts used by plugin and worker
 ├─ tests/                 standalone C++ unit tests (no Cinema 4D, no Cycles)
 ├─ scripts/               build.ps1, fetch_deps.ps1, prepare_cuda.py
-│  └─ macos/              build.sh, install.sh, preflight.sh, common.sh
+│  └─ macos/              build.sh, install.sh, Install.command (for users), preflight.sh, common.sh
 ├─ licenses/              our licenses + third-party notices + PROVENANCE.md
 ├─ docs/                  TODO.md (state + work queue), ROADMAP.md, KNOWN_ISSUES.md, user/ (EN + RU user guide)
 ├─ assets/branding/       Cyclex logos (sources)
@@ -87,9 +87,30 @@ Git + Git LFS, rsync, Maxon Cinema 4D C++ SDK 2026.3. Keep the repository outsid
 2. Copy `.env.example` to `.env`, set `C4D_SDK_DIR` to the absolute SDK path.
 3. Double-click `BUILD_ALL_macOS.command` (or `bash scripts/macos/build.sh all`).
    Downloads pinned Cycles and Blender `lib/macos_arm64` (`5a140a8ccc8c070221b1b06e2c6f89f136c5758d`),
-   builds the worker (CPU + Metal, OpenImageDenoise) and the plugin, creates `dist/Cyclex-macos-<date>/`.
+   builds the worker (CPU + Metal, OpenImageDenoise) and the plugin (minimum macOS 14), creates
+   `dist/Cyclex-macos-<date>/` (`Cyclex/` plugin folder + `Install.command`) and `dist/Cyclex-macos-<date>.zip`.
 4. Close Cinema 4D, then `bash scripts/macos/install.sh 2026` (or `2027`). An existing
    `plugins/Cyclex` is moved to `build/backups/`.
+
+### Install on any Mac (Apple Silicon, macOS 14+)
+
+The plugin is self-contained: the worker ships inside it (`Cyclex/worker/`), as on Windows, and is
+found relative to `Cyclex.xlib` — no machine-specific paths. Intel Macs are not supported.
+The binaries are not signed/notarized yet, so the download quarantine must be removed.
+
+1. Close Cinema 4D (start it once before if it never ran on that Mac).
+2. Unpack `Cyclex-macos-<date>.zip`.
+3. Terminal: `xattr -dr com.apple.quarantine <path>/Cyclex-macos-<date>` — otherwise macOS blocks
+   `Install.command` and the unsigned worker.
+4. Double-click `Install.command`: copies `Cyclex/` into
+   `~/Library/Preferences/Maxon/Maxon Cinema 4D <version>_<id>/plugins/Cyclex`, asks which Cinema 4D
+   if there are several, moves an older `plugins/Cyclex` next to `plugins` as `Cyclex-backup-<date>`,
+   and removes the quarantine again from the installed copy.
+5. Start Cinema 4D and pick **Cyclex** in Render Settings.
+
+Manual alternative: copy the `Cyclex` folder into the Cinema 4D `plugins` folder (Preferences →
+*Open Preferences Folder…*), then `xattr -dr com.apple.quarantine <prefs>/plugins/Cyclex`.
+Full steps for users: [docs/user/README.en.md](docs/user/README.en.md) / [README.ru.md](docs/user/README.ru.md).
 
 Not on macOS yet: OpenVDB volumes, OpenSubdiv, CUDA/OptiX.
 
