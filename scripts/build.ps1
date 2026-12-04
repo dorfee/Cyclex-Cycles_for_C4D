@@ -8,11 +8,14 @@
 # -CudaArch (BUILD_ALL_RTX30/40/50.bat) overrides CUDA_ARCH from .env. All
 # architectures share one build tree (only CUDA kernels differ); the package takes only the
 # kernel of the selected architecture and names the GPU generation.
+# -CudaArch all (BUILD_ALL_RTX.bat) builds one package for every NVIDIA GPU from GeForce
+# GTX 10xx on: cubins for each generation plus a compute_75 PTX the driver compiles for newer
+# GPUs. Its plugin folder is named just Cyclex, inside dist\Cyclex-<version>-win-nvidia-all\.
 [CmdletBinding()]
 param(
     [ValidateSet('All', 'Deps', 'Worker', 'Plugin')][string]$Target = 'All',
     [ValidateRange(1, 64)][int]$Jobs = 0,
-    [ValidatePattern('^sm_\d+$')][string]$CudaArch = ''
+    [ValidatePattern('^(sm_\d+|all)$')][string]$CudaArch = ''
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -67,11 +70,24 @@ function Copy-Tree([string]$Source, [string]$Destination, [scriptblock]$Skip) {
 try {
     $config = Read-Config
     if ($CudaArch) { $config.CUDA_ARCH = $CudaArch }
-    if ($config.CUDA_ARCH -notmatch '^sm_\d+$') { throw "CUDA_ARCH must be a single sm_NN value, got '$($config.CUDA_ARCH)'" }
+    if ($config.CUDA_ARCH -notmatch '^(sm_\d+|all)$') { throw "CUDA_ARCH must be a single sm_NN value or 'all', got '$($config.CUDA_ARCH)'" }
     $arch = $config.CUDA_ARCH
-    $gpuNames = @{ 'sm_86' = 'rtx30'; 'sm_89' = 'rtx40'; 'sm_120' = 'rtx50' }
-    $gpu = if ($gpuNames.ContainsKey($arch)) { $gpuNames[$arch] } else { 'nvidia' }
-    $gpuText = if ($gpu -eq 'nvidia') { "NVIDIA CUDA $arch" } else { "NVIDIA RTX $($gpu.Substring(3))xx (CUDA $arch)" }
+    if ($arch -eq 'all') {
+        # Pascal (GTX 10xx), Turing (RTX 20xx, GTX 16xx), Ampere, Ada, Blackwell. CUDA 12.8 still
+        # compiles sm_61. Cycles takes the cubin of the same major version with the closest lower
+        # minor, otherwise the PTX.
+        $kernelArchs = @('sm_61', 'sm_75', 'sm_86', 'sm_89', 'sm_120', 'compute_75')
+        $gpuText = "NVIDIA GeForce GTX 10xx and newer (CUDA $($kernelArchs -join ', '))"
+        $packageName = 'win-nvidia-all'
+    } else {
+        $kernelArchs = @($arch)
+        $gpuNames = @{ 'sm_86' = 'rtx30'; 'sm_89' = 'rtx40'; 'sm_120' = 'rtx50' }
+        $gpu = if ($gpuNames.ContainsKey($arch)) { $gpuNames[$arch] } else { 'nvidia' }
+        $gpuText = if ($gpu -eq 'nvidia') { "NVIDIA CUDA $arch" } else { "NVIDIA RTX $($gpu.Substring(3))xx (CUDA $arch)" }
+        $packageName = "win-$gpu-$arch"
+    }
+    $kernelFiles = @($kernelArchs | ForEach-Object {
+        if ($_ -like 'compute_*') { "kernel_$_.ptx.zst" } else { "kernel_$_.cubin.zst" } })
     Write-Host "Cyclex Windows build for $gpuText" -ForegroundColor Cyan
     if ($Jobs -eq 0) { $Jobs = [int]$config.JOBS }
     $doDeps   = $Target -in @('All', 'Deps', 'Worker')
@@ -115,7 +131,7 @@ try {
             "-DCUDA_TOOLKIT_ROOT_DIR=$((Join-Path $Deps 'cuda-12.8').Replace('\', '/'))",
             "-DOPTIX_ROOT_DIR=$((Join-Path $Deps 'optix-9.0.0').Replace('\', '/'))",
             '-DWITH_CYCLES_DEVICE_CUDA=ON', '-DWITH_CYCLES_DEVICE_OPTIX=ON',
-            '-DWITH_CYCLES_CUDA_BINARIES=ON', "-DCYCLES_CUDA_BINARIES_ARCH=$($config.CUDA_ARCH)",
+            '-DWITH_CYCLES_CUDA_BINARIES=ON', "-DCYCLES_CUDA_BINARIES_ARCH=$($kernelArchs -join ';')",
             '-DWITH_CYCLES_CUDA_BUILD_SERIAL=ON', '-DWITH_CYCLES_NATIVE_ONLY=ON',
             '-DWITH_STRICT_BUILD_OPTIONS=ON', '-DBUILD_TESTING=OFF',
             '-DWITH_CYCLES_OPENVDB=ON', '-DWITH_CYCLES_NANOVDB=ON', '-DWITH_CYCLES_OPENSUBDIV=ON')
@@ -144,13 +160,15 @@ try {
     # 4. Package: one self-contained folder (Cyclex.xdl64, res\, worker\, licenses\).
     if ($Target -eq 'All') {
         $version = Get-Date -Format 'yyyy.MM.dd-HHmm'
-        $package = Join-Path $Dist "Cyclex-$version-win-$gpu-$arch"
+        $package = Join-Path $Dist "Cyclex-$version-$packageName"
         if (Test-Path -LiteralPath $package) { throw "Package already exists: $package" }
+        # The all-GPU package is the folder to copy, named just Cyclex.
+        if ($arch -eq 'all') { $package = Join-Path $package 'Cyclex' }
         $plugin = Join-Path $Build 'c4d\bin\Release\plugins\plugin\plugin.xdl64'
         $worker = Join-Path $Build 'cycles\cinecycles-worker\Release\cyclex_worker.exe'
         $openvdb = Join-Path $Deps 'windows_x64\openvdb\bin\openvdb.dll'
-        $kernel = Join-Path $Build "cycles-install\lib\kernel_$arch.cubin.zst"
-        foreach ($file in @($plugin, $worker, $openvdb, $kernel, (Join-Path $Build 'cycles-install\OpenImageIO.dll'))) {
+        $kernels = @($kernelFiles | ForEach-Object { Join-Path $Build "cycles-install\lib\$_" })
+        foreach ($file in @($plugin, $worker, $openvdb, (Join-Path $Build 'cycles-install\OpenImageIO.dll')) + $kernels) {
             if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Build output missing: $file" }
         }
         New-Item -ItemType Directory -Force -Path $package | Out-Null
@@ -159,7 +177,7 @@ try {
         $workerDir = Join-Path $package 'worker'
         Copy-Tree (Join-Path $Build 'cycles-install') $workerDir {
             param($f) $f.Name -like 'cyclex_worker*.exe' -or $f.Name -like 'cinecycles_worker*.exe' -or $f.Extension -in @('.pdb', '.ilk') -or
-                      ($f.Name -like 'kernel_sm_*' -and $f.Name -notlike "kernel_$arch.*")
+                      (($f.Name -like 'kernel_sm_*' -or $f.Name -like 'kernel_compute_*') -and $f.Name -notin $kernelFiles)
         }
         Copy-Item -LiteralPath $worker -Destination (Join-Path $workerDir 'cyclex_worker.exe')
         Copy-Item -LiteralPath $openvdb -Destination (Join-Path $workerDir 'openvdb.dll') -Force

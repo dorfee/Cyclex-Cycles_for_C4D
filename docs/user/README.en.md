@@ -15,8 +15,11 @@ separate render process (the *worker*) that runs the unmodified Cycles engine.
 | CPU rendering | yes | yes |
 | Denoiser | OptiX | OpenImageDenoise |
 
-Windows packages contain CUDA kernels precompiled for one GPU generation: `sm_89` (GeForce RTX 40xx),
-`sm_86` (RTX 30xx) or `sm_120` (RTX 50xx). Other NVIDIA GPUs may need a package built for their architecture.
+Windows packages contain precompiled CUDA kernels. The all-GPU package (`-win-nvidia-all`, plugin folder
+named `Cyclex`) works on every NVIDIA GPU from GeForce GTX 10xx on: kernels `sm_61`, `sm_75`, `sm_86`,
+`sm_89`, `sm_120`, plus a kernel the driver compiles once on newer GPUs. Single-generation packages carry
+one kernel: `sm_89` (GeForce RTX 40xx), `sm_86` (RTX 30xx) or `sm_120` (RTX 50xx).
+GTX 10xx and 16xx cards have no ray tracing cores: choose CUDA rather than OptiX for them.
 On macOS the first Metal render compiles GPU kernels; this can take a few minutes once.
 
 ## Install
@@ -24,7 +27,7 @@ On macOS the first Metal render compiles GPU kernels; this can take a few minute
 1. Close Cinema 4D.
 2. Copy the package folder (`Cyclex-<version>`) into a Cinema 4D `plugins` folder. On Windows the name
    contains the GPU generation (`-win-rtx30-sm_86`, `-win-rtx40-sm_89` or `-win-rtx50-sm_120`): take the package that matches
-   your NVIDIA card. For example
+   your NVIDIA card. From the all-GPU package (`-win-nvidia-all`) copy the `Cyclex` folder inside it. For example
    the user plugins folder (Cinema 4D → Preferences → *Open Preferences Folder…* → `plugins`).
    Keep the folder structure as is: `Cyclex.xdl64` (Windows) or `Cyclex.xlib` (macOS),
    `res/`, `worker/`, `licenses/`.

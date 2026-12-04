@@ -5,7 +5,7 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 
 ## Permissions
 
-- Every build (`BUILD_ALL_RTX30.bat`, `BUILD_ALL_RTX40.bat`, `BUILD_ALL_RTX50.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
+- Every build (`BUILD_ALL_RTX.bat`, `BUILD_ALL_RTX30.bat`, `BUILD_ALL_RTX40.bat`, `BUILD_ALL_RTX50.bat`, `BUILD_ALL_macOS.command`, `scripts/build.ps1`,
   `scripts/macos/build.sh`, any cmake build) and every test — unit, integration, render,
   host, UI — runs only on a separate explicit command from the user.
 - Editing code, reading, diffing and diagnostics do not authorize a build or a test.
@@ -14,6 +14,9 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 - Commits are allowed: commit finished, coherent steps with a clear message.
   Work happens in `main` (commits authored as `dorfee`). Branch `macos` is the macOS port,
   kept by `stilviktor` and any contributor who wants to work on it; it merges `main` in.
+- A Cinema 4D scene whose name contains "untitled" (any case) is scratch: agents may edit it
+  and close it without saving, without asking. Any other scene: never close or save without
+  a command.
 - Do not ask again for a permission already given. Before installing, keep the working
   package (plugin + worker + res), make sure Cinema 4D is closed; never change prefs or
   other plugins. Never keep a plugin copy inside a `plugins` folder.
@@ -63,6 +66,10 @@ the `src/` layout depends on them.
   Apache-2.0 / MIT / BSD / MPL-2.0 are fine with notices kept.
 - Do not vendor third-party code: dependencies are downloaded with a pinned version by
   `scripts/fetch_deps.ps1` / `scripts/macos/build.sh deps`.
+- Never name third-party software in new text (docs, comments, commit messages, UI,
+  identifiers) except Cycles and the Cinema 4D SDK. Describe ideas by what they do, not by
+  where they were seen. Only attribution that a license legally requires (`licenses/`,
+  third-party notices, `PROVENANCE.md`) keeps the original names.
 
 ## Language
 
