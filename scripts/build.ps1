@@ -10,7 +10,7 @@
 # kernel of the selected architecture and names the GPU generation.
 # -CudaArch all (BUILD_ALL_RTX.bat) builds one package for every NVIDIA GPU from GeForce
 # GTX 10xx on: cubins for each generation plus a compute_75 PTX the driver compiles for newer
-# GPUs. Its plugin folder is named just Cyclex, inside dist\Cyclex-<version>-win-nvidia-all\.
+# GPUs. Its plugin folder is dist\Cyclex-<version>-win-rtx\.
 [CmdletBinding()]
 param(
     [ValidateSet('All', 'Deps', 'Worker', 'Plugin')][string]$Target = 'All',
@@ -78,7 +78,7 @@ try {
         # minor, otherwise the PTX.
         $kernelArchs = @('sm_61', 'sm_75', 'sm_86', 'sm_89', 'sm_120', 'compute_75')
         $gpuText = "NVIDIA GeForce GTX 10xx and newer (CUDA $($kernelArchs -join ', '))"
-        $packageName = 'win-nvidia-all'
+        $packageName = 'win-rtx'
     } else {
         $kernelArchs = @($arch)
         $gpuNames = @{ 'sm_86' = 'rtx30'; 'sm_89' = 'rtx40'; 'sm_120' = 'rtx50' }
@@ -162,8 +162,6 @@ try {
         $version = Get-Date -Format 'yyyy.MM.dd-HHmm'
         $package = Join-Path $Dist "Cyclex-$version-$packageName"
         if (Test-Path -LiteralPath $package) { throw "Package already exists: $package" }
-        # The all-GPU package is the folder to copy, named just Cyclex.
-        if ($arch -eq 'all') { $package = Join-Path $package 'Cyclex' }
         $plugin = Join-Path $Build 'c4d\bin\Release\plugins\plugin\plugin.xdl64'
         $worker = Join-Path $Build 'cycles\cinecycles-worker\Release\cyclex_worker.exe'
         $openvdb = Join-Path $Deps 'windows_x64\openvdb\bin\openvdb.dll'
