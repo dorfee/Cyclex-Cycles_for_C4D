@@ -335,9 +335,12 @@ struct IncrementalScene
 		if (EscapePressed())
 			loadFailure = "Scene loading cancelled with Esc."_s;
 		// The captured data is copied again for the transport and the worker.
-		else if (const UInt64 reserve = UInt64(2) << 30; loadBytes > reserve / 4 && FreeMemory() < loadBytes * 2 + reserve)
-			loadFailure = String("Not enough memory: '") + loadName + String("' already needs ") + String::IntToString(Int64(loadBytes >> 20)) +
-				String(" MB of scene data. Set Cloner > Instance Mode to Multi-Instance or Render Instance, or reduce the geometry.");
+		else if (const UInt64 reserve = UInt64(2) << 30, freeBytes = FreeMemory(); loadBytes > reserve / 4 && freeBytes < loadBytes * 2 + reserve)
+			// loadBytes counts the whole scene read so far; loadName is only the object being read when RAM ran short.
+			loadFailure = String("Not enough memory: the scene data read so far takes ") + String::IntToString(Int64(loadBytes >> 20)) +
+				String(" MB (stopped at '") + loadName + String("'), and only ") + String::IntToString(Int64(freeBytes >> 20)) +
+				String(" MB of RAM is free; about ") + String::IntToString(Int64((loadBytes * 2 + reserve) >> 20)) +
+				String(" MB is needed. Close other programs, reduce the geometry, or set Cloner > Instance Mode to Multi-Instance or Render Instance.");
 		if (loadFailure.IsPopulated())
 			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, loadFailure);
 		return maxon::OK;

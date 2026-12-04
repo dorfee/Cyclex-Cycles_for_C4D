@@ -18,6 +18,7 @@
 #include "xslagradient.h"
 #include "xcolor.h"
 #include "ocamera.h"
+#include "onull.h"
 #include "orscamera.h"
 #include "tcompositing.h"
 #include "customgui_gradient.h"
@@ -466,6 +467,45 @@ static UInt64 NativeShaderStamp(BaseShader *shader,UInt32 depth=0)
  }
  return h;
 }
+// Object link ports (Uuid data, net.maxon.ui.baselink GUI) hold the object's creator
+// marker. Accept both the GeMarker bytes and the MAXON_CREATOR_ID unique ID.
+static Bool ObjectHasUuid(const BaseObject* object,const UChar (&bytes)[16])
+{
+ void* marker=nullptr;Int32 size=0;
+ object->GetMarker().GetMemory(marker,size);
+ if(marker && size==16 && memcmp(marker,bytes,16)==0)return true;
+ const Char* creator=nullptr;Int length=0;
+ return object->FindUniqueID(MAXON_CREATOR_ID,creator,length) && creator && length==16 && memcmp(creator,bytes,16)==0;
+}
+static maxon::Result<maxon::Uuid> ObjectUuid(const BaseObject* object)
+{
+ iferr_scope;
+ const Char* creator=nullptr;Int length=0;
+ if(object->FindUniqueID(MAXON_CREATOR_ID,creator,length) && creator && length==16)
+  return maxon::Uuid(reinterpret_cast<const UChar*>(creator),16);
+ void* marker=nullptr;Int32 size=0;
+ object->GetMarker().GetMemory(marker,size);
+ if(!marker || size!=16)return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Object has no unique marker."_s);
+ return maxon::Uuid(static_cast<const UChar*>(marker),16);
+}
+// The document object a link port points to, or nullptr (empty link, deleted object).
+static maxon::Result<BaseObject*> FindObjectByUuid(BaseDocument* document,const maxon::Uuid& link)
+{
+ iferr_scope;
+ if(!document || link.IsEmpty())return nullptr;
+ UChar bytes[16];
+ link.Get(bytes,16) iferr_return;
+ maxon::BaseArray<BaseObject*> pending;
+ if(document->GetFirstObject()){pending.Append(document->GetFirstObject()) iferr_return;}
+ while(pending.GetCount())
+ {
+  BaseObject* object=nullptr;pending.Pop(&object);
+  if(ObjectHasUuid(object,bytes))return object;
+  if(object->GetNext()){pending.Append(object->GetNext()) iferr_return;}
+  if(object->GetDown()){pending.Append(object->GetDown()) iferr_return;}
+ }
+ return nullptr;
+}
 maxon::Result<Bool> ReadCinecyclesGraphStamp(BaseMaterial *material,UInt64& stamp)
 {
  iferr_scope;
@@ -489,24 +529,16 @@ maxon::Result<Bool> ReadCinecyclesGraphStamp(BaseMaterial *material,UInt64& stam
     const auto space=OptionalValue<maxon::InternedId>(node,"projection_space",objectId,false,nullptr) iferr_return;
     const auto mode=OptionalValue<maxon::InternedId>(node,"reference_mode",objectId,false,nullptr) iferr_return;
     if(space!=maxon::Id("reference") || mode!=maxon::Id("object"))return true;
-    const auto name=OptionalValue<maxon::String>(node,"reference_object",maxon::String(),false,nullptr) iferr_return;
-    BaseDocument* document=material->GetDocument();
-    if(!document)return true;
-    maxon::BaseArray<BaseObject*> pending;
-    if(document->GetFirstObject()){pending.Append(document->GetFirstObject()) iferr_return;}
-    while(pending.GetCount())
+    const auto link=OptionalValue<maxon::Uuid>(node,"reference_link",maxon::Uuid(),false,nullptr) iferr_return;
+    BaseObject* object=FindObjectByUuid(material->GetDocument(),link) iferr_return;
+    UChar bytes[48]{};
+    if(object)
     {
-     BaseObject* object=nullptr;pending.Pop(&object);
-     if(object->GetName()==String(name))
-     {
-      const Matrix matrix=object->GetMg();
-      const Vector vectors[]={matrix.sqmat.v1,matrix.sqmat.v2,matrix.sqmat.v3,matrix.off};
-      UChar bytes[48];for(Int i=0;i<4;++i){delta::WF(bytes+i*12,Float32(vectors[i].x));delta::WF(bytes+i*12+4,Float32(vectors[i].y));delta::WF(bytes+i*12+8,Float32(vectors[i].z));}
-      stamp=delta::Hash(bytes,48,stamp);
-     }
-     if(object->GetNext()){pending.Append(object->GetNext()) iferr_return;}
-     if(object->GetDown()){pending.Append(object->GetDown()) iferr_return;}
+     const Matrix matrix=object->GetMg();
+     const Vector vectors[]={matrix.sqmat.v1,matrix.sqmat.v2,matrix.sqmat.v3,matrix.off};
+     for(Int i=0;i<4;++i){delta::WF(bytes+i*12,Float32(vectors[i].x));delta::WF(bytes+i*12+4,Float32(vectors[i].y));delta::WF(bytes+i*12+8,Float32(vectors[i].z));}
     }
+    stamp=delta::Hash(bytes,48,stamp); // Also changes when the linked object is deleted.
     return true;
    }) iferr_return;
 
@@ -1482,6 +1514,114 @@ public:
 		return true;
 	}
 };
+// Selected Triplanar nodes of the active Cyclex material (all of them when none is
+// selected) project through a new cube Null: Projection Space = Reference, Mode = Object,
+// Reference Object = the Null. The Null sits on the first object using the material,
+// sized to it, and is selected so the projection is rotated/scaled with the normal gizmo.
+class TriplanarReferenceNullCommand final : public CommandData
+{
+public:
+	Bool Execute(BaseDocument *doc, GeDialog *) override
+	{
+		iferr_scope_handler
+		{
+			GePrint(String("Cyclex Create Triplanar Reference Null: ") + String(err.ToString()));
+			MessageDialog("Could not create the Triplanar Reference Null. See the Console for details."_s);
+			return false;
+		};
+		if (!doc || !GeIsMainThreadAndNoDrawThread() || !g_spaceReady) return false;
+		BaseMaterial *material = doc->GetActiveMaterial();
+		auto *nodeMaterial = material && material->IsNodeBased() ? static_cast<NodeMaterial *>(material) : nullptr;
+		if (!nodeMaterial || !nodeMaterial->HasSpace(kSpace))
+		{
+			MessageDialog("Select a Cyclex material with a Triplanar node."_s);
+			return false;
+		}
+		const auto& graph = nodeMaterial->GetGraph(kSpace) iferr_return;
+		const maxon::Id triplanar("org.cinecycles.node.triplanar");
+		maxon::BaseArray<maxon::GraphNode> targets;
+		maxon::GraphModelHelper::GetSelectedNodes(graph, maxon::NODE_KIND::NODE,
+			[&](const maxon::GraphNode& node) -> maxon::Result<Bool>
+			{
+				iferr_scope;
+				const auto asset = node.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+				if (asset.Get<0>() == triplanar) { targets.Append(node) iferr_return; }
+				return true;
+			}) iferr_return;
+		if (targets.IsEmpty())
+		{
+			maxon::GraphModelHelper::FindNodesByAssetId(graph, triplanar, true,
+				[&](const maxon::GraphNode& node) -> maxon::Result<Bool> { iferr_scope; targets.Append(node) iferr_return; return true; }) iferr_return;
+		}
+		if (targets.IsEmpty())
+		{
+			MessageDialog("The active Cyclex material has no Triplanar node."_s);
+			return false;
+		}
+		// First object using this material: place and size the Null on it.
+		Matrix place;Float radius = 100;
+		{
+			maxon::BaseArray<BaseObject*> pending;Bool found = false;
+			if (doc->GetFirstObject()) { pending.Append(doc->GetFirstObject()) iferr_return; }
+			while (pending.GetCount() && !found)
+			{
+				BaseObject *object = nullptr;pending.Pop(&object);
+				for (BaseTag *tag = object->GetFirstTag(); tag && !found; tag = tag->GetNext())
+					if (tag->IsInstanceOf(Ttexture) && static_cast<TextureTag*>(tag)->GetMaterial() == material)
+					{
+						found = true;
+						place.off = object->GetMg() * object->GetMp();
+						const Vector r = object->GetRad();
+						const Matrix mg = object->GetMg();
+						const Vector s(mg.sqmat.v1.GetLength(), mg.sqmat.v2.GetLength(), mg.sqmat.v3.GetLength());
+						radius = Max(Float(1), Max(r.x * s.x, Max(r.y * s.y, r.z * s.z)));
+					}
+				if (object->GetNext()) { pending.Append(object->GetNext()) iferr_return; }
+				if (object->GetDown()) { pending.Append(object->GetDown()) iferr_return; }
+			}
+		}
+		BaseObject *null = BaseObject::Alloc(Onull);
+		if (!null) return false;
+		Bool inserted = false;
+		finally { if (!inserted) BaseObject::Free(null); };
+		null->SetName("Triplanar Reference"_s);
+		null->SetParameter(ConstDescID(DescLevel(NULLOBJECT_DISPLAY)), GeData(Int32(NULLOBJECT_DISPLAY_CUBE)), DESCFLAGS_SET::NONE);
+		null->SetParameter(ConstDescID(DescLevel(NULLOBJECT_RADIUS)), GeData(radius), DESCFLAGS_SET::NONE);
+		null->SetMg(place);
+		if (!doc->StartUndo()) return false;
+		finally { doc->EndUndo(); };
+		doc->InsertObject(null, nullptr, nullptr);
+		inserted = true;
+		doc->AddUndo(UNDOTYPE::NEWOBJ, null);
+		const maxon::Uuid link = ObjectUuid(null) iferr_return;
+		maxon::InternedId reference, object;
+		reference.Init(maxon::Id("reference")) iferr_return;
+		object.Init(maxon::Id("object")) iferr_return;
+		{
+			auto transaction = graph.BeginTransaction() iferr_return;
+			for (const auto& node : targets)
+			{
+				const auto space = node.GetInputs().FindChild(maxon::Id("projection_space")) iferr_return;
+				const auto mode = node.GetInputs().FindChild(maxon::Id("reference_mode")) iferr_return;
+				const auto port = node.GetInputs().FindChild(maxon::Id("reference_link")) iferr_return;
+				if (!space.IsValid() || !mode.IsValid() || !port.IsValid())
+				{
+					const maxon::Result<void> missing = maxon::IllegalStateError(MAXON_SOURCE_LOCATION,
+						"Triplanar reference ports are missing (restart Cinema 4D after a plugin update)."_s);
+					missing iferr_return;
+				}
+				space.SetPortValue(reference) iferr_return;
+				mode.SetPortValue(object) iferr_return;
+				port.SetPortValue(link) iferr_return;
+			}
+			transaction.Commit() iferr_return;
+		}
+		doc->SetActiveObject(null, SELECTION_NEW);
+		material->Message(MSG_UPDATE);
+		EventAdd();
+		return true;
+	}
+};
 Bool
 RegisterMaterialCommands()
 {
@@ -1541,6 +1681,10 @@ RegisterMaterialCommands()
 			"Cyclex: Add UV Context"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Connect a new UV Context to every selected Cyclex node with a free UV Context input"_s,
 			NewObjClear(AddUvContextCommand)) &&
+		RegisterCommandPlugin(kCyclexTriplanarReferenceNullCommandId,
+			"Cyclex: Create Triplanar Reference Null"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+			"New cube Null linked as Reference Object of the selected Triplanar nodes (all Triplanars of the active material when none is selected)"_s,
+			NewObjClear(TriplanarReferenceNullCommand)) &&
 		RegisterCommandPlugin(kCinecyclesConvertMaterialCommandId,
 			"Convert Scene to Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Convert materials, prepare light/camera tags and select the Cyclex renderer"_s,

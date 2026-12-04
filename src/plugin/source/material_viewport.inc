@@ -281,7 +281,7 @@ static maxon::Result<maxon::DataDictionary> SurfaceInput(const maxon::GraphNode&
 	};
 	const auto constant=ConstantProgram(fallback,hash) iferr_return;
 	if(!enabled) return constant;
-	MaterialGraphData data;GraphCapture capture(data);capture.viewport=true;
+	MaterialGraphData data;GraphCapture capture(data);capture.viewport=true;capture.nodePreview=true;
 	capture.document=document;
 	if(!document) viewportdiag43::PreviewFrame(capture.documentFrame,capture.documentFps);
 	capture.global=capture.EffectiveContext(surface,maxon::GraphNode()) iferr_return;

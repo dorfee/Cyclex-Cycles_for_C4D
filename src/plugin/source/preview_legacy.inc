@@ -1469,6 +1469,7 @@ class PreviewDialog final : public GeDialog
 	Bool _displayActive = false, _displayFailed = false, _joined = false, _stopRequested = false;
 	Int32 _displayRow = 0;
 	UInt64 _lastScenePoll = 0, _lastMotionPoll = 0;
+	UInt64 _heldSince = 0; // Mouse-held start or last On Release refresh while held (ms).
 	UInt64 _lastRedrawProbe = 0;
 	// Main-thread camera observation; independent of render/transport revision.
 	UInt64 _cameraGeneration = 0, _cameraFingerprint = 0, _cameraIdentity = 0;
@@ -2836,7 +2837,7 @@ class PreviewDialog final : public GeDialog
 		_pending = true;
 		_suppressFrames = false;
 		_cameraObserved = false;
-		_lastScenePoll = _lastMotionPoll = _lastRedrawProbe = 0;
+		_lastScenePoll = _lastMotionPoll = _lastRedrawProbe = _heldSince = 0;
 		_displayBudget = preview::PresentationBudget{};
 		// Establish observation baseline now, not on the first drag Draw.
 		ReadCamera(active, active->GetRenderBaseDraw(), false);
@@ -2985,8 +2986,25 @@ class PreviewDialog final : public GeDialog
 			if (BaseVideoPost *liveNode = FindRenderSettings(active))
 			{
 				const BaseContainer& policy = liveNode->GetDataInstanceRef();
+				// On Release defers while the mouse is held; a long hold still refreshes the
+				// deferred categories once per interval on a data pass (0 = only on release).
+				const Bool held = MouseHeld();
+				Bool interacting = held;
+				if (!held)
+					_heldSince = 0;
+				else if (!_heldSince)
+					_heldSince = now;
+				else if (!motionOnly)
+				{
+					const Int32 refresh = policy.GetInt32(kLiveReleaseRefreshId, 1000);
+					if (refresh > 0 && now - _heldSince >= UInt64(refresh))
+					{
+						interacting = false;
+						_heldSince = now;
+					}
+				}
 				SetIncrementalLivePolicy(_incremental, policy.GetInt32(kLiveGeometryId, 0), policy.GetInt32(kLiveInstancesId, 0),
-					policy.GetInt32(kLiveMaterialsId, 0), MouseHeld());
+					policy.GetInt32(kLiveMaterialsId, 0), interacting);
 			}
 			const IncrementalStats before = GetIncrementalStats(_incremental);
 			String error;

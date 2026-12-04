@@ -752,6 +752,7 @@ BuildMenus()
         for(Int32 preset:{kCyclexToonMaterialCommandId,kCyclexGlassMaterialCommandId,kCyclexMetallicMaterialCommandId,kCyclexTranslucentMaterialCommandId,kCyclexVolumeMaterialCommandId,kCyclexVolumeScatterMaterialCommandId,kCyclexVolumeAbsorptionMaterialCommandId,kCyclexPrincipledHairMaterialCommandId,kCyclexHairBsdfMaterialCommandId})
             EnsureConverterCommand(menu,preset,"Materials"_s);
         EnsureConverterCommand(menu,kCyclexAddUvContextCommandId,"Materials"_s);
+        EnsureConverterCommand(menu,kCyclexTriplanarReferenceNullCommandId,"Materials"_s);
         main->SetIndexData(i,GeData(menu));
         break;
     }

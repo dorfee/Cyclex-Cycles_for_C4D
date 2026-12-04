@@ -134,6 +134,10 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
    p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);
    if(!desc->SetParameter(RenderDescId(policyIds[i],DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
   }
+  // A long hold in On Release still refreshes the deferred categories at this interval.
+  BaseContainer p=GetCustomDataTypeDefault(DTYPE_LONG);p.SetString(DESC_NAME,"On Release: Refresh While Held (ms, 0 = off)"_s);
+  p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);p.SetInt32(DESC_MIN,0);p.SetInt32(DESC_MAX,60000);p.SetInt32(DESC_STEP,100);p.SetInt32(DESC_DEFAULT,1000);
+  if(!desc->SetParameter(RenderDescId(kLiveReleaseRefreshId,DTYPE_LONG),p,RenderDescId(kIprQualityGroup,DTYPE_GROUP)))return false;
  }
  // Shared document presentation, not a second set of worker/profile settings.
  // Stage order = processing order: Scene Linear -> Corrections (Exposure, Gamma,
