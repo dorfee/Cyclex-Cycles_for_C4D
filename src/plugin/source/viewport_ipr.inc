@@ -422,7 +422,7 @@ Bool RegisterViewportIpr();
 Bool RegisterViewportIpr()
 {
 	AutoAlloc<BaseBitmap> icon;
-	BaseBitmap *menuIcon = icon && cinecycles::LoadCyclexObjectIcon(icon) ? static_cast<BaseBitmap *>(icon) : nullptr;
+	BaseBitmap *menuIcon = icon && cinecycles::LoadCyclexIcon(icon, "cyclex_ipr_viewport"_s) ? static_cast<BaseBitmap *>(icon) : nullptr;
 	return RegisterMessagePlugin(kCyclexViewportIprEventId, "Cyclex IPR (Viewport) pump"_s, 0, NewObjClear(ViewportIprPump)) &&
 		RegisterCommandPlugin(kCyclexViewportIprCommandId, "Cyclex IPR (Viewport)"_s, 0, menuIcon,
 			"Start the Cyclex IPR and show it in the Render View at the view resolution"_s,

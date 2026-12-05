@@ -597,6 +597,7 @@ static Bool LoadTagIcon(BaseBitmap* target, const String& name)
 }
 
 Bool LoadCyclexObjectIcon(BaseBitmap* target) { return LoadTagIcon(target,"cyclex_object"_s); }
+Bool LoadCyclexIcon(BaseBitmap* target, const String& name) { return LoadTagIcon(target,name); }
 
 // "Support Cyclex" opens the donation page; nothing else is sent or stored.
 class SupportCommand : public CommandData
@@ -762,6 +763,7 @@ BuildMenus()
 #endif
 	EnsureConverterCommand(*main,kCinecyclesRenderCommandId);
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
+	EnsureConverterCommand(*main,kCyclexToolbarCommandId);
 	EnsureConverterCommand(*main);
 	RemoveViewportTools(*main);
 	// Last item of the Cyclex menu, below a separator: Support Cyclex...

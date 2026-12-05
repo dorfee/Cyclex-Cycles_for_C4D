@@ -67,3 +67,5 @@ inline constexpr cinema::Int32 kCyclexAddBase=1987654411; // ..416 used, keep fr
 inline constexpr cinema::Int32 kCyclexViewportActionBase=1987654377; // ..392 used, keep free up to 410
 // Node-editor helper: selected Triplanar nodes -> new Reference Null linked in Reference Object.
 inline constexpr cinema::Int32 kCyclexTriplanarReferenceNullCommandId=1987654431;
+// Dockable Cyclex Toolbar dialog (also its preferences key for the first-run open).
+inline constexpr cinema::Int32 kCyclexToolbarCommandId=1987654432;

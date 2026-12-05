@@ -4149,11 +4149,11 @@ Bool StopBackendForFinal();
 Bool
 RegisterPreview()
 {
-    // Menu icon: the Cyclex Object tag icon.
+    // Menu and palette icon: res/icons/cyclex_ipr.png.
     AutoAlloc<BaseBitmap> icon;
     BaseBitmap* menuIcon=nullptr;
-    if(icon && cinecycles::LoadCyclexObjectIcon(icon))menuIcon=icon;
-    else FeedbackDeferred(FeedbackLevel::Error,"preview.icon"_s,"Cyclex IPR: Cyclex Object menu icon is unavailable."_s);
+    if(icon && cinecycles::LoadCyclexIcon(icon,"cyclex_ipr"_s))menuIcon=icon;
+    else FeedbackDeferred(FeedbackLevel::Error,"preview.icon"_s,"Cyclex IPR: menu icon cyclex_ipr.png is unavailable."_s);
 	return RegisterCommandPlugin(kCinecyclesStatusCommandId,
 															 "Cyclex IPR"_s,
 															 0,

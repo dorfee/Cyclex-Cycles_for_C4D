@@ -33,10 +33,9 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  {
   light.warning="Texture color space uses Cycles/OIIO Auto unless Maps Override is enabled. "_s;
   if(SourceLightEmission(object).unverifiedUnits)
-      light.warning+="This RS intensity unit is converted with the RS 683 lm/W constant but is not yet measured against Redshift; Image units and Watts are. "_s;
+      light.warning+="This RS unit/setting combination is not measured against Redshift (Sun: only default Turbidity/Ozone/Model are). "_s;
   const Int32 rsType=LightInteger(*object,REDSHIFT_LIGHT_TYPE);
   if(rsType==REDSHIFT_LIGHT_TYPE_IES)light.warning+="RS IES intensity is not calibrated against Redshift. "_s;
-  if(rsType==REDSHIFT_LIGHT_TYPE_PHYSICALSUN)light.warning+="RS Physical Sun intensity is not calibrated against Redshift (RS adds its own sky). "_s;
   if(LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICALSUN)
       light.warning+="Physical Sun maps to Cycles Sun; atmosphere/Physical Sky is not translated. "_s;
   Vector tint;Bool keepColor=true;

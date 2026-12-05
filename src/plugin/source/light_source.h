@@ -211,14 +211,46 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
  // RS keeps Area-only parameters (Normalize) on every light type: never read them for
  // other shapes. A Cycles Sun or Point/Spot is always normalized here.
  e.normalize=true;
+ if(sun)
+ {
+  // RS Physical Sun without an RS Sky, measured 2026-12-05 (gray card, sun elevations 30/60/90):
+  // normal irradiance per Multiplier = K * exp(-tau*(m-1)) per RGB channel, m = 1/sin(elevation).
+  // Valid for the RS defaults (Turbidity 2, Ozone 0.35, physical intensity); others are flagged.
+  constexpr Float K[3]={173.0,159.5,147.0},tau[3]={0.14,0.17,0.24};
+  const Vector dir=o->GetMg().sqmat.v3.GetNormalized();
+  const Float elevation=-dir.y;  // sin(elevation): the light shines along its +Z
+  if(elevation<=0){e.cyclesScale=0;return e;}
+  const Float m=1.0/Max(elevation,0.03);
+  Vector c;for(Int32 i=0;i<3;++i)c[i]=K[i]*Exp(-tau[i]*(m-1));
+  const Float y=0.2126*c.x+0.7152*c.y+0.0722*c.z;
+  e.color=Vector(e.color.x*c.x,e.color.y*c.y,e.color.z*c.z)/y;e.cyclesScale=y;
+  // 15001 Non-Physical Intensity, 15003 Turbidity (HAZE), 15004 Ozone, 15006 Red-Blue Shift,
+  // 15007 Saturation, 15008 Model (0 = PRG clear sky, measured); numeric for older SDK headers.
+  if(LightInteger(*o,15001)!=0 || LightInteger(*o,15008)!=0 || Abs(lux::Real(*o,15003,2)-2)>1e-3 ||
+     Abs(lux::Real(*o,15004,0.35)-0.35)>1e-3 || Abs(lux::Real(*o,15006,0))>1e-3 || Abs(lux::Real(*o,15007,1)-1)>1e-3)
+   e.unverifiedUnits=true;
+  return e;
+ }
+ if(type==REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE)
+ {
+  // RS Infinite, measured 2026-12-05: Image units = Cycles Sun strength 1:1; Lumens act as
+  // lux with sun irradiance = lux/(683*4*pi); Watts pass through Lumens per Watt first.
+  constexpr Float fourPi=4*3.141592653589793;
+  const Int32 units=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE);
+  const Float efficacy=Max(0.001,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_LUMENSPERWATT,17));
+  if(units==REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM)e.cyclesScale=1.0/(kRsLumensPerWatt*fourPi);
+  else if(units==REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W)e.cyclesScale=efficacy/(kRsLumensPerWatt*fourPi);
+  else if(units!=REDSHIFT_LIGHT_UNITSTYPE_IMAGE)e.unverifiedUnits=true;
+  return e;
+ }
  if(!dome&&!sun&&!ies&&!portal&&type!=REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE)
  {
   // Converted into Cycles Power (W, units=1) or, for surface units, Cycles un-normalized
   // strength. Image units, Watts and the 683 lm/W constant were measured against RS
-  // (2026-12-03, center and per-pixel ratios within 1-2%); the other photometric units
-  // follow the same constants and are not measured yet.
+  // (2026-12-03, center and per-pixel ratios within 1-2%); Lumens (Point/Area/Spot), cd
+  // (Point/Spot), nits, W/sr/m2 and lm/m2 (Area) were measured 2026-12-05 within 0.2%.
   constexpr Float pi=3.141592653589793;
-  const Bool area=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA;
+  const Bool area=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA,spot=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT;
   const Int32 units=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE);
   const Float efficacy=Max(0.001,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_LUMENSPERWATT,17));
   const Float lm=1.0/kRsLumensPerWatt,w=efficacy/kRsLumensPerWatt;
@@ -231,15 +263,23 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
     e.cyclesScale=area?pi:4*pi;
     if(area)e.normalize=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_AREA_NORMALIZE,1)!=0;
     break;
-   case REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM:e.cyclesScale=lm;e.unverifiedUnits=true;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM:e.cyclesScale=lm;break;
    case REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W:e.cyclesScale=w;break;
    case 5: // Luminous Intensity (cd); newer RS than the 2026.3 SDK header
-   e.cyclesScale=(area?pi:4*pi)*lm;e.unverifiedUnits=true;break;
-   case REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED:e.cyclesScale=pi*lm;e.normalize=false;e.unverifiedUnits=true;break;
-   case REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED:e.cyclesScale=pi*w;e.normalize=false;e.unverifiedUnits=true;break;
+   e.cyclesScale=(area?pi:4*pi)*lm;if(area)e.unverifiedUnits=true;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED:e.cyclesScale=pi*lm;e.normalize=false;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED:e.cyclesScale=pi*w;e.normalize=false;break;
    case 6: // Luminous Exitance (lm/m2); newer RS than the 2026.3 SDK header
-   e.cyclesScale=lm;e.normalize=false;e.unverifiedUnits=true;break;
+   e.cyclesScale=lm;e.normalize=false;break;
    default:e.unverifiedUnits=true;break;
+  }
+  // RS Spot puts its whole power (lm, W) into the cone, ignoring the falloff band: the
+  // intensity is P/Omega with Omega = 2*pi*(1-cos(cone/2)); a Cycles spot is a masked point
+  // of intensity P/(4*pi). Measured 2026-12-05 (cone 40 deg: 33.2x, 90 deg: 6.83x).
+  if(spot && (units==REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM || units==REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W))
+  {
+   const Float cone=Max(1e-4,Min(2*pi,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_SPOT_CONE_ANGLE,0.6981317007977318)));
+   e.cyclesScale*=2.0/Max(1e-8,1-Cos(cone*0.5));
   }
   // Surface units on a Point/Spot have no surface: keep the value, flag it.
   if(!area && !e.normalize){e.normalize=true;e.unverifiedUnits=true;}

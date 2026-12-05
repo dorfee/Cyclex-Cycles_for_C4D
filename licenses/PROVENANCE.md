@@ -1153,3 +1153,11 @@ primitives. The C runtime qsort sorts the same POD Sent records by unit/id/kind/
 field, replacing std::sort to preserve the shared no-STL/no-SDK boundary; no new
 sort implementation or runtime dependency. MaterialNodes level negotiation is
 reused in the relocated Windows client. Upstream/SDK unchanged; source only.
+
+## 2026-12-04 — user icons
+
+`plugin/res/icons/cyclex_camera.{svg,png}` (Camera tag, Add Camera tag, Add > Cyclex Camera),
+`cyclex_ipr.{svg,png}` (Cyclex IPR) and `cyclex_ipr_viewport.{svg,png}` (Cyclex IPR (Viewport))
+are artwork supplied by the user in `icons/` (Camera tag, IPR, IPR Viewport), PNGs resized from
+256 to 64 px. The camera icon replaces the Blender-derived `outliner_ob_camera` copy (2026-11-02);
+the light icon is still Blender-derived.
