@@ -49,6 +49,10 @@ struct IncrementalScene
 		Bool assignmentsInitialized = false, metadataInitialized = false;
 		maxon::BaseArray<BindingIdentity> assignments;
 		maxon::BaseArray<Int> usedAssignments;
+		// M15: per slot, the slot drawn beneath it (kNoSlot = none) and the slot's wire id. A slot
+		// without anything beneath carries its binding id; a stack derives a distinct one.
+		maxon::BaseArray<UInt32> usedUnder;
+		maxon::BaseArray<UInt64> slotIds;
 		Bytes bindingMetadata, nativeUvs;
 		String uvAudit; // Owned capture facts; never source pointers or guessed UVs.
         UInt64 geometryHash = 0, publishedUvHash = 0;
@@ -1426,6 +1430,7 @@ struct IncrementalScene
 				{
 					h = (h ^ reinterpret_cast<UInt64>(static_cast<TextureTag *>(tag)->GetMaterial())) * 1099511628211ull;
 					h = (h ^ UInt64(lux::Text(*tag, TEXTURETAG_RESTRICTION).GetHashCode())) * 1099511628211ull;
+					h = (h ^ UInt64(PartialTextureTag(tag) ? 1 : 0)) * 1099511628211ull; // M15: stacks follow Tile/Side
 				}
 				if (tag->IsInstanceOf(Tpolygonselection))
 				{
@@ -1658,30 +1663,58 @@ struct IncrementalScene
 		if (!surface.assignmentsInitialized || surface.assignmentStamp != stamp)
 		{
 			Exporter resolver;
-			maxon::BaseArray<FaceAssignment> polygons;
-			resolver.FaceAssignments(mesh, inheritance, polygons) iferr_return;
+			maxon::BaseArray<FaceAssignment> polygons, layers;
+			resolver.FaceAssignments(mesh, inheritance, polygons, &layers) iferr_return;
+			// A slot is one stack: its top tag plus the slot beneath (M15). Plain tags use the map;
+			// the few stacks are found by (tag, slot beneath).
 			maxon::HashMap<BaseTag *, UInt32> used;
+			struct Stacked { BaseTag *tag; UInt32 under, slot; };
+			maxon::BaseArray<Stacked> stacked;
 			maxon::BaseArray<UInt32> faceSlots;
 			faceSlots.Resize(surface.triangleSources.GetCount()) iferr_return;
-			surface.usedAssignments.Reset(); surface.bindings.Reset();
+			surface.usedAssignments.Reset(); surface.bindings.Reset(); surface.usedUnder.Reset(); surface.slotIds.Reset();
+			auto slotOf = [&](const FaceAssignment& assignment, UInt32 under) -> maxon::Result<UInt32>
+			{
+				iferr_scope;
+				if (under == delta::binding::kNoSlot) { if (const UInt32 *slot = used.FindValue(assignment.tag)) return *slot; }
+				else for (const auto& s : stacked) if (s.tag == assignment.tag && s.under == under) return s.slot;
+				if (surface.usedAssignments.GetCount() >= delta::binding::kMaxSlots)
+					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "More than 4096 assignments on one mesh."_s);
+				const Int index = BindingId(surface, mesh, assignment) iferr_return;
+				const UInt32 slotIndex = UInt32(surface.usedAssignments.GetCount());
+				UInt64 id = surface.assignments[index].id;
+				if (under != delta::binding::kNoSlot)
+				{
+					UInt64 pair[2] = { id, surface.slotIds[under] };
+					id = delta::Hash(reinterpret_cast<const unsigned char *>(pair), unsigned(sizeof(pair))) | (UInt64(1) << 63); // never a plain sequential id
+				}
+				surface.usedAssignments.Append(index) iferr_return;
+				surface.usedUnder.Append(under) iferr_return;
+				surface.slotIds.Append(id) iferr_return;
+				surface.bindings.Append(surface.assignments[index].material) iferr_return;
+				if (under == delta::binding::kNoSlot) used.Insert(assignment.tag, slotIndex) iferr_return;
+				else stacked.Append(Stacked{ assignment.tag, under, slotIndex }) iferr_return;
+				return slotIndex;
+			};
 			for (Int face = 0; face < surface.triangleSources.GetCount(); ++face)
 			{
 				const UInt32 polygon = surface.triangleSources[face].polygon;
 				if (polygon >= UInt32(polygons.GetCount())) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION);
 				const auto& assignment = polygons[polygon];
 				diagnosticTag = assignment.tag;
-				if (const UInt32 *slot = used.FindValue(assignment.tag)) faceSlots[face] = *slot;
-				else
+				if (assignment.below < 0)
 				{
-					if (surface.usedAssignments.GetCount() >= delta::binding::kMaxSlots)
-						return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION, "More than 4096 assignments on one mesh."_s);
-					const Int index = BindingId(surface, mesh, assignment) iferr_return;
-					const UInt32 slotIndex = UInt32(surface.usedAssignments.GetCount());
-					surface.usedAssignments.Append(index) iferr_return;
-					surface.bindings.Append(surface.assignments[index].material) iferr_return;
-					used.Insert(assignment.tag, slotIndex) iferr_return;
-					faceSlots[face] = slotIndex;
+					faceSlots[face] = slotOf(assignment, delta::binding::kNoSlot) iferr_return;
+					continue;
 				}
+				// Resolve the stack bottom-up so each slot knows the slot beneath it.
+				const FaceAssignment *chain[kMaxTagLayers];
+				Int32 depth = 0;
+				for (const FaceAssignment *a = &assignment; a && depth < kMaxTagLayers; a = a->below >= 0 ? &layers[a->below] : nullptr)
+					chain[depth++] = a;
+				UInt32 under = delta::binding::kNoSlot;
+				while (depth-- > 0) { under = slotOf(*chain[depth], under) iferr_return; }
+				faceSlots[face] = under;
 			}
 			const UInt64 size = delta::binding::kMapHeader + UInt64(surface.usedAssignments.GetCount()) * delta::binding::kSlot + UInt64(faceSlots.GetCount()) * 4;
 			if (size > 256ull * 1024 * 1024) return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
@@ -1693,7 +1726,7 @@ struct IncrementalScene
 			{
 				const auto& b = surface.assignments[surface.usedAssignments[slot]];
 				UChar *record = map.GetFirst() + delta::binding::kMapHeader + slot * delta::binding::kSlot;
-				delta::W64(record, b.id); delta::W64(record + 8, b.material);
+				delta::W64(record, surface.slotIds[slot]); delta::W64(record + 8, b.material);
 			}
 			for (Int face = 0; face < faceSlots.GetCount(); ++face)
 				Put32(map.GetFirst() + delta::binding::kMapHeader + surface.usedAssignments.GetCount() * delta::binding::kSlot + face * 4, faceSlots[face]);
@@ -1730,6 +1763,7 @@ struct IncrementalScene
 			UInt32 projection = TEXTURETAG_PROJECTION_UVW, flags = 0, uv = delta::binding::kNoUv;
 			BaseTag *chosen = nullptr;
 			Float32 uvTransform[4] = { 0, 0, 1, 1 };
+			UInt32 layerFlags = 0;
 			if (tag)
 			{
 				projection = UInt32(lux::Integer(*tag, TEXTURETAG_PROJECTION));
@@ -1757,10 +1791,16 @@ struct IncrementalScene
 					uvTransform[0] = uvTransform[1] = 0; uvTransform[2] = uvTransform[3] = 1;
 				}
 				Bool pending = invalidTransform;
+				// M15: Tile off, Side and Seamless are layer flags the worker draws; only Mix stays unsupported.
 				const Int32 wordIds[] = { TEXTURETAG_TILE, TEXTURETAG_SEAMLESS, TEXTURETAG_MIX, TEXTURETAG_SIDE };
 				const Int32 wordDefaults[] = { 1, 0, 0, TEXTURETAG_SIDE_FRONTANDBACK };
 				Int32 words[4];
-				for (Int32 i = 0; i < 4; ++i) { words[i] = lux::Integer(*tag, wordIds[i]); pending |= words[i] != wordDefaults[i]; }
+				for (Int32 i = 0; i < 4; ++i) words[i] = lux::Integer(*tag, wordIds[i]);
+				pending |= words[2] != wordDefaults[2];
+				layerFlags = (words[0] == 0 ? delta::binding::LayerTileOff : 0u) |
+					(words[1] != 0 ? delta::binding::LayerSeamless : 0u) |
+					(words[3] == TEXTURETAG_SIDE_FRONT ? delta::binding::LayerFront : 0u) |
+					(words[3] == TEXTURETAG_SIDE_BACK ? delta::binding::LayerBack : 0u);
 				if (pending)
 				{
 					flags |= delta::binding::ParametersPending;
@@ -1773,7 +1813,7 @@ struct IncrementalScene
 						for (Int32 i = 0; i < 6; ++i)
 							if (invalidTransform && values[i] != realDefaults[i]) detail += String(" ") + String(realNames[i]) +
 								String(" [") + String::IntToString(realIds[i]) + String("]=") + String::FloatToString(values[i]);
-						for (Int32 i = 0; i < 4; ++i)
+						for (Int32 i = 2; i < 3; ++i) // Mix only
 							if (words[i] != wordDefaults[i]) detail += String(" ") + String(wordNames[i]) +
 								String(" [") + String::IntToString(wordIds[i]) + String("]=") + String::IntToString(words[i]);
 						MaterialDiagnostic(detail);
@@ -1826,7 +1866,9 @@ struct IncrementalScene
             else if (wasProjected) b.projectedUv.Reset();
 			ObserveBindingUv(surface, b, mesh, tag, owner, chosen, uv, projection, flags);
 			UChar *record = meta.GetFirst() + delta::binding::kMetaHeader + slot * delta::binding::kRecord;
-			delta::W64(record, b.id); Put32(record + 8, uv); Put32(record + 12, projection); Put32(record + 16, flags);
+			delta::W64(record, surface.slotIds[slot]); Put32(record + 8, uv);
+			Put32(record + delta::binding::kLayerOffset, layerFlags);
+			Put32(record + delta::binding::kUnderOffset, surface.usedUnder[slot]); Put32(record + 12, projection); Put32(record + 16, flags);
 			Put32(record + 20, b.axisMode == AXIS_WORLD ? 1 : 0);
 			RawMatrix(record + 24, axis); RawMatrix(record + 72, relative); PutVector(record + 120, scale); PutFloat(record + 132, kScale);
 			for (Int32 i = 0; i < 4; ++i)
@@ -1948,7 +1990,7 @@ struct IncrementalScene
 			surface.topology = 0;
 			surface.triangleSources.Reset();
 			surface.bindings.Reset();
-			surface.usedAssignments.Reset();
+			surface.usedAssignments.Reset(); surface.usedUnder.Reset(); surface.slotIds.Reset();
 			surface.bindingMetadata.Reset();
 			surface.validUvs = 0;
             surface.nativeUvs.Reset(); surface.uvPublished = false; surface.attributePublished = false;

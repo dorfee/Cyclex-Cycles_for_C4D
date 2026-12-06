@@ -930,154 +930,348 @@ struct DeltaScene
         return object.bindingMetadata ? d::Hash(d::binding::Record(object.bindingMetadata->data(),slot),d::binding::kRecord) : 0;
     }
 #include "projection_nodes.inc"
+	// M15: one Material Tag layer built into a shared graph. A stacked layer hands back its material
+	// outputs and its coverage (Tile off square x Side) instead of driving the graph output.
+	struct LayerGraph
+	{
+		unsigned flags = 0, missingNode = 0;
+		std::string missingName;
+		ccl::ShaderOutput *surface = nullptr, *volume = nullptr, *displacement = nullptr, *mask = nullptr;
+	};
+	static const unsigned char *SlotRecord(const ObjectHandle& object, unsigned slot)
+	{
+		if (!object.bindingMetadata || slot >= d::R32(object.bindingMetadata->data() + 4) || slot >= object.slots.size()) return nullptr;
+		return d::binding::Record(object.bindingMetadata->data(), slot);
+	}
+	static unsigned UnderSlot(const ObjectHandle& object, unsigned slot)
+	{
+		const auto *record = SlotRecord(object, slot);
+		const unsigned under = record ? d::binding::Under(record) : d::binding::kNoSlot;
+		return under < object.slots.size() ? under : d::binding::kNoSlot;
+	}
+	// A slot is a stack when something is drawn beneath it or its tag covers only part of the face.
+	static bool StackedSlot(const ObjectHandle& object, unsigned slot)
+	{
+		const auto *record = SlotRecord(object, slot);
+		return record && (d::binding::Under(record) != d::binding::kNoSlot || (d::binding::LayerFlags(record) & d::binding::kStackLayers));
+	}
+	// The generation a slot's shader depends on: every material in its stack.
+	d::U64 SlotGeneration(const ObjectHandle& object, unsigned slot) const
+	{
+		d::U64 generation = materials.at(object.slots[slot]).generation;
+		if (!StackedSlot(object, slot)) return generation;
+		unsigned depth = 0;
+		for (unsigned s = UnderSlot(object, slot); s != d::binding::kNoSlot && depth++ < d::binding::kMaxLayers;
+				s = UnderSlot(object, s))
+			generation = generation * 1099511628211ull + materials.at(object.slots[s]).generation;
+		return generation;
+	}
+	static d::U64 SlotMetadataHash(const ObjectHandle& object, unsigned slot)
+	{
+		d::U64 hash = BindingMetadataHash(object, slot);
+		if (!StackedSlot(object, slot)) return hash;
+		unsigned depth = 0;
+		for (unsigned s = UnderSlot(object, slot); s != d::binding::kNoSlot && depth++ < d::binding::kMaxLayers;
+				s = UnderSlot(object, s))
+			hash = hash * 1099511628211ull ^ BindingMetadataHash(object, s);
+		return hash;
+	}
+	LayerGraph BuildLayer(ccl::ShaderGraph& graph, const ShaderHandle& material, const ObjectHandle& object, unsigned slot, bool stacked)
+	{
+		LayerGraph out;
+		const auto [uv, tagFlags] = BindingUv(object, slot);
+		const auto uvTransform = UvTransform(object, slot);
+		const auto *record = SlotRecord(object, slot);
+		const unsigned layer = record ? d::binding::LayerFlags(record) : 0;
+		const bool flat = record && ProjectionGraph::Supported(record);
+		// A shader projection supplies coordinates without a UVW tag; axis/unsupported tag
+		// flags still block only the affected binding.
+		const unsigned passthroughFlags = flat ? tagFlags & ~(d::binding::ProjectionPending | d::binding::MissingUv | d::binding::UnresolvedUv) : tagFlags;
+		std::map<unsigned, ccl::ShaderNode *> nodes;
+		for (const auto& [nodeId, node] : material.nodes) nodes[nodeId] = node->clone(&graph);
+		ConnectMaterial(graph, material.structure, nodes);
+		unsigned& flags = out.flags;
+		flags = tagFlags & d::binding::ParametersPending;
+		ProjectionGraph projector(graph);
+		bool projectorTried = false;
+		const auto project = [&] { if (!projectorTried) { projectorTried = true; projector.Build(record, uvTransform); } return projector.uv; };
+		auto passthrough = [&](ccl::ShaderOutput *input) -> ccl::ShaderOutput *
+		{
+			flags |= passthroughFlags;
+			if (!flat) return input;
+			if (!project()) { flags |= d::binding::UnresolvedAxis; return input; }
+			return projector.uv;
+		};
+		auto mapPassthrough = [&](ccl::ShaderOutput *input) -> ccl::ShaderOutput *
+		{
+			input = passthrough(input);
+			if (!input || uvTransform == IdentityUvTransform()) return input;
+			auto *mapping = graph.create_node<ccl::MappingNode>();
+			mapping->set_mapping_type(ccl::NODE_MAPPING_TYPE_POINT);
+			mapping->set_scale(ccl::make_float3(uvTransform[2], uvTransform[3], 1));
+			mapping->set_location(ccl::make_float3(-uvTransform[0] * uvTransform[2], -uvTransform[1] * uvTransform[3], 0));
+			graph.connect(input, mapping->input("Vector"));
+			return mapping->output("Vector");
+		};
+		for (const auto& [nodeId, node] : nodes)
+			{
+				const unsigned type = d::material::TypeOf(material.structure.data(), nodeId);
+				if (type == d::material::UvMap)
+				{
+					auto *attribute = static_cast<ccl::AttributeNode *>(node);
+					const auto name = attribute->get_attribute().string(); unsigned ordinal;
+					if (!(flat && name.empty()))
+					{
+						if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; out.missingName = name; out.missingNode = nodeId; continue; }
+						attribute->set_attribute(UvName(ordinal));
+					}
+					if (name.empty())
+					{
+						// Capture links before creating Mapping; it adds its own link to this output.
+						const auto links = attribute->output("Vector")->links;
+						auto *mapped = mapPassthrough(attribute->output("Vector"));
+						if (mapped != attribute->output("Vector")) for (auto *input : links) { graph.disconnect(input); graph.connect(mapped, input); }
+					}
+				}
+				else if (d::material::IsImageTexture(type) && !node->input("Vector")->link)
+				{
+					unsigned ordinal;
+					if (!flat && !ResolveUv(object, "", uv, ordinal)) { flags |= d::binding::MissingUv; out.missingName.clear(); out.missingNode = nodeId; continue; }
+					auto *attribute = graph.create_node<ccl::AttributeNode>();
+					if (!flat) attribute->set_attribute(UvName(ordinal));
+					auto *mapped = mapPassthrough(attribute->output("Vector"));
+					if (flat)
+					{
+						// Legacy implicit Image Vector has no Coordinates() V flip.
+						auto *imageV = graph.create_node<ccl::MappingNode>();
+						imageV->set_mapping_type(ccl::NODE_MAPPING_TYPE_POINT);
+						imageV->set_scale(ccl::make_float3(1, -1, 1));
+						imageV->set_location(ccl::make_float3(0, 1, 0));
+						graph.connect(mapped, imageV->input("Vector")); mapped = imageV->output("Vector");
+					}
+					graph.connect(mapped, node->input("Vector"));
+				}
+				else if (type == d::material::NormalMap)
+				{
+					auto *normal = static_cast<ccl::NormalMapNode *>(node);
+					if (normal->get_space() != ccl::NODE_NORMAL_MAP_TANGENT) continue;
+					const auto name = normal->get_attribute().string(); unsigned ordinal;
+					if (flat && name.empty())
+					{
+						// A UVW tangent frame is incorrect for projected normal RGB: the
+						// projection supplies its own tangent directions.
+						flags |= passthroughFlags;
+						if (!project()) { flags |= d::binding::UnresolvedAxis; continue; }
+						const auto links = normal->output("Normal")->links;
+						auto *mapped = projector.Normal(normal);
+						for (auto *input : links) { graph.disconnect(input); graph.connect(mapped, input); }
+						continue;
+					}
+					if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; out.missingName = name; out.missingNode = nodeId; continue; }
+					if (name.empty()) flags |= tagFlags;
+					normal->set_attribute(UvName(ordinal));
+				}
+			}
+		// Seamless: the tag mirrors every other tile, which is the Cycles image extension Mirror.
+		if (layer & d::binding::LayerSeamless)
+			for (const auto& [nodeId, node] : nodes)
+				if (node->type == ccl::ImageTextureNode::get_node_type())
+				{
+					auto *image = static_cast<ccl::ImageTextureNode *>(node);
+					if (image->get_extension() == ccl::EXTENSION_REPEAT) image->set_extension(ccl::EXTENSION_MIRROR);
+				}
+		if (!stacked) return out;
+		auto math = [&](ccl::NodeMathType type, ccl::ShaderOutput *a, float b) -> ccl::ShaderOutput *
+		{
+			auto *node = graph.create_node<ccl::MathNode>();
+			node->set_math_type(type); node->set_value2(b);
+			graph.connect(a, node->input("Value1"));
+			return node->output("Value");
+		};
+		auto multiply = [&](ccl::ShaderOutput *a, ccl::ShaderOutput *b) -> ccl::ShaderOutput *
+		{
+			if (!a) return b;
+			auto *node = graph.create_node<ccl::MathNode>();
+			node->set_math_type(ccl::NODE_MATH_MULTIPLY);
+			graph.connect(a, node->input("Value1")); graph.connect(b, node->input("Value2"));
+			return node->output("Value");
+		};
+		if (layer & d::binding::LayerTileOff)
+		{
+			// The tag's own coordinates after Offset/Tiles; it covers only their 0..1 square.
+			ccl::ShaderOutput *coordinate = nullptr;
+			if (flat) { if (project()) coordinate = mapPassthrough(projector.uv); else flags |= d::binding::UnresolvedAxis; }
+			else
+			{
+				unsigned ordinal;
+				if (!ResolveUv(object, "", uv, ordinal)) flags |= d::binding::MissingUv;
+				else
+				{
+					auto *attribute = graph.create_node<ccl::AttributeNode>();
+					attribute->set_attribute(UvName(ordinal));
+					coordinate = mapPassthrough(attribute->output("Vector"));
+				}
+			}
+			if (coordinate)
+			{
+				auto *split = graph.create_node<ccl::SeparateXYZNode>();
+				graph.connect(coordinate, split->input("Vector"));
+				for (const char *axis : { "X", "Y" })
+				{
+					out.mask = multiply(out.mask, math(ccl::NODE_MATH_GREATER_THAN, split->output(axis), 0.0f));
+					out.mask = multiply(out.mask, math(ccl::NODE_MATH_LESS_THAN, split->output(axis), 1.0f));
+				}
+			}
+		}
+		if (layer & (d::binding::LayerFront | d::binding::LayerBack))
+		{
+			// Front is the side the polygon normal points to; Cycles reports the other one as Backfacing.
+			auto *geometry = graph.create_node<ccl::GeometryNode>();
+			ccl::ShaderOutput *side = geometry->output("Backfacing");
+			if (layer & d::binding::LayerFront)
+			{
+				auto *front = graph.create_node<ccl::MathNode>();
+				front->set_math_type(ccl::NODE_MATH_SUBTRACT); front->set_value1(1.0f);
+				graph.connect(side, front->input("Value2"));
+				side = front->output("Value");
+			}
+			out.mask = multiply(out.mask, side);
+		}
+		auto *output = graph.output();
+		auto take = [&](const char *name) -> ccl::ShaderOutput *
+		{
+			auto *input = output->input(name);
+			ccl::ShaderOutput *link = input ? input->link : nullptr;
+			if (link) graph.disconnect(input);
+			return link;
+		};
+		out.surface = take("Surface"); out.volume = take("Volume"); out.displacement = take("Displacement");
+		return out;
+	}
+	// M15: a stack of Material Tags is mixed bottom-up with Cycles Mix Shader by each layer's coverage.
+	ccl::DisplacementMethod StackGraph(ccl::ShaderGraph& graph, const ObjectHandle& object, unsigned slot, LayerGraph& top)
+	{
+		LayerGraph layers[d::binding::kMaxLayers + 1];
+		unsigned count = 0;
+		ccl::DisplacementMethod method = MaterialDisplacementMethod(materials.at(object.slots[slot]));
+		bool methodChosen = false;
+		for (unsigned s = slot; s != d::binding::kNoSlot && count <= d::binding::kMaxLayers; s = UnderSlot(object, s))
+		{
+			const auto& material = materials.at(object.slots[s]);
+			layers[count] = BuildLayer(graph, material, object, s, true);
+			if (!methodChosen && layers[count].displacement) { method = MaterialDisplacementMethod(material); methodChosen = true; }
+			if (layers[count].flags && !top.flags) { top.missingName = layers[count].missingName; top.missingNode = layers[count].missingNode; }
+			top.flags |= layers[count].flags;
+			++count;
+		}
+		ccl::ShaderOutput *surface = nullptr, *volume = nullptr, *displacement = nullptr;
+		bool covered = false;
+		for (unsigned i = count; i-- > 0;)
+		{
+			const auto& layer = layers[i];
+			if (!layer.mask)
+			{
+				surface = layer.surface; volume = layer.volume; displacement = layer.displacement; covered = true;
+				continue;
+			}
+			if (!covered)
+			{
+				// Nothing beneath the lowest partial tag: the render default surface shows there.
+				auto *fallback = graph.create_node<ccl::DiffuseBsdfNode>();
+				fallback->set_color(ccl::make_float3(0.8f, 0.8f, 0.8f));
+				surface = fallback->output("BSDF"); covered = true;
+			}
+			auto mixClosure = [&](ccl::ShaderOutput *below, ccl::ShaderOutput *above) -> ccl::ShaderOutput *
+			{
+				if (!below && !above) return nullptr;
+				auto *mix = graph.create_node<ccl::MixClosureNode>();
+				graph.connect(layer.mask, mix->input("Fac"));
+				if (below) graph.connect(below, mix->input("Closure1"));
+				if (above) graph.connect(above, mix->input("Closure2"));
+				return mix->output("Closure");
+			};
+			surface = mixClosure(surface, layer.surface);
+			volume = mixClosure(volume, layer.volume);
+			if (displacement || layer.displacement)
+			{
+				auto *mix = graph.create_node<ccl::MixVectorNode>();
+				graph.connect(layer.mask, mix->input("Factor"));
+				if (displacement) graph.connect(displacement, mix->input("A"));
+				if (layer.displacement) graph.connect(layer.displacement, mix->input("B"));
+				displacement = mix->output("Result");
+			}
+		}
+		if (surface) graph.connect(surface, graph.output()->input("Surface"));
+		if (volume) graph.connect(volume, graph.output()->input("Volume"));
+		if (displacement) graph.connect(displacement, graph.output()->input("Displacement"));
+		return method;
+	}
 	ccl::Shader *BindingShader(ccl::Scene& scene, d::U64 id, const ObjectHandle& object, unsigned slot)
 	{
 		auto& material = materials.at(id);
-        if(!material.hasBindings)
-        {
-            auto previous=material.variants.find(ImageBinding(object,slot));
-            if(previous!=material.variants.end() && previous->second.diagnosticActive)
-            {
-                Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Restored,object.id,id,
-                    std::get<1>(previous->first),0,0,0,"Binding restored; material no longer requires tag coordinates.");
-                previous->second.diagnosticActive=false;
-                previous->second.diagnosticDetail.clear();
-            }
-            return material.shader;
-        }
+		const bool stacked = StackedSlot(object, slot);
+		if (!material.hasBindings && !stacked)
+		{
+			auto previous = material.variants.find(ImageBinding(object, slot));
+			if (previous != material.variants.end() && previous->second.diagnosticActive)
+			{
+				Observe(cinecycles::diagnostic::Binding, cinecycles::diagnostic::Restored, object.id, id,
+					std::get<1>(previous->first), 0, 0, 0, "Binding restored; material no longer requires tag coordinates.");
+				previous->second.diagnosticActive = false;
+				previous->second.diagnosticDetail.clear();
+			}
+			return material.shader;
+		}
 		const auto key = ImageBinding(object, slot);
 		auto& variant = material.variants[key];
 		variant.live = true;
 		const auto [uv, tagFlags] = BindingUv(object, slot);
 		const auto uvTransform = UvTransform(object, slot);
-        const auto metadataHash=BindingMetadataHash(object,slot);
-        const auto *record=object.bindingMetadata?d::binding::Record(object.bindingMetadata->data(),slot):nullptr;
-        const bool flat=record && ProjectionGraph::Supported(record);
-        // A shader projection supplies coordinates without a UVW tag; axis/unsupported tag
-        // flags still block only the affected binding.
-        const unsigned passthroughFlags=flat ? tagFlags & ~(d::binding::ProjectionPending|d::binding::MissingUv|d::binding::UnresolvedUv) : tagFlags;
-		if (variant.shader && variant.generation == material.generation && variant.metadataHash == metadataHash && variant.uvTransform == uvTransform && variant.uvLayout == object.uvLayout && variant.uv == uv && variant.flags == tagFlags)
+		const auto metadataHash = SlotMetadataHash(object, slot);
+		const auto generation = SlotGeneration(object, slot);
+		if (variant.shader && variant.generation == generation && variant.metadataHash == metadataHash && variant.uvTransform == uvTransform && variant.uvLayout == object.uvLayout && variant.uv == uv && variant.flags == tagFlags)
 			return variant.shader;
 		auto graph = ccl::make_unique<ccl::ShaderGraph>();
-		std::map<unsigned, ccl::ShaderNode *> nodes;
-		for (const auto& [nodeId, node] : material.nodes) nodes[nodeId] = node->clone(graph.get());
-		ConnectMaterial(*graph, material.structure, nodes);
-		unsigned flags = tagFlags & d::binding::ParametersPending;
-		std::string missingName;
-		unsigned missingNode = 0;
-        ProjectionGraph projector(*graph);
-        bool projectorTried=false;
-        const auto project=[&]{if(!projectorTried){projectorTried=true;projector.Build(record,uvTransform);}return projector.uv;};
-        auto passthrough=[&](ccl::ShaderOutput *input)->ccl::ShaderOutput *
-        {
-            flags|=passthroughFlags;
-            if(!flat)return input;
-            if(!project()) { flags|=d::binding::UnresolvedAxis;return input; }
-            return projector.uv;
-        };
-		auto mapPassthrough = [&](ccl::ShaderOutput *input) -> ccl::ShaderOutput *
-		{
-			input=passthrough(input);
-			if (uvTransform == IdentityUvTransform()) return input;
-			auto *mapping = graph->create_node<ccl::MappingNode>();
-			mapping->set_mapping_type(ccl::NODE_MAPPING_TYPE_POINT);
-			mapping->set_scale(ccl::make_float3(uvTransform[2], uvTransform[3], 1));
-			mapping->set_location(ccl::make_float3(-uvTransform[0] * uvTransform[2], -uvTransform[1] * uvTransform[3], 0));
-			graph->connect(input, mapping->input("Vector"));
-			return mapping->output("Vector");
-		};
-		for (const auto& [nodeId, node] : nodes)
-		{
-			const unsigned type = d::material::TypeOf(material.structure.data(), nodeId);
-			if (type == d::material::UvMap)
-			{
-				auto *attribute = static_cast<ccl::AttributeNode *>(node);
-				const auto name = attribute->get_attribute().string(); unsigned ordinal;
-				if (!(flat && name.empty()))
-                {
-                    if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; missingNode = nodeId; continue; }
-                    attribute->set_attribute(UvName(ordinal));
-                }
-				if (name.empty())
-				{
-					// Capture links before creating Mapping; it adds its own link to this output.
-					const auto links = attribute->output("Vector")->links;
-					auto *mapped = mapPassthrough(attribute->output("Vector"));
-					if (mapped != attribute->output("Vector")) for (auto *input : links) { graph->disconnect(input); graph->connect(mapped, input); }
-				}
-			}
-			else if (d::material::IsImageTexture(type) && !node->input("Vector")->link)
-			{
-				unsigned ordinal;
-				if (!flat && !ResolveUv(object, "", uv, ordinal)) { flags |= d::binding::MissingUv; missingName.clear(); missingNode = nodeId; continue; }
-                auto *attribute = graph->create_node<ccl::AttributeNode>();
-                if(!flat)attribute->set_attribute(UvName(ordinal));
-                auto *mapped=mapPassthrough(attribute->output("Vector"));
-                if(flat)
-                {
-                    // Legacy implicit Image Vector has no Coordinates() V flip.
-                    auto *imageV=graph->create_node<ccl::MappingNode>();
-                    imageV->set_mapping_type(ccl::NODE_MAPPING_TYPE_POINT);
-                    imageV->set_scale(ccl::make_float3(1,-1,1));
-                    imageV->set_location(ccl::make_float3(0,1,0));
-                    graph->connect(mapped,imageV->input("Vector"));mapped=imageV->output("Vector");
-                }
-                graph->connect(mapped,node->input("Vector"));
-			}
-			else if (type == d::material::NormalMap)
-			{
-				auto *normal = static_cast<ccl::NormalMapNode *>(node);
-				if (normal->get_space() != ccl::NODE_NORMAL_MAP_TANGENT) continue;
-				const auto name = normal->get_attribute().string(); unsigned ordinal;
-                if(flat && name.empty())
-                {
-                    // A UVW tangent frame is incorrect for projected normal RGB: the
-                    // projection supplies its own tangent directions.
-                    flags|=passthroughFlags;
-                    if(!project()) { flags|=d::binding::UnresolvedAxis;continue; }
-                    const auto links=normal->output("Normal")->links;
-                    auto *mapped=projector.Normal(normal);
-                    for(auto *input:links){graph->disconnect(input);graph->connect(mapped,input);}
-                    continue;
-                }
-				if (!ResolveUv(object, name, uv, ordinal)) { flags |= d::binding::MissingUv; missingName = name; missingNode = nodeId; continue; }
-				if (name.empty()) flags |= tagFlags;
-				normal->set_attribute(UvName(ordinal));
-			}
-		}
+		LayerGraph built;
+		ccl::DisplacementMethod method = MaterialDisplacementMethod(material);
+		if (stacked) method = StackGraph(*graph, object, slot, built);
+		else built = BuildLayer(*graph, material, object, slot, false);
+		const unsigned flags = built.flags;
+		const std::string& missingName = built.missingName;
+		const unsigned missingNode = built.missingNode;
 		if (flags)
 		{
 			graph = ccl::make_unique<ccl::ShaderGraph>();
 			auto *missing = graph->create_node<ccl::DiffuseBsdfNode>(); missing->set_color(ccl::make_float3(1, 0, 1));
 			graph->connect(missing->output("BSDF"), graph->output()->input("Surface"));
 		}
-        if(flags)
-        {
-            unsigned projection=6;
-            if(object.bindingMetadata) projection=d::R32(d::binding::Record(object.bindingMetadata->data(),slot)+12);
-            std::ostringstream detail;
-            detail<<"material="<<id<<" object="<<object.id<<" binding="<<std::get<1>(key)
-                <<" projection="<<projection<<" tag_flags="<<tagFlags<<" effective_flags="<<flags
-                <<" selected_uv_ordinal="<<uv<<" requested_uv='"<<UvDiagnosticLabel(missingName)
-                <<"' coordinate_node="<<missingNode<<" coordinate_node_type="<<d::material::TypeOf(material.structure.data(),missingNode)
-                <<" -> magenta placeholder";
-            DescribeBindingUv(detail,object,uv,flags,missingName);
-            const auto report=detail.str();
-            if(!variant.diagnosticActive || variant.diagnosticFlags!=flags ||
-                variant.diagnosticUv!=missingName || variant.diagnosticDetail!=report)
-            {
-                std::cerr << "Cyclex [X] " << report << '\n';
-                Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Warning,object.id,id,std::get<1>(key),0,flags,uv,report);
-                variant.diagnosticDetail=report;
-            }
-        }
-        else if(!flags && variant.diagnosticActive)
-            Observe(cinecycles::diagnostic::Binding,cinecycles::diagnostic::Restored,object.id,id,std::get<1>(key),0,0,uv,"Binding restored; authored material graph is active.");
-        if(!flags)variant.diagnosticDetail.clear();
-        variant.diagnosticActive = flags != 0; variant.diagnosticFlags = flags; variant.diagnosticUv = missingName;
+		if (flags)
+		{
+			unsigned projection = 6;
+			if (object.bindingMetadata) projection = d::R32(d::binding::Record(object.bindingMetadata->data(), slot) + 12);
+			std::ostringstream detail;
+			detail << "material=" << id << " object=" << object.id << " binding=" << std::get<1>(key)
+				<< " projection=" << projection << " tag_flags=" << tagFlags << " effective_flags=" << flags
+				<< " selected_uv_ordinal=" << uv << " requested_uv='" << UvDiagnosticLabel(missingName)
+				<< "' coordinate_node=" << missingNode << " coordinate_node_type=" << d::material::TypeOf(material.structure.data(), missingNode)
+				<< (stacked ? " tag_stack=yes" : "") << " -> magenta placeholder";
+			DescribeBindingUv(detail, object, uv, flags, missingName);
+			const auto report = detail.str();
+			if (!variant.diagnosticActive || variant.diagnosticFlags != flags ||
+				variant.diagnosticUv != missingName || variant.diagnosticDetail != report)
+			{
+				std::cerr << "Cyclex [X] " << report << '\n';
+				Observe(cinecycles::diagnostic::Binding, cinecycles::diagnostic::Warning, object.id, id, std::get<1>(key), 0, flags, uv, report);
+				variant.diagnosticDetail = report;
+			}
+		}
+		else if (variant.diagnosticActive)
+			Observe(cinecycles::diagnostic::Binding, cinecycles::diagnostic::Restored, object.id, id, std::get<1>(key), 0, 0, uv, "Binding restored; authored material graph is active.");
+		if (!flags) variant.diagnosticDetail.clear();
+		variant.diagnosticActive = flags != 0; variant.diagnosticFlags = flags; variant.diagnosticUv = missingName;
 		if (!variant.shader) variant.shader = scene.create_node<ccl::Shader>();
-		variant.shader->set_graph(std::move(graph)); variant.shader->set_displacement_method(MaterialDisplacementMethod(material)); variant.shader->tag_update(&scene);
-		variant.generation = material.generation; variant.metadataHash=metadataHash; variant.uvTransform = uvTransform; variant.uvLayout = object.uvLayout; variant.uv = uv; variant.flags = tagFlags;
+		variant.shader->set_graph(std::move(graph)); variant.shader->set_displacement_method(method); variant.shader->tag_update(&scene);
+		variant.generation = generation; variant.metadataHash = metadataHash; variant.uvTransform = uvTransform; variant.uvLayout = object.uvLayout; variant.uv = uv; variant.flags = tagFlags;
 		return variant.shader;
 	}
 	// G1: Object field 10 names the owner whose Mesh fields this object instances (own id = owner).
@@ -1304,7 +1498,7 @@ struct DeltaScene
 		const bool useClay = clayValue && d::R32(clayValue->data()) != 0;
 		bool refresh = assignmentsChanged || metadataChanged || uvChanged || uvLayoutReset || h.shaderGenerations.size() != h.slots.size();
 		for (unsigned slot = 0; !refresh && slot < h.slots.size(); ++slot)
-			refresh = h.shaderGenerations[slot] != materials.at(h.slots[slot]).generation;
+			refresh = h.shaderGenerations[slot] != SlotGeneration(h, slot);
 		if (refresh)
 		{
 			ccl::array<ccl::Node *> shaders;
@@ -1314,8 +1508,8 @@ struct DeltaScene
 			{
 				auto& material = materials.at(h.slots[slot]);
 				auto *shader = useClay ? clay : BindingShader(scene, h.slots[slot], h, slot);
-				h.shaderGenerations.push_back(material.generation);
-				if (!useClay && material.hasBindings) h.imageVariants.push_back(&material.variants.at(ImageBinding(h, slot)));
+				h.shaderGenerations.push_back(SlotGeneration(h, slot));
+				if (!useClay && (material.hasBindings || StackedSlot(h, slot))) h.imageVariants.push_back(&material.variants.at(ImageBinding(h, slot)));
 				shaders.push_back_slow(shader);
 				if (!bindingsChanged && h.mesh->get_used_shaders()[slot] != shader) bindingsChanged = true;
 			}
@@ -1760,14 +1954,14 @@ struct DeltaScene
 				if (material == materials.end())
 					return fail("native material missing", id);
 				ccl::Shader *wanted = useClay ? clay : material->second.shader;
-				if (!useClay && d::material::NeedsBinding(material->second.structure.data()))
+				if (!useClay && (d::material::NeedsBinding(material->second.structure.data()) || StackedSlot(h, unsigned(slot))))
 				{
 					const auto variant = material->second.variants.find(ImageBinding(h, unsigned(slot)));
-					if (variant == material->second.variants.end() || variant->second.generation != material->second.generation)
+					if (variant == material->second.variants.end() || variant->second.generation != SlotGeneration(h, unsigned(slot)))
 						return fail("image UV binding generation", id);
 					const auto [uvOrdinal, uvFlags] = BindingUv(h, unsigned(slot));
 					const auto transform = UvTransform(h, unsigned(slot));
-					if (variant->second.metadataHash != BindingMetadataHash(h,unsigned(slot)) || variant->second.uvTransform != transform || variant->second.uvLayout != h.uvLayout || variant->second.uv != uvOrdinal || variant->second.flags != uvFlags) return fail("image UV transform/layout", id);
+					if (variant->second.metadataHash != SlotMetadataHash(h,unsigned(slot)) || variant->second.uvTransform != transform || variant->second.uvLayout != h.uvLayout || variant->second.uv != uvOrdinal || variant->second.flags != uvFlags) return fail("image UV transform/layout", id);
 					wanted = variant->second.shader;
 				}
 				if (h.mesh->get_used_shaders()[slot] != wanted)

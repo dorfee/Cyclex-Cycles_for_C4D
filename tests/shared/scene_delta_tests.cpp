@@ -230,8 +230,25 @@ static void BindingContract()
 		for(unsigned m:{24u,72u})for(unsigned diagonal:{0u,20u,40u})d::WF(r+m+diagonal,1);
 		for(unsigned offset=120;offset<132;offset+=4)d::WF(r+offset,1);d::WF(r+132,.01f);
 		d::WF(r+b::kUvTransformOffset+8,1);d::WF(r+b::kUvTransformOffset+12,1);
+		d::W32(r+b::kUnderOffset,b::kNoSlot);
 	}
 	Require(b::ValidMap(map.data(),unsigned(map.size()))&&b::ValidMeta(meta.data(),unsigned(meta.size()))&&b::Compatible(map.data(),meta.data()),"independent binding map/metadata schema");
+	{
+		// M15: slot 0 is a Tile off decal over slot 1; a stack must end and never loop.
+		auto layered=meta;auto* top=layered.data()+b::kMetaHeader;
+		d::W32(top+b::kLayerOffset,b::LayerTileOff|b::LayerFront);d::W32(top+b::kUnderOffset,1);
+		Require(b::ValidMeta(layered.data(),unsigned(layered.size())),"Material Tag stack rejected");
+		auto loop=layered;d::W32(loop.data()+b::kMetaHeader+b::kRecord+b::kUnderOffset,0);
+		Require(!b::ValidMeta(loop.data(),unsigned(loop.size())),"cyclic Material Tag stack accepted");
+		auto self=meta;d::W32(self.data()+b::kMetaHeader+b::kUnderOffset,0);
+		Require(!b::ValidMeta(self.data(),unsigned(self.size())),"slot drawn beneath itself accepted");
+		auto range=meta;d::W32(range.data()+b::kMetaHeader+b::kUnderOffset,2);
+		Require(!b::ValidMeta(range.data(),unsigned(range.size())),"slot beneath out of range accepted");
+		auto sides=layered;d::W32(sides.data()+b::kMetaHeader+b::kLayerOffset,b::LayerFront|b::LayerBack);
+		Require(!b::ValidMeta(sides.data(),unsigned(sides.size())),"Side Front and Back at once accepted");
+		auto unknown=layered;d::W32(unknown.data()+b::kMetaHeader+b::kLayerOffset,16);
+		Require(!b::ValidMeta(unknown.data(),unsigned(unknown.size())),"unknown layer flag accepted");
+	}
 	for(unsigned n=0;n<meta.size();++n)Require(!b::ValidMeta(meta.data(),n),"truncated binding metadata accepted");
 	auto negative=meta;d::WF(negative.data()+b::kMetaHeader+b::kUvTransformOffset+8,-1);
 	Require(b::ValidMeta(negative.data(),unsigned(negative.size())),"negative Tiles U rejected");

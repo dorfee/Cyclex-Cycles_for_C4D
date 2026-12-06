@@ -135,7 +135,15 @@ struct FaceAssignment
 	BaseMaterial *material = nullptr;
 	TextureTag *tag = nullptr;
 	BaseObject *owner = nullptr;
+	Int32 below = -1; // M15: the assignment this one is drawn over (index into the layer pool), -1 = none
 };
+// M15: Tile off covers only the tag's 0..1 square and Side shows one face side; the tag below shows elsewhere.
+Bool PartialTextureTag(BaseTag *tag)
+{
+	return tag && (lux::Integer(*tag, TEXTURETAG_TILE) == 0 ||
+		lux::Integer(*tag, TEXTURETAG_SIDE) != TEXTURETAG_SIDE_FRONTANDBACK);
+}
+constexpr Int32 kMaxTagLayers = 8; // delta::binding::kMaxLayers
 struct Inherited
 {
 	Bool visible = true;
@@ -350,7 +358,8 @@ public:
 	}
 	maxon::Result<void> FaceAssignments(PolygonObject *mesh,
 																		const Inherited& state,
-																		maxon::BaseArray<FaceAssignment>& sources)
+																		maxon::BaseArray<FaceAssignment>& sources,
+																		maxon::BaseArray<FaceAssignment> *layers = nullptr)
 	{
 		iferr_scope;
 		const Int32 faces = mesh->GetPolygonCount();
@@ -403,10 +412,39 @@ public:
 					if (!selection)
 						continue;
 				}
+				// M15: a partial tag keeps the face's previous assignment beneath it. Neighbouring
+				// faces usually share that assignment, so the pool reuses the last entry.
+				const Bool partial = layers && PartialTextureTag(tag);
+				auto cover = [&](Int32 i) -> maxon::Result<void>
+				{
+					iferr_scope;
+					FaceAssignment next{ material, static_cast<TextureTag *>(tag), owners[ownerIndex] };
+					if (partial)
+					{
+						Int32 depth = 1;
+						for (Int32 b = sources[i].below; b >= 0; b = (*layers)[b].below) ++depth;
+						if (depth < kMaxTagLayers)
+						{
+							const FaceAssignment& under = sources[i];
+							const Int count = layers->GetCount();
+							const FaceAssignment *last = count ? &(*layers)[count - 1] : nullptr;
+							if (last && last->material == under.material && last->tag == under.tag &&
+									last->owner == under.owner && last->below == under.below)
+								next.below = Int32(count - 1);
+							else
+							{
+								layers->Append(under) iferr_return;
+								next.below = Int32(count);
+							}
+						}
+					}
+					sources[i] = next;
+					return maxon::OK;
+				};
 				if (!selection)
 				{
 					for (Int32 i = 0; i < faces; ++i)
-						sources[i] = { material, static_cast<TextureTag *>(tag), owners[ownerIndex] };
+						cover(i) iferr_return;
 				}
 				else
 				{
@@ -418,7 +456,7 @@ public:
 						if (first >= faces)
 							break;
 						for (Int32 i = Max(0, first); i <= Min(faces - 1, last); ++i)
-							sources[i] = { material, static_cast<TextureTag *>(tag), owners[ownerIndex] };
+							cover(i) iferr_return;
 					}
 				}
 			}
