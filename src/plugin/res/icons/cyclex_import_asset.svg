@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Cyclex "Import Asset and Convert": an asset box receiving an arrow, with a conversion badge. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64"/>
+  <g fill="none" stroke="#00ffc4" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- asset box (isometric cube) -->
+    <path d="M8 30 L26 21 L44 30 L44 50 L26 59 L8 50 Z"/>
+    <path d="M8 30 L26 39 L44 30"/>
+    <path d="M26 39 L26 59"/>
+    <!-- import arrow into the box -->
+    <path d="M26 4 L26 27"/>
+    <path d="M18.5 19.5 L26 27 L33.5 19.5"/>
+  </g>
+  <!-- conversion badge: two arrows on a ring -->
+  <circle cx="50" cy="16" r="11.5" fill="#00ffc4"/>
+  <g fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M43.6 14.5 A6.6 6.6 0 0 1 55.4 12.2"/>
+    <path d="M56.4 17.5 A6.6 6.6 0 0 1 44.6 19.8"/>
+  </g>
+  <g fill="#000">
+    <path d="M57.8 8.6 L57.4 14.6 L52 12.1 Z"/>
+    <path d="M42.2 23.4 L42.6 17.4 L48 19.9 Z"/>
+  </g>
+</svg>

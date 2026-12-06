@@ -21,7 +21,7 @@ constexpr Int32 kToolbarCommands[] = {
 	kCyclexAddBase + Int32(AddKind::Spot), kCyclexAddBase + Int32(AddKind::Sun),
 	kCyclexAddBase + Int32(AddKind::SunSky), kCyclexAddBase + Int32(AddKind::Dome), 0,
 	kCinecyclesObjectCommandId, kCinecyclesLightCommandId, kCinecyclesCameraCommandId, 0,
-	kCinecyclesStandardMaterialCommandId, kCinecyclesConvertMaterialCommandId, 0,
+	kCinecyclesStandardMaterialCommandId, kCinecyclesConvertMaterialCommandId, kCyclexImportAssetCommandId, 0,
 	13740 /* Customize Palettes */, 12672 /* Save as Startup Layout */,
 };
 constexpr Int32 kButtonBase = 1000;

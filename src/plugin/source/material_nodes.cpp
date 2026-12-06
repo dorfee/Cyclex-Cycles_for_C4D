@@ -42,6 +42,8 @@
 #include "maxon/application.h"
 #include "maxon/thread.h"
 #include "maxon/assets.h"
+#include "maxon/assetmanagerinterface.h"
+#include "plugin_icons.h"
 #include "maxon/category_asset.h"
 #include "maxon/datadescription_string.h"
 #include "maxon/datadescriptiondefinitiondatabase.h"
@@ -1625,6 +1627,8 @@ public:
 Bool
 RegisterMaterialCommands()
 {
+	AutoAlloc<BaseBitmap> importIcon;
+	BaseBitmap *importBitmap = importIcon && LoadCyclexIcon(importIcon, "cyclex_import_asset"_s) ? static_cast<BaseBitmap *>(importIcon) : nullptr;
 	return RegisterCommandPlugin(kCinecyclesMaterialCommandId,
 															 "Cycles (Blender names)"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
@@ -1688,7 +1692,11 @@ RegisterMaterialCommands()
 		RegisterCommandPlugin(kCinecyclesConvertMaterialCommandId,
 			"Convert Scene to Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 			"Convert materials, prepare light/camera tags and select the Cyclex renderer"_s,
-			NewObjClear(convert::Command));
+			NewObjClear(convert::Command)) &&
+		RegisterCommandPlugin(kCyclexImportAssetCommandId,
+			"Import Asset and Convert"_s, PLUGINFLAG_HIDEPLUGINMENU, importBitmap,
+			"Load the assets selected in the Asset Browser and convert their new materials to Cyclex"_s,
+			NewObjClear(convert::ImportAssetCommand));
 }
 // Plugin end: stop queued/running shader ball renders before thread services end.
 void ShutdownMaterialBalls(){ShutdownBallQueue();}

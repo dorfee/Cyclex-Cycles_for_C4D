@@ -69,3 +69,5 @@ inline constexpr cinema::Int32 kCyclexViewportActionBase=1987654377; // ..392 us
 inline constexpr cinema::Int32 kCyclexTriplanarReferenceNullCommandId=1987654431;
 // Dockable Cyclex Toolbar dialog (also its preferences key for the first-run open).
 inline constexpr cinema::Int32 kCyclexToolbarCommandId=1987654432;
+// Asset Browser selection -> load into the scene -> Scene Converter on the new materials.
+inline constexpr cinema::Int32 kCyclexImportAssetCommandId=1987654433;

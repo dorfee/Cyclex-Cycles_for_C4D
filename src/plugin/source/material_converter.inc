@@ -689,6 +689,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
 }
 #include "material_converter_standard.inc"
 #include "material_converter_dialog.inc"
+#include "material_converter_import.inc"
 class Command final : public CommandData
 {
  Dialog _dialog; // Same persistent ownership/restore pattern as Preview and Feedback.

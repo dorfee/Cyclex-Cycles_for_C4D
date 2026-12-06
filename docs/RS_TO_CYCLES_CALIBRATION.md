@@ -46,10 +46,10 @@ Light colour multiplies on top of all of these.
 | Area | Luminous exitance (lm/m²) | Area | `b/683` | **no** | 0.999 |
 | Area | Candela | Area | `b·π/683` | yes | **not measured** |
 | Infinite | Image | Sun | `b` (W/m² irradiance) | – | 1.000 |
-| Infinite | Lumens (acts as lux) | Sun | `b/(683·4π)` | – | 8000 lx → 0.931, measured 0.932 |
-| Infinite | Watts | Sun | `b·LPW/(683·4π)` | – | equal to lm at LPW 17 |
+| Infinite | Lumens (acts as lux) | Sun | `b/(683·4π)` | – | 1.000 (8000 lx at 60° and 90°) |
+| Infinite | Watts | Sun | `b·LPW/(683·4π)` | – | 1.000 (40 W) |
 | Dome | Image | Background | `b` | – | 1.001 |
-| Physical Sun | – | Sun | see below | – | 30/60/90° fitted |
+| Physical Sun | – | Sun | see below | – | 30/60/90°: 0.975 / 0.991 / 0.990 |
 | IES | – | Point + IES | `b` | – | **not calibrated** |
 
 Notes:

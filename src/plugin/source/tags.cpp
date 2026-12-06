@@ -704,6 +704,7 @@ static void BuildViewportMenu()
 	menu.InsData(MENURESOURCE_SEPARATOR, true);
 	command(menu, kCyclexViewportActionBase + kViewportCopyImage);
 	command(menu, kCinecyclesRenderCommandId);
+	command(menu, kCyclexImportAssetCommandId);
 	menu.InsData(MENURESOURCE_SEPARATOR, true);
 	command(menu, kCinecyclesStatusCommandId);
 	menu.InsData(MENURESOURCE_COMMAND, "PLUGIN_CMD_12161"_s);
@@ -765,6 +766,7 @@ BuildMenus()
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
 	EnsureConverterCommand(*main,kCyclexToolbarCommandId);
 	EnsureConverterCommand(*main);
+	EnsureConverterCommand(*main,kCyclexImportAssetCommandId);
 	RemoveViewportTools(*main);
 	// Last item of the Cyclex menu, below a separator: Support Cyclex...
 	for (Int32 i=0;main->GetIndexId(i)!=NOTOK;++i)
