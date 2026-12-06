@@ -265,8 +265,9 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
     break;
    case REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM:e.cyclesScale=lm;break;
    case REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W:e.cyclesScale=w;break;
-   case 5: // Luminous Intensity (cd); newer RS than the 2026.3 SDK header
-   e.cyclesScale=(area?pi:4*pi)*lm;if(area)e.unverifiedUnits=true;break;
+   case 5: // Luminous Intensity (cd); newer RS than the 2026.3 SDK header. Area measured 2026-12-06:
+   // 0.998-1.000 at 3000/10000 cd; RS ignores its Normalize in this unit.
+   e.cyclesScale=(area?pi:4*pi)*lm;break;
    case REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED:e.cyclesScale=pi*lm;e.normalize=false;break;
    case REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED:e.cyclesScale=pi*w;e.normalize=false;break;
    case 6: // Luminous Exitance (lm/m2); newer RS than the 2026.3 SDK header

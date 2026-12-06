@@ -44,7 +44,7 @@ Light colour multiplies on top of all of these.
 | Area | Nits (cd/m²) | Area | `b·π/683` | **no** | 1.000 |
 | Area | Radiance (W/sr/m²) | Area | `b·π·LPW/683` | **no** | 0.999 |
 | Area | Luminous exitance (lm/m²) | Area | `b/683` | **no** | 0.999 |
-| Area | Candela | Area | `b·π/683` | yes | **not measured** |
+| Area | Candela | Area | `b·π/683` | yes | 0.998–1.000 (3000 and 10000 cd; Normalize on/off gives identical RS and Cyclex images) |
 | Infinite | Image | Sun | `b` (W/m² irradiance) | – | 1.000 |
 | Infinite | Lumens (acts as lux) | Sun | `b/(683·4π)` | – | 1.000 (8000 lx at 60° and 90°) |
 | Infinite | Watts | Sun | `b·LPW/(683·4π)` | – | 1.000 (40 W) |
@@ -109,7 +109,7 @@ RS softens the C4D Spot cone edge more than Cycles does (per-pixel 0.94 over the
 ## Open items for the converter
 
 - Blender `Light.energy` / `normalize` ↔ Cycles strength mapping (Blender side, one check per light type).
-- RS IES intensity; RS Area in cd; RS Physical Sun with non-default atmosphere; RS Sun & Sky as a
+- RS IES intensity; RS Physical Sun with non-default atmosphere; RS Sun & Sky as a
   Nishita/Hosek sky.
 - Exposure: RS camera/scene exposure ↔ Blender Film exposure / View transform (measured only with
   Raw view and exposure 0).
