@@ -115,7 +115,7 @@ down. RS Multiplier 40, Cyclex Multiplier 10 (so the centre does not clip), rati
 - The RS IES profile path is the `REDSHIFT_FILE_PATH` sub-channel of `REDSHIFT_LIGHT_IES_PROFILE`
   (DescLevel datatype 1036765); Python can set it through that two-level DescID.
 
-## RS Portal (measured 2026-12-06, not resolved)
+## RS Portal (measured 2026-12-06, emulated)
 
 Closed 400×300×400 cm grey room, one 150×120 cm window, RS Dome constant white ×1, portal filling
 the window; patches on the floor near the window and on the far wall. Values are dark (0.03–0.15),
@@ -130,13 +130,16 @@ so they carry 8-bit quantization; ratios, not decimals, are the result.
 | Cyclex Dome only | 0.0481 | 0.0321 |
 | Cyclex + Portal, +Z into the room | 0.0486 | 0.0323 |
 | Cyclex + Portal, +Z out of the room | identical image to Dome only | |
+| Cyclex emulation, Portal ×1 (build 2026.12.06-1919) | 0.0969 (1.013) | 0.0636 (0.994) |
+| Cyclex emulation, Portal ×2 | 0.1457 (1.008) | 0.0970 (1.006) |
+| Cyclex, Portal Behaviour "Guides sampling only" | 0.0486 | 0.0323 |
 
 - Orientation is the same in both: the portal acts only when its +Z points into the room.
 - An RS portal **adds** light: each unit of Multiplier adds about the Dome's own contribution
   through the window (0.049 → 0.096 → 0.145). A Cycles portal only guides background sampling and
   keeps the brightness, so Cyclex matches RS *without* a portal and is about 2× darker with one.
 - Noise near the window: RS 17% → 13% (×1), Cyclex 23% → 19%.
-- Cyclex emulation (source, not measured yet): Cycles portal for sampling plus an un-normalized
+- Cyclex emulation (measured, rows above): Cycles portal for sampling plus an un-normalized
   area light of the same shape whose shader is the World looked up along the ray direction,
   strength `π · tint · Multiplier · 2^Exposure` (radiance = strength/π). Rays pass through
   Cycles lights, so the World behind still counts once. A converter can build the same: portal
