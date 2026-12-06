@@ -212,12 +212,17 @@ class Mailbox
 	unsigned _autoEdge = 384, _sentEdge = 0;
 	bool _measure = false;
 	U64 _ackUs = 0;
+	// Host display cost of the last interactive frame (colour transform), ns per pixel. The frame is
+	// on screen only after it, so it counts against the same target: a fast GPU must not grow the
+	// edge into frames the host cannot present in time.
+	volatile platform::Atomic64 _displayNsPerPixel = 0;
 	void MeasureNavigation()
 	{
 		if (!_measure || _samples || !_ackUs)
 			return;
 		_measure = false;
-		const U64 elapsed = platform::NowMicroseconds() - _ackUs;
+		const U64 display = U64(platform::Load64(&_displayNsPerPixel)) * _lastWidth * _lastHeight / 1000;
+		const U64 elapsed = platform::NowMicroseconds() - _ackUs + display;
 		// The dead zone keeps the size stable; one step changes the edge by at most a third.
 		if (elapsed > kTargetUs * 3 / 2)
 			_autoEdge = _sentEdge * 3 / 4;
@@ -607,6 +612,11 @@ public:
 	void ValidationFinished(bool match)
 	{
 		platform::Exchange(&_validation, match ? 1 : -1);
+	}
+	// Any thread; 0 keeps the GPU-only measurement.
+	void DisplayCost(U64 nsPerPixel)
+	{
+		platform::Exchange64(&_displayNsPerPixel, platform::Atomic64(nsPerPixel));
 	}
 	void Progress(U64 render, unsigned samples)
 	{

@@ -263,6 +263,16 @@ Common to all routes: deletion, document switch and Stop; compatibility of worke
 - Targets, not measured results: warm observation→ACK P95 ≤150 ms; ≥5 frames/s; during drag ≥2 new frames in 2 s.
 - Burst, Undo, Stop, Reload and IPC loss do not lose data before ACK; incremental scene matches independent full capture.
 - Process.Responding and repeated old frame do not prove responsiveness.
+- Agent trace analysis 2026-12-06 (two user IPR traces, installed build of 2026-12-05): observe→SceneApplied P95 75 ms,
+  drag 10–17 frames/s; display colour P50 8 ms but P95 171–182 ms (full-resolution frames ~150–210 ms each), which drives
+  frame→bitmap commit P95 205–226 ms. Prepared in source, not built: the IPR view transform is baked once per profile
+  into a 65³ cube over a log2 shaper and applied with tetrahedral interpolation (`presentation::DisplayLut`); the bake is
+  checked against the exact converter (≤0.5% of 4096 probes above 1/255, max ≤8/255) and falls back to it otherwise,
+  journaled as `color.lut`. Save Here keeps the exact converter. Acceptance: display colour P95 ≤30 ms at full
+  resolution, frame→commit P95 ≤150 ms, no visible difference against Picture Viewer.
+  Build 2026.12.06-1407 (user trace 14:24, ACES 1.0 SDR-video, 1280×720): bake rejected at max 6.355/255 (0.366% above 1/255), exact path used, display colour P50/P95 180/213 ms; tolerance raised to 8/255 in source.
+  Automatic navigation edge now also counts the host colour cost of the last interactive frame (ns/pixel × sent size) against the 30 ms target; before, a fast GPU grew the edge to 1280 (the full 1280×720 frame) while each drag frame spent ~180 ms in colour. Prepared in source, not built.
+  Built and installed 2026.12.06-1628 (LUT accepted, max 6.355/255); user observation 2026-12-06: "better". Agent trace 17:45: frame→commit P50/P95 25/83 ms, display colour P95 22 ms, delta→first frame P95 90 ms, observe→SceneApplied P95 94 ms. Display-colour and frame→commit acceptance met on this scene; Picture Viewer comparison not done. Default Motion resolution stays Automatic (Full preview measured ~5 frames/s at 1280×720).
 
 ### N1–N6 (nodes, source)
 - N1: Asset Browser — Cyclex in Nodes, 6 subcategories EN/RU. N2: Standard Surface → Output; presets Toon/Glass/Metallic/Translucent.

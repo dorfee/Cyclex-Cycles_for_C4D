@@ -124,6 +124,7 @@ constexpr Int32 kTracePreparationDone = 56, kTraceCleanupDone = 57, kTraceContro
 constexpr Int32 kTraceEditorStopBegin = 59, kTraceEditorStopEnd = 60;
 constexpr Int32 kTraceEvaluationBegin = 61, kTraceEvaluationEnd = 62;
 constexpr Int32 kTraceSceneReadBarrier = 63, kTraceMotionPoll = 64;
+constexpr Int32 kTraceViewportDrawUs = 65, kTraceViewportPrepareUs = 66;
 enum class StopReason { None, User, Reload, DocumentChanged, Close, Failure };
 constexpr Int32 kTraceObserve = 32, kTraceDesync = 33, kTraceEpoch = 34;
 constexpr Int32 kTraceBudgetOverrun = 35, kTraceCoreChange = 36, kTraceBudgetSlice = 37;
@@ -176,6 +177,8 @@ TraceName(Int32 kind)
 		case kTraceEvaluationEnd: return "document_evaluation_end";
 		case kTraceSceneReadBarrier: return "scene_read_barrier";
 		case kTraceMotionPoll: return "motion_poll";
+		case kTraceViewportDrawUs: return "viewport_ipr_draw_us";
+		case kTraceViewportPrepareUs: return "viewport_ipr_prepare_us";
 		case kTraceCaptureError:
 			return "capture_error";
 		case kTraceCaptureBegin:
@@ -928,6 +931,11 @@ public:
         const Float scale=ImageScale();
 		const Int32 w = Max(1, Int32(bitmap->GetBw() * scale));
 		const Int32 h = Max(1, Int32(bitmap->GetBh() * scale));
+		// The sampled scaler is slow and runs on the main thread at every panel redraw. Navigation
+		// frames are replaced within tens of ms, so they take the fast system filter; settled
+		// frames and 1:1 drawing keep the sampled one.
+		const Bool navigation = frame && frame->info.interactive;
+		const Int32 filter = navigation || (w == bitmap->GetBw() && h == bitmap->GetBh()) ? BMP_NORMAL : BMP_NORMALSCALED;
 		DrawBitmap(bitmap,
 							 Int32((GetWidth() - w) / 2 + panX),
 							 Int32((GetHeight() - h) / 2 + panY),
@@ -937,7 +945,7 @@ public:
 							 0,
 							 bitmap->GetBw(),
 							 bitmap->GetBh(),
-							 BMP_NORMALSCALED);
+							 filter);
 		if (regionDragging) { // selection rectangle in the mint accent (#00ffc4), 1 px
 			DrawSetPen(Vector(0, 1, 0.769));
 			const Int32 l = Int32(Min(dragX0, dragX1)), r = Int32(Max(dragX0, dragX1));
@@ -990,6 +998,7 @@ class DisplayPreparation
 	static constexpr UInt32 kMaxViewPreemptions = 2;
 	UInt32 _viewPreemptions = 0;
 	volatile cxplat::Atomic64 _dropFull = 0; // Full frames up to this sequence lost their camera.
+	volatile cxplat::Atomic64 _interactiveNsPerPixel = 0; // colour cost of the last interactive frame
 	// 0 keep going, 1 newer interactive image (unbounded, as before), 2 newer Look (bounded).
 	Int32 Superseded(const PreparedFrameInfo& info, const maxon::StrongRef<presentation::Snapshot>& view, Bool allowView)
 	{
@@ -1143,6 +1152,7 @@ class DisplayPreparation
 					reinterpret_cast<maxon::Pix *>(convertedBase + first),
 					maxon::PixelFormats::RGB::F32());
                 if (view->identity || (plane && planeData)) CopyMem(rgb, convertedBase + first, count * SIZEOF(Vector32));
+                else if (view->lut) view->lut->Apply(rgb, convertedBase + first, count);
                 else { view->converter.Convert(source, target, count) iferr_return; }
                 for(Int32 i=0;i<count;++i) {
                     const Int32 y=row+i/info.width,x=i%info.width;
@@ -1172,11 +1182,14 @@ class DisplayPreparation
 				if (result == 4) ++_viewPreemptions;
 				continue;
 			}
+			const UInt64 colorUs = MonotonicUs() - started;
+			if (info.interactive && pixels > 0)
+				cxplat::Exchange64(&_interactiveNsPerPixel, cxplat::Atomic64(colorUs * 1000 / UInt64(pixels)));
 			Trace(kTraceColorUs,
 						nullptr,
 						0,
 						info.render,
-						Int32(MonotonicUs() - started),
+						Int32(colorUs),
 						0,
 						0,
 						info.sequence,
@@ -1201,6 +1214,10 @@ public:
 	~DisplayPreparation()
 	{
 		Shutdown();
+	}
+	UInt64 InteractiveNsPerPixel() const
+	{
+		return UInt64(cxplat::Load64(&_interactiveNsPerPixel));
 	}
 	Bool Start(const maxon::StrongRef<presentation::Snapshot>& view, Bool keepFrame=false)
 	{
@@ -1603,6 +1620,7 @@ class PreviewDialog final : public GeDialog
 	static bool Changed(void *context)
 	{
 		auto& self = *static_cast<PreviewDialog *>(context);
+		self._mailbox.DisplayCost(self._prepare.InteractiveNsPerPixel());
 		return self.AcceptCallbacks() && !self.PauseHeld() && self._mailbox.Ready();
 	}
 	static bool Next(void *context, client::Options& options)
@@ -1831,7 +1849,7 @@ class PreviewDialog final : public GeDialog
         maxon::StrongRef<presentation::Snapshot> next;
         if(sameProfile) {
             next=NewObj(presentation::Snapshot) iferr_return;
-            next->converter=_view->converter;next->identity=_view->identity;next->viewProfile=_view->viewProfile;next->displayProfile=_view->displayProfile;
+            next->converter=_view->converter;next->lut=_view->lut;next->lutError=_view->lutError;next->lutShare=_view->lutShare;next->identity=_view->identity;next->viewProfile=_view->viewProfile;next->displayProfile=_view->displayProfile;
             next->displayLabel=_view->displayLabel;next->viewLabel=_view->viewLabel;next->ocio=_view->ocio;
             presentation::UpdateAdjustments(*next,options);
         } else {

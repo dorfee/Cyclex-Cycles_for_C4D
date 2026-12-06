@@ -106,7 +106,14 @@ void PullViewportIpr(const BaseDocument *document)
 		EventAdd(); // Back to the normal view.
 		return;
 	}
-	if (!PrepareViewportIpr(frame, *state.source, *state.work) || !state.lock.TryLock())
+	const UInt64 prepareStart = MonotonicUs();
+	if (!PrepareViewportIpr(frame, *state.source, *state.work))
+		return;
+	// The view keeps an uploaded texture per bitmap and re-uploads it when the dirty count changes:
+	// one upload per new frame instead of one per view redraw.
+	state.work->SetDirty();
+	Trace(kTraceViewportPrepareUs, nullptr, 0, 0, Int32(MonotonicUs() - prepareStart));
+	if (!state.lock.TryLock())
 		return;
 	BaseBitmap *previous = state.image;
 	state.image = state.work;
@@ -160,8 +167,12 @@ void DrawViewportIpr(BaseDocument *document, BaseDraw *view, SCENEHOOKDRAW flags
 	const Vector colors[4] = { Vector(1), Vector(1), Vector(1), Vector(1) };
 	const Vector normals[4] = { Vector(0, 0, 1), Vector(0, 0, 1), Vector(0, 0, 1), Vector(0, 0, 1) };
 	const Vector uvs[4] = { Vector(0, 0, 0), Vector(1, 0, 0), Vector(1, 1, 0), Vector(0, 1, 0) };
-	const DRAW_TEXTUREFLAGS texture = DRAW_TEXTUREFLAGS::TEMPORARY | DRAW_TEXTUREFLAGS::ALLOW_FLOATINGPOINT |
+	// Not TEMPORARY: a temporary texture is uploaded again at every view redraw (~11 MB float at 720p,
+	// dozens of redraws per second during navigation). The cached one follows the bitmap dirty count.
+	const DRAW_TEXTUREFLAGS texture = DRAW_TEXTUREFLAGS::ALLOW_FLOATINGPOINT |
 		(exact ? DRAW_TEXTUREFLAGS::INTERPOLATION_NEAREST : DRAW_TEXTUREFLAGS::INTERPOLATION_LINEAR);
+	const UInt64 drawStart = MonotonicUs();
+	finally { Trace(kTraceViewportDrawUs, view, 0, 0, Int32(MonotonicUs() - drawStart)); };
 	const GeData useZ = view->GetDrawParam(DRAW_PARAMETER_USE_Z);
 	finally
 	{
