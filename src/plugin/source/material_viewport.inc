@@ -418,7 +418,7 @@ MAXON_METHOD maxon::Result<maxon::DataDictionary> MaterialViewport::GetMaterialP
             if(newClosure)
                 FeedbackDeferred(FeedbackLevel::Info,"viewport.closure.approximation"_s,
                     "This BSDF is evaluated by Cycles IPR/Final. Native viewport uses the default material; exact closure exchange is not connected."_s,_diagnosticContext);
-            return defaults(_solo.IsEmpty()?"end source is not a Cyclex or Cycles (Blender names) surface":"solo BSDF has no portable viewport output");
+            return defaults(_solo.IsEmpty()?"end source is not a Cyclex or Principled BSDF surface":"solo BSDF has no portable viewport output");
         }
 		const char *output=surfaceType==v::Wire::ImageTexture||surfaceType==v::Wire::ParticleColor?"color":
 			surfaceType==v::Wire::ParticleAlpha?"alpha":surfaceType==v::Wire::MaskMultiply?"value":

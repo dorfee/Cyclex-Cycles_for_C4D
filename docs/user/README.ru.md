@@ -47,7 +47,7 @@ Cyclex рендерит сцены Cinema 4D движком Blender Cycles. Пл
 1. Откройте *Настройки рендера* и выберите рендерер **Cyclex**.
 2. В настройках Cyclex выберите устройство (CPU, OptiX на Windows, Metal на macOS).
 3. Для интерактивного рендера используйте окно Cyclex IPR, для финального кадра — *Рендер в Picture Viewer*.
-4. Материалы и ноды Cyclex и Cycles (имена Blender) доступны в Node Editor и Asset Browser;
+4. Материалы и ноды Cyclex и Principled BSDF доступны в Node Editor и Asset Browser;
    Scene Converter конвертирует существующие материалы, свет и камеры.
 
 Ваши сцены, материалы и назначения не меняются, пока вы не запустите конвертер.

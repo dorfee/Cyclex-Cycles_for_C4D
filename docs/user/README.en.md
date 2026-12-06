@@ -47,7 +47,7 @@ Do not keep two Cyclex folders in plugin search paths at the same time.
 1. Open *Render Settings* and choose **Cyclex** as the renderer.
 2. Pick the device (CPU, OptiX on Windows, Metal on macOS) in the Cyclex settings.
 3. Use the Cyclex IPR window for interactive rendering, or *Render to Picture Viewer* for a final frame.
-4. Cyclex and Cycles (Blender names) materials and node assets are available in the Node Editor
+4. Cyclex and Principled BSDF materials and node assets are available in the Node Editor
    and Asset Browser; the Scene Converter can convert existing materials, lights and cameras.
 
 Your existing scenes, materials and assignments are not changed unless you run the converter.

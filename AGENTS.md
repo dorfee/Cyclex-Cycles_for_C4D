@@ -49,7 +49,7 @@ the `src/` layout depends on them.
 - Read Cinema 4D only in an allowed SDK context. Never read graphs or arrays or run
   simulations from Draw. Ownership, cancellation, Undo and shutdown are part of every task.
 - Native scenes/materials/assignments stay intact. One reader serves IPR and the converter.
-  Visible families: Cyclex and Cycles (Blender names). Technical IDs `org.cinecycles.*`,
+  Visible families: Cyclex and Principled BSDF. Technical IDs `org.cinecycles.*`,
   plugin/asset/port IDs and compatibility of saved scenes must not change.
 - Apply the display transform exactly once. Distinguish color maps from data maps.
 - Diagnose anything unsupported precisely; never present an approximation or stub as support.

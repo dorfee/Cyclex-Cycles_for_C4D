@@ -739,9 +739,9 @@ BuildMenus()
 		BaseContainer materials;
 		materials.InsData(MENURESOURCE_SUBTITLE, "Materials"_s);
 		materials.InsData(MENURESOURCE_COMMAND,
-											String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
-		materials.InsData(MENURESOURCE_COMMAND,
 			String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
+		materials.InsData(MENURESOURCE_COMMAND,
+											String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
 		materials.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesParticleMaterialCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, materials);
 		main->InsData(MENURESOURCE_SUBMENU, menu);
@@ -809,9 +809,9 @@ BuildMenus()
 				BaseContainer menu;
 				menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 				menu.InsData(MENURESOURCE_COMMAND,
-					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
-				menu.InsData(MENURESOURCE_COMMAND,
 					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
+				menu.InsData(MENURESOURCE_COMMAND,
+					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
 				create.InsData(MENURESOURCE_SUBMENU, menu);
 			}
 			EnsureConverterCommand(create,kCinecyclesParticleMaterialCommandId);

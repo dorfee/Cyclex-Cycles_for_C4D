@@ -294,7 +294,7 @@ public:
 				if (source->IsNodeBased() || !source->IsInstanceOf(Mmaterial) || source->GetFirstShader())
 				{
 					Fail(
-						String("Use Cycles (Blender names), Cyclex or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter. ") + DescribeMaterialSource(source));
+						String("Use Principled BSDF, Cyclex or a uniform Standard color/luminance material. Other node spaces and textures require a separate adapter. ") + DescribeMaterialSource(source));
 					return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 				}
 				value.color = lux::Integer(*source, MATERIAL_USE_COLOR) != 0

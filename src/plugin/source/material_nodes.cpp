@@ -1630,14 +1630,14 @@ RegisterMaterialCommands()
 	AutoAlloc<BaseBitmap> importIcon;
 	BaseBitmap *importBitmap = importIcon && LoadCyclexIcon(importIcon, "cyclex_import_asset"_s) ? static_cast<BaseBitmap *>(importIcon) : nullptr;
 	return RegisterCommandPlugin(kCinecyclesMaterialCommandId,
-															 "Cycles (Blender names)"_s,
+															 "Principled BSDF"_s,
 															 PLUGINFLAG_HIDEPLUGINMENU,
 															 nullptr,
-															 "Create Cycles (Blender names): Blender-style Principled material"_s,
+															 "Create Principled BSDF: Cycles node material with Cycles node names"_s,
 															 NewObjClear(CreateMaterialCommand)) &&
 		RegisterCommandPlugin(kCinecyclesStandardMaterialCommandId,
 			"Cyclex"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
-			"Create Cyclex: Cinema / Redshift-style node material"_s,
+			"Create Cyclex: the same Cycles material as Principled BSDF, with Cinema / Redshift-style node names"_s,
 			NewObjClear(CreateMaterialCommand, true)) &&
 		RegisterCommandPlugin(kCinecyclesParticleMaterialCommandId,
 			"Cyclex Particle Material"_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
