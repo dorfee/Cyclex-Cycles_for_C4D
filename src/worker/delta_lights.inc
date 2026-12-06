@@ -172,7 +172,7 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
 // Cycles area light has radiance strength/pi, hence the factor pi. Hidden from camera rays:
 // the window itself keeps showing the World.
 void DropGlow(ccl::Scene& scene,LampHandle& h)
-{if(h.glowObject)scene.delete_node(h.glowObject);if(h.glow)scene.delete_node(h.glow);if(h.glowShader)scene.delete_node(h.glowShader);h.glowObject=nullptr;h.glow=nullptr;h.glowShader=nullptr;h.glowWorld=0;}
+{if(h.glowObject)scene.delete_node(h.glowObject);if(h.glow)scene.delete_node(static_cast<ccl::Light*>(h.glow));if(h.glowShader)scene.delete_node(h.glowShader);h.glowObject=nullptr;h.glow=nullptr;h.glowShader=nullptr;h.glowWorld=0;}
 void PortalGlow(ccl::Scene& scene,const d::Model& model,d::U64 id,LampHandle& h,bool wanted)
 {
  if(!wanted){if(h.glow){DropGlow(scene,h);++lightUpdates;}return;}

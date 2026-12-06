@@ -340,7 +340,7 @@ public:
 				"Created graph has no Cyclex surface end node."_s);
 			validation iferr_return;
 		}
-		material->SetName(_preset ? String(_presetName) : (_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Cycles (Blender names)"_s)));
+		material->SetName(_preset ? String(_presetName) : (_particles ? "Cyclex Particle Material"_s : (_standard ? "Cyclex"_s : "Principled BSDF"_s)));
 		stage = "document insertion";
 		StopAllThreads(); // Explicit command only; never from the native Add graph callback.
 		{
