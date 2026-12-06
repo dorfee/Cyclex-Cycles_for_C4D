@@ -662,7 +662,9 @@ int main(int argc, char** argv) {
     std::uint64_t control_epoch = 0, pause_notified = 0;
     bool preview_route = false;
     std::uint32_t start_request = 0, width = 0, height = 0;
+    auto last_sign = Clock::now(); // last frame or keepalive sent to the client
     auto publish = [&](bool final) {
+      last_sign = Clock::now();
       if (job.progressive) {
         auto snapshot=job.pass.Snapshot();
         job.pixels.resize(snapshot.pixels.size()*sizeof(float));
@@ -712,6 +714,18 @@ int main(int argc, char** argv) {
         if(lost)job.observe(cinecycles::diagnostic::Overflow,cinecycles::diagnostic::Warning,0,0,0,0,0,0,"Worker diagnostic queue overflow: "+std::to_string(lost));
         if(observation.empty())break;
         send(pipe,p::MessageType::Diagnostic,session_id,start_request,observation);
+      }
+      // Scene preparation (kernel load, a large BVH) can run for minutes without a frame, and the
+      // client gives up after its silence timeout. While a revision runs, say so every 10 s.
+      if(started && !notified && job.report_diagnostics && !job.done.load(std::memory_order_acquire) &&
+         Clock::now()-last_sign>=std::chrono::seconds(10))
+      {
+        last_sign=Clock::now();
+        std::string stage;{std::lock_guard<std::mutex> lock(job.stage_mutex);stage=job.previous_stage;}
+        job.observe(cinecycles::diagnostic::Progress,cinecycles::diagnostic::Info,0,0,0,0,0,0,
+          "Worker busy: "+(stage.empty()?std::string("preparing the scene"):stage));
+        trace_timing("keepalive",revision,0,stage.c_str());
+        continue; // drain it now
       }
       bool diagnostics_pending=false;
       {std::lock_guard<std::mutex> lock(job.diagnostic_mutex);diagnostics_pending=!job.diagnostics.empty() || job.diagnostics_lost;}

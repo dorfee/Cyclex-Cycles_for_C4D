@@ -378,7 +378,7 @@ static void DrainFeedback(Bool force)
    if(!label)label=diagnosticEntities.FindValue(object);
    c.path=label?*label:String("Entity ")+String::IntToString(Int64(c.entity));
    // Binding/node identity stays in the key even if several nodes share one material.
-   const String code=String(kind==diagnostic::Binding?"worker.binding.":(kind==diagnostic::Image?"worker.image.":"worker.diagnostic."))+
+   const String code=String(kind==diagnostic::Binding?"worker.binding.":(kind==diagnostic::Image?"worker.image.":(kind==diagnostic::Progress?"worker.progress.":"worker.diagnostic.")))+
        String::IntToString(Int64(kind))+String(".")+String::IntToString(Int64(binding));
    String text=String(reinterpret_cast<const Char*>(b+diagnostic::kHeader),STRINGENCODING::UTF8)+
        String(" | scene_revision=")+String::IntToString(Int64(delta::R64(b+24)))+
