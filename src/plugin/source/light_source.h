@@ -345,6 +345,8 @@ inline cinema::Bool NativeLightValue(cinema::BaseObject *o,cinema::Int32 p,cinem
    case CC_LIGHT_MAX_BOUNCES:v=GeData(Int32(1024));break;
    case CC_LIGHT_NORMALIZE:v=GeData(Bool(emission.normalize));break;
    case CC_LIGHT_PORTAL:v=GeData(Bool(rsLight && LightInteger(*o,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PORTAL));break;
+   // The source portal adds light (measured 2026-12-06): emulate that unless Override chooses otherwise.
+   case CC_LIGHT_PORTAL_MODE:v=GeData(Int32(CC_LIGHT_PORTAL_ADDS_LIGHT));break;
    case CC_LIGHT_TEXTURE:v=GeData(Filename(rsLight?LightFileParameter(o,kind==5?REDSHIFT_LIGHT_DOME_TEX0:REDSHIFT_LIGHT_PHYSICAL_TEXTURE):String()));break;
    case CC_LIGHT_IES_FILE:v=GeData(Filename(LightFileParameter(o,rsLight?REDSHIFT_LIGHT_IES_PROFILE:LIGHT_PHOTOMETRIC_FILE)));break;
    case CC_LIGHT_COLORSPACE:v=GeData(Int32(0));break;

@@ -136,6 +136,11 @@ so they carry 8-bit quantization; ratios, not decimals, are the result.
   through the window (0.049 → 0.096 → 0.145). A Cycles portal only guides background sampling and
   keeps the brightness, so Cyclex matches RS *without* a portal and is about 2× darker with one.
 - Noise near the window: RS 17% → 13% (×1), Cyclex 23% → 19%.
+- Cyclex emulation (source, not measured yet): Cycles portal for sampling plus an un-normalized
+  area light of the same shape whose shader is the World looked up along the ray direction,
+  strength `π · tint · Multiplier · 2^Exposure` (radiance = strength/π). Rays pass through
+  Cycles lights, so the World behind still counts once. A converter can build the same: portal
+  light + area light with an Emission shader fed by the World texture at `-Incoming`.
 
 ## Material emission
 

@@ -630,7 +630,11 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     if(job.error.empty() || job.error_code==9) {job.error=job.session->device->error_message();job.error_code=7;}
   }
   if(gpu && (job.error.find("CUDA")!=std::string::npos || job.error.find("OptiX")!=std::string::npos || job.error.find("OPTIX")!=std::string::npos || (device==cinecycles::backend::kMetal && job.error.find("Metal")!=std::string::npos)))job.device_failed=true;
-  if(!job.persistent){job.delta_scene={};job.scene_state={};job.session.reset();trace_timing("session_destroyed",revision);}
+  // A faulted GPU context can block the Session destructor forever, and then done is never
+  // published and the client never hears the error. Abandon the Session and its scene
+  // mirrors instead: this connection is latched, and the client ends the process.
+  if(job.device_failed){(void)job.session.release();trace_timing("session_abandoned",revision,0,"device fault");}
+  else if(!job.persistent){job.delta_scene={};job.scene_state={};job.session.reset();trace_timing("session_destroyed",revision);}
   try {cinecycles::worker::FaultLog().After();}catch(...){}
   // Completion publishes done after all diagnostic writes, including exception exits.
 }

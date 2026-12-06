@@ -103,10 +103,19 @@ ccl::unique_ptr<ccl::ShaderGraph> LampGraph(ccl::Scene& scene,const d::Model& mo
  graph->connect(emission->output("Emission"),graph->output()->input("Surface"));
  return graph;
 }
+// A Cycles portal is sampled through the World background light. Without a lit Dome there is
+// none, and the GPU kernel then reads a missing light while shading the background (illegal
+// address). A disabled portal guides nothing either. Such a portal is kept as a dark light.
+// World() runs before Light(), so worldLight already reflects this model.
+bool PortalFlag(const d::Model& model,d::U64 id) const
+{const unsigned type=d::R32(Data(model,d::Light,id,4));return (type==d::lighting::Rectangle||type==d::lighting::Ellipse)&&(LightWord(model,id,4,0)&d::lighting::Portal);}
+bool PortalActive(const d::Model& model,d::U64 id) const
+{return PortalFlag(model,id) && worldLight && !DarkDome(model,id);}
 void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U64 id)
 {
  const unsigned type=d::R32(Data(model,d::Light,id,4));if(type==d::lighting::Dome)return;
- auto& h=lights[id];bool changed=!h.light;
+ const bool portal=PortalActive(model,id),inactivePortal=!portal && PortalFlag(model,id);
+ auto& h=lights[id];bool changed=!h.light || h.portal!=portal || (h.glow && h.glowWorld!=worldHash);
  for(unsigned f=1;f<=d::lighting::kIes;++f)changed=changed||Changed(previous,model,d::Light,id,f);
  changed=changed||Changed(previous,model,d::Light,id,cinecycles::extra::kLightField);
  if(!changed)return;
@@ -131,7 +140,9 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
   h.editable=LampGraph(scene,model,id,&h);h.shader->set_graph(LampGraph(scene,model,id,nullptr));h.shader->tag_update(&scene);
  }
  ccl::array<ccl::Node*> shaders;shaders.push_back_slow(h.shader);h.light->set_used_shaders(shaders);
- h.light->set_strength(Vec(Data(model,d::Light,id,2)));
+ h.light->set_strength(inactivePortal?ccl::zero_float3():Vec(Data(model,d::Light,id,2)));h.portal=portal;
+ if(inactivePortal && !DarkDome(model,id))
+  Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,id,0,0,d::lighting::kField,0,0,"Portal ignored: the scene has no lit Dome to guide.");
  const unsigned flags=LightWord(model,id,4,d::lighting::CastShadow|d::lighting::Mis|d::lighting::Normalize);
  h.light->set_cast_shadow((flags&d::lighting::CastShadow)!=0);h.light->set_use_mis((flags&d::lighting::Mis)!=0);
  h.light->set_use_caustics((flags&d::lighting::Caustics)!=0);h.light->set_normalize((flags&d::lighting::Normalize)!=0);
@@ -141,7 +152,7 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
   auto *area=static_cast<ccl::AreaLight*>(h.light);
   area->set_sizeu(d::RF(Data(model,d::Light,id,8)));area->set_sizev(d::RF(Data(model,d::Light,id,9)));
   area->set_spread(d::RF(Data(model,d::Light,id,10)));area->set_ellipse(type==d::lighting::Ellipse);
-  area->set_is_portal((flags&d::lighting::Portal)!=0);
+  area->set_is_portal(portal);
  }
  else if(type==d::lighting::Sun)static_cast<ccl::SunLight*>(h.light)->set_angle(LightFloat(model,id,28,0.00918043f));
  else
@@ -153,15 +164,49 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
  h.object->set_tfm(LightTransform(model,id,type));
  h.object->set_visibility(d::R32(Data(model,d::Light,id,11))?ccl::PATH_RAY_VISIBILITY_ALL:ccl::PATH_RAY_VISIBILITY_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
  h.light->tag_update(&scene);h.object->tag_update(&scene);++lightUpdates;
+ PortalGlow(scene,model,id,h,portal && (flags&d::lighting::PortalEmits));
 }
-ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& model,std::map<d::U64,DomeNodes> *retained)
+// Portal that adds light: a second, ordinary area light in the window emits the World seen
+// through it times the portal strength. Rays pass through Cycles lights, so the World behind
+// still counts once: Multiplier 1 doubles the light through the window. An un-normalized
+// Cycles area light has radiance strength/pi, hence the factor pi. Hidden from camera rays:
+// the window itself keeps showing the World.
+void DropGlow(ccl::Scene& scene,LampHandle& h)
+{if(h.glowObject)scene.delete_node(h.glowObject);if(h.glow)scene.delete_node(h.glow);if(h.glowShader)scene.delete_node(h.glowShader);h.glowObject=nullptr;h.glow=nullptr;h.glowShader=nullptr;h.glowWorld=0;}
+void PortalGlow(ccl::Scene& scene,const d::Model& model,d::U64 id,LampHandle& h,bool wanted)
+{
+ if(!wanted){if(h.glow){DropGlow(scene,h);++lightUpdates;}return;}
+ auto *area=static_cast<ccl::AreaLight*>(h.light);
+ if(!h.glow)
+ {
+  h.glow=scene.create_node<ccl::AreaLight>();h.glowObject=scene.create_node<ccl::Object>();h.glowShader=scene.create_node<ccl::Shader>();
+  h.glowObject->name=ccl::ustring("CinecyclesPortalLight:"+std::to_string(id));h.glowObject->set_geometry(h.glow);
+  ccl::array<ccl::Node*> shaders;shaders.push_back_slow(h.glowShader);h.glow->set_used_shaders(shaders);
+ }
+ if(h.glowWorld!=worldHash){h.glowShader->set_graph(WorldGraph(scene,model,nullptr,true));h.glowShader->tag_update(&scene);h.glowWorld=worldHash;}
+ h.glow->set_strength(Vec(Data(model,d::Light,id,2))*3.14159265f);h.glow->set_normalize(false);
+ h.glow->set_cast_shadow(area->get_cast_shadow());h.glow->set_use_mis(area->get_use_mis());h.glow->set_use_caustics(area->get_use_caustics());
+ h.glow->set_max_bounces(area->get_max_bounces());
+ h.glow->set_sizeu(area->get_sizeu());h.glow->set_sizev(area->get_sizev());h.glow->set_spread(area->get_spread());h.glow->set_ellipse(area->get_ellipse());
+ h.glowObject->set_tfm(h.object->get_tfm());h.glowObject->set_lightgroup(h.object->get_lightgroup());
+ h.glowObject->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
+ h.glow->tag_update(&scene);h.glowObject->tag_update(&scene);++lightUpdates;
+}
+// emitter: the same Dome lookup as an Emission closure for a light shader. A light shader has
+// no background ray; its Incoming points back along the ray, so the lookup uses -Incoming
+// (negated basis vectors) and gives exactly the World seen in that direction.
+ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& model,std::map<d::U64,DomeNodes> *retained,bool emitter=false)
 {
  auto graph=ccl::make_unique<ccl::ShaderGraph>();ccl::ShaderOutput *combined=nullptr;
+ auto direction=[&]()->ccl::ShaderOutput*{if(emitter)return graph->create_node<ccl::GeometryNode>()->output("Incoming");return graph->create_node<ccl::TextureCoordinateNode>()->output("Generated");};
+ const float side=emitter?-1.0f:1.0f;
  for(const auto& [key,value]:model.fields)
  {
   if(key.kind!=d::Light || key.field || !d::R32(value->data()) || d::R32(Data(model,d::Light,key.id,4))!=d::lighting::Dome || DarkDome(model,key.id))continue;
   const auto id=key.id;DomeNodes nodes;
-  auto *background=graph->create_node<ccl::BackgroundNode>();background->set_strength(1);nodes.background=background;
+  ccl::ShaderNode *background=nullptr;
+  if(emitter){auto *emission=graph->create_node<ccl::EmissionNode>();emission->set_strength(1);background=emission;}
+  else{auto *world=graph->create_node<ccl::BackgroundNode>();world->set_strength(1);nodes.background=world;background=world;}
   nodes.tint=graph->create_node<ccl::VectorMathNode>();nodes.tint->set_math_type(ccl::NODE_VECTOR_MATH_MULTIPLY);
   nodes.tint->set_vector1(ccl::make_float3(1,1,1));nodes.tint->set_vector2(Vec(Data(model,d::Light,id,2)));
   const std::string path=LightPath(model,id,d::lighting::kImage);
@@ -180,12 +225,12 @@ ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& m
    sky->set_sun_elevation(std::asin(std::clamp(sun.z,-1.0f,1.0f)));sky->set_sun_rotation(std::atan2(-sun.x,sun.y));
    sky->set_turbidity(d::RF(s+12));sky->set_ground_albedo(d::RF(s+16));sky->set_ozone_density(d::RF(s+20));
    sky->set_sun_disc((d::R32(s+8)&d::lighting::SunDisc)!=0);sky->set_sun_size(d::RF(s+24));sky->set_sun_intensity(d::RF(s+28));
-   auto *coordinates=graph->create_node<ccl::TextureCoordinateNode>();auto *combine=graph->create_node<ccl::CombineXYZNode>();
-   const ccl::float3 basis[3]={ccl::make_float3(1,0,0),ccl::make_float3(0,0,-1),ccl::make_float3(0,1,0)};const char *axis[3]={"X","Y","Z"};
+   auto *coordinates=direction();auto *combine=graph->create_node<ccl::CombineXYZNode>();
+   const ccl::float3 basis[3]={ccl::make_float3(side,0,0),ccl::make_float3(0,0,-side),ccl::make_float3(0,side,0)};const char *axis[3]={"X","Y","Z"};
    for(unsigned i=0;i<3;++i)
    {
     nodes.basis[i]=graph->create_node<ccl::VectorMathNode>();nodes.basis[i]->set_math_type(ccl::NODE_VECTOR_MATH_DOT_PRODUCT);
-    nodes.basis[i]->set_vector2(basis[i]);graph->connect(coordinates->output("Generated"),nodes.basis[i]->input("Vector1"));
+    nodes.basis[i]->set_vector2(basis[i]);graph->connect(coordinates,nodes.basis[i]->input("Vector1"));
     graph->connect(nodes.basis[i]->output("Value"),combine->input(axis[i]));
    }
    graph->connect(combine->output("Vector"),sky->input("Vector"));graph->connect(sky->output("Color"),nodes.tint->input("Vector1"));
@@ -196,29 +241,29 @@ ccl::unique_ptr<ccl::ShaderGraph> WorldGraph(ccl::Scene& scene,const d::Model& m
    nodes.image->set_colorspace(LightColorspace(model,id));
    if(retained)LightImage(scene,nodes.image,id);else nodes.image->handle=domes.at(id).image->handle;
    nodes.image->set_projection(LightWord(model,id,12,0)?ccl::NODE_ENVIRONMENT_MIRROR_BALL:ccl::NODE_ENVIRONMENT_EQUIRECTANGULAR);
-   auto *coordinates=graph->create_node<ccl::TextureCoordinateNode>();auto *combine=graph->create_node<ccl::CombineXYZNode>();
+   auto *coordinates=direction();auto *combine=graph->create_node<ccl::CombineXYZNode>();
    const auto u=Vec(Data(model,d::Light,id,5)),v=Vec(Data(model,d::Light,id,6)),n=Vec(Data(model,d::Light,id,7));
    const bool flip=(LightWord(model,id,4,0)&d::lighting::Flip)!=0;
-   const ccl::float3 basis[3]={flip?-u:u,-n,v};const char *axis[3]={"X","Y","Z"};
+   const ccl::float3 basis[3]={(flip?-u:u)*side,-n*side,v*side};const char *axis[3]={"X","Y","Z"};
    for(unsigned i=0;i<3;++i)
    {
     nodes.basis[i]=graph->create_node<ccl::VectorMathNode>();nodes.basis[i]->set_math_type(ccl::NODE_VECTOR_MATH_DOT_PRODUCT);
-    nodes.basis[i]->set_vector2(basis[i]);graph->connect(coordinates->output("Generated"),nodes.basis[i]->input("Vector1"));
+    nodes.basis[i]->set_vector2(basis[i]);graph->connect(coordinates,nodes.basis[i]->input("Vector1"));
     graph->connect(nodes.basis[i]->output("Value"),combine->input(axis[i]));
    }
    graph->connect(combine->output("Vector"),nodes.image->input("Vector"));graph->connect(nodes.image->output("Color"),nodes.tint->input("Vector1"));
   }
   else if(!path.empty() && retained)Observe(cinecycles::diagnostic::Light,cinecycles::diagnostic::Warning,id,0,0,d::lighting::kImage,0,0,"Dome image unavailable on worker; uniform background retained: "+path);
   graph->connect(nodes.tint->output("Vector"),background->input("Color"));
-  if(!d::R32(Data(model,d::Light,id,11)))
+  if(!emitter && !d::R32(Data(model,d::Light,id,11)))
   {
    auto *pathNode=graph->create_node<ccl::LightPathNode>();auto *subtract=graph->create_node<ccl::MathNode>();
    subtract->set_math_type(ccl::NODE_MATH_SUBTRACT);subtract->set_value1(1);nodes.cameraMask=subtract;
    graph->connect(pathNode->output("Is Camera Ray"),subtract->input("Value2"));graph->connect(subtract->output("Value"),background->input("Strength"));
   }
   if(combined)
-  {auto *add=graph->create_node<ccl::AddClosureNode>();graph->connect(combined,add->input("Closure1"));graph->connect(background->output("Background"),add->input("Closure2"));combined=add->output("Closure");}
-  else combined=background->output("Background");
+  {auto *add=graph->create_node<ccl::AddClosureNode>();graph->connect(combined,add->input("Closure1"));graph->connect(background->output(emitter?"Emission":"Background"),add->input("Closure2"));combined=add->output("Closure");}
+  else combined=background->output(emitter?"Emission":"Background");
   if(retained)retained->emplace(id,nodes);
  }
  if(combined)graph->connect(combined,graph->output()->input("Surface"));

@@ -150,6 +150,9 @@ struct LampHandle
  ccl::unique_ptr<ccl::ShaderGraph> editable;
  ccl::ImageTextureNode *image=nullptr;
  ccl::IESLightNode *ies=nullptr;
+ bool portal=false; // Cycles portal actually set (see PortalActive).
+ ccl::AreaLight *glow=nullptr; ccl::Object *glowObject=nullptr; ccl::Shader *glowShader=nullptr; // PortalEmits
+ d::U64 glowWorld=0; // worldHash the glow shader was built from
 };
 struct DomeNodes
 {
@@ -1499,6 +1502,7 @@ struct DeltaScene
 				scene.delete_node(it->second.object);
 				scene.delete_node(it->second.light);
                 if(it->second.shader)scene.delete_node(it->second.shader);
+                DropGlow(scene,it->second);
 				it = lights.erase(it);
 			}
 			else
@@ -1916,7 +1920,9 @@ struct DeltaScene
 			if (h.object->get_tfm() != wanted || h.object->get_visibility() != visible ||
 					h.object->get_geometry() != h.light)
 				return fail("light transform/visibility", id);
-			if (h.type != type || !vectorNear(h.light->get_strength(), Data(expected, d::Light, id, 2)))
+			const bool inactivePortal = PortalFlag(expected, id) && !PortalActive(expected, id);
+			if (h.type != type || (inactivePortal ? h.light->get_strength() != ccl::zero_float3()
+			                                      : !vectorNear(h.light->get_strength(), Data(expected, d::Light, id, 2))))
 				return fail("light type/strength", id);
 			if ((type==0 || type==d::lighting::Spot) && !closeEnough(static_cast<ccl::PointLight *>(h.light)->get_radius(),
 																d::RF(Data(expected, d::Light, id, 3))))
@@ -1937,7 +1943,7 @@ struct DeltaScene
 				if (!closeEnough(area->get_sizeu(), d::RF(Data(expected, d::Light, id, 8))) ||
 						!closeEnough(area->get_sizev(), d::RF(Data(expected, d::Light, id, 9))) ||
 						!closeEnough(area->get_spread(), d::RF(Data(expected, d::Light, id, 10))) ||
-						area->get_ellipse() != (type == 2) || area->get_is_portal()!=bool(flags&d::lighting::Portal))
+						area->get_ellipse() != (type == 2) || area->get_is_portal()!=PortalActive(expected,id))
 					return fail("area parameters", id);
 			}
 		}

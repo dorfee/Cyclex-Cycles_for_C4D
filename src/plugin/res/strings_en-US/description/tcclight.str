@@ -22,6 +22,9 @@ STRINGTABLE tcclight
  CC_LIGHT_MAX_BOUNCES "Maximum Bounces";
  CC_LIGHT_NORMALIZE "Normalize Power";
  CC_LIGHT_PORTAL "Area Portal (guides World lighting)";
+ CC_LIGHT_PORTAL_MODE "Portal Behaviour";
+ CC_LIGHT_PORTAL_ADDS_LIGHT "Adds World light (native portal)";
+ CC_LIGHT_PORTAL_GUIDES_ONLY "Guides sampling only (Cycles portal)";
  CC_LIGHT_GROUP_MAPS "Color Texture / IES";
  CC_LIGHT_OVERRIDE_MAPS "Override";
  CC_LIGHT_TEXTURE "Color / HDRI Texture";

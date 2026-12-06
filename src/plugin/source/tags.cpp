@@ -238,6 +238,8 @@ public:
                 if(id[0].id==CC_LIGHT_SUN_ANGLE && type!=CC_LIGHT_SUN)return false;
                 if((id[0].id==CC_LIGHT_ENV_PROJECTION || id[0].id==CC_LIGHT_FLIP) && type!=CC_LIGHT_DOME)return false;
                 if(id[0].id==CC_LIGHT_PORTAL && type!=CC_LIGHT_RECTANGLE && type!=CC_LIGHT_DISC)return false;
+                if(id[0].id==CC_LIGHT_PORTAL_MODE && ((type!=CC_LIGHT_RECTANGLE && type!=CC_LIGHT_DISC) ||
+                    !tag->GetDataInstanceRef().GetBool(CC_LIGHT_PORTAL)))return false;
                 if((id[0].id==CC_LIGHT_IES_FILE || id[0].id==CC_LIGHT_IES_STRENGTH) && type!=CC_LIGHT_POINT && type!=CC_LIGHT_SPOT)return false;
                 if(id[0].id==CC_LIGHT_RADIUS && type!=CC_LIGHT_POINT && type!=CC_LIGHT_SPOT && !LegacyRenderTag(tag))return false;
                 if((id[0].id==CC_LIGHT_SIZE_X || id[0].id==CC_LIGHT_SIZE_Y || id[0].id==CC_LIGHT_SPREAD) &&

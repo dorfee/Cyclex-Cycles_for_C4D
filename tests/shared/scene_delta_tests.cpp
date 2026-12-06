@@ -401,6 +401,7 @@ static void LightDescContract()
  d::W32(spec.data()+8,1024);d::WF(spec.data()+20,.8f);d::WF(spec.data()+24,.25f);d::WF(spec.data()+28,.009f);d::WF(spec.data()+32,1);
  Require(l::Valid(spec.data(),unsigned(spec.size())),"LightDesc valid fixture");
  auto bad=spec;d::W32(bad.data()+4,128);Require(!l::Valid(bad.data(),unsigned(bad.size())),"unknown light flags accepted");
+ auto glow=spec;d::W32(glow.data()+4,l::CastShadow|l::Mis|l::Portal|l::PortalEmits);Require(l::Valid(glow.data(),unsigned(glow.size())),"emitting portal flag rejected");
  bad=spec;d::WF(bad.data()+24,std::numeric_limits<float>::quiet_NaN());Require(!l::Valid(bad.data(),unsigned(bad.size())),"NaN spot blend accepted");
  bad=spec;d::W32(bad.data()+8,1025);Require(!l::Valid(bad.data(),unsigned(bad.size())),"light bounce overflow accepted");
  auto fall=spec;d::W32(fall.data()+36,l::Constant);Require(l::Valid(fall.data(),unsigned(fall.size())),"Constant falloff rejected");

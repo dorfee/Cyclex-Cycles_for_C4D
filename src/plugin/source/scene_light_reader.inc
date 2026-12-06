@@ -78,7 +78,11 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
      (boolean(CC_LIGHT_NORMALIZE,true)?delta::lighting::Normalize:0)|(boolean(CC_LIGHT_PORTAL,false)?delta::lighting::Portal:0)|
      (boolean(CC_LIGHT_FLIP,false)?delta::lighting::Flip:0);
  if(units==2)light.flags&=~delta::lighting::Normalize;
- if(light.flags&delta::lighting::Portal)light.warning+="Portal guides World illumination; it does not emit light. "_s;
+ if((light.flags&delta::lighting::Portal) && integer(CC_LIGHT_PORTAL_MODE,CC_LIGHT_PORTAL_ADDS_LIGHT)==CC_LIGHT_PORTAL_ADDS_LIGHT)
+  light.flags|=delta::lighting::PortalEmits;
+ if(light.flags&delta::lighting::Portal)light.warning+=(light.flags&delta::lighting::PortalEmits)?
+  "Portal guides World sampling and adds the World it looks at, times Multiplier, like the source portal. "_s:
+  "Portal guides World sampling only; it adds no light (Cycles portal). "_s;
  if((light.flags&delta::lighting::Portal) && type!=1 && type!=2)return Fail("Area Portal requires Rectangle or Disc."_s);
  light.bounces=UInt32(integer(CC_LIGHT_MAX_BOUNCES,1024));light.projection=UInt32(integer(CC_LIGHT_ENV_PROJECTION,0));
  light.colorspace=UInt32(integer(CC_LIGHT_COLORSPACE,0));light.iesStrength=real(CC_LIGHT_IES_STRENGTH,1);
