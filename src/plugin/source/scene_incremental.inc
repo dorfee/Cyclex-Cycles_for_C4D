@@ -1692,8 +1692,8 @@ struct IncrementalScene
 				surface.usedUnder.Append(under) iferr_return;
 				surface.slotIds.Append(id) iferr_return;
 				surface.bindings.Append(surface.assignments[index].material) iferr_return;
-				if (under == delta::binding::kNoSlot) used.Insert(assignment.tag, slotIndex) iferr_return;
-				else stacked.Append(Stacked{ assignment.tag, under, slotIndex }) iferr_return;
+				if (under == delta::binding::kNoSlot) { used.Insert(assignment.tag, slotIndex) iferr_return; }
+				else { stacked.Append(Stacked{ assignment.tag, under, slotIndex }) iferr_return; }
 				return slotIndex;
 			};
 			for (Int face = 0; face < surface.triangleSources.GetCount(); ++face)

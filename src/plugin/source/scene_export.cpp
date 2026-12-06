@@ -444,7 +444,7 @@ public:
 				if (!selection)
 				{
 					for (Int32 i = 0; i < faces; ++i)
-						cover(i) iferr_return;
+						{ cover(i) iferr_return; }
 				}
 				else
 				{
@@ -456,7 +456,7 @@ public:
 						if (first >= faces)
 							break;
 						for (Int32 i = Max(0, first); i <= Min(faces - 1, last); ++i)
-							cover(i) iferr_return;
+							{ cover(i) iferr_return; }
 					}
 				}
 			}
