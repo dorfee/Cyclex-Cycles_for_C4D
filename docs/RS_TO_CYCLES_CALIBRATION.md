@@ -50,7 +50,7 @@ Light colour multiplies on top of all of these.
 | Infinite | Watts | Sun | `b·LPW/(683·4π)` | – | 1.000 (40 W) |
 | Dome | Image | Background | `b` | – | 1.001 |
 | Physical Sun | – | Sun | see below | – | 30/60/90°: 0.975 / 0.991 / 0.990 |
-| IES | – | Point + IES | `b` | – | **not calibrated** |
+| IES | From file | Point + IES | `b` (multiplier as is) | – | **3.81× too bright** with a 890 lm / 178 cd file (uniform over the floor); not corrected, see below |
 
 Notes:
 - RS Spot in lm/W puts the whole flux into the cone. The falloff band is ignored: the solid angle
@@ -95,6 +95,47 @@ unmeasured. The RS sky itself is not translated. The sun disc angle is `0.009180
 
 Point/Spot with Constant/Linear falloff use radius 0: a 10 cm sphere came out 3–6 % darker.
 RS softens the C4D Spot cone edge more than Cycles does (per-pixel 0.94 over the penumbra ring).
+
+## RS IES (measured 2026-12-06, not resolved)
+
+RS IES light 200 cm above the floor pointing down, intensity mode From file. Profile: a LM-63-1995
+wall luminaire, 890 lm, candela multiplier 0.89, one horizontal plane, maximum 178.4 cd straight
+down. RS Multiplier 40, Cyclex Multiplier 10 (so the centre does not clip), ratios scaled ×4.
+
+| Patch | RS ×40 | Cyclex ×10 | Cyclex/RS per unit Multiplier |
+|---|---|---|---|
+| Floor centre | 0.3660 | 0.3497 | 3.82 |
+| Floor 100 cm off centre | 0.0766 | 0.0726 | 3.79 |
+
+- The angular distribution matches (equal ratio at both patches); only the scale differs.
+- `683·0.89/(16π²) = 3.85` fits within 1%, but one profile cannot separate the file multiplier from
+  the other constants. The second profile (isotropic 1000 cd, file multiplier 1; the formula
+  predicts 4.33) rendered in RS, but the Cyclex final render stalled three times (see
+  KNOWN_ISSUES), so no correction is applied yet.
+- The RS IES profile path is the `REDSHIFT_FILE_PATH` sub-channel of `REDSHIFT_LIGHT_IES_PROFILE`
+  (DescLevel datatype 1036765); Python can set it through that two-level DescID.
+
+## RS Portal (measured 2026-12-06, not resolved)
+
+Closed 400×300×400 cm grey room, one 150×120 cm window, RS Dome constant white ×1, portal filling
+the window; patches on the floor near the window and on the far wall. Values are dark (0.03–0.15),
+so they carry 8-bit quantization; ratios, not decimals, are the result.
+
+| Case | Floor near window | Far wall |
+|---|---|---|
+| RS Dome only | 0.0491 | 0.0329 |
+| RS + Portal ×1, +Z into the room | 0.0957 | 0.0640 |
+| RS + Portal ×2, +Z into the room | 0.1446 | 0.0964 |
+| RS + Portal ×1, +Z out of the room | 0.0499 (no effect) | 0.0333 |
+| Cyclex Dome only | 0.0481 | 0.0321 |
+| Cyclex + Portal, +Z into the room | 0.0486 | 0.0323 |
+| Cyclex + Portal, +Z out of the room | identical image to Dome only | |
+
+- Orientation is the same in both: the portal acts only when its +Z points into the room.
+- An RS portal **adds** light: each unit of Multiplier adds about the Dome's own contribution
+  through the window (0.049 → 0.096 → 0.145). A Cycles portal only guides background sampling and
+  keeps the brightness, so Cyclex matches RS *without* a portal and is about 2× darker with one.
+- Noise near the window: RS 17% → 13% (×1), Cyclex 23% → 19%.
 
 ## Material emission
 

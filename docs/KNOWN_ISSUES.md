@@ -87,6 +87,10 @@ User observations are kept separate from agent runs. Statuses: "open", "cause fo
 
 ## Render, AOV, saving, Team Render
 
+- **Final render stalls at 0% after a scene change (agent runs via MCP, 2026-12-06, build 2026.12.06-1628).** `start_render` with the Cyclex render data: capture completes (`render.capture frame=0 capture_ms=16`), then no progress for 30–65 s while the worker uses ~0.3 core; stop + restart usually finishes in ~1 s with the correct image, once it stalled three times in a row (IES light, after changing the IES profile and Multiplier). Earlier agent runs saw the same with Area lights. Cause not identified. RS renders of the same scene are not affected.
+- **RS Portal brightness (agent measurement, 2026-12-06).** An RS portal adds light (≈ the Dome's own contribution through the window per unit Multiplier); a Cycles portal only guides sampling, so Cyclex is ~2× darker than RS with a portal and equal without one. Orientation matches (+Z into the room). Not decided whether to emulate. See RS_TO_CYCLES_CALIBRATION.md.
+- **RS IES 3.81× too bright (agent measurement, 2026-12-06).** One profile; distribution matches, scale does not. Needs a second profile before a correction. See RS_TO_CYCLES_CALIBRATION.md.
+
 - **AOV: file `Funny_aov_1.0001` instead of the name from the field (user observation, 2026-11-10).** Fix in source (MultipassBitmap::SetName); render acceptance of the previous version did not pass. Status: fix not accepted; real suffix / channel names not confirmed.
 - **AOV in IPR: only connected passes are shown (source, build 002932).** Per-pass Z Near/Far from Save Here are not applied; every progressive update copies all planes. Status: fix installed per build, not verified in IPR.
 - **AOV Multi-Pass: requires Post Effects in the Cinema list; Team Render refuses; File is written after the final render.** Status: not accepted. Reference: R6.
