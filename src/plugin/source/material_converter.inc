@@ -279,7 +279,25 @@ struct SceneTagPlan
  Int32 type=0;
  Bool inserted=false,subdivide=false;
 };
-struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0,pyro=0; };
+struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0,pyro=0,
+ portals=0,tileOff=0,sided=0,seamless=0,mixed=0; };
+// Material Tags stay as authored. Report what the renderer draws from them: Tile off and Side as tag
+// layers over the tag beneath, Seamless as mirrored tiles; Mix Textures is not supported (magenta).
+static void AuditMaterialTags(BaseObject *object,SceneTagCounts& counts,String& report)
+{
+ for(BaseTag *tag=object->GetFirstTag();tag;tag=tag->GetNext())
+ {
+  if(!tag->IsInstanceOf(Ttexture) || !static_cast<TextureTag*>(tag)->GetMaterial())continue;
+  if(lux::Integer(*tag,TEXTURETAG_TILE)==0)++counts.tileOff;
+  if(lux::Integer(*tag,TEXTURETAG_SIDE)!=TEXTURETAG_SIDE_FRONTANDBACK)++counts.sided;
+  if(lux::Integer(*tag,TEXTURETAG_SEAMLESS)!=0)++counts.seamless;
+  if(lux::Integer(*tag,TEXTURETAG_MIX)!=0)
+  {
+   ++counts.mixed;
+   report+=object->GetName()+String(" [MATERIAL TAG UNSUPPORTED] '")+tag->GetName()+String("': Mix Textures is not supported; the binding renders magenta.\n");
+  }
+ }
+}
 static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
  maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,String& report,UInt32 depth=0)
 {
@@ -289,6 +307,8 @@ static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& opt
  {
   Int32 type=0;
   const Bool camera=object->IsInstanceOf(Ocamera)||object->IsInstanceOf(Orscamera);
+  AuditMaterialTags(object,counts,report);
+  if(object->IsInstanceOf(Orslight) && LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PORTAL)++counts.portals;
   if(options.cameraTags && camera){type=kCinecyclesCameraTagId;++counts.cameras;}
   else if(options.lightTags && IsSceneLight(object)){type=kCinecyclesLightTagId;++counts.lights;}
   if(type)
@@ -433,6 +453,13 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
  report+=String("Scene tags (all document lights/cameras): Light new=")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String(" existing=")+String::IntToString(sceneTagCounts.lightExisting)+String("; Camera new=")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+
   String(" existing=")+String::IntToString(sceneTagCounts.cameraExisting)+String(". Light/Camera Override groups OFF; existing tags unchanged.\n");
+ if(sceneTagCounts.portals)
+  report+=String("RS portal lights: ")+String::IntToString(sceneTagCounts.portals)+
+   String(". Kept as authored: each adds the World light it looks at, times Multiplier, like the source portal. Light tag Override > Portal Behaviour switches one to a Cycles portal that only guides sampling.\n");
+ if(sceneTagCounts.tileOff || sceneTagCounts.sided || sceneTagCounts.seamless || sceneTagCounts.mixed)
+  report+=String("Material Tags kept as authored: Tile off=")+String::IntToString(sceneTagCounts.tileOff)+String(" Side Front/Back=")+
+   String::IntToString(sceneTagCounts.sided)+String(" (drawn as layers over the tag beneath); Seamless=")+String::IntToString(sceneTagCounts.seamless)+
+   String(" (mirrored tiles); Mix Textures=")+String::IntToString(sceneTagCounts.mixed)+String(" (unsupported, magenta).\n");
  if(!materialsChosen)report+="No materials in the chosen scope; enabled scene-tag preparation can still run.\n"_s;
  maxon::BaseArray<AssetEntry> sourceAssets;
  Filename lastAssetPath;

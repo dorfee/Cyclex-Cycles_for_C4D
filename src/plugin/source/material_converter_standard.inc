@@ -592,6 +592,8 @@ static maxon::Result<void> StandardLight(StandardObject& item,BaseDocument *doc,
  if(!LightInteger(*source,REDSHIFT_LIGHT_SHADOW,1))shadow=LIGHT_SHADOWTYPE_NONE;
  set(LIGHT_SHADOWTYPE,GeData(shadow));
  report+=source->GetName()+String(" [LIGHT APPROXIMATION] -> Cinema light: brightness is the RS multiplier, inverse-square falloff at 500 cm. Check exposure. Textures/IES are not transferred.\n");
+ if(type==REDSHIFT_LIGHT_TYPE_PORTAL)
+  report+=source->GetName()+String(" [PORTAL APPROXIMATION] Standard Render has no portal: the area light emits white at the RS multiplier instead of passing the Sky it looks at.\n");
  return maxon::OK;
 }
 static maxon::Result<void> GatherStandard(BaseObject *object,const Options& options,maxon::BaseArray<StandardObject>& objects,
