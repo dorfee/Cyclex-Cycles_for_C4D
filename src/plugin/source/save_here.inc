@@ -3,6 +3,7 @@
 #include "save_here.h"
 #include "extra_layout.h"
 #include "image_output.h"
+#include "ocio_names.h"
 #include "../../shared/aov.h"
 #include "../../core/worker_client.h"
 #include "maxon/utilities/undef_win_macros.h"
@@ -12,18 +13,27 @@
 namespace cinecycles::save_here {
 namespace {
 #if defined(_WIN32)
-maxon::Result<void> NativePath(const Filename& file,wchar_t (&out)[32768]) {
- iferr_scope;maxon::Utf16CharBuffer text;file.GetString().GetUtf16(text) iferr_return;
+maxon::Result<void> NativePath(const String& string,wchar_t (&out)[32768]) {
+ iferr_scope;maxon::Utf16CharBuffer text;string.GetUtf16(text) iferr_return;
  if(text.GetCount()>=32768)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Output path is too long."));
  for(Int i=0;i<text.GetCount();++i){if(text[i]=='$')return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unresolved output token."));out[i]=wchar_t(text[i]);}
  out[text.GetCount()]=0;return maxon::OK;
+}
+maxon::Result<void> NativePath(const Filename& file,wchar_t (&out)[32768]){return NativePath(file.GetString(),out);}
+// Joins as text: Filename operators drop the folders of a relative path ("./ren/x/0000.exr"
+// became <project>/0000.exr). GetFullPathNameW then resolves "." / ".." and slashes.
+String JoinPath(const String& base,const String& relative) {
+ String joined=base;
+ const Int count=joined.GetLength();
+ if(count>0&&joined[count-1]!='\\'&&joined[count-1]!='/')joined+=String("\\");
+ return joined+relative;
 }
 maxon::Result<Filename> Canonical(const Filename& file,const Filename& base) {
  iferr_scope;
  wchar_t source[32768]{},path[32768]{};NativePath(file,source) iferr_return;
  if(!(source[0]&&source[1]==':'&&(source[2]=='\\'||source[2]=='/'))&&!(source[0]=='\\'&&source[1]=='\\')) {
   if(!base.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Use an absolute path for an unsaved document."));
-  const Filename resolved=base+file.GetString();NativePath(resolved,source) iferr_return;
+  NativePath(JoinPath(base.GetString(),file.GetString()),source) iferr_return;
  }
  const DWORD count=GetFullPathNameW(source,32768,path,nullptr);
  if(!count||count>=32768)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot resolve output path."));
@@ -46,7 +56,10 @@ maxon::Result<Filename> Canonical(const Filename& file,const Filename& base) {
  char source[32768]{};NativePath(file,source) iferr_return;
  if(source[0]!='/') {
   if(!base.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Use an absolute path for an unsaved document."));
-  const Filename resolved=base+file.GetString();NativePath(resolved,source) iferr_return;
+  // Text join, as on Windows: Filename operators drop the folders of a relative path.
+  String joined=base.GetString();
+  if(joined.GetLength()>0&&joined[joined.GetLength()-1]!='/')joined+=String("/");
+  NativePath(Filename(joined+file.GetString()),source) iferr_return;
   if(source[0]!='/')return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Cannot resolve output path."));
  }
  char path[32768]{};Int length=0;
@@ -79,6 +92,38 @@ Bool AddRow(Description* desc,Int32 group,Int32 id,Int32 type,const String& name
  if(cycle){p.SetContainer(DESC_CYCLE,*cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);}
  return desc->SetParameter(DescID::Create(DescLevel(id,type,0)),p,DescID::Create(DescLevel(group,DTYPE_GROUP,0)));
 }
+// Name entries of a dropdown (kNameBase + index), plus the stored name when this config lacks it.
+void AddNames(BaseContainer& cycle,const maxon::BaseArray<String>& list,const String& stored,Bool named) {
+ for(Int i=0;i<list.GetCount();++i)cycle.SetString(kNameBase+Int32(i),list[i]);
+ if(named&&stored.IsPopulated()&&presentation::IndexOf(list,stored)==NOTOK)cycle.SetString(kMissingName,stored+String(" (missing in this config)"));
+}
+// Lists of the file's config: displays, the views of the file's display, colour spaces.
+presentation::OcioNames ListNames(const BaseContainer& b,BaseDocument* doc) {
+ presentation::Options o=ResolveFile(b).options;
+ o.display=true;o.config=FileConfigOf(b,presentation::Read(&b).config); // also while the file is scene linear
+ return presentation::Names(doc,o);
+}
+Int32 NameIdOf(Int32 id){return id==FileView?FileViewName:id==FileDisplay?FileDisplayName:LinearSpaceName;}
+const maxon::BaseArray<String>& ListOf(const presentation::OcioNames& n,Int32 id){return id==FileView?n.views:id==FileDisplay?n.displays:n.spaces;}
+}
+Bool IsNameChoice(Int32 id){return id==FileView||id==FileDisplay||id==LinearSpace;}
+Bool GetNameChoice(const BaseContainer& b,BaseDocument* doc,Int32 id,GeData& out) {
+ const Int32 mode=b.GetInt32(id,0);
+ if(mode!=StageNamed){out=GeData(mode);return true;} // StageNamed == SpaceNamed
+ const presentation::OcioNames names=ListNames(b,doc);
+ const Int32 index=presentation::IndexOf(ListOf(names,id),b.GetString(NameIdOf(id)));
+ out=GeData(index==NOTOK?kMissingName:kNameBase+index);return true;
+}
+void SetNameChoice(BaseContainer& b,BaseDocument* doc,Int32 id,Int32 value) {
+ if(value==kMissingName)return; // keep the stored name
+ if(value>=kNameBase){
+  const presentation::OcioNames names=ListNames(b,doc);
+  const auto& list=ListOf(names,id);const Int index=value-kNameBase;
+  if(index<list.GetCount()){b.SetInt32(id,StageNamed);b.SetString(NameIdOf(id),list[index]);}
+ } else b.SetInt32(id,value);
+ // Views belong to a display: a named view the new display lacks falls back to From IPR.
+ if(id==FileDisplay&&b.GetInt32(FileView,FromIpr)==StageNamed&&
+    presentation::IndexOf(ListNames(b,doc).views,b.GetString(FileViewName))==NOTOK)b.SetInt32(FileView,FromIpr);
 }
 // Native AOV selection. Cinema Save owns all file/encoder settings.
 Bool BuildAov(Description* desc) {
@@ -147,7 +192,7 @@ Bool BuildAov(Description* desc) {
  }
  return true;
 }
-Bool BuildDescription(Description* desc) {
+Bool BuildDescription(Description* desc,const GeListNode* node) {
  if(!desc)return false;
  if(!AddGroup(desc,CC_TAB_SAVEHERE,"Save Here",0,true))return false;
  const Int32 tab=CC_TAB_SAVEHERE;
@@ -166,59 +211,165 @@ Bool BuildDescription(Description* desc) {
   BaseContainer bits;bits.SetString(8,String("8 Bit/Channel"));bits.SetString(16,String("16 Bit/Channel"));bits.SetString(32,String("32 Bit Float/Channel"));
   if(!AddRow(desc,GroupFile,Depth,DTYPE_LONG,String("Depth (PNG 8/16, EXR 16/32)"),&bits))return false;
  }
- if(!AddRow(desc,GroupFile,ExrTag,DTYPE_BOOL,String("Tag EXR with its color space (chromaticities)")))return false;
  if(!AddRow(desc,GroupFile,Overwrite,DTYPE_BOOL,String("Overwrite Existing Files")))return false;
  // Filter 2: alpha
  if(!AddGroup(desc,GroupAlpha,"Alpha",tab,true))return false;
  if(!AddRow(desc,GroupAlpha,Alpha,DTYPE_BOOL,String("Alpha Channel (embedded RGBA)")))return false;
  if(!AddRow(desc,GroupAlpha,Straight,DTYPE_BOOL,String("Straight Alpha (PNG; EXR is associated)")))return false;
  if(!AddRow(desc,GroupAlpha,Separate,DTYPE_BOOL,String("Separate Alpha (extra _alpha file)")))return false;
- // Filter 3: colour. Each stage has its own switch; a stage runs only when the common
- // Color / Output tab stage is on as well.
- if(!AddGroup(desc,GroupColor,"Color stages",tab,true))return false;
+ // Filter 3: colour of the file. Preset fills the fields; the read-only rows say what is written.
+ if(!AddGroup(desc,GroupColor,"Color",tab,true))return false;
  {
-  BaseContainer cycle;cycle.SetString(OutputMatch,String("Match RenderView (the shared Look)"));
-  cycle.SetString(OutputLinear,String("Scene Linear (raw: no grade, no view)"));cycle.SetString(OutputCustom,String("Custom (Look with its own stage switches)"));
-  if(!AddRow(desc,GroupColor,Output,DTYPE_LONG,String("Color of the file"),&cycle))return false;
+  BaseContainer preset;
+  preset.SetString(PresetAsIpr,String("As IPR (bit-exact)"));
+  preset.SetString(PresetPhotoshop,String("Photoshop / Web (PNG 16, display sRGB)"));
+  preset.SetString(PresetAfterEffects,String("After Effects (EXR half, linear Rec.709)"));
+  preset.SetString(PresetAfterEffectsAces,String("After Effects ACES (EXR half, linear ACEScg)"));
+  preset.SetString(PresetNukeAces,String("Nuke ACES (EXR half, linear ACEScg)"));
+  preset.SetString(PresetDisplayLinear,String("Display picture, linear light (EXR)"));
+  preset.SetString(PresetSceneDocument,String("Scene linear, document render space"));
+  preset.SetString(PresetSceneRec709,String("Scene linear, Rec.709 (Cycles native)"));
+  preset.SetString(PresetCustom,String("Custom"));
+  if(!AddRow(desc,GroupColor,Preset,DTYPE_LONG,String("Preset"),&preset))return false;
+  // OCIO names of the file's config (cached; empty without a document or OCIO).
+  const BaseContainer* settings=node?&static_cast<const BaseList2D*>(node)->GetDataInstanceRef():nullptr;
+  BaseDocument* doc=node?const_cast<BaseDocument*>(node->GetDocument()):nullptr;
+  presentation::OcioNames names;
+  if(settings&&doc)names=ListNames(*settings,doc);
+  BaseContainer config;config.SetString(ConfigFromIpr,String("From IPR"));config.SetString(ConfigDocument,String("Document"));
+  config.SetString(ConfigCinema,String("C4D / Redshift (ACES)"));config.SetString(ConfigBlender,String("Blender (AgX, Filmic)"));config.SetString(ConfigCustom,String("Custom File..."));
+  if(!AddRow(desc,GroupColor,FileConfig,DTYPE_LONG,String("OCIO Config"),&config))return false;
+  {
+   BaseContainer file=GetCustomDataTypeDefault(DTYPE_FILENAME);file.SetString(DESC_NAME,String("Config File"));file.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
+   if(!desc->SetParameter(DescID::Create(DescLevel(FileConfigPath,DTYPE_FILENAME,0)),file,DescID::Create(DescLevel(GroupColor,DTYPE_GROUP,0))))return false;
+  }
+  BaseContainer corrections;corrections.SetString(FromIpr,String("From IPR"));corrections.SetString(StageOff,String("Off (raw render)"));
+  if(!AddRow(desc,GroupColor,FileCorrections,DTYPE_LONG,String("Corrections"),&corrections))return false;
+  BaseContainer display;display.SetString(FromIpr,String("From IPR"));display.SetString(StageOff,String("Off (scene linear)"));
+  AddNames(display,names.displays,settings?settings->GetString(FileDisplayName):String(),settings&&settings->GetInt32(FileDisplay,FromIpr)==StageNamed);
+  if(!AddRow(desc,GroupColor,FileDisplay,DTYPE_LONG,String("Display"),&display))return false;
+  BaseContainer view;view.SetString(FromIpr,String("From IPR"));view.SetString(StageOff,String("Off (no tone mapping)"));
+  AddNames(view,names.views,settings?settings->GetString(FileViewName):String(),settings&&settings->GetInt32(FileView,FromIpr)==StageNamed);
+  if(!AddRow(desc,GroupColor,FileView,DTYPE_LONG,String("View Transform"),&view))return false;
+  BaseContainer encoding;encoding.SetString(EncodingCurve,String("Display curve (as on screen)"));encoding.SetString(EncodingLinearLight,String("Linear light (EXR)"));
+  if(!AddRow(desc,GroupColor,Encoding,DTYPE_LONG,String("Encoding"),&encoding))return false;
+  BaseContainer space;space.SetString(SpaceDocument,String("Document render space"));space.SetString(SpaceRec709,String("Rec.709 (Cycles native)"));
+  AddNames(space,names.spaces,settings?settings->GetString(LinearSpaceName):String(),settings&&settings->GetInt32(LinearSpace,SpaceDocument)==SpaceNamed);
+  if(!AddRow(desc,GroupColor,LinearSpace,DTYPE_LONG,String("Linear Space"),&space))return false;
+  BaseContainer precision;precision.SetString(PrecisionSameAsIpr,String("Same as IPR"));precision.SetString(PrecisionExact,String("Exact"));
+  if(!AddRow(desc,GroupColor,Precision,DTYPE_LONG,String("Precision"),&precision))return false;
+  if(!AddRow(desc,GroupColor,Writes,DTYPE_STRING,String("Writes")))return false;
+  if(!AddRow(desc,GroupColor,VsIpr,DTYPE_STRING,String("vs IPR")))return false;
+  if(!AddRow(desc,GroupColor,FileTag,DTYPE_STRING,String("File Tag")))return false;
+  if(!AddRow(desc,GroupColor,Dither,DTYPE_BOOL,String("[X] Dithering (not connected)")))return false;
+  if(!AddRow(desc,GroupColor,PostEffects,DTYPE_BOOL,String("[X] RenderView Post Effects (not connected)")))return false;
  }
- if(!AddRow(desc,GroupColor,StageExposure,DTYPE_BOOL,String("Exposure stage (Custom)")))return false;
- if(!AddRow(desc,GroupColor,StageGamma,DTYPE_BOOL,String("Gamma stage (Custom)")))return false;
- if(!AddRow(desc,GroupColor,StageSaturation,DTYPE_BOOL,String("Saturation stage (Custom)")))return false;
- if(!AddRow(desc,GroupColor,StageTone,DTYPE_BOOL,String("Tone Mapping / view stage (Custom)")))return false;
- if(!AddRow(desc,GroupColor,StageDisplay,DTYPE_BOOL,String("Display transform stage (Custom)")))return false;
- if(!AddRow(desc,GroupColor,Dither,DTYPE_BOOL,String("[X] Dithering (not connected)")))return false;
- if(!AddRow(desc,GroupColor,PostEffects,DTYPE_BOOL,String("[X] RenderView Post Effects (not connected)")))return false;
- // Filter 4: processing chain (AOVs have their own tab)
- if(!AddGroup(desc,GroupInfo,"Processing",tab,true))return false;
- if(!AddRow(desc,GroupInfo,Summary,DTYPE_STRING,String("Chain")))return false;
+ // Filter 4: what Cyclex hands to Cinema (Picture Viewer, Cinema Save, Multi-Pass).
+ if(!AddGroup(desc,GroupNative,"Cinema Save (native)",tab,true))return false;
+ {
+  BaseContainer buffer;buffer.SetString(BufferDocument,String("Document render space"));buffer.SetString(BufferRec709,String("Rec.709 (Cycles native)"));
+  if(!AddRow(desc,GroupNative,BufferSpace,DTYPE_LONG,String("Buffer Space"),&buffer))return false;
+  BaseContainer corrections;corrections.SetString(FromIpr,String("From IPR"));corrections.SetString(StageOff,String("Off (raw render)"));
+  if(!AddRow(desc,GroupNative,NativeCorrections,DTYPE_LONG,String("Corrections"),&corrections))return false;
+  if(!AddRow(desc,GroupNative,CinemaWrites,DTYPE_STRING,String("Cinema Save writes")))return false;
+  if(!AddRow(desc,GroupNative,VsSaveHere,DTYPE_STRING,String("vs Save Here")))return false;
+ }
  return BuildAov(desc);
 }
-String FileDescription(const BaseContainer& b) {
- const auto o=Effective(b);
- const Bool grade=o.corrections&&(o.exposureOn||o.gammaOn||o.saturationOn);
- const Bool exr=b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
- if(!o.display)
-  return String(grade?"Scene Linear + grade":"Scene Linear")+(exr?String(""):String(" (PNG will look dark; EXR is the usual choice)"));
- if(!o.tone)return String(grade?"Display-referred, unmapped (no tone mapping) + grade":"Display-referred, unmapped (no tone mapping)")+(exr?String(" (not for compositing)"):String(""));
- return String("Tonemapped display-referred (")+(o.viewName.IsPopulated()?o.viewName:String("document view"))+String(")")+(grade?String(" + grade"):String(""))+(exr?String(" (not for compositing)"):String(""));
+// ---- Read-only colour rows ----------------------------------------------------------------
+namespace {
+String CorrectionNames(const presentation::Options& o) {
+ if(!o.corrections)return String();
+ String list;
+ const auto add=[&](Bool on,const char* name){if(on){if(list.IsPopulated())list+=String(", ");list+=String(name);}};
+ add(o.exposureOn&&o.exposure!=0,"Exposure");add(o.gammaOn&&o.gamma!=1,"Gamma");add(o.saturationOn&&o.saturation!=1,"Saturation");
+ return list;
 }
-String Chain(const BaseContainer& b) {
- const auto o=Effective(b);
- const Bool linear=OutputMode(b)==OutputLinear;
- const Bool exposure=o.corrections&&o.exposureOn,gamma=o.corrections&&o.gammaOn,saturation=o.corrections&&o.saturationOn,
-  display=o.display,tone=o.tone;
- String corrections;
- if(exposure)corrections+=String("Exposure");
- if(gamma){if(corrections.IsPopulated())corrections+=String(", ");corrections+=String("Gamma");}
- if(saturation){if(corrections.IsPopulated())corrections+=String(", ");corrections+=String("Saturation");}
- const String color=linear?String("Scene Linear: OCIO rendering space (e.g. ACEScg) or Linear Rec.709, no view"):
-  (tone?String("View (tone mapping)"):String("Tonemap OFF"))+String(" -> ")+(display?String("Display"):String("Linear"));
- const Bool exr=b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
- return String("WRITES: ")+FileDescription(b)+String(" | Scene Linear -> ")+(corrections.IsPopulated()?String("Corrections (")+corrections+String(")"):String("Corrections OFF"))+
-  String(" -> ")+color+String(" -> ")+
-  (b.GetBool(Alpha,true)?(StraightFor(b)?String("Straight RGBA"):(exr?String("Associated RGBA (EXR convention)"):String("Associated RGBA"))):String("RGB"))+
-  String(" -> ")+(exr?String("EXR "):String("PNG "))+String::IntToString(b.GetInt32(Depth,16))+
-  String(" | no checker; no RenderView layers; AOV: see the AOV tab");
+// Names of the active OCIO spaces. A config other than the document's is named by its own defaults.
+void SpaceNames(BaseDocument* doc,const presentation::Options& o,String& render,String& display,String& view) {
+ // Defaults of this config (cached), overridden by explicitly chosen names.
+ presentation::Options probe=o;probe.display=true;
+ const presentation::OcioNames names=presentation::Names(doc,probe);
+ if(names.ocio){render=names.render;display=names.display;view=names.view;}
+ else{render=String("Linear Rec.709");display=String("sRGB");view=String("Standard");}
+ if(o.displayName.IsPopulated())display=o.displayName;
+ if(o.viewName.IsPopulated())view=o.viewName;
+}
+// Colour space the file's pixels are in (also selects the EXR chromaticities).
+String PixelSpace(const FileColor& f,BaseDocument* doc) {
+ String render,display,view;SpaceNames(doc,f.options,render,display,view);
+ if(!f.scene)return display;
+ if(f.rec709)return String("Linear Rec.709");
+ return f.spaceName.IsPopulated()?f.spaceName:render;
+}
+}
+String WritesText(const BaseContainer& b,BaseDocument* doc) {
+ const FileColor f=ResolveFile(b);const auto& o=f.options;
+ String render,display,view;SpaceNames(doc,o,render,display,view);
+ const String corrections=CorrectionNames(o);
+ String text=String("Cycles Rec.709")+(corrections.IsPopulated()?String(" -> ")+corrections:String());
+ if(f.scene)return text+String(" -> ")+PixelSpace(f,doc)+String(" (scene linear, no view)");
+ text+=String(" -> ")+render;
+ if(o.tone)text+=String(" -> ")+view;
+ text+=String(" -> ")+display+(f.linearLight?String(" as linear light"):String(" curve, clamped 0..1"));
+ return text+(o.exact?String(" | exact"):String(" | 65^3 LUT"));
+}
+String VsIprText(const BaseContainer& b) {
+ const FileColor f=ResolveFile(b);const auto& o=f.options;const auto ipr=presentation::Read(&b);
+ String differs;
+ const auto add=[&](const char* what){if(differs.IsPopulated())differs+=String(", ");differs+=String(what);};
+ if(f.otherConfig&&!f.scene)add("other OCIO config");
+ if(o.corrections!=ipr.corrections)add("Corrections Off");
+ if(f.scene!=!ipr.display)add(f.scene?"scene linear (no view/display)":"display on");
+ else if(f.scene&&!f.rec709)add("scene linear converted to another space");
+ if(!f.scene){
+  if(o.displayName!=ipr.displayName)add("other display");
+  if(o.tone!=ipr.tone)add(o.tone?"tone mapping on":"tone mapping off");
+  else if(o.tone&&o.viewName!=ipr.viewName)add("other view");
+  if(f.linearLight)add("linear light");
+  if(o.exact!=ipr.exact)add(o.exact?"exact (IPR uses the LUT)":"LUT (IPR is exact)");
+ } else if(!ipr.display&&f.rec709)add("not clamped");
+ if(differs.IsPopulated())return String("Differs: ")+differs;
+ const Bool png8=b.GetInt32(Format,FILTER_PNG)==FILTER_PNG&&b.GetInt32(Depth,16)==8;
+ return png8?String("Identical (bit-exact; display overlays not written)"):String("Identical before 8-bit rounding (display overlays not written)");
+}
+String FileTagText(const BaseContainer& b,BaseDocument* doc) {
+ const FileColor f=ResolveFile(b);const String space=PixelSpace(f,doc);
+ if(b.GetInt32(Format,FILTER_PNG)==FILTER_EXR){
+  const auto primaries=exr_tag::PrimariesFor(space);
+  const String values=f.scene?String("scene-linear values"):f.linearLight?String("linear-light values"):String("display-encoded values (EXR has no curve tag)");
+  return (primaries==exr_tag::Primaries::None?String("no chromaticities (unknown primaries of ")+space+String(")"):
+   String("chromaticities ")+String(exr_tag::Name(primaries))+String(" (")+space+String(")"))+String(", ")+values;
+ }
+ return String("PNG colour profile: ")+space+(f.scene?String(" (linear values in PNG look dark)"):String());
+}
+String CinemaWritesText(const BaseContainer& b,BaseDocument* doc) {
+ const Bool ocio=doc&&doc->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO;
+ String render=String("Linear Rec.709");
+ if(ocio&&b.GetInt32(BufferSpace,BufferDocument)==BufferDocument){maxon::CString r,d,v,t;doc->GetActiveOcioColorSpacesNames(r,d,v,t);render=String(r);}
+ auto o=presentation::Read(&b);if(b.GetInt32(NativeCorrections,FromIpr)==StageOff)o.corrections=false;
+ const String corrections=CorrectionNames(o);
+ return String("Scene linear, ")+render+(corrections.IsPopulated()?String(" + ")+corrections:String())+
+  String(" | EXR/TIFF float: these numbers; 8/16-bit formats: Cinema applies its view when Bake View Transform is on");
+}
+String VsSaveHereText(const BaseContainer& b,BaseDocument* doc) {
+ if(!b.GetBool(Save,false))return String("Save Here is off");
+ const FileColor f=ResolveFile(b);
+ if(!f.scene)return String("Different: Save Here writes the display picture, Cinema Save scene-linear numbers");
+ const Bool ocio=doc&&doc->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO;
+ const Bool nativeRec709=!ocio||b.GetInt32(BufferSpace,BufferDocument)==BufferRec709;
+ const Bool fileRec709=f.rec709||(!ocio&&f.spaceName.IsEmpty());
+ const Bool sameSpace=f.rec709||f.spaceName.IsEmpty()?fileRec709==nativeRec709:false;
+ // "From IPR" means the IPR's own Corrections switch, on both sides.
+ const Bool nativeCorrections=b.GetInt32(NativeCorrections,FromIpr)!=StageOff&&presentation::Read(&b).corrections;
+ const Bool sameCorrections=nativeCorrections==f.options.corrections;
+ if(sameSpace&&sameCorrections)return String("Same numbers (scene linear, same space and corrections)");
+ return String("Different: ")+(sameSpace?String("corrections"):String("colour space"))+(sameSpace||sameCorrections?String():String(" and corrections"));
+}
+void AfterEdit(BaseContainer& b,Int32 changed) {
+ const Int32 preset=b.GetInt32(Preset,PresetAsIpr);
+ if(changed==Preset){ApplyPreset(b,preset);return;}
+ if(IsPresetField(changed)&&!PresetMatches(b,preset))b.SetInt32(Preset,PresetCustom);
 }
 String AovChain(const BaseContainer& b,Bool cinemaMultiPass) {
  if(!AovActive(b))return String("AOV is Disabled.");
@@ -243,19 +394,27 @@ Bool Default(const BaseContainer& b,Int32 id,GeData& out) {
  if(id==File){out=GeData(Filename());return true;}
  if(id==Format){out=GeData(Int32(FILTER_PNG));return true;}
  if(id==Depth){out=GeData(Int32(16));return true;}
- if(id==Output||id==AovCompression||id==AovStorage){out=GeData(Int32(0));return true;}
+ if(id==AovCompression||id==AovStorage){out=GeData(Int32(0));return true;}
+ // Colour fields: As IPR values; the Cinema buffer follows the document's render space.
+ if(id==FileConfigPath){out=GeData(Filename());return true;}
+ if(id==Preset||id==FileConfig||id==FileCorrections||id==FileView||id==FileDisplay||id==Encoding||id==LinearSpace||id==Precision||
+    id==BufferSpace||id==NativeCorrections){out=GeData(Int32(0));return true;}
+ if(id==FileViewName||id==FileDisplayName||id==LinearSpaceName){out=GeData(String());return true;}
  if(id==AovDepthMode){out=GeData(Int32(DepthAuto));return true;}
  if(id==AovMode){out=GeData(AovDisabled);return true;}
  if(id==AovFile){out=GeData(Filename(String("$prj_AOV")));return true;}
  if(id==AovOverwrite||id==AovMultiPart||id==AovAutoCrop){out=GeData(false);return true;}
  if(id==AovDepthNear){out=GeData(Float(0));return true;}
  if(id==AovDepthFar){out=GeData(Float(10000));return true;}
- if(id==Alpha||id==Straight||id==ExrTag||(id>=StageExposure&&id<=StageDisplay)){out=GeData(true);return true;}
+ if(id==Alpha||id==Straight){out=GeData(true);return true;}
  if(id==Save||id==Separate||id==Dither||id==Overwrite||id==PostEffects||id==AovDepthInvert){out=GeData(false);return true;}
  return false;
 }
 Bool Enabling(const BaseContainer& b,Int32 key) {
- if(key==Summary||key==AovSummary||key==Dither||key==PostEffects||key==AovMultiPart||key==AovAutoCrop||key==AovCompression||key==AovStorage)return false;
+ if(key==Writes||key==VsIpr||key==FileTag||key==CinemaWrites||key==VsSaveHere||
+    key==AovSummary||key==Dither||key==PostEffects||key==AovMultiPart||key==AovAutoCrop||key==AovCompression||key==AovStorage)return false;
+ // Cinema Save (native buffer): independent of Save Here.
+ if(key==BufferSpace||key==NativeCorrections)return true;
  // AOV tab: independent of Save Here, gated by its own Mode.
  if(key==AovMode)return true;
  const Bool aovOn=AovActive(b);
@@ -273,9 +432,19 @@ Bool Enabling(const BaseContainer& b,Int32 key) {
  if(!b.GetBool(Save,false))return false;
  // Straight also shapes the RGB file when only Separate Alpha is written.
  if(key==Straight)return (b.GetBool(Alpha,true)||b.GetBool(Separate,false))&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;
- if(key==ExrTag)return b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
- if(key>=StageExposure&&key<=StageDisplay&&OutputMode(b)!=OutputCustom)return false;
- if(key==StageTone)return b.GetBool(StageDisplay,true);
+ // Colour: As IPR shows its values greyed; other presets stay editable (an edit makes Custom).
+ if(key==Preset)return true;
+ if(IsPresetField(key)&&key!=Format&&key!=Depth&&key!=BufferSpace) {
+  if(b.GetInt32(Preset,PresetAsIpr)==PresetAsIpr)return false;
+  const Bool scene=SceneLinear(b,presentation::Read(&b));
+  if(key==FileConfigPath)return b.GetInt32(FileConfig,ConfigFromIpr)==ConfigCustom;
+  if(key==FileView||key==Precision)return !scene;
+  if(key==FileViewName)return !scene&&b.GetInt32(FileView,FromIpr)==StageNamed;
+  if(key==FileDisplayName)return b.GetInt32(FileDisplay,FromIpr)==StageNamed;
+  if(key==Encoding)return !scene&&b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
+  if(key==LinearSpace)return scene;
+  if(key==LinearSpaceName)return scene&&b.GetInt32(LinearSpace,SpaceDocument)==SpaceNamed;
+ }
  return true;
 }
 Bool SyncMultiPass(BaseVideoPost* renderer) {
@@ -388,9 +557,9 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
   const Filename authored=b.GetFilename(File);
   if(!authored.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Save Here: File is empty."));
   // Cinema rule: folders are relative to the document and created when missing ("ren/$prj"
-  // writes into <project>/ren/). The file name is the frame number, 4 digits (0001), with the
-  // format extension. A literal name before the tokens ("beauty/shot") gives "shot_0001.exr";
-  // a token-only name ("$prj") gives "0001.exr".
+  // writes into <project>/ren/). The file name is the resolved name, "_", the frame number
+  // (4 digits) and the format extension: "ren/save3/$prj" gives ren/save3/<project>_0001.exr,
+  // "beauty/shot" gives beauty/shot_0001.exr. A path ending in a folder ("ren/") gives 0001.exr.
   const Filename converted=FilenameConvertTokens(authored,&data);
   // Split the path text ourselves: Filename::GetDirectory() drops the folder of a relative path
   // ("ren/shot/shot" must stay ren/shot/ + shot_0000.png, relative to the project).
@@ -400,16 +569,13 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
    folderText=cut>=0?text.SubStr(0,cut+1):String(); // keeps the trailing separator
    nameText=cut>=0?text.SubStr(cut+1,text.GetLength()-cut-1):text;
   };
-  String authoredFolder,rawName,convertedFolder,convertedName;
-  splitPath(authored.GetString(),authoredFolder,rawName);
+  String convertedFolder,convertedName;
   splitPath(converted.GetString(),convertedFolder,convertedName);
   { // A typed extension ("shot.png") is not part of the frame name.
    Int32 dot=-1;for(Int32 i=convertedName.GetLength()-1;i>0;--i)if(convertedName[i]=='.'){dot=i;break;}
    if(dot>0&&convertedName.GetLength()-dot<=5)convertedName=convertedName.SubStr(0,dot);
   }
-  Int32 tokenAt=-1;
-  const Bool tokenName=!rawName.IsPopulated()||(rawName.FindFirst(String("$"),&tokenAt)&&tokenAt==0);
-  const String prefix=tokenName?String():convertedName+String("_");
+  const String prefix=convertedName.IsPopulated()?convertedName+String("_"):String();
   const String fileText=prefix+digits+(out.format==FILTER_PNG?String(".png"):String(".exr"));
   // No folder typed: next to the project. Otherwise the typed folder, absolute or relative to the project.
   const Filename target=convertedFolder.IsPopulated()?Filename(convertedFolder+fileText):vps->doc->GetDocumentPath()+fileText;
@@ -420,24 +586,40 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
    out.alphaFile=out.file;out.alphaFile.SetSuffix(String());out.alphaFile.SetFile(out.alphaFile.GetFileString()+(out.format==FILTER_PNG?String("_alpha.png"):String("_alpha.exr")));
    if(GeFExist(out.alphaFile)&&!out.overwrite)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Separate alpha file exists; enable Overwrite explicitly."));
   }
-  if(effective.GetBool(RDATA_SAVEIMAGE)) {
-   const auto native=effective.GetFilename(RDATA_PATH);
-   if(!native.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Native Save has no explicit path; cannot exclude an output collision."));
+  // Cinema Save / Multi-Pass in the same folder are fine when the names cannot meet. Cinema
+  // appends frame digits, separators, pass names and extensions to its name; Save Here writes
+  // <name>_<frame>[_alpha].<ext>. A collision needs one name to start with the other.
+  for(const Int32 kind:{0,1}) {
+   if(!effective.GetBool(kind==0?RDATA_SAVEIMAGE:RDATA_MULTIPASS_SAVEIMAGE))continue;
+   if(kind==1&&!effective.GetBool(RDATA_MULTIPASS_ENABLE))continue;
+   const auto native=effective.GetFilename(kind==0?RDATA_PATH:RDATA_MULTIPASS_FILENAME);
+   const String what=kind==0?String("Cinema Save"):String("Cinema Multi-Pass Save");
+   if(!native.IsPopulated())return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,what+String(" has no explicit path; cannot exclude an output collision."));
    const auto nativePath=Canonical(FilenameConvertTokens(native,&data),vps->doc->GetDocumentPath()) iferr_return;
-   // Conservative until native filename-numbering parity is accepted: separate directories.
-   if(nativePath.GetDirectory().GetString().ToLower()==out.file.GetDirectory().GetString().ToLower())
-    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Use different directories for Cinema Save and Save Here to exclude filename/alpha collisions."));
+   if(nativePath.GetDirectory().GetString().ToLower()!=out.file.GetDirectory().GetString().ToLower())continue;
+   String nativeName=nativePath.GetFileString();
+   {Int32 dot=-1;for(Int32 i=nativeName.GetLength()-1;i>0;--i)if(nativeName[i]=='.'){dot=i;break;}
+    if(dot>0&&nativeName.GetLength()-dot<=5)nativeName=nativeName.SubStr(0,dot);}
+   const String a=nativeName.ToLower(),c=convertedName.ToLower();
+   Int32 at=-1;
+   const Bool meet=a.IsEmpty()||c.IsEmpty()||(a.FindFirst(c,&at)&&at==0)||(c.FindFirst(a,&at)&&at==0);
+   if(meet)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,what+String(" (\"")+nativeName+String("\") and Save Here (\"")+convertedName+
+    String("\") write into the same folder and one name starts with the other, so their files can collide: ")+out.file.GetDirectory().GetString()+
+    String(". Change one of the names or folders."));
   }
-  const auto options=Effective(b);
-  if(OutputMode(b)==OutputLinear) {
-   out.look=presentation::MakeSceneLinear(vps->doc,options) iferr_return;
+  const FileColor color=ResolveFile(b);
+  if(color.scene) {
+   out.look=presentation::MakeSceneLinear(vps->doc,color.options,color.rec709,color.spaceName) iferr_return;
   } else {
-   out.look=presentation::Make(vps->doc,options) iferr_return;
+   // Same Make as the IPR: with the same options (and Fast precision) the same 65^3 cube is baked.
+   out.look=presentation::Make(vps->doc,color.options) iferr_return;
   }
   out.beauty=true;
-  out.tagExr=out.format==FILTER_EXR&&b.GetBool(ExrTag,true);
+  out.shown=!color.scene&&!color.linearLight;
+  out.linearLight=color.linearLight;
+  out.tagExr=out.format==FILTER_EXR;
   FeedbackContext context;context.document=vps->doc->GetDocumentName().GetString();
-  FeedbackDeferred(FeedbackLevel::Info,String("save_here.processing"),Chain(b)+
+  FeedbackDeferred(FeedbackLevel::Info,String("save_here.processing"),WritesText(b,vps->doc)+String(" | ")+VsIprText(b)+
    String(" | resolved view=")+out.look->viewLabel+String(" display=")+out.look->displayLabel+String(" file=")+out.file.GetString(),context);
  }
  out.enabled=true;
@@ -451,10 +633,24 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
   for(Int32 y=0;y<h;++y) {
    if(thread&&thread->TestBreak())return maxon::OperationCancelledError(MAXON_SOURCE_LOCATION);
    for(Int32 x=0;x<w;++x)input[x]=presentation::PrepareStraight(*job.look,job.raw.GetFirst()+(Int(y)*w+x)*4);
+   // Exactly the IPR pixel path (preview_legacy Run): identity copy, the 65^3 cube when the
+   // snapshot baked one (Fast precision), otherwise the exact converter.
    if(job.look->identity){for(Int32 x=0;x<w;++x)converted[x]=input[x];}
+   else if(job.look->lut)job.look->lut->Apply(input.GetFirst(),converted.GetFirst(),w);
    else job.look->converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(input.GetFirst()),maxon::PixelFormats::RGB::F32()),
     maxon::ImageMutableBuffer(reinterpret_cast<maxon::Pix*>(converted.GetFirst()),maxon::PixelFormats::RGB::F32()),w) iferr_return;
-   for(Int32 x=0;x<w;++x){auto* p=job.raw.GetFirst()+(Int(y)*w+x)*4;for(Int32 c=0;c<3;++c)p[c]=converted[x][c]*p[3];}
+   for(Int32 x=0;x<w;++x){auto* p=job.raw.GetFirst()+(Int(y)*w+x)*4;
+    for(Int32 c=0;c<3;++c){
+     Float32 v=converted[x][c];
+     if(job.shown){
+      v=presentation::Unit(v); // the IPR's SDR clamp
+      // PNG 8: the IPR byte UChar(v*255+.5), stored a quarter step above the code so any
+      // encoder rounding (truncate, round, +0.5) lands on that same byte.
+      if(job.format==FILTER_PNG&&job.depth==8)v=(Float32(UChar(v*255+.5f))+.25f)/255.f;
+     }
+     p[c]=v*p[3];
+    }
+   }
   }
   static volatile LONG sequence=0;
   Filename temporary=job.file;temporary.SetSuffix(String());temporary.SetFile(temporary.GetFileString()+String("_cyclex_part_")+String::UIntToString(UInt64(GetCurrentProcessId()))+String("_")+String::IntToString(Int32(InterlockedIncrement(&sequence)))+(job.format==FILTER_PNG?String(".png"):String(".exr")));
@@ -463,11 +659,13 @@ maxon::Result<void> Write(Job& job,Int32 w,Int32 h,BaseThread* thread) {
   if(job.separate&&GeFExist(alphaTemporary))return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Temporary alpha already exists."));
   Bool ownAlpha=false;
   finally {if(GeFExist(temporary))GeFKill(temporary);if(ownAlpha&&GeFExist(alphaTemporary))GeFKill(alphaTemporary);};
-  // The shared IPR converter has already baked the view into these pixels.
-  // Tag their output display space, not the scene-to-display view transform.
-  // For Scene Linear, MakeSceneLinear sets displayProfile to the rendering space.
-  // Skip embedding if the profile is itself a display/view transform; the encoder rejects those.
+  // The encoder converts from the attached profile to the file's own convention, so the profile
+  // decides the numbers. Measured (2026-12-07): EXR + sRGB display profile = the display curve is
+  // removed (linear light). So EXR gets the linear default profile whenever the numbers must
+  // stay as computed (display curve, scene linear); the EXR chromaticities tag names the space.
+  // Linear light keeps the display profile on purpose. PNG keeps the space of its pixels.
   maxon::ColorProfile outputProfile=job.look->displayProfile;
+  if(job.format==FILTER_EXR&&!job.linearLight)outputProfile=maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile();
   if(outputProfile && outputProfile.IsOcioDisplayViewTransform())outputProfile=maxon::ColorProfile();
   Bool profileAttached=false;
   image_output::Save(job.raw.GetFirst(),w,h,temporary,job.format,job.depth,job.alpha,job.straight&&(job.alpha||job.separate),outputProfile,thread,&profileAttached) iferr_return;

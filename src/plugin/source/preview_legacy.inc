@@ -1936,10 +1936,8 @@ class PreviewDialog final : public GeDialog
         if(!vp)SetString(kFileResult,"Cyclex is not the active renderer."_s);
         else {
             const auto& b=vp->GetDataInstanceRef();
-            const Int32 mode=save_here::OutputMode(b);
-            const Bool same=mode==save_here::OutputMatch;
             SetString(kFileResult,(b.GetBool(save_here::Save,false)?String():String("Save Here is off. If enabled, the file would be: "))+
-                save_here::FileDescription(b)+String(same?"\nIdentical to this view.":mode==save_here::OutputLinear?"\nDiffers from this view: raw Scene Linear.":"\nDiffers from this view: Custom stage switches."));
+                save_here::WritesText(b,doc)+String("\n")+save_here::VsIprText(b));
         }
     }
     Bool AddSaveHere() {

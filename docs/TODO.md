@@ -208,6 +208,7 @@ Scope and decisions — ROADMAP. First target arm64 / Cinema 2027; only RenderVi
 |---|---|---|
 | B1 P3 | Accept source receipts; continue reproducible Windows build | Helper source-only: archive/hash/worker ID/input guards. Remaining: clean checkout, matching PDB, installer/rollback, presets; CI separately |
 | B3 P3 | Prepare public release | Maxon-issued IDs and compatible migration; licensing; signing; full runtime package |
+| UH1 P2 | Create user help (`docs/user/help/`, HTML, `*.en.html` + `*.ru.html` with the same content) | One page per area (Render Settings, IPR window, materials and nodes, lights, tags, Scene Converter, AOV/Multi-Pass, Save Here, install); index page with language switcher; reachable from the plugin (Help button or menu). Pages match the current UI labels and say what is unverified. Started 2026-12-08: draft `color-output.*.html` (IPR colour, Save Here colour/presets/paths, Cinema Save buffer space); not yet checked against the installed build |
 
 ## Acceptance scenarios
 

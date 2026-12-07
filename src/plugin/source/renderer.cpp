@@ -116,6 +116,7 @@ public:
         if(parameter==cinecycles::presentation::Saturation)return bc.GetBool(cinecycles::presentation::CorrectionsEnabled,true)&&bc.GetBool(cinecycles::presentation::SaturationEnabled,true);
         if(cinecycles::save_here::IsParameter(parameter))return cinecycles::save_here::Enabling(bc,parameter);
         if(parameter==cinecycles::presentation::ConfigSource)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true);
+        if(parameter==cinecycles::presentation::ViewPrecision)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true);
         if(parameter==cinecycles::presentation::ConfigFile)return false; // Keep the full path stored; display its basename below.
         if(parameter==cinecycles::presentation::ConfigFileName||parameter==cinecycles::presentation::ConfigBrowse)return bc.GetBool(cinecycles::presentation::DisplayEnabled,true)&&cinecycles::presentation::SourceOf(bc)==3;
         if(parameter==cinecycles::presentation::DocumentSettings)return cinecycles::presentation::SourceOf(bc)==0;
@@ -156,7 +157,14 @@ public:
       }
       else
       {
-        if(info.renderingColorSpace)info.renderingColorSpace->SetInternalProfile(maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile());
+        // The buffer's own space (Save Here > Cinema Save > Buffer Space, see WriteFrame).
+        maxon::ColorProfile rendering=maxon::ColorSpaces::RGBspace().GetDefaultLinearColorProfile();
+        if(node->GetDataInstanceRef().GetInt32(cinecycles::save_here::BufferSpace,cinecycles::save_here::BufferDocument)==cinecycles::save_here::BufferDocument &&
+           doc->GetDataInstanceRef().GetInt32(cinema::DOCUMENT_COLOR_MANAGEMENT)==cinema::DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+          maxon::ColorProfile render,display,viewProfile,thumbnail;doc->GetOcioProfiles(render,display,viewProfile,thumbnail);
+          if(render)rendering=render;
+        }
+        if(info.renderingColorSpace)info.renderingColorSpace->SetInternalProfile(rendering);
         if(info.viewColorSpace)info.viewColorSpace->SetInternalProfile(view->viewProfile);
         if(info.displayColorSpace)info.displayColorSpace->SetInternalProfile(view->displayProfile);
       }
@@ -200,6 +208,14 @@ public:
         // Native parameter editing already owns the Undo block for this synchronization.
         if(const auto* post=static_cast<const cinema::DescriptionPostSetValue*>(data);post&&post->descid) {
           const cinema::Int32 changed=(*post->descid)[0].id;
+          // Save Here colour: Preset applies its values; editing a filled field makes it Custom.
+          if(changed==cinecycles::save_here::Preset||cinecycles::save_here::IsPresetField(changed))
+            cinecycles::save_here::AfterEdit(static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef(),changed);
+          // OCIO dropdowns list names of the current config/display: rebuild them after such a change.
+          if(changed==cinecycles::save_here::Preset||changed==cinecycles::save_here::FileConfig||changed==cinecycles::save_here::FileConfigPath||
+             changed==cinecycles::save_here::FileDisplay||changed==cinecycles::presentation::DisplayName||changed==cinecycles::presentation::ConfigSource||
+             changed==cinecycles::presentation::ConfigFile||changed==cinecycles::presentation::DisplayEnabled)
+            static_cast<cinema::BaseVideoPost*>(node)->SetDirty(cinema::DIRTYFLAGS::DESCRIPTION);
           const cinema::Int32 pass=cinecycles::save_here::PassOf(changed);
           const cinema::Int32 matte=cinecycles::save_here::MatteOf(changed);
           if(changed==cinecycles::save_here::AovMode||changed==cinecycles::save_here::AovLightGroups||changed==cinecycles::save_here::AovLightRemainder||(matte>=0&&changed==cinecycles::save_here::MatteId(cinema::UInt(matte),0))||(pass>=0&&(changed==cinecycles::save_here::PassNameId(cinema::UInt(pass))||changed==cinecycles::save_here::PassEnabledId(cinema::UInt(pass)))))
@@ -208,6 +224,34 @@ public:
         }
       }
       return SUPER::Message(node,type,data);
+    }
+    cinema::Bool SetDParameter(cinema::GeListNode* node,const cinema::DescID& id,const cinema::GeData& value,cinema::DESCFLAGS_SET& flags) override
+    {
+      auto* p=static_cast<cinema::BaseVideoPost*>(node);
+      if(p && value.GetType()==cinema::DA_LONG){
+        namespace pr=cinecycles::presentation;namespace sh=cinecycles::save_here;
+        const cinema::Int32 row=id[0].id,entry=value.GetInt32();
+        auto& b=p->GetDataInstanceRef();cinema::BaseDocument* doc=p->GetDocument();
+        if(row==pr::DisplayName||row==pr::ViewName){
+          // Dropdown entry -> OCIO name (0 = the config's default). "Missing" keeps the stored name.
+          if(entry!=sh::kMissingName){
+            cinema::String name;
+            if(entry>=sh::kNameBase){
+              const auto names=pr::Names(doc,pr::Read(&b));const auto& list=row==pr::DisplayName?names.displays:names.views;
+              if(entry-sh::kNameBase<list.GetCount())name=list[entry-sh::kNameBase];
+            }
+            b.SetString(row,name);
+            if(row==pr::DisplayName&&b.GetString(pr::ViewName).IsPopulated()){
+              // Views belong to a display: a view the new display lacks falls back to its default.
+              const auto names=pr::Names(doc,pr::Read(&b));
+              if(pr::IndexOf(names.views,b.GetString(pr::ViewName))==NOTOK)b.SetString(pr::ViewName,cinema::String());
+            }
+          }
+          flags|=cinema::DESCFLAGS_SET::PARAM_SET;return true;
+        }
+        if(sh::IsNameChoice(row)){sh::SetNameChoice(b,doc,row,entry);flags|=cinema::DESCFLAGS_SET::PARAM_SET;return true;}
+      }
+      return SUPER::SetDParameter(node,id,value,flags);
     }
     cinema::Bool GetDParameter(const cinema::GeListNode* node,const cinema::DescID& id,cinema::GeData& value,cinema::DESCFLAGS_GET& flags) const override
     {
@@ -224,8 +268,31 @@ public:
       if(p && cinecycles::save_here::IsParameter(id[0].id)){
         if(id[0].id==cinecycles::save_here::AovSummary){const auto* doc=p->GetDocument();const auto* rd=doc?const_cast<cinema::BaseDocument*>(doc)->GetActiveRenderData():nullptr;
           value=cinema::GeData(cinecycles::save_here::AovChain(p->GetDataInstanceRef(),rd&&rd->GetDataInstanceRef().GetBool(RDATA_MULTIPASS_ENABLE)));flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
-        if(id[0].id==cinecycles::save_here::Summary){const auto* renderer=p;value=cinema::GeData(cinecycles::save_here::Chain(renderer->GetDataInstanceRef()));flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
+        {
+          namespace sh=cinecycles::save_here;
+          const cinema::Int32 row=id[0].id;
+          auto* doc=const_cast<cinema::BaseDocument*>(p->GetDocument());
+          const auto& b=p->GetDataInstanceRef();
+          if(row==sh::Writes||row==sh::VsIpr||row==sh::FileTag||row==sh::CinemaWrites||row==sh::VsSaveHere){
+            value=cinema::GeData(row==sh::Writes?sh::WritesText(b,doc):row==sh::VsIpr?sh::VsIprText(b):row==sh::FileTag?sh::FileTagText(b,doc):
+              row==sh::CinemaWrites?sh::CinemaWritesText(b,doc):sh::VsSaveHereText(b,doc));
+            flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
+          }
+        }
+        if(cinecycles::save_here::IsNameChoice(id[0].id)&&
+           cinecycles::save_here::GetNameChoice(p->GetDataInstanceRef(),const_cast<cinema::BaseDocument*>(p->GetDocument()),id[0].id,value)){flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
         if(cinecycles::save_here::Default(p->GetDataInstanceRef(),id[0].id,value)){flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;}
+      }
+      if(p && (id[0].id==cinecycles::presentation::DisplayName||id[0].id==cinecycles::presentation::ViewName)){
+        // Stored as the OCIO name; shown as its dropdown entry (see save_here::kNameBase).
+        const auto& b=p->GetDataInstanceRef();const cinema::String name=b.GetString(id[0].id);
+        cinema::Int32 entry=0;
+        if(name.IsPopulated()){
+          const auto names=cinecycles::presentation::Names(const_cast<cinema::BaseDocument*>(p->GetDocument()),cinecycles::presentation::Read(&b));
+          const cinema::Int32 index=cinecycles::presentation::IndexOf(id[0].id==cinecycles::presentation::DisplayName?names.displays:names.views,name);
+          entry=index==NOTOK?cinecycles::save_here::kMissingName:cinecycles::save_here::kNameBase+index;
+        }
+        value=cinema::GeData(entry);flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;
       }
       if(p && id[0].id==cinecycles::presentation::ConfigSource && !p->GetDataInstanceRef().GetDataPointer(id[0].id)){
         value=cinema::GeData(cinecycles::presentation::SourceOf(p->GetDataInstanceRef()));flags|=cinema::DESCFLAGS_GET::PARAM_GET;return true;

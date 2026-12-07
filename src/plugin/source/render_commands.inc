@@ -6,6 +6,8 @@
 #include "maxon/thread.h"
 #include "lib_net.h"
 #include "description/vpbase.h"
+#include "save_here.h"
+#include "ocio_names.h"
 namespace cinecycles {
 namespace {
 inline DescID RenderDescId(Int32 id,Int32 type){return DescID::Create(DescLevel(id,type,0));}
@@ -35,7 +37,7 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
  }
 
  // First tab: Save Here (its group is declared first in vpcyclex.res, which fixes the tab order).
- if(!save_here::BuildDescription(desc))return false;
+ if(!save_here::BuildDescription(desc,node))return false;
  const Int32 tabs[]={ID_VIDEOPOSTPROPERTIES,kTabPaths,kTabDenoising,kTabFilm,kTabMotion,presentation::Group,kTabPerformance,kTabSystem};
  const char* tabNames[]={"Sampling","Light Paths","Denoising","Film / Alpha","Motion Blur","Color / Output","Performance","System"};
  constexpr Int32 kTabCount=Int32(sizeof(tabs)/sizeof(tabs[0]));
@@ -158,8 +160,9 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
   {presentation::ConfigFileName,DTYPE_STRING,"Config File",0,0,0},
   {presentation::ConfigBrowse,DTYPE_BUTTON,"",0,0,0},
   {presentation::DocumentSettings,DTYPE_BUTTON,"",0,0,0},
-  {presentation::DisplayName,DTYPE_STRING,"Display (empty = doc)",0,0,0},
-  {presentation::ViewName,DTYPE_STRING,"View (empty = doc)",0,0,0}};
+  {presentation::DisplayName,DTYPE_LONG,"Display",0,0,0},
+  {presentation::ViewName,DTYPE_LONG,"View",0,0,0},
+  {presentation::ViewPrecision,DTYPE_LONG,"View Precision",0,0,0}};
  for(const ColorRow& row:rows){
   BaseContainer p=GetCustomDataTypeDefault(row.type);p.SetString(DESC_NAME,String(row.name));p.SetInt32(DESC_ANIMATE,DESC_ANIMATE_OFF);
   if(row.type==DTYPE_BOOL)p.SetBool(DESC_DEFAULT,row.initial!=0);
@@ -171,6 +174,26 @@ Bool BuildRenderDescription(const GeListNode* node,Description* desc,DESCFLAGS_D
    BaseContainer cycle;cycle.SetString(0,"Document"_s);cycle.SetString(1,"C4D / Redshift (ACES)"_s);
    cycle.SetString(2,"Blender (AgX, Filmic)"_s);cycle.SetString(3,"Custom File..."_s);
    p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);
+  }
+  if(row.id==presentation::DisplayName||row.id==presentation::ViewName){
+   // Dropdown of the IPR config's names (cached); the container keeps the name as text.
+   const BaseContainer* settings=node?&static_cast<const BaseList2D*>(node)->GetDataInstanceRef():nullptr;
+   BaseDocument* doc=node?const_cast<BaseDocument*>(node->GetDocument()):nullptr;
+   presentation::OcioNames names;
+   if(settings&&doc)names=presentation::Names(doc,presentation::Read(settings));
+   const Bool display=row.id==presentation::DisplayName;
+   const String fallback=display?names.display:names.view;
+   BaseContainer cycle;cycle.SetString(0,String("Default")+(fallback.IsPopulated()?String(" (")+fallback+String(")"):String()));
+   const auto& list=display?names.displays:names.views;
+   for(Int i=0;i<list.GetCount();++i)cycle.SetString(save_here::kNameBase+Int32(i),list[i]);
+   const String stored=settings?settings->GetString(row.id):String();
+   if(stored.IsPopulated()&&presentation::IndexOf(list,stored)==NOTOK)cycle.SetString(save_here::kMissingName,stored+String(" (missing in this config)"));
+   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,0);
+  }
+  if(row.id==presentation::ViewPrecision){
+   BaseContainer cycle;cycle.SetString(presentation::PrecisionFast,"Fast (65^3 LUT, up to 8/255 off)"_s);
+   cycle.SetString(presentation::PrecisionExact,"Exact (OCIO per pixel, slower)"_s);
+   p.SetContainer(DESC_CYCLE,cycle);p.SetInt32(DESC_CUSTOMGUI,CUSTOMGUI_CYCLE);p.SetInt32(DESC_DEFAULT,presentation::PrecisionFast);
   }
   if(row.type==DTYPE_REAL){p.SetFloat(DESC_MIN,row.minimum);p.SetFloat(DESC_MAX,row.maximum);p.SetFloat(DESC_DEFAULT,row.initial);p.SetFloat(DESC_STEP,row.id==presentation::Gamma?.01:.05);if(row.id==presentation::Gamma){p.SetFloat(DESC_MINSLIDER,.5);p.SetFloat(DESC_MAXSLIDER,1.5);}}
   if(!desc->SetParameter(RenderDescId(row.id,row.type),p,RenderDescId(presentation::Group,DTYPE_GROUP)))return false;

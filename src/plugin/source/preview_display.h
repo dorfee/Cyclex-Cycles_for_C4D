@@ -21,17 +21,20 @@ constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3
  ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914, ConfigFileName=3915, ConfigBrowse=3916,
  DocumentSettings=3917, // button: open Project Settings > Color Management (OCIO config = Document)
  // Processing chain as a column: one read-only row per stage (StageRows .. StageRows+kStageCount-1).
- ProcessingGroup=3918, StageRows=3920;
+ ProcessingGroup=3918, StageRows=3920,
+ ViewPrecision=3919; // 0 Fast (65^3 LUT, the default), 1 Exact (OCIO converter per pixel)
 constexpr Int32 kStageCount=6;
+constexpr Int32 PrecisionFast=0,PrecisionExact=1;
 struct Options {
  Bool display=true, tone=true, corrections=true;
+ Bool exact=false; // View Precision: true = no LUT, the exact converter
  String displayName, viewName;
  Filename config;
  Float exposure=0, gamma=1, saturation=1;
  Bool exposureOn=true, gammaOn=true, saturationOn=true;
  Bool operator==(const Options& b) const {
   return exposureOn==b.exposureOn && gammaOn==b.gammaOn && saturationOn==b.saturationOn && display==b.display && tone==b.tone && corrections==b.corrections && displayName==b.displayName && viewName==b.viewName &&
-   config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation;
+   config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation && exact==b.exact;
  }
 };
 // OCIO configs offered by the Config source menu (paths, so documents stay plain data).
@@ -60,7 +63,7 @@ inline Bool Valid(const Options& o) {
  return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
 }
 inline Bool SameProfile(const Options& a,const Options& b) {
- return a.display==b.display && a.tone==b.tone && a.config==b.config && a.displayName==b.displayName && a.viewName==b.viewName;
+ return a.display==b.display && a.tone==b.tone && a.config==b.config && a.displayName==b.displayName && a.viewName==b.viewName && a.exact==b.exact;
 }
 inline Bool HasSettings(const BaseContainer& bc) {
  for(Int32 id=DisplayEnabled;id<=CorrectionsEnabled;++id)if(id!=Info && bc.GetDataPointer(id))return true;
@@ -92,7 +95,8 @@ inline Options Read(const BaseContainer* bc) {
  else if(source==0)o.config=Filename(); // Document: a leftover custom path must not apply
  else if(source<0 && !o.config.IsPopulated())o.config=Defaults().config;
  o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);
- o.exposureOn=bc->GetBool(ExposureEnabled,true);o.gammaOn=bc->GetBool(GammaEnabled,true);o.saturationOn=bc->GetBool(SaturationEnabled,true);return o;
+ o.exposureOn=bc->GetBool(ExposureEnabled,true);o.gammaOn=bc->GetBool(GammaEnabled,true);o.saturationOn=bc->GetBool(SaturationEnabled,true);
+ o.exact=bc->GetInt32(ViewPrecision,PrecisionFast)==PrecisionExact;return o;
 }
 inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
@@ -100,6 +104,7 @@ inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==CinemaConfig()?1:o.config==BlenderConfig()?2:3);
  bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
  bc.SetBool(ExposureEnabled,o.exposureOn);bc.SetBool(GammaEnabled,o.gammaOn);bc.SetBool(SaturationEnabled,o.saturationOn);
+ bc.SetInt32(ViewPrecision,o.exact?PrecisionExact:PrecisionFast);
 }
 inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
  iferr_scope;
@@ -357,32 +362,44 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
  if(!s->identity) {s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
   maxon::PixelFormats::RGB::F32(),target,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,
   maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
-  if(const maxon::StrongRef<DisplayLut> lut=BakeDisplayLut(s->converter)) {
-   s->lutError=lut->maxError;
-   s->lutShare=lut->stepShare;
-   if(lut->Acceptable())s->lut=lut;
+  // View Precision Exact: no cube, every pixel goes through the converter.
+  if(o.exact)FeedbackDeferred(FeedbackLevel::Info,"color.lut"_s,"View Precision Exact: exact OCIO conversion, no LUT"_s);
+  else {
+   if(const maxon::StrongRef<DisplayLut> lut=BakeDisplayLut(s->converter)) {
+    s->lutError=lut->maxError;
+    s->lutShare=lut->stepShare;
+    if(lut->Acceptable())s->lut=lut;
+   }
+   const String measured=String("max error ")+String::FloatToString(s->lutError*255.f)+String("/255, ")+
+    String::FloatToString(s->lutShare*100.f)+String("% of probes above 1/255");
+   FeedbackDeferred(FeedbackLevel::Info,"color.lut"_s,s->lut?String("IPR view baked to 65^3 LUT, ")+measured:
+    s->lutError<0?String("IPR view LUT bake failed; exact OCIO conversion is used"):
+    String("IPR view LUT rejected (")+measured+String("); exact OCIO conversion is used"));
   }
-  const String measured=String("max error ")+String::FloatToString(s->lutError*255.f)+String("/255, ")+
-   String::FloatToString(s->lutShare*100.f)+String("% of probes above 1/255");
-  FeedbackDeferred(FeedbackLevel::Info,"color.lut"_s,s->lut?String("IPR view baked to 65^3 LUT, ")+measured:
-   s->lutError<0?String("IPR view LUT bake failed; exact OCIO conversion is used"):
-   String("IPR view LUT rejected (")+measured+String("); exact OCIO conversion is used"));
  }
  s->displayLabel=display;s->viewLabel=view;UpdateAdjustments(*s,o);
  return s;
 }
-// Scene-linear file output: common corrections, no view/display transform. OCIO
-// documents target the OCIO rendering space (e.g. ACEScg) through the public
-// GetOcioProfiles render profile; other documents stay linear Rec.709. The Cycles
-// source space is still assumed linear Rec.709 (open M2 question).
-inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* doc,const Options& o) {
+// Scene-linear output: common corrections, no view/display transform. Cycles renders in
+// linear Rec.709. rec709 = keep those numbers. Otherwise the OCIO rendering space of the
+// config in o.config (empty = the document's): spaceName empty = that config's render
+// space (e.g. ACEScg), else the named colour space of that config.
+inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* doc,const Options& o,Bool rec709=false,const String& spaceName=String()) {
  iferr_scope;
  Options linear=o;linear.tone=false;linear.display=false;
  maxon::StrongRef<Snapshot> s=Make(doc,linear) iferr_return;
+ s->viewLabel="Scene Linear (no view)"_s;
+ if(rec709){s->displayLabel="Linear Rec.709"_s;return s;}
  Options probe=o;probe.display=true;probe.displayName=String();probe.viewName=String();
  AutoAlloc<BaseDocument> scratch;
  Configure(doc,probe,scratch) iferr_return;
  if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+  if(spaceName.IsPopulated()) {
+   const Int32 index=scratch->GetColorSpaceIdFromName(DOCUMENT_OCIO_RENDER_COLORSPACE,maxon::CString(spaceName));
+   if(index==NOTOK || !scratch->SetParameter(DescID::Create(DescLevel(DOCUMENT_OCIO_RENDER_COLORSPACE)),GeData(index),DESCFLAGS_SET::NONE))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unavailable OCIO colour space: ")+spaceName);
+   scratch->UpdateOcioColorSpaces();
+  }
   maxon::ColorProfile render,display,view,thumbnail;
   scratch->GetOcioProfiles(render,display,view,thumbnail);
   if(!render)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the rendering-space profile for scene-linear output."_s);
