@@ -68,7 +68,9 @@ the `src/` layout depends on them.
   `scripts/fetch_deps.ps1` / `scripts/macos/build.sh deps`.
 - Never name third-party software in new text (docs, comments, commit messages, UI,
   identifiers) except Cycles and the Cinema 4D SDK. Describe ideas by what they do, not by
-  where they were seen. Only attribution that a license legally requires (`licenses/`,
+  where they were seen. Exception: output presets named after the program a file is meant
+  for (for example a preset that writes what a compositing or image editor expects) may name
+  that program in the UI and in `docs/user/`. Only attribution that a license legally requires (`licenses/`,
   third-party notices, `PROVENANCE.md`) keeps the original names.
 
 ## Language
