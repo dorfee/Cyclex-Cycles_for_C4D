@@ -82,6 +82,7 @@ constexpr Int32 kAttrColor=2090,kAttrAov=2091,kFileResult=2093; // native attrib
 constexpr Int32 kChipColor=2094,kChipAov=2095,kChipReferences=2096,kChipRender=2097; // inspector switch buttons
 constexpr Int32 kRegion=2100; // toolbar: IPR region toggle (before the Final frame button)
 constexpr Int32 kFinalFrame=2098,kScaleBar=2099; // toolbar: Final frame button (icon 12099), preview scale (linked to kScale)
+constexpr Int32 kFreezeGeometry=2083,kFreezeInstances=2084,kFreezeMaterials=2085; // toolbar: Live Update freeze toggles
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -466,6 +467,7 @@ private:
     AutoAlloc<BaseBitmap> _off,_on;
     Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false,_tab=false;
     Int32 _action=0; // command sent on click; 0 = this area's own id
+    String _tooltip;
     Bool _shiftClick=false;
     // Prototype SVG icons pre-rendered at 2x per tone (res/icons/transport/<glyph>_<tone>.png).
     // Two slots: Play/Pause share one button. Loaded on the main thread in SetGlyph.
@@ -588,6 +590,11 @@ public:
             if(lit)DrawSetTextCol(ink,accentSoft);else DrawSetTextCol(ink,COLOR_TRANS);
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
         }
+    }
+    void Tooltip(const String& text){_tooltip=text;}
+    Int32 Message(const BaseContainer& msg,BaseContainer& result) override {
+        if(msg.GetId()==BFM_GETCURSORINFO && _tooltip.IsPopulated()){result.SetId(BFM_GETCURSORINFO);result.SetString(RESULT_BUBBLEHELP,_tooltip);return true;}
+        return GeUserArea::Message(msg,result);
     }
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
@@ -1449,6 +1456,9 @@ class PreviewDialog final : public GeDialog
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
  SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_regionButton,_finalButton,_denoiseButton,_feedbackButton;
+	// Live Update freeze toggles (geometry, particles/cloner/instances, materials/textures): pressed = Manual.
+	SquareViewButton _freezeButtons[3];
+	Int32 _thawPolicy[3] = { 0, 0, 0 }; // Policy restored when a category is unfrozen (Live or On Release).
  // Native Attribute Manager panels (owned by the dialog; slot 0 Color / Output, slot 1 AOV), the tab each
  // shows, and the node/document they currently show.
  DescriptionCustomGui* _attr[2]={nullptr,nullptr};Int32 _attrTab[2]={0,0};BaseDocument* _attrDocument=nullptr;BaseList2D* _attrNode=nullptr;
@@ -3377,6 +3387,17 @@ public:
  Bool StopForFinal(){if(_pending){Command(kStop,BaseContainer());DrainCompletion();}return !_pending&&!_capturing&&!_thread;}
  // Controls edit the stored IPR-only values (raw profile), never the effective
  // Final-preview copy; otherwise a later edit would write Final values into IPR.
+ // Pressed = the category is frozen (Live Update = Manual); tooltips name the current policy.
+ void SyncFreezeButtons(BaseVideoPost* p){
+  static const char* const names[3]={"Geometry / Deformers","Particles / Cloner / Instances","Materials / Textures"};
+  static const char* const policies[3]={"Live","On Release","Manual (frozen)"};
+  for(Int32 i=0;i<3;++i){
+   const Int32 policy=p?ClampValue(p->GetDataInstanceRef().GetInt32(kLiveGeometryId+i,0),Int32(0),Int32(2)):0;
+   _freezeButtons[i].Tooltip(String("Live Update: ")+String(names[i])+String(" - ")+String(policies[policy])+
+     String(policy==2?"<br>Click: update live again":"<br>Click: freeze (keep the IPR as it is until unfrozen or Reload)"));
+   ToolState(_freezeButtons[i],p!=nullptr,policy==2);
+  }
+ }
  void SyncRenderControls(BaseDocument* doc){
   auto* p=FindRenderSettings(doc);render::Settings s;
   if(p){if(!ReadRenderSettings(p->GetDataInstanceRef(),true,0,s,false))return;}
@@ -3386,6 +3407,7 @@ public:
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):_deviceChoice);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;{const Int32 divisor=scale<=13?8:scale<=25?4:scale<=50?2:1;SetInt32(kScale,divisor);SetInt32(kScaleBar,divisor);}
+  SyncFreezeButtons(p);
   if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,2));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
   Controls(_pending);
   UpdateSaveHere();
@@ -3607,6 +3629,18 @@ public:
         AddChild(kChannelMode,0,"RGBA"_s);AddChild(kChannelMode,1,"RGB"_s);AddChild(kChannelMode,2,"Alpha"_s);
         AddSeparatorV(20,BFV_CENTER);
         AddComboBox(kCameraMode,BFH_LEFT|BFV_CENTER,150,0);AddChild(kCameraMode,0,"Render View"_s);AddChild(kCameraMode,1,"Final Camera (Stage)"_s);
+        {
+            // Live Update freeze toggles, the same settings as Render Settings > Live Update.
+            static const char* const kinds[3]={"geometry","particles","materials"};
+            GroupBegin(144,BFH_LEFT|BFV_CENTER,3,1,String(),0);GroupSpace(2,0);
+            const Filename icons=GeGetPluginPath()+"res"_s+"icons"_s;
+            for(Int32 i=0;i<3;++i){
+                _freezeButtons[i].LoadIcon(icons+(String("cyclex_freeze_")+String(kinds[i])+String("_off.png")),
+                    icons+(String("cyclex_freeze_")+String(kinds[i])+String("_on.png")));
+                AddUserArea(kFreezeGeometry+i,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(_freezeButtons[i],kFreezeGeometry+i);
+            }
+            GroupEnd();
+        }
         AddStaticText(134,BFH_SCALEFIT,0,0,String(),0);
         AddComboBox(kZoomMode,BFH_RIGHT|BFV_CENTER,80,0);ZoomChoices();
         AddButton(kOriginal,BFH_RIGHT|BFV_CENTER,0,0,"1:1"_s);
@@ -3940,6 +3974,20 @@ public:
 			_finalCamera = _cameraModeValue == 1;
 			ShowState();
 		}
+        if(id>=kFreezeGeometry && id<=kFreezeMaterials && GeIsMainThreadAndNoDrawThread()){
+          BaseDocument* doc=GetActiveDocument();
+          BaseVideoPost* p=FindRenderSettings(doc);
+          if(!doc || !p){SetStatus("Choose Cyclex in Render Settings to use Live Update."_s);return true;}
+          const Int32 i=id-kFreezeGeometry,key=kLiveGeometryId+i;
+          BaseContainer& bc=p->GetDataInstanceRef();
+          const Int32 policy=bc.GetInt32(key,0);
+          doc->StartUndo();doc->AddUndo(UNDOTYPE::CHANGE,p);
+          if(policy==2)bc.SetInt32(key,_thawPolicy[i]);
+          else{_thawPolicy[i]=policy;bc.SetInt32(key,2);}
+          bc.SetInt32(kSettingsSchemaId,1);p->SetDirty(DIRTYFLAGS::DATA);doc->EndUndo();
+          SyncFreezeButtons(p);_lastScenePoll=0;EventAdd();
+          return true;
+        }
         if(id==kDevice)GetInt32(kDevice,_deviceChoice);
         if((id==kScale||id==kSamples||id==kNoise||id==kIprUseFinal||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
           if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
