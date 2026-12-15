@@ -501,7 +501,7 @@ maxon::Result<void> CurveFields(Root& root,BaseObject* object,const Inherited& i
  if(tag&&!tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED,true)&&strands)tag=nullptr;
  if(!strands&&(!tag||!tag->GetDataInstanceRef().GetBool(CC_TAG_ENABLED,true)||!tag->GetDataInstanceRef().GetBool(CC_OBJECT_CURVES_ENABLED)))
   return RetireCurve(root);
- if(!GeIsMainThreadAndNoDrawThread())return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Curve data capture requires main/noDraw."_s);
+ if(!::cinecycles::CaptureContext())return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Curve data capture requires main/noDraw."_s);
  const BaseContainer& settings=tag?tag->GetDataInstanceRef():defaults;
  const Float rootRadius=settings.GetFloat(CC_OBJECT_CURVES_ROOT,.1)*kScale,tipRadius=settings.GetFloat(CC_OBJECT_CURVES_TIP,.1)*kScale;
  const Int32 shape=settings.GetInt32(CC_OBJECT_CURVES_SHAPE,2);

@@ -2958,7 +2958,7 @@ class PreviewDialog final : public GeDialog
 		if (cxplat::CompareExchange(&_workerFault, 0, 0) || !_live || !_sourceDocument || _capturing || _reloadRequested || _stopRequested)
 			return;
 		const UInt64 now = cxplat::NowMilliseconds();
-		const Bool motionOnly = source == 1 || !GeIsMainThreadAndNoDrawThread();
+		const Bool motionOnly = source == 1 || !CaptureContext();
 		auto& lastPoll = motionOnly ? _lastMotionPoll : _lastScenePoll;
 		// Camera and matrices follow every clock tick; the data/graph pass stays at 80 ms.
 		if (now - lastPoll < (motionOnly ? 10u : 80u))
@@ -3285,6 +3285,16 @@ public:
   if(_headless || !SessionLive())return;
   RequestStop(StopReason::Reload);
   SetStatus("Cyclex IPR moved to the viewport."_s);
+ }
+ // Live geometry during a drag: called by the editor probe while Cinema evaluates the document with
+ // EXECUTIONFLAGS::INMOVE on the main thread. One scene poll (80 ms throttle in Observe) reads the
+ // edited geometry before the views draw.
+ void ServiceDuringMove()
+ {
+  if(!SessionLive() || _inTick || _capturing)return;
+  MoveEvaluationFlag()=true;
+  finally {MoveEvaluationFlag()=false;};
+  Service(2);
  }
  // IPR (Viewport) was switched off: the window shows its image again.
  void RedrawImage() { if(IsOpen() && GeIsMainThreadAndNoDrawThread())_area.Redraw(); }
@@ -4281,6 +4291,11 @@ public:
 	EXECUTIONRESULT Execute(BaseSceneHook *, BaseDocument *document, BaseThread *, Int32 priority, EXECUTIONFLAGS flags) override
 	{
 		TraceEvaluation(kTraceProbeExecute, document, priority, Int32(flags));
+		// Live geometry while the mouse drags in the editor: the generators have run, the views
+		// draw after this evaluation. Never for renders or other documents.
+		if ((flags & EXECUTIONFLAGS::INMOVE) && !(flags & EXECUTIONFLAGS::RENDER) && GeIsMainThread() &&
+				g_dialog && document && document == GetActiveDocument())
+			g_dialog->ServiceDuringMove();
 		return EXECUTIONRESULT::OK;
 	}
 	Bool Draw(BaseSceneHook *node,BaseDocument *document,BaseDraw *view,BaseDrawHelp *helper,BaseThread *thread,SCENEHOOKDRAW flags) override

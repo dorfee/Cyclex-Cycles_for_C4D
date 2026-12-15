@@ -166,6 +166,9 @@ struct IncrementalScene
 	}
 	Bool MaterialsDeferred() const
 	{
+		// A drag edits geometry; the material pass waits for the next regular poll.
+		if (::cinecycles::MoveEvaluationFlag() && initialized)
+			return true;
 		if (forceDataCapture || !initialized || stats.pendingImages)
 			return false;
 		return policyMaterials == 2 || (policyMaterials == 1 && interacting);
@@ -211,7 +214,7 @@ struct IncrementalScene
 	}
     void DiagnosticEntity(UInt64 id,BaseObject *object,const String& suffix=String())
     {
-        if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread() || !object)return;
+        if(referenceOnly || motionOnly || !::cinecycles::CaptureContext() || !object)return;
         String path=object->GetName();
         BaseObject *parent=AssignmentParent(object);
         for(Int depth=0;parent && depth<64;++depth,parent=AssignmentParent(parent))
@@ -303,7 +306,7 @@ struct IncrementalScene
 	}
 	void BeginLoad()
 	{
-		loading = !offline && !referenceOnly && GeIsMainThreadAndNoDrawThread();
+		loading = !offline && !referenceOnly && ::cinecycles::CaptureContext();
 		loadShown = false;
 		loadStarted = loadTick = GetTickCount64();
 		loadBytes = loadMeshes = 0;
@@ -431,7 +434,7 @@ struct IncrementalScene
 			rejected = authored.inputRejected || controls.error.IsPopulated();
 			return err;
 		};
-		if (!GeIsMainThreadAndNoDrawThread())
+		if (!::cinecycles::CaptureContext())
 			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Material graph capture requires a non-draw main-thread context."_s);
 		controls.document = document;
 		controls.ocio = ocio;
@@ -600,7 +603,7 @@ struct IncrementalScene
 	maxon::Result<void> MaterialFields(BaseMaterial *source, UInt64 id,
 		MaterialSource *item = nullptr, Bool evaluateInClay = false)
 	{
-        if(!referenceOnly && source && GeIsMainThreadAndNoDrawThread())
+        if(!referenceOnly && source && ::cinecycles::CaptureContext())
             FeedbackEntity(mailbox?mailbox->Epoch():(offline?1:0),id,source->GetName());
 		String reason;
 		iferr_scope_handler
@@ -1608,7 +1611,7 @@ struct IncrementalScene
 	void ObserveBindingUv(Surface& surface, BindingIdentity& binding, PolygonObject *mesh,
 		TextureTag *tag, BaseObject *owner, BaseTag *chosen, UInt32 uv, UInt32 projection, UInt32 flags)
 	{
-		if (referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread()) return;
+		if (referenceOnly || motionOnly || !::cinecycles::CaptureContext()) return;
 		const Bool missing = (flags & (delta::binding::MissingUv | delta::binding::UnresolvedUv)) != 0;
 		if (!missing && binding.uvDiagnostic.IsEmpty()) return; // No diagnostic work on the healthy path.
 		FeedbackContext context;
@@ -2267,7 +2270,7 @@ struct IncrementalScene
             surface.subdivisionInitialized=false;surface.subdivisionPublished=false;
             surface.transformUnavailable=true;
         }
-        if((!valid || surface.transformUnavailable) && !referenceOnly && GeIsMainThreadAndNoDrawThread())
+        if((!valid || surface.transformUnavailable) && !referenceOnly && ::cinecycles::CaptureContext())
         {
             FeedbackContext context;context.document=document->GetDocumentName().GetString();
             context.epoch=mailbox?mailbox->Epoch():(offline?1:0);context.entity=surface.id;
@@ -2740,7 +2743,7 @@ struct IncrementalScene
 	}
     void AuditLightReader(BaseObject *light,UInt64 id,LightState& state)
     {
-        if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread())return;
+        if(referenceOnly || motionOnly || !::cinecycles::CaptureContext())return;
         if(light->IsInstanceOf(Orssky))return; // no native/RS light parameters; light.translation reports it
         const Bool rs=light->IsInstanceOf(Orslight);
         const Int32 nativeIds[]={LIGHT_TYPE,LIGHT_COLOR,LIGHT_BRIGHTNESS,LIGHT_AREADETAILS_SHAPE,LIGHT_AREADETAILS_SIZEX,LIGHT_AREADETAILS_SIZEY};
@@ -2786,14 +2789,14 @@ struct IncrementalScene
 	void ResolveLightWarning(LightState& state)
 	{
 		if (!state.skipped) return;
-		if (!referenceOnly && GeIsMainThreadAndNoDrawThread())
+		if (!referenceOnly && ::cinecycles::CaptureContext())
 			FeedbackResolved("light.unsupported"_s, state.context);
         state.skipped=false;state.reason=String();
 	}
  void RetireLightResources(LightState& state)
  {
   if(state.pending){state.pending=false;--stats.pendingImages;}
-  if(!referenceOnly && state.resources.entity && GeIsMainThreadAndNoDrawThread())
+  if(!referenceOnly && state.resources.entity && ::cinecycles::CaptureContext())
   {
    FeedbackResolved("light.loading"_s,state.resources);FeedbackResolved("light.approximation"_s,state.resources);FeedbackResolved("light.resource"_s,state.resources);
   }
@@ -2890,7 +2893,7 @@ struct IncrementalScene
         const Bool enabled = inheritance.visible && !inheritance.excluded && emitting;
 		if (on) *on = enabled;
 		if (!enabled) value.strength = Vector(0);
-        if(!referenceOnly && !motionOnly && GeIsMainThreadAndNoDrawThread())
+        if(!referenceOnly && !motionOnly && ::cinecycles::CaptureContext())
         {
             const String actual=String("translated type=")+String::IntToString(Int32(value.type))+
                 String(" strength=(")+String::FloatToString(value.strength.x)+String(",")+String::FloatToString(value.strength.y)+String(",")+String::FloatToString(value.strength.z)+
@@ -3268,7 +3271,7 @@ struct IncrementalScene
 		{
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
-  if(!referenceOnly && GeIsMainThreadAndNoDrawThread())
+  if(!referenceOnly && ::cinecycles::CaptureContext())
   {
    FeedbackContext cameraContext;cameraContext.document=document->GetDocumentName().GetString();cameraContext.epoch=mailbox?mailbox->Epoch():(offline?1:0);cameraContext.entity=1;
    if(cameraWarning.IsPopulated())Feedback(FeedbackLevel::Warning,String("camera.approximation"),cameraLabel+String(" | ")+cameraWarning,cameraContext);
@@ -3341,7 +3344,7 @@ struct IncrementalScene
 				CaptureFailure(full ? "initial scene capture"_s : "incremental scene capture"_s, String(err.ToString()));
 			return false;
 		};
-		if (!GeIsMainThreadAndNoDrawThread() || !document)
+		if (!::cinecycles::CaptureContext() || !document)
 			return false;
 		BeginLoad();
 		finally { EndLoad(); };
@@ -3729,7 +3732,7 @@ PollIncrementalScene(IncrementalScene *state,
 	state->width = width;
 	state->height = height;
 	state->finalCamera = finalCamera;
-	if (!(motionOnly || !GeIsMainThreadAndNoDrawThread() ? state->PollMotion() : state->Poll(false)))
+	if (!(motionOnly || !::cinecycles::CaptureContext() ? state->PollMotion() : state->Poll(false)))
 	{
 		error = state->error;
 		return false;
@@ -3740,7 +3743,7 @@ Bool
 PollIncrementalRenderSettings(IncrementalScene *state, String& error)
 {
  iferr_scope_handler { error=String(err.ToString());return false; };
- if (!state || !GeIsMainThreadAndNoDrawThread())
+ if (!state || !::cinecycles::CaptureContext())
  {
   error="Render settings updates require an active IPR registry on the main thread outside Draw."_s;
   return false;
@@ -3754,14 +3757,14 @@ PollIncrementalRenderSettings(IncrementalScene *state, String& error)
 Bool
 PollIncrementalImageResources(IncrementalScene *state, String& error)
 {
-	if (!state || !GeIsMainThreadAndNoDrawThread()) return false;
+	if (!state || !::cinecycles::CaptureContext()) return false;
 	if (!state->PollImageResources()) { error = state->error; return false; }
 	return true;
 }
 Bool
 SetIncrementalClay(IncrementalScene *state, Bool clay, String& error)
 {
-	if (!GeIsMainThreadAndNoDrawThread() || !state)
+	if (!::cinecycles::CaptureContext() || !state)
 	{
 		error = "Clay update requires an active scene registry on the main thread outside Draw."_s;
 		return false;

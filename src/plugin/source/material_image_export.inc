@@ -454,7 +454,7 @@ struct GraphCapture
   {
    FeedbackContext context;
    context.path = issue.path;
-   if (GeIsMainThreadAndNoDrawThread() && document) context.document = document->GetDocumentName().GetString();
+   if (::cinecycles::CaptureContext() && document) context.document = document->GetDocumentName().GetString();
    // Owned strings only; viewport evaluation can run outside the main thread.
    // Viewport-only status is historical, not an unmanaged active warning.
    // The owned IPR reader publishes/reconciles the actionable Warning.
@@ -486,7 +486,7 @@ struct GraphCapture
   { ImageIssue(node,source,"[X] Image sequence: the file name has no frame number or frame token."_s) iferr_return; return false; }
   if (url.GetScheme() != maxon::URLSCHEME_FILESYSTEM && url.GetScheme() != maxon::URLSCHEME_RELATIVE)
   { ImageIssue(node,source,"[X] Image sequences need files on disk; Asset Browser sequences are not supported."_s) iferr_return; return false; }
-  if (first == last && document && GeIsMainThreadAndNoDrawThread())
+  if (first == last && document && ::cinecycles::CaptureContext())
   {
    // Start Frame = End Frame: detect the range on disk (Redshift "Detect Frames").
    String local;
@@ -647,7 +647,7 @@ struct GraphCapture
     if (viewport)
     {
      FeedbackContext address; address.path=String(node.GetPath().ToString());
-     if (GeIsMainThreadAndNoDrawThread() && document) address.document=document->GetDocumentName().GetString();
+     if (::cinecycles::CaptureContext() && document) address.document=document->GetDocumentName().GetString();
      FeedbackDeferred(FeedbackLevel::Info,"viewport.particle.approximation"_s,
       "Particle Color/Alpha use white/opaque in the uniform viewport material; per-particle attributes are evaluated by Cycles."_s,address);
     }
