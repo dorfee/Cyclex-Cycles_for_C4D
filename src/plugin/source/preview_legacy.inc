@@ -3512,6 +3512,7 @@ public:
         MenuAddString(kFeedback,"Feedback / Log..."_s);
         MenuAddSeparator();
         MenuAddCommand(kCyclexSupportCommandId);
+        MenuAddCommand(kCyclexAboutCommandId);
         MenuSubEnd();
         MenuSubBegin("Add"_s);
         MenuAddString(kAddCamera,"Camera"_s);

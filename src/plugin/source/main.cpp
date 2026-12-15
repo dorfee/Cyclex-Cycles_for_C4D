@@ -26,6 +26,8 @@ cinema::Bool
 BuildMenus();
 cinema::Bool
 RegisterToolbar();
+cinema::Bool
+RegisterAbout();
 void
 OpenToolbarOnFirstRun();
 }
@@ -40,6 +42,8 @@ cinema::PluginStart()
 		return false;
 	// Auxiliary diagnostics must not remove the renderer and all node assets
 	// when registration of its optional command/pump fails.
+	if (!cinecycles::RegisterAbout())
+		cinema::GePrint("Cyclex: About dialog registration failed; renderer remains available."_s);
 	if (!cinecycles::RegisterFeedback())
 		cinema::GePrint("Cyclex: Feedback registration failed; renderer remains available."_s);
 	if (!cinecycles::RegisterViewportDiagnostics())

@@ -80,7 +80,7 @@ Cyclex рендерит сцены Cinema 4D движком Blender Cycles. Пл
 
 ## Как сообщить о проблеме
 
-Укажите: версию Cyclex (`VERSION.txt` в пакете), версию Cinema 4D, ОС, видеокарту и драйвер,
+Укажите: версию Cyclex (Cyclex → *About Cyclex…* или `VERSION.txt` в пакете), версию Cinema 4D, ОС, видеокарту и драйвер,
 что делали, что ожидали, по возможности минимальную сцену и вывод консоли Cinema 4D.
 На macOS логи worker лежат в `~/Library/Logs/Cyclex`.
 

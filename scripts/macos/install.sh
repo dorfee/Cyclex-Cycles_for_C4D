@@ -6,15 +6,23 @@
 # The plugin finds worker/ beside itself.
 # Safety: refuses while Cinema runs; moves an existing plugins/Cyclex into build/backups/;
 # never touches prefs files, other plugins or the Cinema application.
-# Usage: bash scripts/macos/install.sh [2026|2027] [package-dir]   (default: newest dist/Cyclex-macos-*)
+# Usage: bash scripts/macos/install.sh [2026|2027] [package.zip|package-dir]   (default: newest dist/Cyclex-macos-*.zip)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 VERSION="${1:-2026}"
-PACKAGE="${2:-$(ls -d "$DIST"/Cyclex-macos-*/ 2>/dev/null | sort | tail -1)}"
-PACKAGE="${PACKAGE%/}"
-# Packages contain the plugin folder as Cyclex/ (older packages were flat).
-[ -d "$PACKAGE/Cyclex" ] && PACKAGE="$PACKAGE/Cyclex"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
+PACKAGE="${2:-$( { ls -d "$DIST"/Cyclex-macos-*.zip "$DIST"/Cyclex-macos-*/ 2>/dev/null || true; } | sort | tail -1)}"
+PACKAGE="${PACKAGE%/}"
+# dist/ keeps the package as a .zip: unpack it into build/ first.
+if [ -f "$PACKAGE" ] && [ "${PACKAGE##*.}" = "zip" ]; then
+  UNPACKED="$BUILD/install-unpacked-$STAMP"
+  mkdir -p "$UNPACKED"
+  ditto -x -k "$PACKAGE" "$UNPACKED"
+  PACKAGE="$( { ls -d "$UNPACKED"/Cyclex-macos-*/ 2>/dev/null || true; } | head -1)"
+  PACKAGE="${PACKAGE%/}"
+fi
+# Packages contain the plugin folder as Cyclex/ (older packages were flat).
+[ -n "$PACKAGE" ] && [ -d "$PACKAGE/Cyclex" ] && PACKAGE="$PACKAGE/Cyclex"
 
 [ -n "$PACKAGE" ] && [ -f "$PACKAGE/Cyclex.xlib" ] && [ -d "$PACKAGE/res" ] && [ -x "$PACKAGE/worker/cyclex_worker" ] ||
   { echo "No complete package in dist/ (run: bash scripts/macos/build.sh all)"; exit 1; }
@@ -37,7 +45,7 @@ if [ -e "$TARGET" ]; then
 fi
 STAGE="$PLUGINS/.Cyclex-install-$STAMP"
 mkdir -p "$STAGE"
-rsync -a --exclude '.DS_Store' --exclude 'VERSION.txt' "$PACKAGE/" "$STAGE/"
+rsync -a --exclude '.DS_Store' "$PACKAGE/" "$STAGE/"   # VERSION.txt stays: About Cyclex reads it
 mv "$STAGE" "$TARGET"   # appears complete or not at all
 xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
 

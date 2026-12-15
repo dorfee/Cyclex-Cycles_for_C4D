@@ -130,12 +130,13 @@ stage_plugin() {
 }
 
 stage_package() {
-  # Layout: dist/Cyclex-macos-<version>/{Cyclex/,Install.command} + the same folder as .zip.
+  # Result: dist/Cyclex-macos-<version>.zip with Cyclex-macos-<version>/{Cyclex/,Install.command,README.*}.
   # Cyclex/ is the plugin folder as installed: Cyclex.xlib, res/, worker/, licenses/.
   local version; version="$(date +%Y.%m.%d-%H%M)"
   local package="$DIST/Cyclex-macos-$version"
   local plugin="$package/Cyclex"
-  [ ! -e "$package" ] || { echo "Package already exists: $package"; exit 1; }
+  # dist/ keeps only the newest package, as a .zip: older packages (folders and archives) go first.
+  rm -rf "$DIST"/Cyclex-macos-*
   [ -x "$WORKER_INSTALL/cyclex_worker" ] && [ -d "$WORKER_INSTALL/lib" ] && [ -d "$WORKER_INSTALL/source" ] ||
     { echo "Worker install incomplete: $WORKER_INSTALL"; exit 1; }
   mkdir -p "$plugin/worker"
@@ -157,9 +158,9 @@ stage_package() {
   cp "$ROOT/docs/user/README.en.md" "$package/README.en.md"
   cp "$ROOT/docs/user/README.ru.md" "$package/README.ru.md"
   ditto -c -k --sequesterRsrc --keepParent "$package" "$package.zip"
+  rm -rf "$package"   # the archive is the package; install.sh unpacks it
   echo
-  echo "BUILD OK. Package: $package"
-  echo "Archive for other Macs: $package.zip"
+  echo "BUILD OK. Package: $package.zip"
   echo "Not installed and not run. Install here: bash scripts/macos/install.sh [2026|2027]"
 }
 

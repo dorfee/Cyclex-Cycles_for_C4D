@@ -56,6 +56,37 @@ the `src/` layout depends on them.
 - The black RS-only viewport with Cyclex selected is accepted: do not touch that bridge
   without a new instruction.
 
+## Portability: every change must also compile with clang on macOS
+
+The same `src/` is built with MSVC (Windows) and with Apple clang through the Maxon SDK CMake
+(macOS, branch `macos`), where the SDK turns these warnings into errors (`-Werror`). MSVC accepts
+all of the cases below silently, so a Windows build does not prove the Mac build. Write new code so
+that it compiles on both (each case below has broken the Mac build at least once):
+
+- **No shadowing** (`-Wshadow`): a local, lambda parameter or loop variable must not reuse the name
+  of an outer local, a parameter or a class field (`input`, `rows`, `width`, `material` broke it).
+  Give the inner one its own name.
+- **No implicit 64 → 32 bit** (`-Wshorten-64-to-32`): `String::GetLength()`, `GetCount()`, `Int`,
+  `Int64` and `size_t` are 64-bit. Use `Int`, or cast explicitly: `Int32(text.GetLength())`.
+- **No implicit int → float** (`-Wimplicit-int-float-conversion`): `Float32(i)`, not `f - i`.
+- **Free functions need a prototype** (`-Wmissing-prototypes`): make them `static`, put them in an
+  anonymous namespace, or declare them before the definition.
+- **Nested structs with default member initializers** (`struct V { UInt32 id=0; };` declared inside a
+  class, including through an `.inc` included in a class body) must not be value-initialized while
+  the enclosing class is still incomplete: in default arguments (`const V& v=V{}`, `=V()`), in
+  default member initializers of other fields. clang reports "default member initializer for 'x'
+  needed within definition of enclosing class" and then "no viable overloaded '='". Give such
+  structs constructors instead of `=0` initializers, or pass all fields explicitly (`V{nullptr,0}`).
+- **Platform code** goes to `src/core/platform/{windows,darwin,posix}` or under
+  `#if defined(_WIN32)` with a working macOS branch or an explicit, diagnosed refusal. Paths are
+  UTF-8 on macOS; no `wchar_t` APIs, backslash separators or drive letters outside the Windows branch.
+- **Never hard-code machine paths** (home folders, checkouts): the worker is found only beside the
+  plugin (`worker/`), the same on both platforms.
+
+After a change to `src/`, say in the commit or the handoff that it is not yet built on macOS.
+The Mac build runs on the user's Mac (`bash scripts/macos/build.sh all`); its errors come back as
+`build/logs/macos-plugin-*.log.errors`.
+
 ## Licenses and provenance
 
 - The license in effect is GPL-3.0-or-later. Mark new files with

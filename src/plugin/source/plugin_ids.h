@@ -71,3 +71,5 @@ inline constexpr cinema::Int32 kCyclexTriplanarReferenceNullCommandId=1987654431
 inline constexpr cinema::Int32 kCyclexToolbarCommandId=1987654432;
 // Asset Browser selection -> load into the scene -> Scene Converter on the new materials.
 inline constexpr cinema::Int32 kCyclexImportAssetCommandId=1987654433;
+// About Cyclex dialog: installed version, user guide, project page.
+inline constexpr cinema::Int32 kCyclexAboutCommandId=1987654434;

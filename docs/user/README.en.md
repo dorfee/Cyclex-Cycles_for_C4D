@@ -80,7 +80,7 @@ without the plugin Cinema 4D reports them as missing plugin data.
 
 ## Reporting a problem
 
-Please include: Cyclex version (`VERSION.txt` in the package), Cinema 4D version, OS, GPU and
+Please include: Cyclex version (Cyclex → *About Cyclex…*, or `VERSION.txt` in the package), Cinema 4D version, OS, GPU and
 driver, what you did, what you expected, a minimal scene if possible, and the Cinema 4D console
 output. On macOS worker logs are in `~/Library/Logs/Cyclex`.
 

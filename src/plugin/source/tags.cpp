@@ -770,7 +770,7 @@ BuildMenus()
 	EnsureConverterCommand(*main);
 	EnsureConverterCommand(*main,kCyclexImportAssetCommandId);
 	RemoveViewportTools(*main);
-	// Last item of the Cyclex menu, below a separator: Support Cyclex...
+	// Last items of the Cyclex menu, below a separator: Support Cyclex... and About Cyclex...
 	for (Int32 i=0;main->GetIndexId(i)!=NOTOK;++i)
 	{
 		const GeData *entry=main->GetIndexData(i);
@@ -778,18 +778,24 @@ BuildMenus()
 		BaseContainer menu=*entry->GetContainer();
 		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s) continue;
 		const String support=String("PLUGIN_CMD_")+String::IntToString(kCyclexSupportCommandId);
-		Bool found=false;
+		const String about=String("PLUGIN_CMD_")+String::IntToString(kCyclexAboutCommandId);
+		Bool found=false,aboutFound=false;
 		for (Int32 j=0;menu.GetIndexId(j)!=NOTOK;++j)
 		{
 			const GeData *item=menu.GetIndexData(j);
 			if (item && item->GetType()==DA_STRING && item->GetString()==support) found=true;
+			if (item && item->GetType()==DA_STRING && item->GetString()==about) aboutFound=true;
 		}
 		if (!found)
 		{
 			menu.InsData(MENURESOURCE_SEPARATOR,true);
 			menu.InsData(MENURESOURCE_COMMAND,support);
-			main->SetIndexData(i,GeData(menu));
 		}
+		// About Cyclex... below Support, the last item of the menu.
+		if (!aboutFound)
+			menu.InsData(MENURESOURCE_COMMAND,about);
+		if (!found || !aboutFound)
+			main->SetIndexData(i,GeData(menu));
 		break;
 	}
 	// Reuse creation/conversion commands in Material Manager > Create.
