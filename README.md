@@ -113,7 +113,7 @@ Git + Git LFS, rsync, Maxon Cinema 4D C++ SDK 2026.3. Keep the repository outsid
 3. Double-click `BUILD_ALL_macOS.command` (or `bash scripts/macos/build.sh all`).
    Downloads pinned Cycles and Blender `lib/macos_arm64` (`5a140a8ccc8c070221b1b06e2c6f89f136c5758d`),
    builds the worker (CPU + Metal, OpenImageDenoise) and the plugin (minimum macOS 14), creates
-   `dist/Cyclex-macos-<date>.zip` (`Cyclex/` plugin folder + `Install.command`); older packages in `dist/` are removed.
+   `dist/Cyclex-macos-<date>/` and `dist/Cyclex-macos-<date>.zip` (`Cyclex/` plugin folder + `Install.command`); older unpacked packages in `dist/` are removed, all `.zip` archives are kept.
 4. Close Cinema 4D, then `bash scripts/macos/install.sh 2026` (or `2027`). An existing
    `plugins/Cyclex` is moved to `build/backups/`.
 

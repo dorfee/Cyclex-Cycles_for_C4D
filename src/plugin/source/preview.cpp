@@ -14,18 +14,13 @@ Bool RegisterEditorProbe();
 void ShutdownPreview();
 Bool RegisterPreview() {
  if(!cinecycles_legacy::RegisterPreview())return false;
-#if defined(_WIN32)
- // Optional prototype: its failure must not remove the renderer.
+ // Optional prototype (Windows and macOS): its failure must not remove the renderer.
  if(!cinecycles_legacy::RegisterViewportIpr())GePrint("Cyclex: IPR (Viewport) is unavailable."_s);
-#endif
  return true;
 }
 Bool RegisterEditorProbe() {
-#if defined(_WIN32)
+ // Both platforms: the probe's Draw presents the Cyclex IPR (Viewport) image in the editor view.
  return cinecycles_legacy::RegisterEditorProbe();
-#else
- return true; // macOS: camera and scene are observed by the window timer, as before.
-#endif
 }
 void ShutdownPreview() {
  cinecycles_legacy::ShutdownViewportIpr();cinecycles_legacy::ShutdownPreview();

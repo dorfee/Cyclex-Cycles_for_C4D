@@ -37,7 +37,7 @@ Since then the main line got about 60 commits, built and checked by the agent in
 | Cameras and instances (11-17, 12-01) | Camera projections/clipping, G1 shared-geometry instances, Multi-Instance, shared clones, parallel mesh export | Build; memory and speed on unified memory |
 | Final render (11-16…11-17) | Main-thread wait, staged transport >1 GiB, skipping invisible meshes, releasing blobs | Check on Darwin shm/IPC (`src/core/platform/darwin`) |
 | Cyclex IPR / RenderView (11-11…12-01) | Inspector, IPR Test with all tabs, Final frame, Copy with alpha, Region, low-latency navigation, load progress with Esc | Build, DPI/Retina, clipboard copy on macOS |
-| VP1 viewport IPR (12-01) | IPR directly in the Cinema 4D viewport | Separate check on the Mac (Viewport IPR did not register on the Mac before) |
+| VP1 viewport IPR (12-01) | IPR directly in the Cinema 4D viewport | Registration enabled on macOS 2026-12-15 (source, not built); check on the Mac: view panel menu, image placement on Retina, navigation |
 | SP1 scene events (11-12) | Event-driven updates, idle audit | Build |
 | Save Here (11-19) | Relative folders, EXR chromaticities | POSIX paths, saving on the Mac |
 | Render Settings (11-17) | Use Default Light | Build |

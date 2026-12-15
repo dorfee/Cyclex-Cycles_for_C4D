@@ -666,7 +666,6 @@ RegisterTags()
 				 RegisterCommandPlugin(kCyclexSupportCommandId, "Support Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 					"Support Cyclex development: opens boosty.to/dorfee/donate in your browser"_s, NewObjClear(SupportCommand));
 }
-#if defined(_WIN32)
 // Cyclex IPR menu of the view panel (View, Cameras, Display, ...). The resource name comes from
 // Cinema's own c4d_m_viewwindow.res, identical in 2026 and 2027; without it only this menu is missing.
 static void BuildViewportMenu()
@@ -713,13 +712,10 @@ static void BuildViewportMenu()
 	command(menu, kCinecyclesFeedbackCommandId);
 	view->InsData(MENURESOURCE_SUBMENU, menu);
 }
-#endif
 Bool
 BuildMenus()
 {
-#if defined(_WIN32)
 	BuildViewportMenu();
-#endif
 	// Official Maxon C4DPL_BUILDMENU/GetMenuResource/InsData pattern.
 	BaseContainer *main = GetMenuResource("M_EDITOR"_s);
 	if (!main)
@@ -730,10 +726,8 @@ BuildMenus()
 		menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 		menu.InsData(MENURESOURCE_COMMAND,
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
-#if defined(_WIN32)
         menu.InsData(MENURESOURCE_COMMAND,
             String("PLUGIN_CMD_")+String::IntToString(kCyclexViewportIprCommandId));
-#endif
 		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesFeedbackCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, AddMenu());
 		BaseContainer materials;
@@ -761,9 +755,7 @@ BuildMenus()
         break;
     }
     EnsureConverterCommand(*main,kCinecyclesStatusCommandId);
-#if defined(_WIN32)
     EnsureConverterCommand(*main,kCyclexViewportIprCommandId);
-#endif
 	EnsureConverterCommand(*main,kCinecyclesRenderCommandId);
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
 	EnsureConverterCommand(*main,kCyclexToolbarCommandId);

@@ -117,7 +117,7 @@ User observations are kept separate from agent runs. Statuses: "open", "cause fo
 - **The old manual_build.ps1 did not install the Cycles kernels** (after rebuilding, kernel_sm_89 cubins were copied by hand, 2026-11-12). The new `scripts/build.ps1` builds the `install` target, so the kernels must reach `build/cycles-install` and the package. Status: not verified (RP0).
 - **openvdb.dll must sit next to cyclex_worker.exe.** Without it Volume does not work; `scripts/build.ps1` places it into `worker\`. Status: delivery limitation.
 - **Agent MCP checks ran in C4D 2026.4 and 2027.0; user acceptance is on the user's versions.** No confirmation on all target versions (2026.3 / 2027). Status: open.
-- **macOS: Viewport IPR and the editor probe are not registered; legacy Cyclex IPR is built but not tested on Mac.** Status: not verified.
+- **macOS: Viewport IPR and the editor probe are registered on macOS since 2026-12-15 (source; not built or verified on a Mac yet).** Check: menu entries, image position and size on Retina displays (points vs pixels in the safe frame), Metal `DrawTexture` with float bitmaps. Status: not verified.
 - **macOS: PV color is wrong (user observation, 2026-11-06).** Matching the Redshift config (2026-11-07) is a workaround; the common cause is not established. Status: cause not found.
 - **macOS: material balls with OptiX in Shaderball.c4d did not render.** Fix in source (switch to Metal), not built.
 - **macOS: worker without OpenVDB and OpenSubdiv.** Status: not implemented on Mac.

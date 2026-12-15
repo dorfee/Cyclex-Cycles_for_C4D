@@ -113,7 +113,7 @@ Git + Git LFS、rsync、Maxon Cinema 4D C++ SDK 2026.3。请将仓库放在 iClo
 3. 双击 `BUILD_ALL_macOS.command`（或运行 `bash scripts/macos/build.sh all`）。
    将下载固定版本的 Cycles 和 Blender `lib/macos_arm64`（`5a140a8ccc8c070221b1b06e2c6f89f136c5758d`），
    构建 worker（CPU + Metal，OpenImageDenoise）和插件（最低 macOS 14），并创建
-   `dist/Cyclex-macos-<date>.zip`（插件文件夹 `Cyclex/` + `Install.command`）；`dist/` 中的旧包会被删除。
+   `dist/Cyclex-macos-<date>/` 和 `dist/Cyclex-macos-<date>.zip`（插件文件夹 `Cyclex/` + `Install.command`）；`dist/` 中旧的解压包会被删除，所有 `.zip` 都会保留。
 4. 关闭 Cinema 4D，然后运行 `bash scripts/macos/install.sh 2026`（或 `2027`）。已有的
    `plugins/Cyclex` 会被移动到 `build/backups/`。
 

@@ -6,14 +6,16 @@
 # The plugin finds worker/ beside itself.
 # Safety: refuses while Cinema runs; moves an existing plugins/Cyclex into build/backups/;
 # never touches prefs files, other plugins or the Cinema application.
-# Usage: bash scripts/macos/install.sh [2026|2027] [package.zip|package-dir]   (default: newest dist/Cyclex-macos-*.zip)
+# Usage: bash scripts/macos/install.sh [2026|2027] [package.zip|package-dir]   (default: newest dist/Cyclex-macos-*/, else newest .zip)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 VERSION="${1:-2026}"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
-PACKAGE="${2:-$( { ls -d "$DIST"/Cyclex-macos-*.zip "$DIST"/Cyclex-macos-*/ 2>/dev/null || true; } | sort | tail -1)}"
+# Default: the unpacked newest package in dist/; without one, the newest .zip there.
+PACKAGE="${2:-$( { ls -d "$DIST"/Cyclex-macos-*/ 2>/dev/null || true; } | sort | tail -1)}"
+[ -n "$PACKAGE" ] || PACKAGE="$( { ls -d "$DIST"/Cyclex-macos-*.zip 2>/dev/null || true; } | sort | tail -1)"
 PACKAGE="${PACKAGE%/}"
-# dist/ keeps the package as a .zip: unpack it into build/ first.
+# A .zip is unpacked into build/ first.
 if [ -f "$PACKAGE" ] && [ "${PACKAGE##*.}" = "zip" ]; then
   UNPACKED="$BUILD/install-unpacked-$STAMP"
   mkdir -p "$UNPACKED"
