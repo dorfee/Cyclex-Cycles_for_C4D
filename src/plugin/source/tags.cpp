@@ -238,6 +238,8 @@ public:
                 if(id[0].id==CC_LIGHT_SUN_ANGLE && type!=CC_LIGHT_SUN)return false;
                 if((id[0].id==CC_LIGHT_ENV_PROJECTION || id[0].id==CC_LIGHT_FLIP) && type!=CC_LIGHT_DOME)return false;
                 if(id[0].id==CC_LIGHT_PORTAL && type!=CC_LIGHT_RECTANGLE && type!=CC_LIGHT_DISC)return false;
+                if(id[0].id==CC_LIGHT_PORTAL_MODE && ((type!=CC_LIGHT_RECTANGLE && type!=CC_LIGHT_DISC) ||
+                    !tag->GetDataInstanceRef().GetBool(CC_LIGHT_PORTAL)))return false;
                 if((id[0].id==CC_LIGHT_IES_FILE || id[0].id==CC_LIGHT_IES_STRENGTH) && type!=CC_LIGHT_POINT && type!=CC_LIGHT_SPOT)return false;
                 if(id[0].id==CC_LIGHT_RADIUS && type!=CC_LIGHT_POINT && type!=CC_LIGHT_SPOT && !LegacyRenderTag(tag))return false;
                 if((id[0].id==CC_LIGHT_SIZE_X || id[0].id==CC_LIGHT_SIZE_Y || id[0].id==CC_LIGHT_SPREAD) &&
@@ -597,6 +599,7 @@ static Bool LoadTagIcon(BaseBitmap* target, const String& name)
 }
 
 Bool LoadCyclexObjectIcon(BaseBitmap* target) { return LoadTagIcon(target,"cyclex_object"_s); }
+Bool LoadCyclexIcon(BaseBitmap* target, const String& name) { return LoadTagIcon(target,name); }
 
 // "Support Cyclex" opens the donation page; nothing else is sent or stored.
 class SupportCommand : public CommandData
@@ -703,6 +706,7 @@ static void BuildViewportMenu()
 	menu.InsData(MENURESOURCE_SEPARATOR, true);
 	command(menu, kCyclexViewportActionBase + kViewportCopyImage);
 	command(menu, kCinecyclesRenderCommandId);
+	command(menu, kCyclexImportAssetCommandId);
 	menu.InsData(MENURESOURCE_SEPARATOR, true);
 	command(menu, kCinecyclesStatusCommandId);
 	menu.InsData(MENURESOURCE_COMMAND, "PLUGIN_CMD_12161"_s);
@@ -735,9 +739,9 @@ BuildMenus()
 		BaseContainer materials;
 		materials.InsData(MENURESOURCE_SUBTITLE, "Materials"_s);
 		materials.InsData(MENURESOURCE_COMMAND,
-											String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
-		materials.InsData(MENURESOURCE_COMMAND,
 			String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
+		materials.InsData(MENURESOURCE_COMMAND,
+											String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
 		materials.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesParticleMaterialCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, materials);
 		main->InsData(MENURESOURCE_SUBMENU, menu);
@@ -752,6 +756,7 @@ BuildMenus()
         for(Int32 preset:{kCyclexToonMaterialCommandId,kCyclexGlassMaterialCommandId,kCyclexMetallicMaterialCommandId,kCyclexTranslucentMaterialCommandId,kCyclexVolumeMaterialCommandId,kCyclexVolumeScatterMaterialCommandId,kCyclexVolumeAbsorptionMaterialCommandId,kCyclexPrincipledHairMaterialCommandId,kCyclexHairBsdfMaterialCommandId})
             EnsureConverterCommand(menu,preset,"Materials"_s);
         EnsureConverterCommand(menu,kCyclexAddUvContextCommandId,"Materials"_s);
+        EnsureConverterCommand(menu,kCyclexTriplanarReferenceNullCommandId,"Materials"_s);
         main->SetIndexData(i,GeData(menu));
         break;
     }
@@ -761,7 +766,9 @@ BuildMenus()
 #endif
 	EnsureConverterCommand(*main,kCinecyclesRenderCommandId);
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
+	EnsureConverterCommand(*main,kCyclexToolbarCommandId);
 	EnsureConverterCommand(*main);
+	EnsureConverterCommand(*main,kCyclexImportAssetCommandId);
 	RemoveViewportTools(*main);
 	// Last item of the Cyclex menu, below a separator: Support Cyclex...
 	for (Int32 i=0;main->GetIndexId(i)!=NOTOK;++i)
@@ -802,9 +809,9 @@ BuildMenus()
 				BaseContainer menu;
 				menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 				menu.InsData(MENURESOURCE_COMMAND,
-					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
-				menu.InsData(MENURESOURCE_COMMAND,
 					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStandardMaterialCommandId));
+				menu.InsData(MENURESOURCE_COMMAND,
+					String("PLUGIN_CMD_") + String::IntToString(kCinecyclesMaterialCommandId));
 				create.InsData(MENURESOURCE_SUBMENU, menu);
 			}
 			EnsureConverterCommand(create,kCinecyclesParticleMaterialCommandId);

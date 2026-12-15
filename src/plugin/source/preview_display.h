@@ -10,6 +10,7 @@
 #include "maxon/gfx_image_colorprofile.h"
 #include "maxon/gfx_image_colorspaces.h"
 #include "maxon/gfx_image_pixelformats.h"
+#include "maxon/parallelfor.h"
 namespace cinecycles {
 namespace presentation {
 using namespace cinema;
@@ -20,17 +21,20 @@ constexpr Int32 Group=3900, DisplayEnabled=3901, ToneEnabled=3902, DisplayName=3
  ExposureEnabled=3912, GammaEnabled=3913, SaturationEnabled=3914, ConfigFileName=3915, ConfigBrowse=3916,
  DocumentSettings=3917, // button: open Project Settings > Color Management (OCIO config = Document)
  // Processing chain as a column: one read-only row per stage (StageRows .. StageRows+kStageCount-1).
- ProcessingGroup=3918, StageRows=3920;
+ ProcessingGroup=3918, StageRows=3920,
+ ViewPrecision=3919; // 0 Fast (65^3 LUT, the default), 1 Exact (OCIO converter per pixel)
 constexpr Int32 kStageCount=6;
+constexpr Int32 PrecisionFast=0,PrecisionExact=1;
 struct Options {
  Bool display=true, tone=true, corrections=true;
+ Bool exact=false; // View Precision: true = no LUT, the exact converter
  String displayName, viewName;
  Filename config;
  Float exposure=0, gamma=1, saturation=1;
  Bool exposureOn=true, gammaOn=true, saturationOn=true;
  Bool operator==(const Options& b) const {
   return exposureOn==b.exposureOn && gammaOn==b.gammaOn && saturationOn==b.saturationOn && display==b.display && tone==b.tone && corrections==b.corrections && displayName==b.displayName && viewName==b.viewName &&
-   config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation;
+   config==b.config && exposure==b.exposure && gamma==b.gamma && saturation==b.saturation && exact==b.exact;
  }
 };
 // OCIO configs offered by the Config source menu (paths, so documents stay plain data).
@@ -60,7 +64,7 @@ inline Bool Valid(const Options& o) {
  return o.exposure>=-20 && o.exposure<=20 && o.gamma>=.1 && o.gamma<=4 && o.saturation>=0 && o.saturation<=2;
 }
 inline Bool SameProfile(const Options& a,const Options& b) {
- return a.display==b.display && a.tone==b.tone && a.config==b.config && a.displayName==b.displayName && a.viewName==b.viewName;
+ return a.display==b.display && a.tone==b.tone && a.config==b.config && a.displayName==b.displayName && a.viewName==b.viewName && a.exact==b.exact;
 }
 inline Bool HasSettings(const BaseContainer& bc) {
  for(Int32 id=DisplayEnabled;id<=CorrectionsEnabled;++id)if(id!=Info && bc.GetDataPointer(id))return true;
@@ -94,7 +98,8 @@ inline Options Read(const BaseContainer* bc) {
  else if(source==0)o.config=Filename(); // Document: a leftover custom path must not apply
  else if(source<0 && !o.config.IsPopulated())o.config=Defaults().config;
  o.exposure=bc->GetFloat(Exposure,0);o.gamma=bc->GetFloat(Gamma,1);o.saturation=bc->GetFloat(Saturation,1);
- o.exposureOn=bc->GetBool(ExposureEnabled,true);o.gammaOn=bc->GetBool(GammaEnabled,true);o.saturationOn=bc->GetBool(SaturationEnabled,true);return o;
+ o.exposureOn=bc->GetBool(ExposureEnabled,true);o.gammaOn=bc->GetBool(GammaEnabled,true);o.saturationOn=bc->GetBool(SaturationEnabled,true);
+ o.exact=bc->GetInt32(ViewPrecision,PrecisionFast)==PrecisionExact;return o;
 }
 inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetBool(DisplayEnabled,o.display);bc.SetBool(ToneEnabled,o.tone);bc.SetBool(CorrectionsEnabled,o.corrections);
@@ -102,6 +107,7 @@ inline void Write(BaseContainer& bc,const Options& o) {
  bc.SetInt32(ConfigSource,!o.config.IsPopulated()?0:o.config==CinemaConfig()?1:o.config==BlenderConfig()?2:3);
  bc.SetFloat(Exposure,o.exposure);bc.SetFloat(Gamma,o.gamma);bc.SetFloat(Saturation,o.saturation);
  bc.SetBool(ExposureEnabled,o.exposureOn);bc.SetBool(GammaEnabled,o.gammaOn);bc.SetBool(SaturationEnabled,o.saturationOn);
+ bc.SetInt32(ViewPrecision,o.exact?PrecisionExact:PrecisionFast);
 }
 inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseDocument* scratch) {
  iferr_scope;
@@ -168,8 +174,102 @@ struct Reference {
  Int32 width=0,height=0;
  maxon::BaseArray<Float32> rgba; // decoded sRGB display image, straight alpha
 };
+// The OCIO view (ACES 2.0 especially) costs ~80 ns/pixel on the CPU: a full-resolution IPR
+// frame spent ~165 ms in Convert. The view is baked once per profile into a 65^3 cube over a
+// log2 shaper (-8..+12 stops) and applied with tetrahedral interpolation (~5 ns/pixel). The
+// cube is checked against the exact converter on build; above kLutTolerance it is dropped
+// and Convert stays in use. File output (Save Here) keeps the exact converter.
+struct DisplayLut {
+ static constexpr Int32 kSize=65;
+ static constexpr Float32 kLow=-8.f,kHigh=12.f,kOffset=1.f/256.f;
+ // Acceptance: at most 0.5% of probes off by more than 1/255, none by more than 8/255.
+ // View transforms have creases (gamut clamps, hue-dependent modifiers) that any cube rounds:
+ // ACES 1.0 SDR-video measured 6.4/255 max on a single saturated probe, 0.37% above 1/255.
+ static constexpr Float32 kLutTolerance=8.f/255.f,kLutStep=1.f/255.f,kLutStepShare=.005f;
+ maxon::BaseArray<Float32> cube; // kSize^3 RGB, red fastest
+ Float32 maxError=0,stepShare=0; // stepShare: share of probes above kLutStep
+ Bool Acceptable() const {return maxError<=kLutTolerance && stepShare<=kLutStepShare;}
+ static Float32 Shape(Float32 v) { // linear -> lattice coordinate 0..kSize-1
+  const Float32 t=(Ln(Max(v,0.f)+kOffset)*1.44269504f-kLow)/(kHigh-kLow); // log2
+  return ClampValue(t,0.f,1.f)*Float32(kSize-1);
+ }
+ static Float32 Unshape(Int32 i) {
+  return Float32(Pow(2.0,Float(kLow)+(Float(kHigh)-Float(kLow))*Float(i)/Float(kSize-1)))-kOffset;
+ }
+ void Apply(const Vector32* in,Vector32* out,Int count) const {
+  const Float32* c=cube.GetFirst();
+  constexpr Int s1=3,s2=Int(kSize)*3,s3=Int(kSize)*kSize*3;
+  for(Int i=0;i<count;++i) {
+   const Float32 fr=Shape(in[i].x),fg=Shape(in[i].y),fb=Shape(in[i].z);
+   const Int32 r=Min(Int32(fr),kSize-2),g=Min(Int32(fg),kSize-2),b=Min(Int32(fb),kSize-2);
+   const Float32 dr=fr-r,dg=fg-g,db=fb-b;
+   const Float32* p0=c+Int(b)*s3+Int(g)*s2+Int(r)*s1;
+   const Float32* p7=p0+s1+s2+s3;
+   const Float32 *pa,*pb;Float32 w0,wa,wb,w7;
+   // Tetrahedral: walk the cube diagonal through the two vertices of the largest deltas.
+   if(dr>=dg){
+    if(dg>=db){pa=p0+s1;pb=p0+s1+s2;w0=1-dr;wa=dr-dg;wb=dg-db;w7=db;}
+    else if(dr>=db){pa=p0+s1;pb=p0+s1+s3;w0=1-dr;wa=dr-db;wb=db-dg;w7=dg;}
+    else{pa=p0+s3;pb=p0+s1+s3;w0=1-db;wa=db-dr;wb=dr-dg;w7=dg;}
+   } else {
+    if(db>=dg){pa=p0+s3;pb=p0+s2+s3;w0=1-db;wa=db-dg;wb=dg-dr;w7=dr;}
+    else if(db>=dr){pa=p0+s2;pb=p0+s2+s3;w0=1-dg;wa=dg-db;wb=db-dr;w7=dr;}
+    else{pa=p0+s2;pb=p0+s1+s2;w0=1-dg;wa=dg-dr;wb=dr-db;w7=db;}
+   }
+   for(Int32 k=0;k<3;++k)out[i][k]=w0*p0[k]+wa*pa[k]+wb*pb[k]+w7*p7[k];
+  }
+ }
+};
+// Bakes converter into a cube with its probe statistics; nullptr when the bake itself fails.
+inline maxon::StrongRef<DisplayLut> BakeDisplayLut(const maxon::ColorProfileConvert& converter) {
+ iferr_scope_handler{return maxon::StrongRef<DisplayLut>();};
+ constexpr Int32 n=DisplayLut::kSize;
+ maxon::StrongRef<DisplayLut> lut=NewObj(DisplayLut) iferr_return;
+ lut->cube.Resize(Int(n)*n*n*3) iferr_return;
+ Float32 axis[n];for(Int32 i=0;i<n;++i)axis[i]=DisplayLut::Unshape(i);
+ Vector32* cube=reinterpret_cast<Vector32*>(lut->cube.GetFirst());
+ // Lattice inputs are written in place, then converted slice by slice (Convert is const, shared).
+ for(Int32 b=0;b<n;++b)for(Int32 g=0;g<n;++g)for(Int32 r=0;r<n;++r)cube[(Int(b)*n+g)*n+r]=Vector32(axis[r],axis[g],axis[b]);
+ maxon::BaseArray<Vector32> lattice;lattice.Resize(Int(n)*n*n) iferr_return;
+ CopyMem(cube,lattice.GetFirst(),Int(n)*n*n*SIZEOF(Vector32));
+ maxon::ParallelFor::Dynamic(Int32(0),n,[&](Int32 b)->maxon::Result<void> {
+  iferr_scope;
+  const Int first=Int(b)*n*n;
+  converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(lattice.GetFirst()+first),maxon::PixelFormats::RGB::F32()),
+   maxon::ImageMutableBuffer(reinterpret_cast<maxon::Pix*>(cube+first),maxon::PixelFormats::RGB::F32()),n*n) iferr_return;
+  return maxon::OK;
+ }) iferr_return;
+ for(Int i=0;i<Int(n)*n*n*3;++i)if(!(lut->cube[i]>-1e30f && lut->cube[i]<1e30f))return maxon::StrongRef<DisplayLut>();
+ // Check off-lattice: a deterministic spread of 4096 colours, display-referred error after the SDR clamp.
+ constexpr Int32 probes=4096;
+ maxon::BaseArray<Vector32> probeData;probeData.Resize(probes*3) iferr_return;
+ Vector32 *in=probeData.GetFirst(),*exact=in+probes,*approx=exact+probes;
+ UInt32 seed=0x9E3779B9u;
+ const auto next=[&seed](){seed=seed*1664525u+1013904223u;return Float32(seed>>8)/Float32(1u<<24);};
+ for(Int32 i=0;i<probes;++i) {
+  const Float32 level=Float32(Pow(2.0,-8.0+14.0*next())); // 2^-8..2^6, the range that reaches the screen
+  in[i]=Vector32(level*next(),level*next(),level*next());
+ }
+ converter.Convert(maxon::ImageConstBuffer(reinterpret_cast<const maxon::Pix*>(in),maxon::PixelFormats::RGB::F32()),
+  maxon::ImageMutableBuffer(reinterpret_cast<maxon::Pix*>(exact),maxon::PixelFormats::RGB::F32()),probes) iferr_return;
+ lut->Apply(in,approx,probes);
+ Int32 steps=0;
+ for(Int32 i=0;i<probes;++i) {
+  Float32 worst=0;
+  for(Int32 k=0;k<3;++k) {
+   const Float32 e=Abs(ClampValue(exact[i][k],0.f,1.f)-ClampValue(approx[i][k],0.f,1.f));
+   if(!(e<=worst))worst=e; // NaN lands here and fails the tolerance
+  }
+  if(!(worst<=lut->maxError))lut->maxError=worst;
+  if(!(worst<=DisplayLut::kLutStep))++steps;
+ }
+ lut->stepShare=Float32(steps)/probes;
+ return lut; // the caller applies kLutTolerance and journals maxError
+}
 struct Snapshot {
  maxon::ColorProfileConvert converter;
+ maxon::StrongRef<DisplayLut> lut; // IPR fast path for converter; null = use converter
+ Float32 lutError=-1,lutShare=0; // last bake: max probe error (-1 = not baked), share above 1/255 (journal only)
  Bool identity=false; // Output transform OFF: linear->linear, converter not initialized.
  maxon::ColorProfile viewProfile,displayProfile;
  maxon::StrongRef<Reference> reference;
@@ -264,22 +364,45 @@ inline maxon::Result<maxon::StrongRef<Snapshot>> Make(BaseDocument* doc,const Op
  s->identity=!o.display; // Same-profile ColorProfileConvert fails in Convert; copy instead.
  if(!s->identity) {s->converter=maxon::ColorProfileConvertInterface::Init(maxon::PixelFormats::RGB::F32(),linear,
   maxon::PixelFormats::RGB::F32(),target,maxon::COLORCONVERSIONINTENT::ABSOLUTE_COLORIMETRIC,
-  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;}
+  maxon::COLORCONVERSIONFLAGS::NONE) iferr_return;
+  // View Precision Exact: no cube, every pixel goes through the converter.
+  if(o.exact)FeedbackDeferred(FeedbackLevel::Info,"color.lut"_s,"View Precision Exact: exact OCIO conversion, no LUT"_s);
+  else {
+   if(const maxon::StrongRef<DisplayLut> lut=BakeDisplayLut(s->converter)) {
+    s->lutError=lut->maxError;
+    s->lutShare=lut->stepShare;
+    if(lut->Acceptable())s->lut=lut;
+   }
+   const String measured=String("max error ")+String::FloatToString(s->lutError*255.f)+String("/255, ")+
+    String::FloatToString(s->lutShare*100.f)+String("% of probes above 1/255");
+   FeedbackDeferred(FeedbackLevel::Info,"color.lut"_s,s->lut?String("IPR view baked to 65^3 LUT, ")+measured:
+    s->lutError<0?String("IPR view LUT bake failed; exact OCIO conversion is used"):
+    String("IPR view LUT rejected (")+measured+String("); exact OCIO conversion is used"));
+  }
+ }
  s->displayLabel=display;s->viewLabel=view;UpdateAdjustments(*s,o);
  return s;
 }
-// Scene-linear file output: common corrections, no view/display transform. OCIO
-// documents target the OCIO rendering space (e.g. ACEScg) through the public
-// GetOcioProfiles render profile; other documents stay linear Rec.709. The Cycles
-// source space is still assumed linear Rec.709 (open M2 question).
-inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* doc,const Options& o) {
+// Scene-linear output: common corrections, no view/display transform. Cycles renders in
+// linear Rec.709. rec709 = keep those numbers. Otherwise the OCIO rendering space of the
+// config in o.config (empty = the document's): spaceName empty = that config's render
+// space (e.g. ACEScg), else the named colour space of that config.
+inline maxon::Result<maxon::StrongRef<Snapshot>> MakeSceneLinear(BaseDocument* doc,const Options& o,Bool rec709=false,const String& spaceName=String()) {
  iferr_scope;
  Options linear=o;linear.tone=false;linear.display=false;
  maxon::StrongRef<Snapshot> s=Make(doc,linear) iferr_return;
+ s->viewLabel="Scene Linear (no view)"_s;
+ if(rec709){s->displayLabel="Linear Rec.709"_s;return s;}
  Options probe=o;probe.display=true;probe.displayName=String();probe.viewName=String();
  AutoAlloc<BaseDocument> scratch;
  Configure(doc,probe,scratch) iferr_return;
  if(scratch->GetDataInstanceRef().GetInt32(DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO) {
+  if(spaceName.IsPopulated()) {
+   const Int32 index=scratch->GetColorSpaceIdFromName(DOCUMENT_OCIO_RENDER_COLORSPACE,maxon::CString(spaceName));
+   if(index==NOTOK || !scratch->SetParameter(DescID::Create(DescLevel(DOCUMENT_OCIO_RENDER_COLORSPACE)),GeData(index),DESCFLAGS_SET::NONE))
+    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unavailable OCIO colour space: ")+spaceName);
+   scratch->UpdateOcioColorSpaces();
+  }
   maxon::ColorProfile render,display,view,thumbnail;
   scratch->GetOcioProfiles(render,display,view,thumbnail);
   if(!render)return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"OCIO did not provide the rendering-space profile for scene-linear output."_s);

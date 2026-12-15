@@ -12,4 +12,4 @@ to `cyclex_worker.exe` (see `../worker`) over IPC/shared memory. The package pla
 in the `worker\` subfolder next to `Cyclex.xdl64`.
 
 Technical plugin/module/node/port IDs and IPC names (`org.cinecycles.*`) keep their values so
-saved scenes stay compatible. Public names are Cyclex and Cycles (Blender names).
+saved scenes stay compatible. Public names are Cyclex and Principled BSDF.

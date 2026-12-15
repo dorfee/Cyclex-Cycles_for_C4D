@@ -153,6 +153,10 @@ struct LightEmission
  cinema::Int32 units=0;
  cinema::Bool normalize=true;
  cinema::Bool unverifiedUnits=false;
+ // Distance falloff, delta::lighting::Falloff values (0 Physical, 1 Constant, 2 Linear);
+ // falloffRadius in scene units (cm), used by Linear.
+ cinema::UInt32 falloff=0;
+ cinema::Float falloffRadius=0;
 };
 // Redshift photometric constant: RS converts lumens to its radiometric scale with 683 lm/W
 // (an Image-unit point light is 683 cd). Watt-based RS units first pass through the light's
@@ -167,10 +171,34 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
  if(!o->IsInstanceOf(Orslight))
  {
   e.color=lux::Vector(*o,LIGHT_COLOR);e.intensity=lux::Real(*o,LIGHT_BRIGHTNESS,1);
-  // Redshift renders a Cinema Distant light pi times a Cycles Sun of the same value (measured
-  // 2026-12-03). Omni/Spot/Area depend on the Cinema falloff mode in RS (no falloff = no 1/r^2)
-  // and have no single Cycles factor; they keep the Relative scale (KNOWN_ISSUES L7).
-  if(LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_DISTANT)e.cyclesScale=3.141592653589793;
+  // Brightness as Redshift renders Cinema lights, measured 2026-12-03 (radial profiles on a
+  // gray card, b = Brightness, d = distance, R = Falloff Radius):
+  //  Distant: a Cycles Sun of pi*b.
+  //  Omni/Spot: irradiance (10/pi)*b*cos for Falloff None; *(1-d/R) for Linear; Inverse
+  //   Square, Inverse Square Clamped and Step all give the physical 1/d^2 with
+  //   (10/pi)*b*(R[cm]/d[m])^2, i.e. a normalized Cycles point of 40*b*R[cm]^2 W.
+  //   A Cycles point of S W with Constant falloff gives S/(4*pi)*cos, so S=40*b.
+  //  Area: Inverse Square family = radiance b (Cycles un-normalized strength pi*b, R has no
+  //   effect); None/Linear integrate cos*cos without 1/r^2 at radiance b/1000.
+  constexpr Float pi=3.141592653589793;
+  const Int32 type=LightInteger(*o,LIGHT_TYPE);
+  const Int32 mode=LightInteger(*o,LIGHT_DETAILS_FALLOFF,LIGHT_DETAILS_FALLOFF_NONE);
+  const Float radius=Max(0.0,lux::Real(*o,LIGHT_DETAILS_OUTERDISTANCE,500));
+  const Bool none=mode==LIGHT_DETAILS_FALLOFF_NONE,linear=mode==LIGHT_DETAILS_FALLOFF_LINEAR;
+  if(type==LIGHT_TYPE_DISTANT)e.cyclesScale=pi;
+  else if(type==LIGHT_TYPE_OMNI || type==LIGHT_TYPE_SPOT || type==LIGHT_TYPE_SPOTRECT || type==LIGHT_TYPE_AREA)
+  {
+   const Bool area=type==LIGHT_TYPE_AREA;
+   e.units=1;
+   if(area)e.normalize=false;
+   if(none || linear)
+   {
+    // Linear needs a positive radius; a zero radius (not measured in RS) falls back to None.
+    e.falloff=linear && radius>0?2:1;e.falloffRadius=radius;
+    e.cyclesScale=area?pi/1000:40;
+   }
+   else e.cyclesScale=area?pi:40*radius*radius;
+  }
   return e;
  }
  const Int32 type=LightInteger(*o,REDSHIFT_LIGHT_TYPE);
@@ -183,14 +211,46 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
  // RS keeps Area-only parameters (Normalize) on every light type: never read them for
  // other shapes. A Cycles Sun or Point/Spot is always normalized here.
  e.normalize=true;
+ if(sun)
+ {
+  // RS Physical Sun without an RS Sky, measured 2026-12-05 (gray card, sun elevations 30/60/90):
+  // normal irradiance per Multiplier = K * exp(-tau*(m-1)) per RGB channel, m = 1/sin(elevation).
+  // Valid for the RS defaults (Turbidity 2, Ozone 0.35, physical intensity); others are flagged.
+  constexpr Float K[3]={173.0,159.5,147.0},tau[3]={0.14,0.17,0.24};
+  const Vector dir=o->GetMg().sqmat.v3.GetNormalized();
+  const Float elevation=-dir.y;  // sin(elevation): the light shines along its +Z
+  if(elevation<=0){e.cyclesScale=0;return e;}
+  const Float m=1.0/Max(elevation,0.03);
+  Vector c;for(Int32 i=0;i<3;++i)c[i]=K[i]*Exp(-tau[i]*(m-1));
+  const Float y=0.2126*c.x+0.7152*c.y+0.0722*c.z;
+  e.color=Vector(e.color.x*c.x,e.color.y*c.y,e.color.z*c.z)/y;e.cyclesScale=y;
+  // 15001 Non-Physical Intensity, 15003 Turbidity (HAZE), 15004 Ozone, 15006 Red-Blue Shift,
+  // 15007 Saturation, 15008 Model (0 = PRG clear sky, measured); numeric for older SDK headers.
+  if(LightInteger(*o,15001)!=0 || LightInteger(*o,15008)!=0 || Abs(lux::Real(*o,15003,2)-2)>1e-3 ||
+     Abs(lux::Real(*o,15004,0.35)-0.35)>1e-3 || Abs(lux::Real(*o,15006,0))>1e-3 || Abs(lux::Real(*o,15007,1)-1)>1e-3)
+   e.unverifiedUnits=true;
+  return e;
+ }
+ if(type==REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE)
+ {
+  // RS Infinite, measured 2026-12-05: Image units = Cycles Sun strength 1:1; Lumens act as
+  // lux with sun irradiance = lux/(683*4*pi); Watts pass through Lumens per Watt first.
+  constexpr Float fourPi=4*3.141592653589793;
+  const Int32 units=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE);
+  const Float efficacy=Max(0.001,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_LUMENSPERWATT,17));
+  if(units==REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM)e.cyclesScale=1.0/(kRsLumensPerWatt*fourPi);
+  else if(units==REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W)e.cyclesScale=efficacy/(kRsLumensPerWatt*fourPi);
+  else if(units!=REDSHIFT_LIGHT_UNITSTYPE_IMAGE)e.unverifiedUnits=true;
+  return e;
+ }
  if(!dome&&!sun&&!ies&&!portal&&type!=REDSHIFT_LIGHT_TYPE_PHYSICAL_INFINITE)
  {
   // Converted into Cycles Power (W, units=1) or, for surface units, Cycles un-normalized
   // strength. Image units, Watts and the 683 lm/W constant were measured against RS
-  // (2026-12-03, center and per-pixel ratios within 1-2%); the other photometric units
-  // follow the same constants and are not measured yet.
+  // (2026-12-03, center and per-pixel ratios within 1-2%); Lumens (Point/Area/Spot), cd
+  // (Point/Spot), nits, W/sr/m2 and lm/m2 (Area) were measured 2026-12-05 within 0.2%.
   constexpr Float pi=3.141592653589793;
-  const Bool area=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA;
+  const Bool area=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA,spot=type==REDSHIFT_LIGHT_TYPE_PHYSICAL_SPOT;
   const Int32 units=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_UNITSTYPE);
   const Float efficacy=Max(0.001,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_LUMENSPERWATT,17));
   const Float lm=1.0/kRsLumensPerWatt,w=efficacy/kRsLumensPerWatt;
@@ -203,15 +263,24 @@ inline LightEmission SourceLightEmission(cinema::BaseObject *o)
     e.cyclesScale=area?pi:4*pi;
     if(area)e.normalize=LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_AREA_NORMALIZE,1)!=0;
     break;
-   case REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM:e.cyclesScale=lm;e.unverifiedUnits=true;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM:e.cyclesScale=lm;break;
    case REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W:e.cyclesScale=w;break;
-   case 5: // Luminous Intensity (cd); newer RS than the 2026.3 SDK header
-   e.cyclesScale=(area?pi:4*pi)*lm;e.unverifiedUnits=true;break;
-   case REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED:e.cyclesScale=pi*lm;e.normalize=false;e.unverifiedUnits=true;break;
-   case REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED:e.cyclesScale=pi*w;e.normalize=false;e.unverifiedUnits=true;break;
+   case 5: // Luminous Intensity (cd); newer RS than the 2026.3 SDK header. Area measured 2026-12-06:
+   // 0.998-1.000 at 3000/10000 cd; RS ignores its Normalize in this unit.
+   e.cyclesScale=(area?pi:4*pi)*lm;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_LUMINANCE_CD_PER_MSQUARED:e.cyclesScale=pi*lm;e.normalize=false;break;
+   case REDSHIFT_LIGHT_UNITSTYPE_RADIANCE_W_PER_SR_PER_MSQUARED:e.cyclesScale=pi*w;e.normalize=false;break;
    case 6: // Luminous Exitance (lm/m2); newer RS than the 2026.3 SDK header
-   e.cyclesScale=lm;e.normalize=false;e.unverifiedUnits=true;break;
+   e.cyclesScale=lm;e.normalize=false;break;
    default:e.unverifiedUnits=true;break;
+  }
+  // RS Spot puts its whole power (lm, W) into the cone, ignoring the falloff band: the
+  // intensity is P/Omega with Omega = 2*pi*(1-cos(cone/2)); a Cycles spot is a masked point
+  // of intensity P/(4*pi). Measured 2026-12-05 (cone 40 deg: 33.2x, 90 deg: 6.83x).
+  if(spot && (units==REDSHIFT_LIGHT_UNITSTYPE_LUMINOUS_POWER_LM || units==REDSHIFT_LIGHT_UNITSTYPE_RADIANT_POWER_W))
+  {
+   const Float cone=Max(1e-4,Min(2*pi,lux::Real(*o,REDSHIFT_LIGHT_PHYSICAL_SPOT_CONE_ANGLE,0.6981317007977318)));
+   e.cyclesScale*=2.0/Max(1e-8,1-Cos(cone*0.5));
   }
   // Surface units on a Point/Spot have no surface: keep the value, flag it.
   if(!area && !e.normalize){e.normalize=true;e.unverifiedUnits=true;}
@@ -236,7 +305,9 @@ inline cinema::Bool NativeLightValue(cinema::BaseObject *o,cinema::Int32 p,cinem
    {
     const Bool sphere=rsLight?LightInteger(*o,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICAL_AREA && LightInteger(*o,REDSHIFT_LIGHT_PHYSICAL_AREA_GEOMETRY)==REDSHIFT_LIGHT_AREA_GEOMETRY_SPHERE:
         LightInteger(*o,LIGHT_TYPE)==LIGHT_TYPE_AREA && LightInteger(*o,LIGHT_AREADETAILS_SHAPE)==LIGHT_AREADETAILS_SHAPE_SPHERE;
-    v=GeData(sphere?lux::Real(*o,rsLight?REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEX:LIGHT_AREADETAILS_SIZEX,20)*0.5:10.0);break;
+    // Constant/Linear falloff multiplies by the squared distance to the sampled point on the sphere,
+    // not to its centre: a 10 cm Omni/Spot came out 3-6 % darker than RS at 2 m. RS renders them as points.
+    v=GeData(sphere?lux::Real(*o,rsLight?REDSHIFT_LIGHT_PHYSICAL_AREA_SIZEX:LIGHT_AREADETAILS_SIZEX,20)*0.5:emission.falloff!=0?0.0:10.0);break;
    }
    case CC_LIGHT_SPREAD:
    {
@@ -274,8 +345,13 @@ inline cinema::Bool NativeLightValue(cinema::BaseObject *o,cinema::Int32 p,cinem
    case CC_LIGHT_MAX_BOUNCES:v=GeData(Int32(1024));break;
    case CC_LIGHT_NORMALIZE:v=GeData(Bool(emission.normalize));break;
    case CC_LIGHT_PORTAL:v=GeData(Bool(rsLight && LightInteger(*o,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PORTAL));break;
+   // The source portal adds light (measured 2026-12-06): emulate that unless Override chooses otherwise.
+   case CC_LIGHT_PORTAL_MODE:v=GeData(Int32(CC_LIGHT_PORTAL_ADDS_LIGHT));break;
    case CC_LIGHT_TEXTURE:v=GeData(Filename(rsLight?LightFileParameter(o,kind==5?REDSHIFT_LIGHT_DOME_TEX0:REDSHIFT_LIGHT_PHYSICAL_TEXTURE):String()));break;
-   case CC_LIGHT_IES_FILE:v=GeData(Filename(LightFileParameter(o,rsLight?REDSHIFT_LIGHT_IES_PROFILE:LIGHT_PHOTOMETRIC_FILE)));break;
+   // The source renderer uses the IES profile only on its IES light type; a profile left on a light
+   // switched to another type is ignored there, so it must not reject that light here.
+   case CC_LIGHT_IES_FILE:v=GeData(Filename(rsLight && LightInteger(*o,REDSHIFT_LIGHT_TYPE)!=REDSHIFT_LIGHT_TYPE_IES?String():
+       LightFileParameter(o,rsLight?REDSHIFT_LIGHT_IES_PROFILE:LIGHT_PHOTOMETRIC_FILE)));break;
    case CC_LIGHT_COLORSPACE:v=GeData(Int32(0));break;
    case CC_LIGHT_ENV_PROJECTION:v=GeData(Int32(rsLight && LightInteger(*o,REDSHIFT_LIGHT_DOME_ENVTYPE)==REDSHIFT_LIGHT_DOME_ENVTYPE_MIRROR_BALL?1:0));break;
    case CC_LIGHT_FLIP:v=GeData(Bool(rsLight && LightInteger(*o,REDSHIFT_LIGHT_DOME_FLIP_HORIZONTAL)));break;

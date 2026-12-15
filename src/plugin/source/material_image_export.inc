@@ -5,19 +5,32 @@ namespace
 {
 const char *const kPrincipledInputs[] = { "base_color", "emission_color", "roughness", "metallic",
  "ior", "specular", "transmission", "alpha", "emission_strength", "normal", "coat", "coat_color", "coat_roughness", "coat_ior", "sheen", "sheen_color", "sheen_roughness" };
+// The producing output port of an input, or invalid when unlinked. Wire Rerouters
+// (net.maxon.node.reroute: in -> out) are transparent: the wire is followed through
+// any chain of them, and a rerouter with nothing on "in" counts as unlinked.
 maxon::Result<maxon::GraphNode> ImageSource(const maxon::GraphNode& input, Bool *rejected)
 {
  iferr_scope;
- maxon::GraphNode result;
- if (!input.IsValid()) return result;
- input.GetConnections(maxon::PORT_DIR::INPUT,
-  [&](const maxon::GraphConnection& wire) -> maxon::Result<Bool>
-  {
-   if (wire.second[maxon::Wires::INHIBIT] != maxon::WIRE_MODE::NONE) return true;
-   if (result.IsValid()) return RejectMaterialInput(rejected, "Multiple active input wires."_s);
-   result = wire.first; return true;
-  }) iferr_return;
- return result;
+ maxon::GraphNode port = input, result;
+ for (Int hop = 0; hop < 256 && port.IsValid(); ++hop)
+ {
+  result = maxon::GraphNode();
+  port.GetConnections(maxon::PORT_DIR::INPUT,
+   [&](const maxon::GraphConnection& wire) -> maxon::Result<Bool>
+   {
+    if (wire.second[maxon::Wires::INHIBIT] != maxon::WIRE_MODE::NONE) return true;
+    if (result.IsValid()) return RejectMaterialInput(rejected, "Multiple active input wires."_s);
+    result = wire.first; return true;
+   }) iferr_return;
+  if (!result.IsValid() || result.GetKind() != maxon::NODE_KIND::OUTPORT) return result;
+  const auto owner = result.GetAncestor(maxon::NODE_KIND::NODE) iferr_return;
+  if (!owner.IsValid()) return result;
+  const auto asset = owner.GetValue(maxon::nodes::AssetId).GetValueOrDefault() iferr_return;
+  if (asset.Get<0>() != maxon::Id("net.maxon.node.reroute")) return result;
+  port = owner.GetInputs().FindChild(maxon::Id("in")) iferr_return;
+ }
+ if (port.IsValid()) return RejectMaterialInput(rejected, "Wire Rerouter chain is too long or cyclic."_s);
+ return maxon::GraphNode();
 }
 maxon::Result<UInt32> ImageOption(const maxon::GraphNode& node, const char *port,
  const char *const *choices, UInt32 count, Bool *rejected)
@@ -148,6 +161,12 @@ struct GraphCapture
  MaterialGraphData& result;
  BaseDocument *document = nullptr;
  Bool viewport = false; // Snapshot URLs; no IPR resource jobs or OIIO row conversion.
+ // Node Editor / Attribute Manager 2D square (viewport is also set). Spatial nodes may draw
+ // a UV-space illustration here that the 3D viewport texture exchange cannot carry.
+ Bool nodePreview = false;
+ // Set by VisitTriplanar for TriplanarCore's viewport stand-in: the input shown on the
+ // 3D viewport UV, and whether the node preview draws X | Y | Z side by side.
+ UInt32 triplanarPreviewAxis = 0; Bool triplanarPreviewBands = false;
  Filename documentDirectory; // Viewport off the main thread: cached active document folder for relative images.
  Int documentFrame = 0; Float documentFps = 30; // Without a document: cached active document frame for image sequences.
  maxon::BaseArray<MaterialImagePath> *paths = nullptr;
@@ -166,6 +185,16 @@ struct GraphCapture
   UInt32 positionMap=0,normalMap=0,uv[3]{};Spec factors[2];
  };
  maxon::BaseArray<TriplanarFrame> triplanarFrames;
+ struct OverrideFlip { UInt32 source=0,flip=0; };
+ maxon::BaseArray<OverrideFlip> overrideFlips;
+ // Anti-Tiling nodes with identical settings on the same base coordinates share one
+ // cell graph; each node then adds only its image samples and one mix.
+ struct AntiTileFrame
+ {
+  UInt32 base=0;Float cells=1,blend=0,rotation=0,offset=0,scale=0;maxon::Int seed=0;
+  UInt32 uv[2]{};Spec factor;
+ };
+ maxon::BaseArray<AntiTileFrame> antiTileFrames;
  explicit GraphCapture(MaterialGraphData& value) : result(value) {}
  static UInt32 NodeType(const maxon::Id& asset)
  {
@@ -197,7 +226,11 @@ struct GraphCapture
   if(asset==maxon::Id("org.cinecycles.node.color_ramp"))return delta::material::ColorRamp;
   // Ramp (Gradient + Color Ramp in one node, like Redshift Ramp) is captured by VisitRamp
   // as a small Cycles chain; for preview/texture classification it behaves as a ramp.
-  if(asset==maxon::Id("org.cinecycles.node.ramp") || asset==maxon::Id("org.cinecycles.node.triplanar"))return delta::material::ColorRamp;
+  if(asset==maxon::Id("org.cinecycles.node.ramp") || asset==maxon::Id("org.cinecycles.node.triplanar") ||
+     asset==maxon::Id("org.cinecycles.node.antitile"))return delta::material::ColorRamp;
+  // Pattern Grid / Polar Coordinates are macros too (VisitPattern/VisitPolar): texture / vector previews.
+  if(asset==maxon::Id("org.cinecycles.node.pattern"))return delta::material::ColorRamp;
+  if(asset==maxon::Id("org.cinecycles.node.polar"))return delta::material::VectorMath;
   if(asset==maxon::Id("org.cinecycles.node.gradient"))return delta::material::GradientTexture;
   if(asset==maxon::Id("org.cinecycles.node.math"))return delta::material::ScalarMath;
   if(asset==maxon::Id("org.cinecycles.node.vector_math"))return delta::material::VectorMath;
@@ -354,9 +387,12 @@ struct GraphCapture
   if(coordinateOverride)
   {
    if(procedural || viewport)return coordinateOverride;
+   // One image V flip per override UV (Triplanar axis), shared by every image on it.
+   for(const auto& old:overrideFlips)if(old.source==coordinateOverride)return old.flip;
    const UInt32 flip=AddNode(delta::material::Mapping) iferr_return;
    VectorValue(flip,1,Vector(0,1,0)) iferr_return;VectorValue(flip,2,Vector(0)) iferr_return;VectorValue(flip,3,Vector(1,-1,1)) iferr_return;
-   LinkTo(coordinateOverride,0,flip,4) iferr_return;return flip;
+   LinkTo(coordinateOverride,0,flip,4) iferr_return;
+   overrideFlips.Append(OverrideFlip{coordinateOverride,flip}) iferr_return;return flip;
   }
   for (const auto& old : contexts) if (old.node == context) return procedural ? old.procedural : old.mapped;
   const String name = ContextName(context) iferr_return;
@@ -552,6 +588,8 @@ struct GraphCapture
  }
  #include "material_nodes_ext_capture.inc"
  #include "material_triplanar_capture.inc"
+ #include "material_antitile_capture.inc"
+ #include "material_pattern_capture.inc"
  // Returned type carries the output index, not NodeType.
  maxon::Result<Spec> Visit(const maxon::GraphNode& output, const maxon::GraphNode& inherited, UInt32 role)
  {
@@ -566,6 +604,9 @@ struct GraphCapture
   if (result.pendingImages) return Spec{};
   const auto asset = Asset(node) iferr_return;
   if (asset == maxon::Id("org.cinecycles.node.triplanar")) return VisitTriplanar(node,outputId,inherited,role);
+  if (asset == maxon::Id("org.cinecycles.node.antitile")) return VisitAntiTile(node,outputId,inherited,role);
+  if (asset == maxon::Id("org.cinecycles.node.pattern")) return VisitPattern(node,outputId,inherited,role);
+  if (asset == maxon::Id("org.cinecycles.node.polar")) return VisitPolar(node,outputId,inherited,role);
   if (asset == maxon::Id("org.cinecycles.node.ramp")) return VisitRamp(node, outputId, inherited, role);
   UInt32 type = NodeType(asset);
   if (!type) return RejectMaterialInput(&result.inputRejected, "Unsupported varying graph node."_s);

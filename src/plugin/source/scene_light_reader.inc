@@ -33,10 +33,9 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  {
   light.warning="Texture color space uses Cycles/OIIO Auto unless Maps Override is enabled. "_s;
   if(SourceLightEmission(object).unverifiedUnits)
-      light.warning+="This RS intensity unit is converted with the RS 683 lm/W constant but is not yet measured against Redshift; Image units and Watts are. "_s;
+      light.warning+="This RS unit/setting combination is not measured against Redshift (Sun: only default Turbidity/Ozone/Model are). "_s;
   const Int32 rsType=LightInteger(*object,REDSHIFT_LIGHT_TYPE);
   if(rsType==REDSHIFT_LIGHT_TYPE_IES)light.warning+="RS IES intensity is not calibrated against Redshift. "_s;
-  if(rsType==REDSHIFT_LIGHT_TYPE_PHYSICALSUN)light.warning+="RS Physical Sun intensity is not calibrated against Redshift (RS adds its own sky). "_s;
   if(LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PHYSICALSUN)
       light.warning+="Physical Sun maps to Cycles Sun; atmosphere/Physical Sky is not translated. "_s;
   Vector tint;Bool keepColor=true;
@@ -79,7 +78,11 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
      (boolean(CC_LIGHT_NORMALIZE,true)?delta::lighting::Normalize:0)|(boolean(CC_LIGHT_PORTAL,false)?delta::lighting::Portal:0)|
      (boolean(CC_LIGHT_FLIP,false)?delta::lighting::Flip:0);
  if(units==2)light.flags&=~delta::lighting::Normalize;
- if(light.flags&delta::lighting::Portal)light.warning+="Portal guides World illumination; it does not emit light. "_s;
+ if((light.flags&delta::lighting::Portal) && integer(CC_LIGHT_PORTAL_MODE,CC_LIGHT_PORTAL_ADDS_LIGHT)==CC_LIGHT_PORTAL_ADDS_LIGHT)
+  light.flags|=delta::lighting::PortalEmits;
+ if(light.flags&delta::lighting::Portal)light.warning+=(light.flags&delta::lighting::PortalEmits)?
+  "Portal guides World sampling and adds the World it looks at, times Multiplier, like the source portal. "_s:
+  "Portal guides World sampling only; it adds no light (Cycles portal). "_s;
  if((light.flags&delta::lighting::Portal) && type!=1 && type!=2)return Fail("Area Portal requires Rectangle or Disc."_s);
  light.bounces=UInt32(integer(CC_LIGHT_MAX_BOUNCES,1024));light.projection=UInt32(integer(CC_LIGHT_ENV_PROJECTION,0));
  light.colorspace=UInt32(integer(CC_LIGHT_COLORSPACE,0));light.iesStrength=real(CC_LIGHT_IES_STRENGTH,1);
@@ -183,8 +186,14 @@ Bool ReadLight(BaseObject *object,const Matrix& mg,PointLight& light)
  if(!LightColor(rgb.x,rgb.y,rgb.z))return Fail("Non-finite light color."_s);
  const Float unitScale=type==5 || type==4?1:units==0?100:units==2?3.141592653589793:1;
  light.strength=rgb*(intensity*unitScale*multiplier*Pow(2.0,exposure));
- if(!LightColor(light.strength.x,light.strength.y,light.strength.z) || light.strength.x>1e9 || light.strength.y>1e9 || light.strength.z>1e9)
+ // Cinema Inverse Square lights as RS renders them reach 40*b*R[cm]^2 W (1e9 at R=50 m).
+ if(!LightColor(light.strength.x,light.strength.y,light.strength.z) || light.strength.x>1e15 || light.strength.y>1e15 || light.strength.z>1e15)
      return Fail("Light strength exceeds finite transport range."_s);
+ if(!ownEmission && !legacy)
+ {
+  const auto emission=SourceLightEmission(object);
+  if(type!=4 && type!=5){light.falloff=emission.falloff;light.falloffRadius=emission.falloffRadius*kScale;}
+ }
  if(!(light.radius>=0 && light.radius<=1e6 && light.spread>=0 && light.spread<=3.141592653589793) ||
     ((type==1 || type==2) && !(light.sizeU>0 && light.sizeU<=1e6 && light.sizeV>0 && light.sizeV<=1e6)))return Fail("Invalid light size/spread."_s);
  return true;

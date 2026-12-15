@@ -24,6 +24,10 @@ cinema::Bool
 RegisterTags();
 cinema::Bool
 BuildMenus();
+cinema::Bool
+RegisterToolbar();
+void
+OpenToolbarOnFirstRun();
 }
 
 cinema::Bool
@@ -31,7 +35,8 @@ cinema::PluginStart()
 {
 	if (!RegisterCinecyclesRenderer() || !cinecycles::RegisterPreview() ||
 		!cinecycles::RegisterEditorProbe() || !cinecycles::RegisterTags() ||
-		!cinecycles::RegisterMaterialCommands() || !cinecycles::RegisterRenderCommands())
+		!cinecycles::RegisterMaterialCommands() || !cinecycles::RegisterRenderCommands() ||
+		!cinecycles::RegisterToolbar())
 		return false;
 	// Auxiliary diagnostics must not remove the renderer and all node assets
 	// when registration of its optional command/pump fails.
@@ -56,6 +61,11 @@ cinema::PluginEnd()
 cinema::Bool
 cinema::PluginMessage(cinema::Int32 id, void *)
 {
+	if (id == C4DPL_PROGRAM_STARTED)
+	{
+		cinecycles::OpenToolbarOnFirstRun();
+		return true;
+	}
 	// SDK requires threads/dialogs to stop before other plugins and thread services end.
 	if (id == C4DPL_ENDACTIVITY || id == C4DPL_SHUTDOWNTHREADS)
 	{

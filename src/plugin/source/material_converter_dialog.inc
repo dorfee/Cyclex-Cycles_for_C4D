@@ -38,7 +38,7 @@ class Dialog final : public GeDialog
    SetString(Summary,native);
    return;
   }
-  String text=String("Target: ")+String(family?"Cycles (Blender names)":"Cyclex")+String("\nMaterials: ")+String(scope?"All in this document":"Selected in Material Manager")+
+  String text=String("Target: ")+String(family?"Principled BSDF":"Cyclex")+String("\nMaterials: ")+String(scope?"All in this document":"Selected in Material Manager")+
    String("\nResult: ")+ResultName(Action(mode),family==0)+String("\nImage texture profile: ")+String(policy==Int32(TextureColorPolicy::Auto)?"Auto; data maps Non-Color":"From source node; missing -> Auto; data maps Non-Color")+
    String("\nLights: ")+String(lights?"add missing tags, Override OFF":"unchanged")+String("; Cameras: ")+String(cameras?"add missing tags, Override OFF":"unchanged")+
    String("\nRenderer: ")+String(renderer?"switch to Cyclex on Convert":"unchanged")+String("\n");
@@ -113,7 +113,7 @@ public:
   GroupBegin(1301,BFH_SCALEFIT|BFV_TOP,1,0,""_s,0);GroupSpace(0,4);
   const auto row=[&](Int32 id,const String& title)
   {GroupBegin(id,BFH_SCALEFIT|BFV_TOP,2,1,""_s,0);GroupSpace(7,0);AddStaticText(0,BFH_LEFT|BFV_TOP,128,0,title,BORDER_NONE);};
-  row(1302,"Target"_s);AddRadioGroup(Family,BFH_LEFT,3);AddChild(Family,0,"Cyclex"_s);AddChild(Family,1,"Cycles (Blender names)"_s);AddChild(Family,2,"Standard Render"_s);GroupEnd();
+  row(1302,"Target"_s);AddRadioGroup(Family,BFH_LEFT,3);AddChild(Family,0,"Cyclex"_s);AddChild(Family,1,"Principled BSDF"_s);AddChild(Family,2,"Standard Render"_s);GroupEnd();
   row(1303,"Materials"_s);AddRadioGroup(Scope,BFH_LEFT,2);AddChild(Scope,1,"All in document"_s);AddChild(Scope,0,"Selected"_s);GroupEnd();
   // One label set serves every target: rebuilding the children doubled the list on relayout.
   row(1304,"Result"_s);AddRadioGroup(Mode,BFH_LEFT,1);AddChild(Mode,0,"In place (Standard: replace materials)"_s);AddChild(Mode,1,"Copies · no reassign"_s);AddChild(Mode,2,"Copies + reassign Material Tags"_s);GroupEnd();

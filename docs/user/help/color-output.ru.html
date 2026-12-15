@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Справка Cyclex — цвет на выходе и Save Here</title>
+<style>
+ body{font:15px/1.55 system-ui,sans-serif;max-width:860px;margin:2em auto;padding:0 1em;color:#222}
+ h1{font-size:1.6em}h2{margin-top:1.8em;border-bottom:1px solid #ddd;padding-bottom:.2em}
+ table{border-collapse:collapse;width:100%;margin:.8em 0}th,td{border:1px solid #ccc;padding:.35em .6em;vertical-align:top;text-align:left}
+ th{background:#f3f3f3}code{background:#f3f3f3;padding:0 .25em;border-radius:3px}
+ .flow{font-family:monospace;background:#f7f7f7;padding:.8em;border-radius:4px;white-space:pre-wrap}
+ .note{background:#fff8e1;border-left:4px solid #f0b400;padding:.5em .8em}
+ .lang{float:right}
+</style>
+</head>
+<body>
+<p class="lang"><a href="color-output.en.html">English</a> | <b>Русский</b></p>
+<h1>Цвет на выходе и Save Here</h1>
+<p>Черновик для текущей сборки разработки. Здесь описано, как Cyclex превращает посчитанные числа в картинку в IPR
+и в файлы на диске и как управлять каждым шагом. Названия параметров даны так, как они написаны в интерфейсе (по-английски).</p>
+<p class="note">Состояние: подготовлено в исходниках, собрано пользователем. Побитовое совпадение IPR и Save Here тестами ещё не подтверждено.</p>
+
+<h2>1. Что происходит с пикселем</h2>
+<div class="flow">Рендер Cycles (линейный свет сцены, основные цвета Rec.709)
+  → Коррекции (Exposure, Gamma, Saturation)             по желанию
+  → View transform (тонмаппинг: ACES, AgX, Filmic…)     неограниченный свет → картинка
+  → Display (основные цвета и кривая sRGB)              как это покажет монитор
+  → Кодирование в файле (кривая дисплея / линейный свет / линейный свет сцены)
+  → Метка в файле (хроматичности EXR, профиль PNG)      говорит другим программам, что значат числа</div>
+<ul>
+ <li><b>Линейный свет сцены (scene linear)</b>: физические значения света. Они бывают намного больше 1, именно с ними работает композитинг.</li>
+ <li><b>View transform</b>: сжимает света и задаёт контраст. Разные view дают из одного рендера разные картинки.</li>
+ <li><b>Картинка дисплея</b>: то, что видно на экране (0..1, кривая sRGB). Обычно именно она нужна в PNG для веба или клиента.</li>
+</ul>
+
+<h2>2. Цвет IPR (Render Settings → Cyclex → Color)</h2>
+<p>Эти параметры задают то, что показывает IPR. Пресет «As IPR» в Save Here повторяет их в точности.</p>
+<table>
+ <tr><th>Параметр</th><th>Значение</th></tr>
+ <tr><td>Corrections, Exposure EV, Gamma, Saturation</td><td>Простая цветокоррекция до view transform. Выключается галкой Corrections.</td></tr>
+ <tr><td>OCIO Config</td><td>Какой цветовой конфиг даёт список view и display: конфиг документа, ACES-конфиг Cinema, встроенный конфиг с AgX и Filmic или свой файл.</td></tr>
+ <tr><td>Display</td><td>Выпадающий список дисплеев конфига. <code>Default (имя)</code> следует за документом.</td></tr>
+ <tr><td>View</td><td>Выпадающий список view transform для этого дисплея (например ACES 1.0 SDR-video, AgX, Filmic, Raw). <code>Default (имя)</code> следует за документом. При смене дисплея view, которого у нового дисплея нет, сбрасывается.</td></tr>
+ <tr><td>View Precision</td><td><b>Fast</b> (по умолчанию): таблица 65³, в крайних цветах отклонение до ~8/255. <b>Exact</b>: цветовая библиотека считает каждый пиксель, это медленнее.</td></tr>
+</table>
+<p>Если view или display нет в текущем конфиге, он показан как <code>имя (missing in this config)</code>, а сохранённое имя не теряется.</p>
+
+<h2>3. Save Here</h2>
+<h3>Файл</h3>
+<ul>
+ <li><b>File</b> можно задать относительно папки проекта: <code>ren/save3/$prj</code> создаст рядом с проектом папки <code>ren</code> и <code>save3</code>. Файл называется именем проекта, за ним идёт номер кадра.</li>
+ <li>Cinema Save и Save Here могут писать в одну папку. Рендер останавливается с ошибкой, только если одно имя файла начинается с другого (например <code>shot</code> и <code>shot_v2</code>): тогда файлы могут перезаписать друг друга. Путь Multi-Pass тоже проверяется.</li>
+ <li><b>Format</b>: PNG или OpenEXR. <b>Depth</b>: 8, 16 или 32 бита.</li>
+</ul>
+
+<h3>Группа Color</h3>
+<table>
+ <tr><th>Поле</th><th>Варианты</th><th>Значение</th></tr>
+ <tr><td>Preset</td><td>см. таблицу ниже</td><td>Заполняет поля ниже. Если поменять поле на значение, отличное от пресета, Preset становится Custom.</td></tr>
+ <tr><td>OCIO Config</td><td>From IPR, Document, ACES Cinema, встроенный AgX/Filmic, Custom File</td><td>Конфиг только для файла; From IPR берёт конфиг IPR.</td></tr>
+ <tr><td>Corrections</td><td>From IPR / Off (raw render)</td><td>Применять ли Exposure, Gamma и Saturation.</td></tr>
+ <tr><td>Display</td><td>From IPR / Off (scene linear) / дисплей по имени</td><td>Off пишет линейный свет сцены и пропускает view transform.</td></tr>
+ <tr><td>View Transform</td><td>From IPR / Off (no tone mapping) / view по имени</td><td>Тонмаппинг для файла.</td></tr>
+ <tr><td>Encoding</td><td>Display curve (as on screen) / Linear light (EXR)</td><td>Для картинки дисплея: оставить экранную кривую или снять её, чтобы EXR хранил ту же картинку в линейном свете.</td></tr>
+ <tr><td>Linear Space</td><td>Document render space / Rec.709 (Cycles native) / пространство по имени</td><td>Для линейного вывода сцены: в каких основных цветах записаны числа (например ACEScg или ACES2065-1).</td></tr>
+ <tr><td>Precision</td><td>Same as IPR / Exact</td><td>Same as IPR берёт таблицу Fast, если она стоит в IPR, и тогда файл совпадает с экраном до бита.</td></tr>
+ <tr><td>Writes</td><td>только чтение</td><td>Одна строка: что окажется в файле.</td></tr>
+ <tr><td>vs IPR</td><td>только чтение</td><td>Чем файл отличается от картинки IPR, или «identical».</td></tr>
+ <tr><td>File Tag</td><td>только чтение</td><td>Что файл о себе заявляет: хроматичности EXR или профиль PNG.</td></tr>
+ <tr><td>[X] Dithering, [X] RenderView Post Effects</td><td>—</td><td>Пока не подключены.</td></tr>
+</table>
+
+<h3>Пресеты</h3>
+<table>
+ <tr><th>Пресет</th><th>Файл</th><th>Для чего</th></tr>
+ <tr><td>As IPR (bit-exact)</td><td>Ваш формат; картинка IPR в точности, включая таблицу Fast и округление до 8 бит</td><td>По умолчанию. «Что вижу, то и получаю».</td></tr>
+ <tr><td>Photoshop / Web (PNG 16, display sRGB)</td><td>PNG 16, view и display из IPR, точный расчёт</td><td>Картинки для ретуши и веба.</td></tr>
+ <tr><td>After Effects (EXR half, linear Rec.709)</td><td>EXR 16, линейный свет сцены Rec.709 без view; буфер Cinema Save переключается на Rec.709</td><td>Композитинг в проекте с линейным рабочим пространством Rec.709.</td></tr>
+ <tr><td>After Effects ACES / Nuke ACES (EXR half, linear ACEScg)</td><td>EXR 16, линейный свет сцены в пространстве документа (ACEScg) без view; буфер в пространстве документа</td><td>Композитинг в ACES.</td></tr>
+ <tr><td>Display picture, linear light (EXR)</td><td>EXR, картинка IPR со снятой кривой</td><td>Программы, которые ждут линейный EXR, но должны получить вид после тонмаппинга.</td></tr>
+ <tr><td>Scene linear, document render space</td><td>Без view, пространство документа</td><td>Те же числа, что пишет Cinema Save при Buffer Space = Document.</td></tr>
+ <tr><td>Scene linear, Rec.709 (Cycles native)</td><td>Без view, Rec.709</td><td>Сырые числа рендерера.</td></tr>
+ <tr><td>Custom</td><td>—</td><td>Ставится сам после правки любого поля.</td></tr>
+</table>
+
+<h2>4. Cinema Save (native)</h2>
+<p>Эта группа управляет тем, что Cyclex отдаёт в Cinema 4D: в Picture Viewer, в обычный Save и в файлы Multi-Pass.</p>
+<table>
+ <tr><th>Поле</th><th>Значение</th></tr>
+ <tr><td>Buffer Space</td><td><b>Document render space</b> (по умолчанию, в ACES-документе это ACEScg) или <b>Rec.709 (Cycles native)</b>. Цветовые пассы и light groups следуют за ним. Пассы данных (глубина, нормали, позиции) не преобразуются никогда. Picture Viewer в обоих случаях выглядит одинаково: Cinema сообщается, в каком пространстве буфер.</td></tr>
+ <tr><td>Corrections</td><td>From IPR / Off: запекать ли Exposure, Gamma и Saturation в родной буфер.</td></tr>
+ <tr><td>Cinema Save writes, vs Save Here</td><td>Строки только для чтения: что лежит в родном файле и чем он отличается от Save Here.</td></tr>
+</table>
+
+<h2>5. Типовые задачи</h2>
+<ul>
+ <li><b>Файл точно как в IPR</b>: пресет As IPR, PNG 8 или 16.</li>
+ <li><b>Линейный EXR для композитинга</b>: пресет After Effects или Nuke под ваше рабочее пространство. В программе композитинга выставьте то же пространство.</li>
+ <li><b>Одинаковые числа в Cinema Save и Save Here</b>: в Save Here пресет «Scene linear, document render space», в Cinema Save Buffer Space = Document render space, и одинаковая настройка Corrections у обоих.</li>
+ <li><b>Вид AgX или Filmic</b>: в IPR OCIO Config = встроенный AgX/Filmic, View = AgX. Save Here в режиме As IPR повторит это в файле.</li>
+</ul>
+
+<h2>6. Ограничения</h2>
+<ul>
+ <li>OCIO Looks (например AgX Punchy) пока не поддерживаются.</li>
+ <li>Таблица Fast может отличаться от Exact до ~8/255 в очень насыщенных цветах. As IPR повторяет результат Fast намеренно.</li>
+ <li>Если старая сборка показывала «Invalid OCIO configuration» при выборе конфига AgX/Filmic, обновитесь: встроенный конфиг теперь объявляет версию, которую принимает Cinema 4D 2026.</li>
+</ul>
+</body>
+</html>

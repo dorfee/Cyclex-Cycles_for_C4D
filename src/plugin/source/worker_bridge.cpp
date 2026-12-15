@@ -24,6 +24,8 @@ volatile LONG g_finalRenderActive=0;
 struct Output {
  VideoPostStruct* vps=nullptr;VPBuffer* buffer=nullptr;VPBuffer* alpha=nullptr;
  const OcioConverter* ocio=nullptr;Bool basicNonlinear=false;maxon::StrongRef<presentation::Snapshot> viewSnapshot;client::Handle preparationWait;
+ // Save Here > Cinema Save (native): corrections in the Cinema buffer, and Rec.709 -> document render space.
+ Bool nativeCorrections=true,toRendering=false;
  save_here::Job saver;
  render::Job request;maxon::BaseArray<Float32> line,alphaLine;
  // Cinema Multi-Pass layers of Cyclex AOVs (nullptr = not shown) and the passes they cover.
@@ -98,6 +100,12 @@ bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
       else value=c==3?1.0f:0.0f;
       o.aovLine[Int(x)*cpp+c]=value;
      }
+     // Colour passes follow the Combined buffer's space; data passes (Z, Position, Normal, UV, ...) never.
+     if(o.toRendering&&!aov::Data(unsigned(i))&&channels>=3&&cpp>=3){
+      Float32* rgb=o.aovLine.GetFirst()+Int(x)*cpp;
+      const Vector converted=o.ocio->TransformColor(Vector(rgb[0],rgb[1],rgb[2]),COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+      rgb[0]=Float32(converted.x);rgb[1]=Float32(converted.y);rgb[2]=Float32(converted.z);
+     }
     }
     if(!layer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.aovLine.GetFirst(),32,false))return false;
    }
@@ -111,10 +119,16 @@ bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
   const Int32 cpp=layer->GetCpp();
   if(cpp<1||cpp>4)return false;
   o.aovLine.Resize(Int(width)*cpp) iferr_return;
+  const Bool colour=o.toRendering&&plane<extra::ColorPlanes(o.extraLayout.spec)&&cpp>=3; // light groups, not mattes
   for(UInt y=0;y<height;++y){
    for(UInt x=0;x<width;++x){
     const float* source=planes+offset+(Int(y)*width+x)*3;
     for(Int32 c=0;c<cpp;++c)o.aovLine[Int(x)*cpp+c]=c<3?source[c]:1.0f;
+    if(colour){
+     Float32* rgb=o.aovLine.GetFirst()+Int(x)*cpp;
+     const Vector converted=o.ocio->TransformColor(Vector(rgb[0],rgb[1],rgb[2]),COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+     rgb[0]=Float32(converted.x);rgb[1]=Float32(converted.y);rgb[2]=Float32(converted.z);
+    }
    }
    if(!layer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.aovLine.GetFirst(),32,false))return false;
   }
@@ -133,8 +147,14 @@ bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
   for(unsigned x=0;x<width;++x){const float* px=pixels+(UInt64(y)*width+x)*4;const Float a=px[3];Vector color(px[0],px[1],px[2]);
    // Convert associated RGB via straight RGB, then restore association. Save's
    // Straight Alpha remains Cinema's responsibility, not a second conversion.
+   // Order: Cycles linear Rec.709 -> IPR corrections (Cinema Save > Corrections) ->
+   // document render space (Cinema Save > Buffer Space; GetColorProfileInfo declares it).
    if(o.viewSnapshot){
-    color=Vector(presentation::PrepareAssociated(*o.viewSnapshot,px));
+    const Vector32 straight=o.nativeCorrections?presentation::PrepareStraight(*o.viewSnapshot,px):
+     Vector32(px[0],px[1],px[2])*Float32(cinecycles::rgba::InverseAlpha(px[3]));
+    color=Vector(straight);
+    if(o.toRendering)color=o.ocio->TransformColor(color,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+    color*=a;
    } else if(o.ocio||o.basicNonlinear){if(a>0)color/=a;else color=Vector(0);
     if(o.ocio)color=o.ocio->TransformColor(color,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
     else color=Vector(BasicTransformColor(color,COLORSPACETRANSFORMATION::LINEAR_TO_SRGB));color*=a;}
@@ -227,11 +247,18 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   }
   if(!output.ocio&&lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){output.ocio=OcioConverter::Init(vps->doc) iferr_return;}
   else {const InitRenderStruct init(vps->doc);output.basicNonlinear=!init.linear_workflow;}
+  {
+   const auto& native=node->GetDataInstanceRef();
+   output.nativeCorrections=native.GetInt32(save_here::NativeCorrections,save_here::FromIpr)!=save_here::StageOff;
+   output.toRendering=output.ocio&&native.GetInt32(save_here::BufferSpace,save_here::BufferDocument)==save_here::BufferDocument;
+  }
   if(!colorLogged){colorLogged=true; // which colour path writes the Picture Viewer buffer (see WriteFrame)
    const Bool ocioDoc=lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO;
    FeedbackDeferred(FeedbackLevel::Info,"render.color_path"_s,String("document=")+String(ocioDoc?"OCIO":"Basic")+String(" path=")+
-    String(output.viewSnapshot?"Cyclex linear corrections; view/display supplied as PV profiles":output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform")+
-    String(" | PV profiles: rendering=linear default, view/display=Cyclex Look"),output.context);}
+    (output.viewSnapshot?String("Cycles Rec.709 -> ")+String(output.nativeCorrections?"IPR corrections":"no corrections")+
+      String(output.toRendering?" -> document rendering space":" -> stays linear Rec.709")+String("; view/display supplied as PV profiles"):
+     String(output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform"))+
+    String(" | PV profiles: rendering=")+String(output.toRendering?"document rendering space":"linear default")+String(", view/display=Cyclex Look"),output.context);}
   return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending,&output.extraLayout.spec,!IsTeamSingleFrame(vps));
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
  // Preparation errors (Save Here / AOV settings, colour setup) carry their own text: show it, not a generic timeout.

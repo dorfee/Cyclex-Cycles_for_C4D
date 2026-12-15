@@ -39,6 +39,39 @@ static maxon::Result<BaseShader*> ShaderLink(BaseList2D *owner,Int32 id,BaseDocu
  return static_cast<BaseShader*>(s);
 }
 maxon::Result<Int> ClassicShader(Plan&,BaseShader*,const Field&,const String&,maxon::BaseArray<BaseShader*>&,UInt32);
+static maxon::Result<Int> InvertExpression(Plan& p,Int input)
+{ Expression e;e.kind=4;e.a=input;e.value=Vector(1);e.factor=-1;return ExpressionNode(p,static_cast<Expression&&>(e)); }
+static maxon::Result<Int> PairExpression(Plan& p,Int kind,Int a,Int b)
+{ Expression e;e.kind=kind;e.a=a;e.b=b;return ExpressionNode(p,static_cast<Expression&&>(e)); }
+// Cinema blend modes with exact neutral expressions (Layer shader BlendMode numbering).
+static Bool SupportedBlend(Int32 mode)
+{ return mode==BlendNormal || mode==BlendMultiply || mode==BlendScreen || mode==BlendAdd || mode==BlendSubtract; }
+// base (-1 = black) composited with layer: mix(base, blend(base, layer), opacity * mask).
+// The caller has checked SupportedBlend and reported anything else.
+static maxon::Result<Int> BlendExpression(Plan& p,Int base,Int layer,Int32 mode,Float opacity,Int mask)
+{
+ iferr_scope;
+ if(mode==BlendNormal && base<0 && opacity==1 && mask<0)return layer;
+ if(base<0){base=Constant(p,Vector(0)) iferr_return;}
+ Int blended=layer;
+ if(mode==BlendMultiply){blended=PairExpression(p,6,base,layer) iferr_return;}
+ else if(mode==BlendAdd){blended=PairExpression(p,8,base,layer) iferr_return;}
+ else if(mode==BlendSubtract)
+ {
+  Expression negative;negative.kind=4;negative.a=layer;negative.factor=-1;
+  const Int minus=ExpressionNode(p,static_cast<Expression&&>(negative)) iferr_return;
+  blended=PairExpression(p,8,base,minus) iferr_return;
+ }
+ else if(mode==BlendScreen) // 1 - (1 - base) * (1 - layer)
+ {
+  const Int a=InvertExpression(p,base) iferr_return;const Int b=InvertExpression(p,layer) iferr_return;
+  const Int product=PairExpression(p,6,a,b) iferr_return;
+  blended=InvertExpression(p,product) iferr_return;
+ }
+ if(opacity==1 && mask<0)return blended;
+ Expression e;e.kind=2;e.a=base;e.b=blended;e.factor=opacity;e.mask=mask;
+ return ExpressionNode(p,static_cast<Expression&&>(e));
+}
 struct LayerSource { BaseShader *shader=nullptr;String path;Float blend=1;Int32 mode=BlendNormal,flags=0; };
 static maxon::Result<void> LayerSources(Plan& p,LayerShaderLayer *layer,const String& path,maxon::BaseArray<LayerSource>& sources,UInt32 depth)
 {
@@ -141,11 +174,13 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
    RetainBranch(p,maskInput,here+String(" / Mask (missing Base) -> ")+String(target.port)) iferr_return;
    Issue(p,here+String(" missing/unsupported Base; slot constant, linked Blend/Mask chains retained."));return -1;
   }
-  const auto mode=NativeInteger(shader,SLA_FUSION_MODE) iferr_return;
+  const auto fusionMode=NativeInteger(shader,SLA_FUSION_MODE) iferr_return;
+  const Int32 mode=fusionMode==SLA_FUSION_MODE_NORMAL?BlendNormal:fusionMode==SLA_FUSION_MODE_MULTIPLY?BlendMultiply:
+   fusionMode==SLA_FUSION_MODE_SCREEN?BlendScreen:fusionMode==SLA_FUSION_MODE_ADD?BlendAdd:fusionMode==SLA_FUSION_MODE_SUBTRACT?BlendSubtract:0;
 
   const auto blend=ShaderLink(shader,SLA_FUSION_BLEND_CHANNEL,p.source->GetDocument()) iferr_return;
   const Int b=ClassicShader(p,blend,target,here+String(" / Blend[1006]"),visiting,depth+1) iferr_return;
-  if(mode!=SLA_FUSION_MODE_NORMAL)
+  if(!mode)
   {
    RetainBranch(p,b,here+String(" / Blend -> ")+String(target.port)) iferr_return;
    const auto mask=ShaderLink(shader,SLA_FUSION_MASK_CHANNEL,p.source->GetDocument()) iferr_return;
@@ -156,19 +191,20 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
    return PreservedBypass(p,a,here+String(" / Fusion Base"));
   }
   if(b<0)return a;
-  Expression e;e.kind=2;e.a=a;e.b=b;e.factor=NativeNumber(shader,SLA_FUSION_BLEND) iferr_return;
+  const Float factor=NativeNumber(shader,SLA_FUSION_BLEND) iferr_return;
+  Int maskInput=-1;
   const auto useMask=NativeInteger(shader,SLA_FUSION_USE_MASK) iferr_return;
   if(useMask)
   {
    const auto mask=ShaderLink(shader,SLA_FUSION_MASK_CHANNEL,p.source->GetDocument()) iferr_return;
    Field scalar=target;scalar.color=false;scalar.data=true;scalar.normal=false;scalar.channel=String("RGB");
-   e.mask=ClassicShader(p,mask,scalar,here+String(" / Mask[1007]"),visiting,depth+1) iferr_return;
-   if(e.mask<0)
+   maskInput=ClassicShader(p,mask,scalar,here+String(" / Mask[1007]"),visiting,depth+1) iferr_return;
+   if(maskInput<0)
    {RetainBranch(p,b,here+String(" / Blend (missing mask) -> ")+String(target.port)) iferr_return;Issue(p,here+String(" unsupported/missing mask; Base selected, Blend chain retained."));return a;}
    const auto invert=NativeInteger(shader,SLA_FUSION_INVERT_MASK) iferr_return;
-   if(invert) { Expression inv;inv.kind=4;inv.a=e.mask;inv.value=Vector(1);inv.factor=-1;e.mask=ExpressionNode(p,static_cast<Expression&&>(inv)) iferr_return; }
+   if(invert){maskInput=InvertExpression(p,maskInput) iferr_return;}
   }
-  const Int out=ExpressionNode(p,static_cast<Expression&&>(e)) iferr_return;
+  const Int out=BlendExpression(p,a,b,mode,factor,maskInput) iferr_return;
   const auto invert=NativeInteger(shader,SLA_FUSION_INVERT_OUTPUT) iferr_return;
   if(invert) { Expression inv;inv.kind=4;inv.a=out;inv.value=Vector(1);inv.factor=-1;return ExpressionNode(p,static_cast<Expression&&>(inv)); }
   return out;
@@ -178,18 +214,27 @@ maxon::Result<Int> ClassicShader(Plan& p,BaseShader *shader,const Field& target,
   maxon::BaseArray<LayerSource> sources;
   LayerSources(p,static_cast<LayerShader*>(shader)->GetFirstLayer(),here,sources,0) iferr_return;
   if(sources.IsEmpty()) { Issue(p,here+String(" no active shader source; slot constant."));return -1; }
-  // SDK GetFirstLayer is the top of the displayed stack. No child-object bitmap guessing.
-  const auto& selected=sources[0];
-  if(sources.GetCount()>1 || selected.mode!=BlendNormal || selected.blend!=1 || selected.flags)
-   Issue(p,selected.path+String(" selected as top active shader; complex Layer composition approximated."));
-  for(Int i=1;i<sources.GetCount();++i) Issue(p,sources[i].path+String(" unused Layer source retained as a recovery chain."));
-  for(Int i=1;i<sources.GetCount();++i)
+  // SDK GetFirstLayer is the top of the displayed stack: composite bottom to top.
+  // No child-object bitmap guessing.
+  Int result=-1;
+  Bool approximated=false;
+  for(Int i=sources.GetCount();i-- > 0;)
   {
-   const Int retained=ClassicShader(p,sources[i].shader,target,sources[i].path,visiting,depth+1) iferr_return;
-   RetainBranch(p,retained,sources[i].path+String(" -> ")+String(target.port)) iferr_return;
+   const auto& source=sources[i];
+   Int input=ClassicShader(p,source.shader,target,source.path,visiting,depth+1) iferr_return;
+   if(input<0){Issue(p,source.path+String(" unsupported Layer source skipped."));approximated=true;continue;}
+   Int32 mode=source.mode;
+   if(!SupportedBlend(mode))
+   {
+    Issue(p,source.path+String(" Layer blend mode ")+String::IntToString(mode)+String(" approximated with Normal."));
+    mode=BlendNormal;approximated=true;
+   }
+   if(source.flags&LAYER_INVERT){input=InvertExpression(p,input) iferr_return;}
+   if(source.flags&~Int32(LAYER_INVERT))
+   {Issue(p,source.path+String(" Layer alpha flags are not translated; the layer is fully opaque."));approximated=true;}
+   result=BlendExpression(p,result,input,mode,ClampValue(source.blend,Float(0),Float(1)),-1) iferr_return;
   }
-  const Int selectedInput=ClassicShader(p,selected.shader,target,selected.path,visiting,depth+1) iferr_return;
-  return PreservedBypass(p,selectedInput,selected.path);
+  return approximated?PreservedBypass(p,result,here):result;
  }
  // Follow actual native shader links, never the first owned Bitmap child.
  maxon::BaseArray<BaseShader*> inputs;maxon::BaseArray<Int32> parameters;
@@ -273,9 +318,13 @@ static maxon::Result<void> ColorSlot(Plan& p,Field& f,Int32 texture,Int32 color,
  if(f.expression<0) return maxon::OK;
  const auto amount=NativeNumber(p.source,strength) iferr_return;
  const auto blend=NativeInteger(p.source,mode) iferr_return;
+ // All modes are texture*multiplier+offset (native MULTIPLY_ADD):
+ // Normal lerp(color,tex,s); Multiply color*lerp(1,tex,s); Add color+tex*s; Subtract color-tex*s.
  f.multiplier=Vector(amount);f.offset=f.value*(1-amount);
  if(blend==MATERIAL_TEXTUREMIXING_MULTIPLY) f.multiplier=f.value*amount;
- else if(blend!=MATERIAL_TEXTUREMIXING_NORMAL) Issue(p,path+String(" texture Add/Subtract approximated with Normal mix."));
+ else if(blend==MATERIAL_TEXTUREMIXING_ADD) f.offset=f.value;
+ else if(blend==MATERIAL_TEXTUREMIXING_SUBTRACT) { f.multiplier=Vector(-amount);f.offset=f.value; }
+ else if(blend!=MATERIAL_TEXTUREMIXING_NORMAL) Issue(p,path+String(" unknown texture mixing mode approximated with Normal mix."));
  return maxon::OK;
 }
 // Reflectance Layer Mask is distinct from Material Tag layering. Reuse the

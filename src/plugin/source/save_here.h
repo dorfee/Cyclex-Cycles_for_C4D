@@ -10,11 +10,14 @@ using namespace cinema;
 // Save Here lives inside the Cyclex Render Settings node (first tab, CC_TAB_SAVEHERE):
 // every value is stored in that node's container, IDs 5000..5599.
 constexpr Int32 Save=5000,File=5001,Format=5002,Depth=5003,Alpha=5004,Straight=5005,
- Separate=5006,Dither=5007,Output=5008,Overwrite=5009,
- // Colour stage masks: each stage runs only if the common Color tab stage is on AND this one.
- StageExposure=5010,StageGamma=5011,StageSaturation=5012,StageTone=5013,StageDisplay=5014,
- PostEffects=5015,Summary=5016,
- ExrTag=5017, // EXR only: write `chromaticities` of the file's color space (default on)
+ Separate=5006,Dither=5007,Overwrite=5009,PostEffects=5015,
+ // Color of the Save Here file. Preset fills the fields below it; editing a field makes it Custom.
+ Preset=5020,FileCorrections=5021,FileView=5022,FileViewName=5023,FileDisplay=5024,FileDisplayName=5025,
+ Encoding=5026,LinearSpace=5027,LinearSpaceName=5028,Precision=5029,
+ Writes=5030,VsIpr=5031,FileTag=5032, // read-only
+ FileConfig=5033,FileConfigPath=5034, // OCIO config of the file: From IPR / Document / Cinema / Blender / Custom
+ // Cinema Save (native buffer): what Cyclex hands to Picture Viewer, Cinema Save and Multi-Pass.
+ BufferSpace=5040,NativeCorrections=5041,CinemaWrites=5042,VsSaveHere=5043, // last two read-only
  AovNotConnected=5100, // + catalog index: readonly rows of passes that are not connected yet
  // Z pass options (catalog index 0): 0 Distance in scene cm, 1 Normalized 0..1 by Near/Far.
  AovDepthMode=5201,AovDepthNear=5202,AovDepthFar=5203,AovDepthInvert=5204,
@@ -30,7 +33,7 @@ constexpr Int32 Save=5000,File=5001,Format=5002,Depth=5003,Alpha=5004,Straight=5
  AovLightGroups=5560,AovMatteBase=5561,AovLightRemainder=5593,AovRefreshLayers=5594,
  // Description-only sub-category groups (filters) of the Save Here and AOV tabs.
  GroupFile=5800,GroupAlpha=5801,GroupColor=5802,GroupAov=5803,GroupInfo=5804,GroupAovMain=5805,GroupAovZ=5806,
- GroupAovLightGroups=5807,GroupAovMattes=5808,
+ GroupAovLightGroups=5807,GroupAovMattes=5808,GroupNative=5809,
  GroupPassBase=6000, // + catalog index: one folding group per connected pass
  FirstId=5000,LastId=5599;
 // Z pass values: Distance (scene cm, raw), Normalized by Minimum/Maximum Depth, or Normalized by this
@@ -100,35 +103,126 @@ inline String PassName(const BaseContainer& b,UInt i){
  const String s=d&&d->GetType()==DA_STRING?d->GetString():String();
  return s.IsPopulated()?s:PassShort(i);
 }
-// Color of the file: Match = exactly the shared Look (RenderView / Color tab); Linear = raw
-// Scene Linear (no grade, no view, no display); Custom = the Look with its own stage switches.
-constexpr Int32 OutputMatch=0,OutputLinear=1,OutputCustom=2;
+// ---- Color of the Save Here file --------------------------------------------------------
+// Preset fills the fields; any field edit that leaves the preset's values makes it Custom.
+constexpr Int32 PresetAsIpr=0,PresetPhotoshop=1,PresetAfterEffects=2,PresetAfterEffectsAces=3,PresetNukeAces=4,
+ PresetDisplayLinear=5,PresetSceneDocument=6,PresetSceneRec709=7,PresetCustom=8;
+constexpr Int32 FromIpr=0,StageOff=1,StageNamed=2;         // Corrections (no Named), View, Display
+constexpr Int32 EncodingCurve=0,EncodingLinearLight=1;     // display picture: as on screen / linear light (EXR)
+constexpr Int32 SpaceDocument=0,SpaceRec709=1,SpaceNamed=2; // scene linear: document render space / Cycles / OCIO name
+constexpr Int32 PrecisionSameAsIpr=0,PrecisionExact=1;
+constexpr Int32 ConfigFromIpr=0,ConfigDocument=1,ConfigCinema=2,ConfigBlender=3,ConfigCustom=4;
+// Dropdown values of name lists (View, Display, Linear Space; IPR Display/View): fixed entries
+// first, then kNameBase + index into the config's list, kMissingName = stored name not in it.
+// The container keeps the mode (FromIpr/Off/Named) and the name as text, never the index.
+constexpr Int32 kNameBase=100,kMissingName=99;
+// Cinema Save (native buffer).
+constexpr Int32 BufferDocument=0,BufferRec709=1;
 inline Bool IsParameter(Int32 id){return id>=FirstId&&id<=LastId;}
-inline Int32 OutputMode(const BaseContainer& b){
- const Int32 mode=b.GetInt32(Output,OutputMatch);
- return mode==OutputLinear||mode==OutputCustom?mode:OutputMatch;
-}
-// The Look as it applies to the file (single source for Prepare, Chain and Describe).
-inline presentation::Options Effective(const BaseContainer& b){
- auto o=presentation::Read(&b);
- const Int32 mode=OutputMode(b);
- if(mode==OutputLinear){o.corrections=false;o.tone=false;o.display=false;return o;}
- if(mode==OutputCustom){
-  o.exposureOn=o.exposureOn&&b.GetBool(StageExposure,true);o.gammaOn=o.gammaOn&&b.GetBool(StageGamma,true);o.saturationOn=o.saturationOn&&b.GetBool(StageSaturation,true);
-  o.tone=o.tone&&b.GetBool(StageTone,true);o.display=o.display&&b.GetBool(StageDisplay,true);
+// Preset values. Format/depth/buffer < 0 = the preset leaves them as they are.
+struct PresetValues{Int32 corrections,view,display,encoding,space,precision,format,depth,buffer;};
+inline PresetValues PresetOf(Int32 preset){
+ switch(preset){
+  case PresetPhotoshop:       return {FromIpr,FromIpr,FromIpr,EncodingCurve,SpaceDocument,PrecisionExact,FILTER_PNG,16,-1};
+  case PresetAfterEffects:    return {FromIpr,StageOff,StageOff,EncodingCurve,SpaceRec709,PrecisionExact,FILTER_EXR,16,BufferRec709};
+  case PresetAfterEffectsAces:
+  case PresetNukeAces:        return {FromIpr,StageOff,StageOff,EncodingCurve,SpaceDocument,PrecisionExact,FILTER_EXR,16,BufferDocument};
+  case PresetDisplayLinear:   return {FromIpr,FromIpr,FromIpr,EncodingLinearLight,SpaceDocument,PrecisionSameAsIpr,FILTER_EXR,-1,-1};
+  case PresetSceneDocument:   return {FromIpr,StageOff,StageOff,EncodingCurve,SpaceDocument,PrecisionSameAsIpr,-1,-1,-1};
+  case PresetSceneRec709:     return {FromIpr,StageOff,StageOff,EncodingCurve,SpaceRec709,PrecisionSameAsIpr,-1,-1,-1};
+  default:                    return {FromIpr,FromIpr,FromIpr,EncodingCurve,SpaceDocument,PrecisionSameAsIpr,-1,-1,-1}; // As IPR
  }
- if(!o.display)o.tone=false;
- return o;
 }
-// Plain-language name of the picture that is written.
-String FileDescription(const BaseContainer& renderer);
+inline Bool IsPresetField(Int32 id){
+ return id==FileConfig||id==FileConfigPath||id==FileCorrections||id==FileView||id==FileViewName||id==FileDisplay||id==FileDisplayName||id==Encoding||
+  id==LinearSpace||id==LinearSpaceName||id==Precision||id==Format||id==Depth||id==BufferSpace;
+}
+// The file is scene linear when its display stage is off (View then has no meaning).
+inline Bool SceneLinear(const BaseContainer& b,const presentation::Options& ipr){
+ const Int32 d=b.GetInt32(FileDisplay,FromIpr);return d==StageOff||(d==FromIpr&&!ipr.display);
+}
+inline Bool PresetMatches(const BaseContainer& b,Int32 preset){
+ if(preset==PresetCustom)return true;
+ const PresetValues v=PresetOf(preset);
+ const Int32 display=b.GetInt32(FileDisplay,FromIpr);
+ if(b.GetInt32(FileConfig,ConfigFromIpr)!=ConfigFromIpr)return false;
+ if(b.GetInt32(FileCorrections,FromIpr)!=v.corrections||display!=v.display||b.GetInt32(Precision,PrecisionSameAsIpr)!=v.precision)return false;
+ if(v.display!=StageOff&&(b.GetInt32(FileView,FromIpr)!=v.view||b.GetInt32(Encoding,EncodingCurve)!=v.encoding))return false;
+ if(v.display==StageOff&&b.GetInt32(LinearSpace,SpaceDocument)!=v.space)return false;
+ if(v.format>=0&&b.GetInt32(Format,FILTER_PNG)!=v.format)return false;
+ if(v.depth>=0&&b.GetInt32(Depth,16)!=v.depth)return false;
+ if(v.buffer>=0&&b.GetInt32(BufferSpace,BufferDocument)!=v.buffer)return false;
+ return true;
+}
+inline void ApplyPreset(BaseContainer& b,Int32 preset){
+ if(preset==PresetCustom)return;
+ const PresetValues v=PresetOf(preset);
+ b.SetInt32(FileConfig,ConfigFromIpr);
+ b.SetInt32(FileCorrections,v.corrections);b.SetInt32(FileView,v.view);b.SetInt32(FileDisplay,v.display);
+ b.SetInt32(Encoding,v.encoding);b.SetInt32(LinearSpace,v.space);b.SetInt32(Precision,v.precision);
+ if(v.format>=0)b.SetInt32(Format,v.format);
+ if(v.depth>=0)b.SetInt32(Depth,v.depth);
+ else if(b.GetInt32(Format,FILTER_PNG)==FILTER_EXR&&b.GetInt32(Depth,16)==8)b.SetInt32(Depth,16);
+ if(v.buffer>=0)b.SetInt32(BufferSpace,v.buffer);
+}
+// The file's colour, resolved against the IPR Look (single source for Prepare and the read-only rows).
+struct FileColor{
+ presentation::Options options; // display/tone/corrections/names/config/exact as applied to the file
+ Bool scene=false;              // no view/display: scene-linear numbers
+ Bool rec709=false;             // scene: keep Cycles' linear Rec.709
+ String spaceName;              // scene: named OCIO space (empty = render space)
+ Bool linearLight=false;        // display picture stored as linear light (EXR only)
+ Bool otherConfig=false;        // the file uses another OCIO config than the IPR
+};
+inline Filename FileConfigOf(const BaseContainer& b,const Filename& ipr){
+ switch(b.GetInt32(FileConfig,ConfigFromIpr)){
+  case ConfigDocument:return Filename();
+  case ConfigCinema:return presentation::CinemaConfig();
+  case ConfigBlender:return presentation::BlenderConfig();
+  case ConfigCustom:return b.GetFilename(FileConfigPath);
+  default:return ipr;
+ }
+}
+inline FileColor ResolveFile(const BaseContainer& b){
+ FileColor f;f.options=presentation::Read(&b);auto& o=f.options;
+ if(b.GetInt32(FileCorrections,FromIpr)==StageOff)o.corrections=false;
+ const Int32 display=b.GetInt32(FileDisplay,FromIpr),view=b.GetInt32(FileView,FromIpr);
+ { // Another config: the IPR's display/view names belong to the IPR's config; use this one's defaults.
+  const Filename config=FileConfigOf(b,o.config);
+  if(!(config==o.config)){o.config=config;f.otherConfig=true;o.displayName=String();o.viewName=String();}
+ }
+ if(display==StageOff)o.display=false;else if(display==StageNamed){o.display=true;o.displayName=b.GetString(FileDisplayName);}
+ if(view==StageOff)o.tone=false;else if(view==StageNamed){o.tone=true;o.viewName=b.GetString(FileViewName);}
+ if(!o.display)o.tone=false;
+ if(b.GetInt32(Precision,PrecisionSameAsIpr)==PrecisionExact)o.exact=true;
+ f.scene=!o.display;
+ if(f.scene){
+  const Int32 space=b.GetInt32(LinearSpace,SpaceDocument);
+  f.rec709=space==SpaceRec709;
+  if(space==SpaceDocument)o.config=Filename(); // the document's own config and render space
+  if(space==SpaceNamed)f.spaceName=b.GetString(LinearSpaceName);
+ } else f.linearLight=b.GetInt32(Encoding,EncodingCurve)==EncodingLinearLight&&b.GetInt32(Format,FILTER_PNG)==FILTER_EXR;
+ return f;
+}
+// Read-only rows: Writes / vs IPR / File tag (Save Here) and Cinema Save writes / vs Save Here.
+String WritesText(const BaseContainer& renderer,BaseDocument* doc);
+String VsIprText(const BaseContainer& renderer);
+String FileTagText(const BaseContainer& renderer,BaseDocument* doc);
+String CinemaWritesText(const BaseContainer& renderer,BaseDocument* doc);
+String VsSaveHereText(const BaseContainer& renderer,BaseDocument* doc);
+// Called from MSG_DESCRIPTION_POSTSETPARAMETER: Preset applies its values, a field edit sets Custom.
+void AfterEdit(BaseContainer& renderer,Int32 changed);
 // EXR convention is associated (premultiplied) RGBA; Straight applies to PNG only.
 inline Bool StraightFor(const BaseContainer& b){return b.GetBool(Straight,true)&&b.GetInt32(Format,FILTER_PNG)!=FILTER_EXR;}
 // New Render Settings: Save is OFF (no path yet), everything else at its useful default.
 inline void Init(BaseContainer& b){
  b.SetBool(Save,false);b.SetInt32(Format,FILTER_PNG);b.SetInt32(Depth,16);
- for(Int32 id:{Alpha,Straight,ExrTag,StageExposure,StageGamma,StageSaturation,StageTone,StageDisplay})b.SetBool(id,true);
- b.SetInt32(Output,OutputMatch);b.SetBool(Overwrite,false);b.SetBool(Separate,false);
+ for(Int32 id:{Alpha,Straight})b.SetBool(id,true);
+ b.SetInt32(Preset,PresetAsIpr);ApplyPreset(b,PresetAsIpr);
+ b.SetString(FileViewName,String());b.SetString(FileDisplayName,String());b.SetString(LinearSpaceName,String());
+ b.SetFilename(FileConfigPath,Filename());
+ b.SetInt32(BufferSpace,BufferDocument);b.SetInt32(NativeCorrections,FromIpr);
+ b.SetBool(Overwrite,false);b.SetBool(Separate,false);
  b.SetInt32(AovDepthMode,DepthAuto);b.SetFloat(AovDepthNear,0);b.SetFloat(AovDepthFar,10000);b.SetBool(AovDepthInvert,false);
  b.SetInt32(AovMode,AovDisabled);b.SetFilename(AovFile,Filename(String("$prj_AOV")));b.SetBool(AovOverwrite,false);
  b.SetBool(AovMultiPart,false);b.SetBool(AovAutoCrop,false);b.SetInt32(AovCompression,0);b.SetInt32(AovStorage,0);
@@ -140,15 +234,20 @@ inline void Init(BaseContainer& b){
 struct Job {
  Bool enabled=false,beauty=false,alpha=true,straight=true,overwrite=false,separate=false;
  Int32 format=FILTER_PNG,depth=16;
- Bool tagExr=false; // Color / Output: write `chromaticities` into the finished EXR
+ Bool tagExr=false;   // EXR: write `chromaticities` of the pixels' primaries
+ Bool shown=false;    // display picture as on screen: clamp 0..1 like the IPR
+ Bool linearLight=false; // display picture stored as linear light (encoder removes the display curve)
  Filename file,alphaFile;
  maxon::StrongRef<presentation::Snapshot> look;
  maxon::BaseArray<Float32> raw;
 };
-// Adds the Save Here groups/parameters to the renderer description (first tab).
-Bool BuildDescription(Description* desc);
-// Readonly processing chain text for the Summary row.
-String Chain(const BaseContainer& renderer);
+// Adds the Save Here groups/parameters to the renderer description (first tab). The node
+// (may be null) supplies the OCIO names of the View / Display / Linear Space dropdowns.
+Bool BuildDescription(Description* desc,const GeListNode* node);
+// Dropdown <-> stored mode + name (FileView, FileDisplay, LinearSpace): see kNameBase.
+Bool IsNameChoice(Int32 id);
+Bool GetNameChoice(const BaseContainer& renderer,BaseDocument* doc,Int32 id,GeData& out);
+void SetNameChoice(BaseContainer& renderer,BaseDocument* doc,Int32 id,Int32 value);
 // Readonly result line of the AOV tab (what is written where).
 String AovChain(const BaseContainer& renderer,Bool cinemaMultiPass);
 // Stored value of a parameter missing from an older node (same defaults as Init).

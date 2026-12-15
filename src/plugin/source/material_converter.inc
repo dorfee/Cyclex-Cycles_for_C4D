@@ -232,7 +232,7 @@ enum class Action : Int32 { AddSpace=0, CopyOnly=1, CopyAndAssign=2 };
 MAXON_ENUM_LIST(Action);
 static String ResultName(Action action,Bool standard=true)
 {
- const String family=standard?String("«Cyclex» "):String("«Cycles (Blender names)» ");
+ const String family=standard?String("«Cyclex» "):String("«Principled BSDF» ");
  switch(action)
  {
   case Action::AddSpace:return family+String("graph inside source");
@@ -279,7 +279,25 @@ struct SceneTagPlan
  Int32 type=0;
  Bool inserted=false,subdivide=false;
 };
-struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0,pyro=0; };
+struct SceneTagCounts { Int lights=0,lightExisting=0,cameras=0,cameraExisting=0,objects=0,objectExisting=0,objectReady=0,pyro=0,
+ portals=0,tileOff=0,sided=0,seamless=0,mixed=0; };
+// Material Tags stay as authored. Report what the renderer draws from them: Tile off and Side as tag
+// layers over the tag beneath, Seamless as mirrored tiles; Mix Textures is not supported (magenta).
+static void AuditMaterialTags(BaseObject *object,SceneTagCounts& counts,String& report)
+{
+ for(BaseTag *tag=object->GetFirstTag();tag;tag=tag->GetNext())
+ {
+  if(!tag->IsInstanceOf(Ttexture) || !static_cast<TextureTag*>(tag)->GetMaterial())continue;
+  if(lux::Integer(*tag,TEXTURETAG_TILE)==0)++counts.tileOff;
+  if(lux::Integer(*tag,TEXTURETAG_SIDE)!=TEXTURETAG_SIDE_FRONTANDBACK)++counts.sided;
+  if(lux::Integer(*tag,TEXTURETAG_SEAMLESS)!=0)++counts.seamless;
+  if(lux::Integer(*tag,TEXTURETAG_MIX)!=0)
+  {
+   ++counts.mixed;
+   report+=object->GetName()+String(" [MATERIAL TAG UNSUPPORTED] '")+tag->GetName()+String("': Mix Textures is not supported; the binding renders magenta.\n");
+  }
+ }
+}
 static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& options,
  maxon::BaseArray<SceneTagPlan>& tags,SceneTagCounts& counts,String& report,UInt32 depth=0)
 {
@@ -289,6 +307,8 @@ static maxon::Result<void> GatherSceneTags(BaseObject *object,const Options& opt
  {
   Int32 type=0;
   const Bool camera=object->IsInstanceOf(Ocamera)||object->IsInstanceOf(Orscamera);
+  AuditMaterialTags(object,counts,report);
+  if(object->IsInstanceOf(Orslight) && LightInteger(*object,REDSHIFT_LIGHT_TYPE)==REDSHIFT_LIGHT_TYPE_PORTAL)++counts.portals;
   if(options.cameraTags && camera){type=kCinecyclesCameraTagId;++counts.cameras;}
   else if(options.lightTags && IsSceneLight(object)){type=kCinecyclesLightTagId;++counts.lights;}
   if(type)
@@ -408,7 +428,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
      String("Cyclex node space initialization failed at ")+String(g_spaceInitStep)+String(": ")+String(g_spaceInitError)+
      String(". Check the installed res/nodes database; source materials and assignments were not changed."));
  report="Cyclex Scene Converter\nSurface values + image references; native classic slots are audited after SDK export.\nRequests image references only; pixel baking is not implemented here. RS height displacement is transferred (method Both); Volume/AOVs and animation are not; Take/XRef overrides are not rewritten.\n"_s;
- report+=String("Options: target=")+String(options.standard?"Cyclex":"Cycles (Blender names)")+
+ report+=String("Options: target=")+String(options.standard?"Cyclex":"Principled BSDF")+
   String(" scope=")+String(options.all?"all":"selected")+String(" publication=")+ResultName(options.action,options.standard)+
   String(" strict=")+String::IntToString(options.strict?1:0)+String(" filename_guess=")+String::IntToString(options.textureNames?1:0)+
   String(" apply_guessed=")+String::IntToString(options.applyGuessed?1:0)+String(" reread_source=")+String::IntToString(options.rereadSource?1:0)+
@@ -433,6 +453,13 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
  report+=String("Scene tags (all document lights/cameras): Light new=")+String::IntToString(sceneTagCounts.lights-sceneTagCounts.lightExisting)+
   String(" existing=")+String::IntToString(sceneTagCounts.lightExisting)+String("; Camera new=")+String::IntToString(sceneTagCounts.cameras-sceneTagCounts.cameraExisting)+
   String(" existing=")+String::IntToString(sceneTagCounts.cameraExisting)+String(". Light/Camera Override groups OFF; existing tags unchanged.\n");
+ if(sceneTagCounts.portals)
+  report+=String("RS portal lights: ")+String::IntToString(sceneTagCounts.portals)+
+   String(". Kept as authored: each adds the World light it looks at, times Multiplier, like the source portal. Light tag Override > Portal Behaviour switches one to a Cycles portal that only guides sampling.\n");
+ if(sceneTagCounts.tileOff || sceneTagCounts.sided || sceneTagCounts.seamless || sceneTagCounts.mixed)
+  report+=String("Material Tags kept as authored: Tile off=")+String::IntToString(sceneTagCounts.tileOff)+String(" Side Front/Back=")+
+   String::IntToString(sceneTagCounts.sided)+String(" (drawn as layers over the tag beneath); Seamless=")+String::IntToString(sceneTagCounts.seamless)+
+   String(" (mirrored tiles); Mix Textures=")+String::IntToString(sceneTagCounts.mixed)+String(" (unsupported, magenta).\n");
  if(!materialsChosen)report+="No materials in the chosen scope; enabled scene-tag preparation can still run.\n"_s;
  maxon::BaseArray<AssetEntry> sourceAssets;
  Filename lastAssetPath;
@@ -517,7 +544,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
    plan.prepared->GetDataInstanceRef().SetInt32(kCyclexBallCostId,Int32(Min(bytes>>20,Int64(LIMIT<Int32>::MAX))));
   }
   plan.prepared->SetLayerObject(plan.source->GetLayerObject(doc));
-  plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Cycles (Blender names)]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
+  plan.prepared->SetName(plan.source->GetName()+(options.standard?String(" [Cyclex]"):String(" [Principled BSDF]"))+(plan.textureSet?String(" [texture set]"):(plan.imagesOnly?String(" [images only]"):String())));
  }
  maxon::BaseArray<BaseTag*> subdivideExisting;Int displacementTags=0;
  if(options.displacementTags)
@@ -689,6 +716,7 @@ static maxon::Result<void> Convert(BaseDocument *doc, const Options& options, Bo
 }
 #include "material_converter_standard.inc"
 #include "material_converter_dialog.inc"
+#include "material_converter_import.inc"
 class Command final : public CommandData
 {
  Dialog _dialog; // Same persistent ownership/restore pattern as Preview and Feedback.

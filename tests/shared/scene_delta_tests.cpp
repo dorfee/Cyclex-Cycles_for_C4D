@@ -230,8 +230,25 @@ static void BindingContract()
 		for(unsigned m:{24u,72u})for(unsigned diagonal:{0u,20u,40u})d::WF(r+m+diagonal,1);
 		for(unsigned offset=120;offset<132;offset+=4)d::WF(r+offset,1);d::WF(r+132,.01f);
 		d::WF(r+b::kUvTransformOffset+8,1);d::WF(r+b::kUvTransformOffset+12,1);
+		d::W32(r+b::kUnderOffset,b::kNoSlot);
 	}
 	Require(b::ValidMap(map.data(),unsigned(map.size()))&&b::ValidMeta(meta.data(),unsigned(meta.size()))&&b::Compatible(map.data(),meta.data()),"independent binding map/metadata schema");
+	{
+		// M15: slot 0 is a Tile off decal over slot 1; a stack must end and never loop.
+		auto layered=meta;auto* top=layered.data()+b::kMetaHeader;
+		d::W32(top+b::kLayerOffset,b::LayerTileOff|b::LayerFront);d::W32(top+b::kUnderOffset,1);
+		Require(b::ValidMeta(layered.data(),unsigned(layered.size())),"Material Tag stack rejected");
+		auto loop=layered;d::W32(loop.data()+b::kMetaHeader+b::kRecord+b::kUnderOffset,0);
+		Require(!b::ValidMeta(loop.data(),unsigned(loop.size())),"cyclic Material Tag stack accepted");
+		auto self=meta;d::W32(self.data()+b::kMetaHeader+b::kUnderOffset,0);
+		Require(!b::ValidMeta(self.data(),unsigned(self.size())),"slot drawn beneath itself accepted");
+		auto range=meta;d::W32(range.data()+b::kMetaHeader+b::kUnderOffset,2);
+		Require(!b::ValidMeta(range.data(),unsigned(range.size())),"slot beneath out of range accepted");
+		auto sides=layered;d::W32(sides.data()+b::kMetaHeader+b::kLayerOffset,b::LayerFront|b::LayerBack);
+		Require(!b::ValidMeta(sides.data(),unsigned(sides.size())),"Side Front and Back at once accepted");
+		auto unknown=layered;d::W32(unknown.data()+b::kMetaHeader+b::kLayerOffset,16);
+		Require(!b::ValidMeta(unknown.data(),unsigned(unknown.size())),"unknown layer flag accepted");
+	}
 	for(unsigned n=0;n<meta.size();++n)Require(!b::ValidMeta(meta.data(),n),"truncated binding metadata accepted");
 	auto negative=meta;d::WF(negative.data()+b::kMetaHeader+b::kUvTransformOffset+8,-1);
 	Require(b::ValidMeta(negative.data(),unsigned(negative.size())),"negative Tiles U rejected");
@@ -401,8 +418,14 @@ static void LightDescContract()
  d::W32(spec.data()+8,1024);d::WF(spec.data()+20,.8f);d::WF(spec.data()+24,.25f);d::WF(spec.data()+28,.009f);d::WF(spec.data()+32,1);
  Require(l::Valid(spec.data(),unsigned(spec.size())),"LightDesc valid fixture");
  auto bad=spec;d::W32(bad.data()+4,128);Require(!l::Valid(bad.data(),unsigned(bad.size())),"unknown light flags accepted");
+ auto glow=spec;d::W32(glow.data()+4,l::CastShadow|l::Mis|l::Portal|l::PortalEmits);Require(l::Valid(glow.data(),unsigned(glow.size())),"emitting portal flag rejected");
  bad=spec;d::WF(bad.data()+24,std::numeric_limits<float>::quiet_NaN());Require(!l::Valid(bad.data(),unsigned(bad.size())),"NaN spot blend accepted");
  bad=spec;d::W32(bad.data()+8,1025);Require(!l::Valid(bad.data(),unsigned(bad.size())),"light bounce overflow accepted");
+ auto fall=spec;d::W32(fall.data()+36,l::Constant);Require(l::Valid(fall.data(),unsigned(fall.size())),"Constant falloff rejected");
+ d::W32(fall.data()+36,l::Linear);Require(!l::Valid(fall.data(),unsigned(fall.size())),"Linear falloff without radius accepted");
+ d::WF(fall.data()+40,5);Require(l::Valid(fall.data(),unsigned(fall.size())),"Linear falloff with radius rejected");
+ d::W32(fall.data()+36,3);Require(!l::Valid(fall.data(),unsigned(fall.size())),"unknown falloff accepted");
+ bad=spec;d::W32(bad.data()+44,1);Require(!l::Valid(bad.data(),unsigned(bad.size())),"reserved light word accepted");
  const char exact[]="worker=test LightDesc=1 protocol=1",wrong[]="worker=LightDesc=10 LightDesc=11";
  Require(l::HasCapability(exact,sizeof(exact)-1),"named light capability missing");
  Require(!l::HasCapability(wrong,sizeof(wrong)-1),"substring accepted as light capability");

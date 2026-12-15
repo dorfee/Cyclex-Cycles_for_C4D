@@ -50,7 +50,7 @@ support, a build, or permission to test.
 
 ## 2. Materials and authoring
 
-One Cyclex / Cycles backend (Blender names), shared reader for IPR and the converter.
+One Cyclex / Principled BSDF backend, shared reader for IPR and the converter.
 
 1. Finish native/RS/Classic, C4D Layers, normal/UV/projected bindings, image chains.
 2. M6 — Ramp and shared utilities; M7 — Principled extension (SSS, anisotropy, thin film);

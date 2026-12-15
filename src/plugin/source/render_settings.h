@@ -22,6 +22,8 @@ constexpr Int32 kIprUseFinalId=3814;
 constexpr Int32 kOptixUnavailableId=3815; // macOS: read-only "OptiX" row, NVIDIA-only denoiser
 // IPR-only live update policy per category (0 Live, 1 On Release, 2 Manual). Plugin-side only, never sent to the worker.
 constexpr Int32 kLiveGeometryId=3816,kLiveInstancesId=3817,kLiveMaterialsId=3818;
+// On Release refresh interval while the mouse stays held (ms, 0 = wait for release). Plugin-side only.
+constexpr Int32 kLiveReleaseRefreshId=3819;
 inline Int32 SettingId(render::Field f,Bool ipr){if(f==render::Samples)return ipr?CC_PREVIEW_SAMPLES:CC_FINAL_SAMPLES;return (ipr?kIprBase:kFinalBase)+Int32(f);}
 // One shared profile (the Final IDs). Only noise/quality fields, as in Blender's
 // Viewport vs Render sampling/denoise split, have an explicit IPR-only value.
@@ -31,7 +33,7 @@ inline Bool IprOnly(render::Field f){
   f==render::Denoise||f==render::DenoiseStart||f==render::DenoiseInputs||f==render::DicingRate;
 }
 inline BaseVideoPost* FindRenderSettings(BaseDocument* doc){RenderData* rd=doc?doc->GetActiveRenderData():nullptr;for(auto* p=rd?rd->GetFirstVideoPost():nullptr;p;p=p->GetNext())if(p->GetType()==kCinecyclesRendererId)return p;return nullptr;}
-inline void InitRenderSettings(BaseContainer& bc){presentation::Write(bc,presentation::Defaults());save_here::Init(bc);bc.SetInt32(kSettingsSchemaId,1);bc.SetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault));bc.SetInt32(CC_PREVIEW_SCALE,50);bc.SetInt32(kInteractiveEdgeId,192);bc.SetInt32(kInteractiveSamplesId,4);bc.SetInt32(kInputResolutionId,2);bc.SetInt32(kIprCameraId,0);bc.SetBool(kIprUseFinalId,false);for(unsigned profile=0;profile<2;++profile)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,profile!=0);const Float value=f==render::Samples?(profile?1024:4096):(f==render::DicingRate&&profile?8:d.initial);if(d.type==render::F)bc.SetFloat(id,value);else if(d.type==render::B)bc.SetBool(id,value!=0);else bc.SetInt32(id,Int32(value));}}
+inline void InitRenderSettings(BaseContainer& bc){presentation::Write(bc,presentation::Defaults());save_here::Init(bc);bc.SetInt32(kSettingsSchemaId,1);bc.SetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault));bc.SetInt32(CC_PREVIEW_SCALE,50);bc.SetInt32(kInteractiveEdgeId,192);bc.SetInt32(kInteractiveSamplesId,4);bc.SetInt32(kInputResolutionId,2);bc.SetInt32(kIprCameraId,0);bc.SetInt32(kLiveReleaseRefreshId,1000);bc.SetBool(kIprUseFinalId,false);for(unsigned profile=0;profile<2;++profile)for(unsigned i=0;i<render::Count;++i){const auto f=render::Field(i);const auto& d=render::definitions[i];const Int32 id=SettingId(f,profile!=0);const Float value=f==render::Samples?(profile?1024:4096):(f==render::DicingRate&&profile?8:d.initial);if(d.type==render::F)bc.SetFloat(id,value);else if(d.type==render::B)bc.SetBool(id,value!=0);else bc.SetInt32(id,Int32(value));}}
 // Missing new fields use the pinned core's former effective values, never old disabled placeholders.
 // effective=true: what the worker renders (shared profile + IPR-only fields, or all
 // Final values when kIprUseFinalId is set). effective=false: the stored profile as-is,

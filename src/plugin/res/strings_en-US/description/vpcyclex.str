@@ -26,7 +26,7 @@ STRINGTABLE vpcyclex
  CC_FUTURE_GROUP_MATERIALS "Material / shader support roadmap";
  CC_FUTURE_PHONG_SUPPORT "Phong / NormalTag export";
  CC_FUTURE_MATERIAL_SLOTS "Uniform per-face material slots and emission";
- CC_FUTURE_PRINCIPLED "Cycles (Blender names): create via Cyclex > Materials";
+ CC_FUTURE_PRINCIPLED "Principled BSDF: create via Cyclex > Materials";
  CC_FUTURE_GROUP_PASSES "Passes / AOV roadmap";
  CC_FUTURE_GROUP_BAKING "Baking roadmap";
 }

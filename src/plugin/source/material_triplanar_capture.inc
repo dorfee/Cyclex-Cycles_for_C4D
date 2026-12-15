@@ -37,9 +37,10 @@ maxon::Result<Spec> TriAffine(Spec source,const Matrix& frame,Bool normal)
  for(UInt32 axis=0;axis<3;++axis)
  {
   Spec component=TriVector(7,source,rows[axis]) iferr_return;
-  if(!normal){const Float offsets[]={inverse.off.x*.01,inverse.off.y*.01,inverse.off.z*.01};component=TriMath(0,component,{},0,offsets[axis]) iferr_return;}
   Scalar(combine,axis+1,0) iferr_return; LinkTo(component.id,component.type,combine,axis+1) iferr_return;
  }
+ // The point offset is one Vector Math Add, not one Math node per axis.
+ if(!normal)return TriVector(0,Spec{combine,0},inverse.off*.01);
  return Spec{combine,0};
 }
 // Shared Triplanar graph for the Cyclex node and translated foreign (RS) triplanars.
@@ -56,9 +57,30 @@ maxon::Result<Spec> TriplanarCore(Float blend,Float curve,Float unit,const Vecto
  finally{coordinateOverride=savedOverride;};
  coordinateOverride=0;
  positionMap=normalMap=0;
- // The viewport bakes the graph in UV space (no position/normal): show the X input
- // on the material tag's UV instead of the projection; Cycles renders the real one.
- if(viewport)return color(0);
+ // The viewport bakes the graph in UV space (no position/normal): show one input on the
+ // material tag's UV instead of the projection; Cycles renders the real one. The node
+ // preview square shows X | Y | Z in thirds of U when the axes have their own inputs.
+ const UInt32 shown=triplanarPreviewAxis;const Bool bands=nodePreview && triplanarPreviewBands;
+ triplanarPreviewAxis=0;triplanarPreviewBands=false; // Consumed here; nested triplanars set their own.
+ if(viewport)
+ {
+  if(!bands)return color(shown);
+  const UInt32 coords=AddNode(m::TextureCoordinate) iferr_return;
+  const UInt32 split=AddNode(m::SeparateXYZ) iferr_return;
+  VectorValue(split,1,Vector(0)) iferr_return;LinkTo(coords,2,split,1) iferr_return;
+  Spec banded=color(0) iferr_return;
+  for(UInt32 axis=1;axis<3 && banded.id;++axis)
+  {
+   const Spec next=color(axis) iferr_return;
+   if(!next.id)return Spec{};
+   const Spec past=TriMath(16,{split,0},{},0,Float(axis)/3) iferr_return; // GREATER_THAN
+   const UInt32 mix=AddNode(m::MixColor) iferr_return;
+   Scalar(mix,1,0) iferr_return;VectorValue(mix,2,Vector(0),m::Color3) iferr_return;VectorValue(mix,3,Vector(0),m::Color3) iferr_return;
+   LinkTo(past.id,0,mix,1) iferr_return;LinkTo(banded.id,banded.type,mix,2) iferr_return;LinkTo(next.id,next.type,mix,3) iferr_return;
+   banded={mix,0};
+  }
+  return banded;
+ }
  shareable=shareable && space!=2;
  const TriplanarFrame* shared=nullptr;
  if(shareable)
@@ -93,21 +115,32 @@ maxon::Result<Spec> TriplanarCore(Float blend,Float curve,Float unit,const Vecto
   VectorValue(coords,1,Vector(0)) iferr_return;LinkTo(position.id,0,coords,1) iferr_return;
   const UInt32 signedNormals=AddNode(m::SeparateXYZ) iferr_return;
   VectorValue(signedNormals,1,Vector(0)) iferr_return;LinkTo(normal.id,0,signedNormals,1) iferr_return;
+  // Weights as Vector Math (one node per step for all three axes, not one per axis):
+  // n = |N|/(|Nx|+|Ny|+|Nz|), w = (max(n - max(n) + b, 0)/b)^curve, b = max(Blend, 1e-6).
+  const Float safeBlend=Max(blend,1e-6);
   Spec absNormal=TriVector(17,normal,Vector(0)) iferr_return;
-  const UInt32 normals=AddNode(m::SeparateXYZ) iferr_return;
-  VectorValue(normals,1,Vector(0)) iferr_return;LinkTo(absNormal.id,0,normals,1) iferr_return;
-  Spec sum=TriMath(0,{normals,0},{normals,1}) iferr_return;sum=TriMath(0,sum,{normals,2}) iferr_return;
-  Spec n[3];for(UInt32 axis=0;axis<3;++axis){n[axis]=TriMath(3,{normals,axis},sum) iferr_return;}
-  Spec largest=TriMath(13,n[0],n[1]) iferr_return;largest=TriMath(13,largest,n[2]) iferr_return;
-  Spec weights[3];
-  for(UInt32 axis=0;axis<3;++axis)
-  {
-   Spec weight=TriMath(1,n[axis],largest) iferr_return;
-   weight=TriMath(0,weight,{},0,Max(blend,1e-6)) iferr_return;
-   weight=TriMath(13,weight,{},0,0) iferr_return;
-   weight=TriMath(3,weight,{},0,Max(blend,1e-6)) iferr_return;
-   weights[axis]=TriMath(10,weight,{},0,curve) iferr_return;
-  }
+  const Spec sum=TriVector(7,absNormal,Vector(1)) iferr_return; // Dot (1,1,1): Value output
+  const Spec inverseSum=TriMath(3,{},sum,1,0) iferr_return;
+  const UInt32 n=AddNode(m::VectorMath) iferr_return;
+  VectorValue(n,1,Vector(0)) iferr_return;VectorValue(n,2,Vector(0)) iferr_return;VectorValue(n,3,Vector(0)) iferr_return;
+  Scalar(n,4,1) iferr_return;Word(n,5,10) iferr_return; // Scale
+  LinkTo(absNormal.id,absNormal.type,n,1) iferr_return;LinkTo(inverseSum.id,inverseSum.type,n,4) iferr_return;
+  const UInt32 parts=AddNode(m::SeparateXYZ) iferr_return;
+  VectorValue(parts,1,Vector(0)) iferr_return;LinkTo(n,0,parts,1) iferr_return;
+  Spec largest=TriMath(13,{parts,0},{parts,1}) iferr_return;largest=TriMath(13,largest,{parts,2}) iferr_return;
+  const Spec shift=TriMath(1,{},largest,safeBlend,0) iferr_return; // b - max(n)
+  const UInt32 shiftVector=AddNode(m::CombineXYZ) iferr_return;
+  for(UInt32 axis=1;axis<=3;++axis){Scalar(shiftVector,axis,0) iferr_return;LinkTo(shift.id,shift.type,shiftVector,axis) iferr_return;}
+  const UInt32 shifted=AddNode(m::VectorMath) iferr_return;
+  VectorValue(shifted,1,Vector(0)) iferr_return;VectorValue(shifted,2,Vector(0)) iferr_return;VectorValue(shifted,3,Vector(0)) iferr_return;
+  Scalar(shifted,4,1) iferr_return;Word(shifted,5,0) iferr_return; // Add
+  LinkTo(n,0,shifted,1) iferr_return;LinkTo(shiftVector,0,shifted,2) iferr_return;
+  Spec weight=TriVector(19,{shifted,0},Vector(0)) iferr_return; // Maximum
+  weight=TriVector(2,weight,Vector(1.0/safeBlend)) iferr_return;
+  weight=TriVector(27,weight,Vector(curve)) iferr_return; // Power
+  const UInt32 split=AddNode(m::SeparateXYZ) iferr_return;
+  VectorValue(split,1,Vector(0)) iferr_return;LinkTo(weight.id,weight.type,split,1) iferr_return;
+  const Spec weights[3]={{split,0},{split,1},{split,2}};
   for(UInt32 axis=0;axis<3;++axis)
   {
    // Native Cycles Box orientation, including opposite-face mirroring.
@@ -162,7 +195,11 @@ maxon::Result<Spec> VisitTriplanar(const maxon::GraphNode& node,const maxon::Id&
  const Float curve=OptionalValue<Float>(node,"blend_curve",2.0,false,&result.inputRejected) iferr_return;
  const Float unit=OptionalValue<Float>(node,"world_space_unit",1.0,false,&result.inputRejected) iferr_return;
  if(!(blend>=0 && blend<=1 && curve>=.01 && curve<=64 && unit>1e-9 && unit<1e12))return RejectMaterialInput(&result.inputRejected,"Triplanar: invalid Blend Amount, Blend Curve or World Space Unit."_s);
- const Vector scale=Value<Vector>(node,"scale",true,&result.inputRejected) iferr_return;
+ // Scale Coefficient: one slider that multiplies Scale X, Y and Z (also a linked Scale).
+ const Float coefficient=OptionalValue<Float>(node,"scale_coefficient",1.0,false,&result.inputRejected) iferr_return;
+ if(!(coefficient>=1e-6 && coefficient<=1e9))return RejectMaterialInput(&result.inputRejected,"Triplanar: Scale Coefficient must be positive."_s);
+ const Vector authoredScale=Value<Vector>(node,"scale",true,&result.inputRejected) iferr_return;
+ const Vector scale=authoredScale*coefficient;
  const Vector offset=Value<Vector>(node,"offset",true,&result.inputRejected) iferr_return;
  const Vector rotation=Value<Vector>(node,"rotation",true,&result.inputRejected) iferr_return;
  if(!(Abs(scale.x)>1e-9 && Abs(scale.y)>1e-9 && Abs(scale.z)>1e-9))return RejectMaterialInput(&result.inputRejected,"Triplanar: Scale components must be nonzero."_s);
@@ -176,19 +213,10 @@ maxon::Result<Spec> VisitTriplanar(const maxon::GraphNode& node,const maxon::Id&
   if(mode==0)
   {
    if(!GeIsMainThreadAndNoDrawThread() || !document)return RejectMaterialInput(&result.inputRejected,"Triplanar Reference Object requires the document's non-draw main-thread capture."_s);
-   const auto name=Value<maxon::String>(node,"reference_object",false,&result.inputRejected) iferr_return;
-   BaseObject* found=nullptr;
-   if(name.IsEmpty())return RejectMaterialInput(&result.inputRejected,"Triplanar: choose a Reference Object by its unique Cinema object name."_s);
-   maxon::BaseArray<BaseObject*> pending;
-   if(document->GetFirstObject()){pending.Append(document->GetFirstObject()) iferr_return;}
-   while(pending.GetCount())
-   {
-    BaseObject* object=nullptr;pending.Pop(&object);
-    if(object->GetName()==String(name)){if(found)return RejectMaterialInput(&result.inputRejected,"Triplanar Reference Object name is ambiguous; use a unique object name."_s);found=object;}
-    if(object->GetNext()){pending.Append(object->GetNext()) iferr_return;}
-    if(object->GetDown()){pending.Append(object->GetDown()) iferr_return;}
-   }
-   if(!found)return RejectMaterialInput(&result.inputRejected,"Triplanar Reference Object was not found in this document."_s);
+   const auto link=OptionalValue<maxon::Uuid>(node,"reference_link",maxon::Uuid(),false,&result.inputRejected) iferr_return;
+   if(link.IsEmpty())return RejectMaterialInput(&result.inputRejected,"Triplanar: drop or pick a Reference Object (or use Cyclex > Materials > Create Triplanar Reference Null)."_s);
+   BaseObject* found=FindObjectByUuid(document,link) iferr_return;
+   if(!found)return RejectMaterialInput(&result.inputRejected,"Triplanar Reference Object is not in this document (deleted?)."_s);
    frame=found->GetMg();
   }
   else
@@ -208,6 +236,16 @@ maxon::Result<Spec> VisitTriplanar(const maxon::GraphNode& node,const maxon::Id&
   const auto wire=ImageSource(port,&result.inputRejected) iferr_return;
   linkedSettings=linkedSettings || wire.IsValid();
  }
+ // Viewport stand-in: the first axis with its own linked input (X when Same Image).
+ triplanarPreviewAxis=0;triplanarPreviewBands=!same;
+ if(!same)
+  for(UInt32 axis=0;axis<3;++axis)
+  {
+   const char* ports[]={"image_x","image_y","image_z"};
+   const auto port=node.GetInputs().FindChild(maxon::Id(ports[axis])) iferr_return;
+   const auto wire=ImageSource(port,&result.inputRejected) iferr_return;
+   if(wire.IsValid()){triplanarPreviewAxis=axis;break;}
+  }
  UInt32 positionMap=0,normalMap=0;
  const Spec blended=TriplanarCore(blend,curve,unit,scale,offset,rotation,space,space==2?&frame:nullptr,!linkedSettings,positionMap,normalMap,
   [&](UInt32 axis)->maxon::Result<Spec>
@@ -228,8 +266,24 @@ maxon::Result<Spec> VisitTriplanar(const maxon::GraphNode& node,const maxon::Id&
  if(!blended.id)return Spec{};
  if(!positionMap)return blended; // Viewport UV stand-in: no Mapping nodes to drive.
  // Scale is linkable, as in the native node UI. Use the same field for inverse-transpose normals.
- Input(node,"scale",positionMap,3,m::Vector3,2,inherited) iferr_return;
- Input(node,"scale",normalMap,3,m::Vector3,2,inherited) iferr_return;
+ {
+  const auto port=node.GetInputs().FindChild(maxon::Id("scale")) iferr_return;
+  const auto wire=ImageSource(port,&result.inputRejected) iferr_return;
+  if(wire.IsValid() && coefficient!=1)
+  {
+   const Spec authored=Visit(wire,inherited,2) iferr_return;
+   if(authored.id)
+   {
+    const Spec scaled=TriVector(2,authored,Vector(coefficient)) iferr_return;
+    LinkTo(scaled.id,0,positionMap,3) iferr_return;LinkTo(scaled.id,0,normalMap,3) iferr_return;
+   }
+  }
+  else
+  {
+   Input(node,"scale",positionMap,3,m::Vector3,2,inherited) iferr_return;
+   Input(node,"scale",normalMap,3,m::Vector3,2,inherited) iferr_return;
+  }
+ }
  Input(node,"offset",positionMap,1,m::Vector3,2,inherited) iferr_return;
  {
   const auto port=node.GetInputs().FindChild(maxon::Id("rotation")) iferr_return;

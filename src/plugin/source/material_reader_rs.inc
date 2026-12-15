@@ -610,6 +610,9 @@ static maxon::Result<void> ReadRsSurfaceFields(Plan& p,const maxon::GraphNode& s
    else if(weight.x<1)Issue(p,String("Partial OpenPBR thin film weight is applied as full thin film."));
   }
  }
+ // Emission: OpenPBR emission_luminance is in nits; Redshift renders radiance = nits / 683
+ // (measured against RS 2026-12-05: 100 nits -> 0.1465). RS Standard emission_weight is radiance already.
+ if(open)if(auto *emission=FieldByPort(p,"emission_strength"))ScaleField(*emission,1.0/683.0);
  // Subsurface: Cycles scatters Base Color with radius * scale (metres).
  {
   const auto radiusPort=RsPort(surface,asset,open?"subsurface_radius_scale":"ms_radius") iferr_return;

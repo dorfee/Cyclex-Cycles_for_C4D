@@ -16,8 +16,10 @@ separate render process (the *worker*) that runs the unmodified Cycles engine.
 | CPU rendering | yes | yes |
 | Denoiser | OptiX | OpenImageDenoise |
 
-Windows packages contain CUDA kernels precompiled for one GPU generation: `sm_89` (GeForce RTX 40xx),
-`sm_86` (RTX 30xx) or `sm_120` (RTX 50xx). Other NVIDIA GPUs may need a package built for their architecture.
+Windows packages contain precompiled CUDA kernels. The all-GPU package (`-win-rtx`) works on every NVIDIA GPU from GeForce GTX 10xx on: kernels `sm_61`, `sm_75`, `sm_86`,
+`sm_89`, `sm_120`, plus a kernel the driver compiles once on newer GPUs. Single-generation packages carry
+one kernel: `sm_89` (GeForce RTX 40xx), `sm_86` (RTX 30xx) or `sm_120` (RTX 50xx).
+GTX 10xx and 16xx cards have no ray tracing cores: choose CUDA rather than OptiX for them.
 On macOS the first Metal render compiles GPU kernels; this can take a few minutes once.
 
 ## Install
@@ -25,11 +27,11 @@ On macOS the first Metal render compiles GPU kernels; this can take a few minute
 ### Windows
 
 1. Close Cinema 4D.
-2. Copy the package folder (`Cyclex-<version>-win-<gpu>-<arch>`) into a Cinema 4D `plugins` folder.
-   The name contains the GPU generation (`-win-rtx30-sm_86`, `-win-rtx40-sm_89` or `-win-rtx50-sm_120`): take the package
-   that matches your NVIDIA card. For example the user plugins folder (Cinema 4D → Preferences →
-   *Open Preferences Folder…* → `plugins`). Keep the folder structure as is: `Cyclex.xdl64`, `res/`,
-   `worker/`, `licenses/`.
+2. Copy the package folder (`Cyclex-<version>-win-rtx…`) into a Cinema 4D `plugins` folder.
+   The name contains the GPU generation (`-win-rtx` for every NVIDIA card, or `-win-rtx30-sm_86`,
+   `-win-rtx40-sm_89`, `-win-rtx50-sm_120` for one generation): take a package that matches your NVIDIA
+   card. For example the user plugins folder (Cinema 4D → Preferences → *Open Preferences Folder…* →
+   `plugins`). Keep the folder structure as is: `Cyclex.xdl64`, `res/`, `worker/`, `licenses/`.
 3. Start Cinema 4D.
 
 ### macOS (Apple Silicon)
@@ -66,7 +68,7 @@ Do not keep two Cyclex folders in plugin search paths at the same time.
 1. Open *Render Settings* and choose **Cyclex** as the renderer.
 2. Pick the device (CPU, OptiX on Windows, Metal on macOS) in the Cyclex settings.
 3. Use the Cyclex IPR window for interactive rendering, or *Render to Picture Viewer* for a final frame.
-4. Cyclex and Cycles (Blender names) materials and node assets are available in the Node Editor
+4. Cyclex and Principled BSDF materials and node assets are available in the Node Editor
    and Asset Browser; the Scene Converter can convert existing materials, lights and cameras.
 
 Your existing scenes, materials and assignments are not changed unless you run the converter.
