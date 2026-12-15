@@ -125,6 +125,13 @@ constexpr Int32 kTraceEditorStopBegin = 59, kTraceEditorStopEnd = 60;
 constexpr Int32 kTraceEvaluationBegin = 61, kTraceEvaluationEnd = 62;
 constexpr Int32 kTraceSceneReadBarrier = 63, kTraceMotionPoll = 64;
 constexpr Int32 kTraceViewportDrawUs = 65, kTraceViewportPrepareUs = 66;
+// Diagnostic for live geometry during mouse drags (2026-12-15): the editor probe records each
+// document evaluation (Execute after generators) and each view draw with the thread context, the held
+// mouse and the active object's dirty counters. selected = priority (-1 = Draw); detail bit 0 main
+// thread, bit 1 main thread without draw thread, bit 2 mouse held, bits 8+ = EXECUTIONFLAGS or
+// SCENEHOOKDRAW; revision = object DATA dirty, camera_generation = object CACHE dirty,
+// camera_fingerprint = cache DATA|CACHE dirty, frame_sequence = document HDirty(OBJECT).
+constexpr Int32 kTraceProbeExecute = 71, kTraceProbeDraw = 72;
 enum class StopReason { None, User, Reload, DocumentChanged, Close, Failure };
 constexpr Int32 kTraceObserve = 32, kTraceDesync = 33, kTraceEpoch = 34;
 constexpr Int32 kTraceBudgetOverrun = 35, kTraceCoreChange = 36, kTraceBudgetSlice = 37;
@@ -179,6 +186,8 @@ TraceName(Int32 kind)
 		case kTraceMotionPoll: return "motion_poll";
 		case kTraceViewportDrawUs: return "viewport_ipr_draw_us";
 		case kTraceViewportPrepareUs: return "viewport_ipr_prepare_us";
+		case kTraceProbeExecute: return "probe_execute";
+		case kTraceProbeDraw: return "probe_draw";
 		case kTraceCaptureError:
 			return "capture_error";
 		case kTraceCaptureBegin:
@@ -4235,10 +4244,45 @@ ShutdownPreview()
 namespace cinecycles_legacy {
 // The editor probe services the IPR and draws its image from Draw of the editor views.
 #include "viewport_ipr.inc"
+namespace
+{
+void TraceEvaluation(Int32 kind, BaseDocument *document, Int32 priority, Int32 flags)
+{
+	if (cxplat::CompareExchange(&g_trace.enabled, 0, 0) == 0 || !document)
+		return;
+	const Bool main = GeIsMainThread();
+	const Bool safe = GeIsMainThreadAndNoDrawThread();
+	const Int32 buttons = main ? SdkButtons() : -1;
+	UInt64 data = 0, cacheDirty = 0, cache = 0;
+	if (main)
+		if (BaseObject *object = document->GetActiveObject())
+		{
+			data = UInt64(object->GetDirty(DIRTYFLAGS::DATA));
+			cacheDirty = UInt64(object->GetDirty(DIRTYFLAGS::CACHE));
+			if (const BaseObject *built = object->GetCache())
+				cache = UInt64(built->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::CACHE));
+		}
+	const Int32 detail = (main ? 1 : 0) | (safe ? 2 : 0) | (buttons > 0 ? 4 : 0) | (flags << 8);
+	Trace(kind, nullptr, priority, data, detail, cacheDirty, cache, UInt64(document->GetHDirty(HDIRTYFLAGS::OBJECT)));
+}
+}
 class PreviewEditorProbe final : public SceneHookData
 {
 public:
 	static NodeData *Alloc() { return NewObjClear(PreviewEditorProbe); }
+	// Diagnostic: one execution point right after the generators of the pipeline.
+	Bool AddToExecution(BaseSceneHook *node, PriorityList *list) override
+	{
+		if (!list)
+			return false;
+		list->Add(node, EXECUTIONPRIORITY_GENERATOR + 1, EXECUTIONFLAGS::NONE);
+		return true;
+	}
+	EXECUTIONRESULT Execute(BaseSceneHook *, BaseDocument *document, BaseThread *, Int32 priority, EXECUTIONFLAGS flags) override
+	{
+		TraceEvaluation(kTraceProbeExecute, document, priority, Int32(flags));
+		return EXECUTIONRESULT::OK;
+	}
 	Bool Draw(BaseSceneHook *node,BaseDocument *document,BaseDraw *view,BaseDrawHelp *helper,BaseThread *thread,SCENEHOOKDRAW flags) override
 	{
 		const Bool main = GeIsMainThread();
@@ -4248,6 +4292,8 @@ public:
 		else
 			Trace(kTraceViewDraw, view, selected);
 		const Bool result = SceneHookData::Draw(node, document, view, helper, thread, flags);
+		if (flags & SCENEHOOKDRAW::DRAW_PASS)
+			TraceEvaluation(kTraceProbeDraw, document, -1, Int32(flags));
 		DrawViewportIpr(document, view, flags);
 		return result;
 	}
