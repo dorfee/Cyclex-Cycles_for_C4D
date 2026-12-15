@@ -796,6 +796,7 @@ inline Bool SameRegion(const IprRegion& a, const IprRegion& b)
 	return a.active == b.active && (!a.active || (a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1));
 }
 
+Bool ViewportIprEnabled(); // viewport_ipr.inc
 class PreviewArea final : public GeUserArea
 {
 public:
@@ -926,6 +927,15 @@ public:
 		SetClippingRegion(0, 0, GetWidth(), GetHeight());
 		DrawSetPen(Vector(0.025));
 		DrawRectangle(0, 0, GetWidth(), GetHeight());
+		// IPR (Viewport) owns the session: the window shows no image, so it does not scale and redraw
+		// every frame a second time. Render in the window takes the IPR back.
+		if (ViewportIprEnabled())
+		{
+			DrawSetTextCol(Vector(0.55), COLOR_TRANS);
+			DrawText("Cyclex IPR is shown in the viewport. Press Render here to show it in this window."_s,
+				GetWidth() / 2, GetHeight() / 2, DRAWTEXT_HALIGN_CENTER | DRAWTEXT_VALIGN_CENTER);
+			return;
+		}
 		if (!bitmap || bitmap->GetBw() <= 0 || bitmap->GetBh() <= 0)
 			return;
         const Float scale=ImageScale();
@@ -1384,12 +1394,14 @@ struct ViewportFrameKey
 // Defined in viewport_ipr.inc. Size of the rendered frame in the editor view while IPR (Viewport) is on.
 Bool ViewportIprSize(BaseDocument *document, Int32& width, Int32& height);
 Bool ViewportIprEnabled();
+void SetViewportIpr(const BaseDocument *owner); // viewport_ipr.inc; null switches the mode off
 
 class PreviewDialog final : public GeDialog
 {
 	// IPR (Viewport) can run this backend while the window is closed. Then gadgets are not touched and
 	// the session controls keep the values written by SyncRenderControls.
 	Bool _headless = false;
+	Bool _startingForViewport = false; // Command(kRender) issued by IPR (Viewport), not by the window.
 	Int32 _controls[7] = { 0, 1, 1, 1024, 192, 4, 0 };
 	Int32 *ControlValue(Int32 id)
 	{
@@ -3251,8 +3263,22 @@ public:
  {
   SyncHeadless();
   SyncRenderControls(GetActiveDocument());
+  _startingForViewport=true;
   Command(kRender,BaseContainer());
+  _startingForViewport=false;
  }
+ // IPR (Viewport) was switched on. A session running in the window restarts at the view size and the
+ // window stops showing it, so the same frames are not converted and drawn twice.
+ void HandOverToViewport()
+ {
+  if(!GeIsMainThreadAndNoDrawThread())return;
+  if(IsOpen())_area.Redraw();
+  if(_headless || !SessionLive())return;
+  RequestStop(StopReason::Reload);
+  SetStatus("Cyclex IPR moved to the viewport."_s);
+ }
+ // IPR (Viewport) was switched off: the window shows its image again.
+ void RedrawImage() { if(IsOpen() && GeIsMainThreadAndNoDrawThread())_area.Redraw(); }
  // The window owns its session; without a window the viewport stops what it started.
  void StopForViewport() { if(_headless && _pending)Command(kStop,BaseContainer()); }
  // Cyclex IPR menu of the view panel. Same handlers as the toolbar; no gadget is read.
@@ -3826,6 +3852,23 @@ public:
         }
         if(id==kCorrections || id==kSavePreview || id==kChannel || id==kZoomMode || id==kZoom ||
            (id>=kDisplayEnabled && id<=kDocumentConfig) || (id>=kLoadImage && id<=kImageName) || id==kImageSplit || id==kSnapshot || id==kConfigSource)return PresentationCommand(id);
+		if (id == kRender && !_startingForViewport && ViewportIprEnabled())
+		{
+			// Render in the window takes the IPR back from the viewport: viewport mode off, a running
+			// session restarts at the window size.
+			_headless = false;
+			SetViewportIpr(nullptr);
+			_area.Redraw();
+			if (_pending)
+			{
+				if (!_capturing && !_reloadRequested && !_stopRequested)
+				{
+					RequestStop(StopReason::Reload);
+					SetStatus("Cyclex IPR moved from the viewport to this window."_s);
+				}
+				return true;
+			}
+		}
 		if (id == kRender || id == kReload)
 		{
 			if (_capturing || _reloadRequested || _stopRequested || (id == kRender && _pending))

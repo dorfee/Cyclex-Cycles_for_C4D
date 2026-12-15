@@ -140,7 +140,10 @@ void SetViewportIpr(const BaseDocument *owner)
 	state.view = nullptr;
 	state.lock.Unlock();
 	if (!owner && g_dialog)
+	{
 		g_dialog->StopForViewport();
+		g_dialog->RedrawImage();
+	}
 	EventAdd(); // Redraws the views, updates the check mark and makes the pump query GetTimer again.
 }
 
@@ -423,7 +426,11 @@ class ViewportIprCommand final : public CommandData
 	}
 	Bool Execute(BaseDocument *, GeDialog *) override
 	{
-		SetViewportIpr(g_viewportIpr.enabled ? nullptr : GetActiveDocument());
+		const Bool enable = !g_viewportIpr.enabled;
+		SetViewportIpr(enable ? GetActiveDocument() : nullptr);
+		// One display at a time: the window gives its running session to the viewport.
+		if (enable && g_dialog)
+			g_dialog->HandOverToViewport();
 		return true;
 	}
 };
