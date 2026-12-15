@@ -37,6 +37,7 @@ struct IncrementalScene
 		UInt64 contentKey = 0; // Pointer-free identity of the mesh, tags and material; 0 = not shareable.
 		Bool objectPublished = false; // objectState holds the Object fields last queued for this surface.
 		UChar objectState[44]{};
+		UInt64 linkSent = 0; // Object field kLinkObjectField last queued (receiver | blocker << 32); worker default 0.
 		maxon::BaseArray<UInt64> bindings;
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
@@ -118,6 +119,10 @@ struct IncrementalScene
 		UInt32 dirty = 0, cacheDirty = 0;
 		UInt32 layoutKind = 0; // none, native polygon, generated cache, deform cache
 		UChar category = 0; // Live-update category set by CheckRoot: 0 always live (camera/light/unknown), 1 geometry, 2 particles/instances
+		// Light linking (LinkingPass): receiver set of this geometry root; for a light root the membership
+		// mask last queued (all ones = reaches every object).
+		UInt32 receiverSet = 0;
+		UInt64 lightMembership = ~UInt64(0);
 		Bool initialized = false, seen = false, active = true, dynamic = false, light = false, waitingCache = false;
 	};
 	struct MaterialSource
@@ -2490,6 +2495,12 @@ struct IncrementalScene
 			CopyMem(state, surface->objectState, sizeof(state));
 			surface->objectPublished = true;
 		}
+		{
+			// Light linking: a new, republished or re-linked surface takes its root's receiver set.
+			const UInt64 link = UInt64(root.receiverSet);
+			if (surface->linkSent != link || (publish && link))
+				{ LinkField(*surface, link) iferr_return; }
+		}
 		if (offline) { motionFlags.Insert(surface->id, (props.motionTransform ? 1u : 0u) | (props.motionDeform ? 2u : 0u)) iferr_return; }
 		surface->identity = mesh;
 		surface->dirty = dirty;
@@ -2933,6 +2944,168 @@ struct IncrementalScene
 			}
 		}
 		ResolveLightWarning(lightState);
+		return maxon::OK;
+	}
+	// ---- Light linking: the light's Project tab (Mode Include/Exclude + Objects), Cinema and Redshift lights.
+	// Every light with a non-empty list gets one bit (at most 64). A geometry root's signature is the set of
+	// linked lights that do not illuminate it; each distinct signature is one Cycles receiver set (0 = lit by
+	// all, at most 63 more). A light's membership mask clears the sets whose signature contains it.
+	// Translated: the Illumination column and the hierarchy switch. Not translated: Specularity and Shadow
+	// columns, particles/curves/volumes as receivers, Dome/World lights (they reach everything).
+	UInt64 linkStamp = 0;
+	String linkWarning;
+	maxon::Result<void> LinkField(Surface& surface, UInt64 link)
+	{
+		iferr_scope;
+		UChar bytes[8]{};
+		Put32(bytes, UInt32(link & 0xffffffffu));
+		Put32(bytes + 4, UInt32(link >> 32));
+		Add({ surface.id, delta::Object, delta::kLinkObjectField }, bytes, 8) iferr_return;
+		surface.linkSent = link;
+		return maxon::OK;
+	}
+	maxon::Result<void> MarkLinked(BaseObject *object, Bool hierarchy, UInt64 bit, maxon::BaseArray<UInt64>& listed, Int depth)
+	{
+		iferr_scope;
+		if (!object || depth > 256)
+			return maxon::OK;
+		if (const Int *index = rootLookup.FindValue(object))
+			if (*index >= 0 && *index < listed.GetCount())
+				listed[*index] |= bit;
+		if (hierarchy)
+			for (BaseObject *child = object->GetDown(); child; child = child->GetNext())
+				{ MarkLinked(child, true, bit, listed, depth + 1) iferr_return; }
+		return maxon::OK;
+	}
+	maxon::Result<void> LinkingPass()
+	{
+		iferr_scope;
+		if (!document)
+			return maxon::OK;
+		const Int count = roots.GetCount();
+		// Inputs: every light's data and the object hierarchy; unchanged inputs keep the queued sets.
+		UInt64 stamp = (UInt64(document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY)) ^ (UInt64(count) << 32)) * 1099511628211ull;
+		for (Int index : lightRoots)
+			if (index < count && roots[index].active && roots[index].link)
+				if (const BaseList2D *light = roots[index].link->GetLink(document))
+					stamp = (stamp ^ UInt64(light->GetDirty(DIRTYFLAGS::DATA)) ^ (UInt64(index) << 40)) * 1099511628211ull;
+		if (stamp == linkStamp)
+			return maxon::OK;
+		linkStamp = stamp;
+		maxon::BaseArray<UInt64> listed;
+		listed.Resize(count) iferr_return;
+		for (Int i = 0; i < count; ++i)
+			listed[i] = 0;
+		Int lightOf[64]{};
+		Int bits = 0;
+		UInt64 linked = 0, include = 0;
+		Bool tooManyLights = false;
+		for (Int index : lightRoots)
+		{
+			if (index >= count || !roots[index].active || !roots[index].link)
+				continue;
+			BaseObject *light = static_cast<BaseObject *>(roots[index].link->GetLink(document));
+			if (!light)
+				continue;
+			const Bool redshift = light->IsInstanceOf(Orslight);
+			if (!redshift && !light->IsInstanceOf(Olight))
+				continue;
+			GeData mode, data;
+			const Int32 modeId = redshift ? Int32(REDSHIFT_LIGHT_EXCLUSION_MODE) : Int32(LIGHT_EXCLUSION_MODE);
+			const Int32 listId = redshift ? Int32(REDSHIFT_LIGHT_EXCLUSION_LIST) : Int32(LIGHT_EXCLUSION_LIST);
+			if (!light->GetParameter(CreateDescID(DescLevel(modeId)), mode, DESCFLAGS_GET::NONE) ||
+					!light->GetParameter(CreateDescID(DescLevel(listId)), data, DESCFLAGS_GET::NONE) ||
+					data.GetType() != CUSTOMDATATYPE_INEXCLUDE_LIST)
+				continue;
+			const InExcludeData *list = data.GetCustomDataType<InExcludeData>();
+			if (!list || list->GetObjectCount() <= 0)
+				continue; // An empty list: the light reaches every object.
+			if (bits >= 64)
+			{
+				tooManyLights = true;
+				continue;
+			}
+			const UInt64 bit = UInt64(1) << bits;
+			lightOf[bits++] = index;
+			linked |= bit;
+			if (mode.GetInt32() == (redshift ? Int32(REDSHIFT_LIGHT_EXCLUSION_MODE_INCLUDE) : Int32(LIGHT_EXCLUSION_MODE_INCLUDE)))
+				include |= bit;
+			// Columns: Cinema light = Illumination, Specularity, Shadows, Hierarchy; Redshift light = Light,
+			// Shadow, Hierarchy. Flag bit i = column i switched on.
+			const Int32 hierarchyFlag = redshift ? 4 : 8;
+			for (Int32 i = 0; i < list->GetObjectCount(); ++i)
+			{
+				const Int32 flags = list->GetFlags(i);
+				if (!(flags & 1))
+					continue; // Illumination column off: the entry does not change what the light illuminates.
+				BaseList2D *entry = list->ObjectFromIndex(document, i);
+				if (entry && entry->IsInstanceOf(Obase))
+					{ MarkLinked(static_cast<BaseObject *>(entry), (flags & hierarchyFlag) != 0, bit, listed, 0) iferr_return; }
+			}
+		}
+		UInt64 signatures[64]{};
+		Int sets = 1;
+		Bool tooManySets = false;
+		for (Int r = 0; r < count; ++r)
+		{
+			Root& root = roots[r];
+			UInt32 set = 0;
+			if (linked && root.active && !root.light)
+			{
+				// Exclude mode: a listed root is not lit. Include mode: only listed roots are lit.
+				const UInt64 notLit = ((listed[r] & ~include) | (~listed[r] & include)) & linked;
+				if (notLit)
+				{
+					Int s = 1;
+					while (s < sets && signatures[s] != notLit)
+						++s;
+					if (s == sets)
+					{
+						if (sets < 64) signatures[sets++] = notLit;
+						else { tooManySets = true; s = 0; }
+					}
+					set = UInt32(s);
+				}
+			}
+			if (set != root.receiverSet)
+			{
+				root.receiverSet = set;
+				for (Surface& surface : root.surfaces)
+					if (surface.initialized && surface.objectPublished && surface.linkSent != UInt64(set))
+						{ LinkField(surface, UInt64(set)) iferr_return; }
+			}
+		}
+		for (Int index : lightRoots)
+		{
+			if (index >= count)
+				continue;
+			Root& root = roots[index];
+			UInt64 mask = ~UInt64(0);
+			for (Int l = 0; l < bits; ++l)
+				if (lightOf[l] == index)
+					for (Int s = 1; s < sets; ++s)
+						if (signatures[s] & (UInt64(1) << l))
+							mask &= ~(UInt64(1) << s);
+			if (mask != root.lightMembership)
+			{
+				UChar bytes[16]{};
+				delta::W64(bytes, mask);
+				delta::W64(bytes + 8, ~UInt64(0)); // Shadow linking is not translated: every set blocks.
+				Add({ root.id, delta::Light, delta::kLinkLightField }, bytes, 16) iferr_return;
+				root.lightMembership = mask;
+			}
+		}
+		const String warning = tooManyLights ? "More than 64 lights use Include/Exclude; the others light every object."_s :
+			(tooManySets ? "Include/Exclude needs more than 63 different object groups; the rest are lit by every light."_s : String());
+		if (!referenceOnly && warning != linkWarning)
+		{
+			FeedbackContext context;
+			context.document = document->GetDocumentName().GetString();
+			context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0);
+			if (warning.IsPopulated()) Feedback(FeedbackLevel::Warning, "light.linking"_s, warning, context);
+			else FeedbackResolved("light.linking"_s, context);
+			linkWarning = warning;
+		}
 		return maxon::OK;
 	}
 	maxon::Result<void> QueueRecent(Root& root, UInt64 now)
@@ -3476,6 +3649,7 @@ struct IncrementalScene
 		}
 		if (!MaterialsDeferred())
 			{ PollMaterials(now, full) iferr_return; }
+		LinkingPass() iferr_return;
 		CameraFields() iferr_return;
 		initialized = true;
 		return Flush();

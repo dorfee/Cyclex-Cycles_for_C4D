@@ -58,6 +58,7 @@
 #include "orscamera.h"
 #include "feedback.h"
 #include "olight.h"
+#include "customgui_inexclude.h"
 #include "ostage.h"
 #include "scene_bridge.h"
 #include "scene_incremental.h"

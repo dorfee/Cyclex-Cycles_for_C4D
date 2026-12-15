@@ -40,6 +40,11 @@ constexpr unsigned kInstanceField = 10;
 // Object field 11: additional placements of the same object (mesh, properties), one matrix each.
 // u32 version, u32 count, count * 48 bytes. An empty array removes them.
 constexpr unsigned kArrayField = 11, kArrayVersion = 1, kMaxArray = 1000000;
+// Light linking from the light's Project tab (Include/Exclude). Object field 12: receiver light set and
+// blocker shadow set (U32 each, 0..63; 0 = default set, lit by every light). Light field 17: light set
+// membership and shadow set membership (U64 each; bit s = the light reaches receiver/blocker set s;
+// all ones = no linking). Cycles builds one light tree per used receiver set.
+constexpr unsigned kLinkObjectField = 12, kLinkLightField = 17;
 constexpr unsigned kUvField = 3, kUvVersion = 1, kUvHeader = 24;
 constexpr unsigned kMaxUvMaps = 64, kMaxUvName = 1024;
 // Mesh field 8: named per-corner attributes from Vertex Color / Vertex Map tags.
@@ -140,13 +145,13 @@ ScalarSize(unsigned kind, unsigned field)
  if(kind==Curves)return field==curves::Material?8:(field==curves::Transform?48:(field==curves::Properties?16:0));
  if(kind==Volumes)return field==volumes::Material?8:(field==volumes::Transform?48:((field==volumes::Properties||field==volumes::Settings)?16:0));
 	if (kind == Object)
-		return field == 1 ? 48 : (field == kInstanceField ? 8 : (field >= 2 && field <= 8 ? 4 : 0)); // 8: light group hash, 10: instance source
+		return field == 1 ? 48 : (field == kInstanceField || field == kLinkObjectField ? 8 : (field >= 2 && field <= 8 ? 4 : 0)); // 8: light group hash, 10: instance source, 12: light link sets
 	if (kind == Camera)
 		return field==1?48:((field==2||field==3)?4:(field==4?24:(field==5?20:((field==6||field==camera_lens::kFovMotionField)?8:(field==camera_lens::kLensField?camera_lens::kLensBytes:0)))));
 	if (kind == Material)
 		return field <= 9 ? ((field == 2 || field == 3) ? 12 : 4) : 0;
 	if (kind == Light)
-		return field == 16 ? 4 : (field <= 11 ? ((field == 1 || field == 2 || (field >= 5 && field <= 7)) ? 12 : 4) : 0); // 16: light group hash
+		return field == kLinkLightField ? 16 : (field == 16 ? 4 : (field <= 11 ? ((field == 1 || field == 2 || (field >= 5 && field <= 7)) ? 12 : 4) : 0)); // 16: light group hash, 17: link membership
 	if (kind == Particle)
         return field == particle::Material ? 8 : (field == particle::Transform ? 48 :
             (field == particle::Terminator ? 8 :
@@ -181,6 +186,7 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		if (key.field == 5) return R32(p) <= 32767; // Pass index.
 		if (key.field == 8) return true; // Light group hash, any value (0 = none).
 		if (key.field == kInstanceField) return R64(p) != 0; // own id = owner, other id = instance of that owner
+		if (key.field == kLinkObjectField) return R32(p) <= 63 && R32(p + 4) <= 63; // light link receiver/blocker set
 		return Finite(RF(p)) && RF(p) >= 0 && RF(p) <= 1; // Terminator geometry/shading.
 	}
 	if(key.kind==Camera && key.field==4)
@@ -202,6 +208,8 @@ ValidScalar(Key key, const unsigned char *p, unsigned n)
 		return R32(p) <= 1;
 	if (key.kind == Light && key.field == 16)
 		return true; // Light group hash, any value (0 = none).
+	if (key.kind == Light && key.field == kLinkLightField)
+		return true; // Light/shadow set membership masks, any value (all ones = no linking).
 	if (key.kind == Light && (key.field == 4 || key.field == 11))
 		return R32(p) <= (key.field == 4 ? unsigned(lighting::Dome) : 1u);
 	if (key.kind == Particle)

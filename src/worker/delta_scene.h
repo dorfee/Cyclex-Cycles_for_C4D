@@ -1303,6 +1303,7 @@ struct DeltaScene
 		bool properties = false;
 		for (unsigned field = 2; field <= cinecycles::extra::kObjectField; ++field)
 			properties = properties || Changed(previous, model, d::Object, id, field);
+		properties = properties || Changed(previous, model, d::Object, id, d::kLinkObjectField);
 		if (!rebound && !moved && !properties && h.copies.size() == count) return;
 		h.copies.reserve(count);
 		for (std::size_t i = 0; i < count; ++i)
@@ -1328,6 +1329,8 @@ struct DeltaScene
 				object.set_use_holdout(h.object->get_use_holdout());
 				object.set_pass_id(h.object->get_pass_id());
 				object.set_lightgroup(h.object->get_lightgroup());
+				object.set_receiver_light_set(h.object->get_receiver_light_set());
+				object.set_blocker_shadow_set(h.object->get_blocker_shadow_set());
 				object.set_shadow_terminator_geometry_offset(h.object->get_shadow_terminator_geometry_offset());
 				object.set_shadow_terminator_shading_offset(h.object->get_shadow_terminator_shading_offset());
 				changed = true;
@@ -1548,12 +1551,19 @@ struct DeltaScene
 		bool propertiesChanged = created;
 		for (unsigned field = 2; field <= cinecycles::extra::kObjectField; ++field)
 			propertiesChanged = propertiesChanged || Changed(previous, model, d::Object, id, field);
+		propertiesChanged = propertiesChanged || Changed(previous, model, d::Object, id, d::kLinkObjectField);
 		if (propertiesChanged)
 		{
 			h.object->set_visibility(ObjectVisibility(model, id));
 			h.object->set_use_holdout(ObjectWord(model, id, 4) != 0);
 			h.object->set_pass_id(int(ObjectWord(model, id, 5)));
 			h.object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(ObjectWord(model, id, cinecycles::extra::kObjectField))));
+			{
+				// Light linking: receiver set (lights that skip this object) and blocker set; 0 = default.
+				const auto *link = model.Get(d::Object, id, d::kLinkObjectField);
+				h.object->set_receiver_light_set(link ? d::R32(link->data()) : 0u);
+				h.object->set_blocker_shadow_set(link ? d::R32(link->data() + 4) : 0u);
+			}
 			h.object->set_shadow_terminator_geometry_offset(ObjectFloat(model, id, 6, 0.1f));
 			h.object->set_shadow_terminator_shading_offset(ObjectFloat(model, id, 7));
 			objectChanged = true;
