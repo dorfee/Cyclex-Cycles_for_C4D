@@ -585,7 +585,8 @@ public:
         if(_hasIcon) {
             BaseBitmap* bitmap=_selected?_on:_off;
             const Int32 size=Min(20,Min(GetWidth()-4,GetHeight()-4));
-            DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED);
+            // Alpha keeps the face (panel background or the pressed dark grey) around the icon.
+            DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED|BMP_ALLOWALPHA);
         } else {
             if(lit)DrawSetTextCol(ink,accentSoft);else DrawSetTextCol(ink,COLOR_TRANS);
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);

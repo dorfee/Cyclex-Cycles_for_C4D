@@ -3349,7 +3349,7 @@ struct IncrementalScene
 		// mesh. Prioritize that owner too; do not wait for the background sweep.
 		for (auto *parent = object ? object->GetUp() : nullptr; parent; parent = parent->GetUp())
 			{ if (Int *index = rootLookup.FindValue(parent))
-				{ if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+				{ if (roots[*index].active && now - roots[*index].lastCheck >= 80 && !Deferred(roots[*index]))
 					{ CheckRoot(roots[*index]) iferr_return; } } }
 		return maxon::OK;
 	}
@@ -3580,8 +3580,10 @@ struct IncrementalScene
 				BaseObject *object = first;
 				while (object)
 				{
+					// The edited (selected) objects follow the Live Update policy too: frozen (Manual) or
+					// On Release while the mouse is held keeps their last result.
 					if (Int *index = rootLookup.FindValue(object))
-						{ if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+						{ if (roots[*index].active && now - roots[*index].lastCheck >= 80 && !Deferred(roots[*index]))
 							{ CheckRoot(roots[*index]) iferr_return; } }
 					if (object->GetDown())
 						object = object->GetDown();
