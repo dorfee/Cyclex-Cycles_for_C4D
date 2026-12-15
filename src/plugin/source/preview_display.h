@@ -202,7 +202,7 @@ struct DisplayLut {
   for(Int i=0;i<count;++i) {
    const Float32 fr=Shape(in[i].x),fg=Shape(in[i].y),fb=Shape(in[i].z);
    const Int32 r=Min(Int32(fr),kSize-2),g=Min(Int32(fg),kSize-2),b=Min(Int32(fb),kSize-2);
-   const Float32 dr=fr-r,dg=fg-g,db=fb-b;
+   const Float32 dr=fr-Float32(r),dg=fg-Float32(g),db=fb-Float32(b);
    const Float32* p0=c+Int(b)*s3+Int(g)*s2+Int(r)*s1;
    const Float32* p7=p0+s1+s2+s3;
    const Float32 *pa,*pb;Float32 w0,wa,wb,w7;

@@ -598,7 +598,7 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
    const auto nativePath=Canonical(FilenameConvertTokens(native,&data),vps->doc->GetDocumentPath()) iferr_return;
    if(nativePath.GetDirectory().GetString().ToLower()!=out.file.GetDirectory().GetString().ToLower())continue;
    String nativeName=nativePath.GetFileString();
-   {Int32 dot=-1;for(Int32 i=nativeName.GetLength()-1;i>0;--i)if(nativeName[i]=='.'){dot=i;break;}
+   {Int32 dot=-1;for(Int32 i=Int32(nativeName.GetLength())-1;i>0;--i)if(nativeName[i]=='.'){dot=i;break;}
     if(dot>0&&nativeName.GetLength()-dot<=5)nativeName=nativeName.SubStr(0,dot);}
    const String a=nativeName.ToLower(),c=convertedName.ToLower();
    Int32 at=-1;

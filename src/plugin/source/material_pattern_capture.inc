@@ -13,8 +13,10 @@
 // jitter/noise amount (or a rotation, row offset, seed) is zero; keyframed values change
 // socket values in place. Each output builds only the sub-chain it needs, and outputs of
 // one node instance share their common nodes.
-struct PVal { UInt32 id=0,out=0; Float c=0; };
-struct PVec { UInt32 id=0,out=0; Vector c; };
+// Constructors instead of default member initializers: these structs are nested in GraphCapture
+// and used in its default arguments, which clang rejects for NSDMIs (CWG 1397).
+struct PVal { UInt32 id,out; Float c; PVal():id(0),out(0),c(0) {} PVal(UInt32 i,UInt32 o,Float v):id(i),out(o),c(v) {} };
+struct PVec { UInt32 id,out; Vector c; PVec():id(0),out(0),c() {} };
 static PVal PK(Float v) { PVal p;p.c=v;return p; }
 static PVec PKV(const Vector& v) { PVec p;p.c=v;return p; }
 static Bool PLinked(const PVal& v) { return v.id!=0; }
