@@ -6,6 +6,16 @@
 // Transport: HTTPS POST through maxon::Url (form field "report" = JSON); the server answers with a
 // report ID ("CX-" + hex) that the user passes on.
 
+// Windows types for diagnostic_file.h; undef_win_macros.h clears DELETE/GetMessage before the Maxon
+// headers (network_url.h declares HTTPMETHOD::DELETE).
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include "maxon/utilities/undef_win_macros.h"
+#endif
+#include <stdio.h>
 #include "c4d.h"
 #include "maxon/application.h"
 #include "maxon/iobrowse.h"
@@ -91,7 +101,7 @@ void AddJsonString(Bytes& out, const String& text)
 		out.ok = false;
 		return;
 	};
-	const maxon::BaseArray<Char> utf8 = text.GetCString() iferr_return;
+	const maxon::BaseArray<Char> utf8 = static_cast<const maxon::String&>(text).GetCString() iferr_return;
 	AddJsonString(out, utf8.GetFirst(), utf8.GetCount());
 }
 
@@ -176,7 +186,7 @@ Bool ReadTrace(const maxon::Url& path, Bytes& csv, Bool& truncated)
 	Char chunk[65536];
 	for (;;)
 	{
-		const Int received = stream.ReadEOS(maxon::ToBlock<Byte>(reinterpret_cast<Byte*>(chunk), Int(sizeof(chunk)))) iferr_return;
+		const Int received = stream.ReadEOS(maxon::ToBlock<maxon::Byte>(reinterpret_cast<maxon::Byte*>(chunk), Int(sizeof(chunk)))) iferr_return;
 		if (received <= 0)
 			break;
 		raw.Append(maxon::Block<const Char>(chunk, received)) iferr_return;
@@ -310,15 +320,15 @@ Bool Send(const String* versionLines, Int32 versionCount, String& reportId, Stri
 
 	iferr_scope_handler
 	{
-		error = String("Could not send the report: ") + err.GetMessage();
+		error = String("Could not send the report: ") + String(err.GetMessage());
 		return false;
 	};
-	maxon::Url url(maxon::String(kEndpoint));
+	maxon::Url url{maxon::String(kEndpoint)};
 	url.Set(maxon::URLFLAGS::HTTP_POSTMETHOD, maxon::HTTPMETHOD::POST) iferr_return;
 	url.Set(maxon::URLFLAGS::HTTP_POSTDATA, maxon::CString(body.data.GetFirst(), body.data.GetCount())) iferr_return;
 	const maxon::InputStreamRef response = url.OpenInputStream() iferr_return;
 	Char answer[128]{};
-	const Int received = response.ReadEOS(maxon::ToBlock<Byte>(reinterpret_cast<Byte*>(answer), Int(sizeof(answer)) - 1)) iferr_return;
+	const Int received = response.ReadEOS(maxon::ToBlock<maxon::Byte>(reinterpret_cast<maxon::Byte*>(answer), Int(sizeof(answer)) - 1)) iferr_return;
 	response.Close() iferr_ignore("response read");
 	Int length = 0;
 	while (length < received && answer[length] != '\r' && answer[length] != '\n')
