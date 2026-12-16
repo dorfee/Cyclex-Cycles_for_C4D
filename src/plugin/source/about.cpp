@@ -8,6 +8,7 @@
 #include "c4d_plugin.h"
 #include "plugin_ids.h"
 #include "build_version.h"
+#include "diagnostics_report.h"
 #include "../../shared/build_identity.h"
 
 namespace cinecycles
@@ -16,7 +17,7 @@ using namespace cinema;
 namespace
 {
 constexpr Int32 kMaxVersionLines = 8;
-enum : Int32 { kTextGroup = 100, kButtonGroup = 101, kTextFirst = 1000, kGuideEn = 2000, kGuideRu, kProjectPage, kDownloads, kClose };
+enum : Int32 { kTextGroup = 100, kButtonGroup = 101, kTextFirst = 1000, kGuideEn = 2000, kGuideRu, kProjectPage, kDownloads, kSendDiagnostics, kClose };
 
 Filename UserGuide(const char *language)
 {
@@ -93,6 +94,7 @@ public:
 		AddButton(kGuideRu, BFH_LEFT, 0, 0, "User Guide (Russian)"_s);
 		AddButton(kProjectPage, BFH_LEFT, 0, 0, "Project Page"_s);
 		AddButton(kDownloads, BFH_LEFT, 0, 0, "Downloads"_s);
+		AddButton(kSendDiagnostics, BFH_LEFT, 0, 0, "Send Diagnostics..."_s);
 		AddButton(kClose, BFH_RIGHT | BFH_SCALE, 0, 0, "Close"_s);
 		GroupEnd();
 		return true;
@@ -114,10 +116,29 @@ public:
 			case kGuideRu: (void)GeExecuteFile(UserGuide("ru")); return true;
 			case kProjectPage: (void)GeOpenHTML("https://github.com/dorfee/Cyclex-Cycles_for_C4D"_s); return true;
 			case kDownloads: (void)GeOpenHTML("https://github.com/dorfee/Cyclex-Cycles_for_C4D/releases"_s); return true;
+			case kSendDiagnostics: SendDiagnostics(); return true;
 			case kClose: (void)Close(); return true;
 			default: break;
 		}
 		return GeDialog::Command(id, msg);
+	}
+
+private:
+	// Only on the user's request, after showing what is sent.
+	void SendDiagnostics()
+	{
+		if (!QuestionDialog(report::Summary()))
+			return;
+		String lines[kMaxVersionLines];
+		const Int32 count = ReadVersionLines(lines, kMaxVersionLines);
+		String reportId, error;
+		if (!report::Send(lines, count, reportId, error))
+		{
+			MessageDialog(error);
+			return;
+		}
+		CopyToClipboard(reportId);
+		MessageDialog(String("Report sent. ID: ") + reportId + String("\nThe ID is copied to the clipboard: send it to the Cyclex developer."));
 	}
 };
 

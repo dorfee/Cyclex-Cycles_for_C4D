@@ -9,6 +9,7 @@ cinema_hybrid.framework;\
 core.framework;\
 image.framework;\
 misc.framework;\
+network.framework;\
 crypt.framework;\
 math.framework;\
 command.framework;\

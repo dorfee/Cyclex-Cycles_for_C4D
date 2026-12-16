@@ -84,6 +84,13 @@ Please include: Cyclex version (Cyclex → *About Cyclex…*, or `VERSION.txt` i
 driver, what you did, what you expected, a minimal scene if possible, and the Cinema 4D console
 output. On macOS worker logs are in `~/Library/Logs/Cyclex`.
 
+For slow or jerky IPR: render in the Cyclex IPR window, repeat the problem, press Stop, then open
+*About Cyclex…* → **Send Diagnostics...**. Cyclex shows what it sends and asks first. The report
+contains processor, memory, display device, OS, Cyclex/Cycles/Cinema 4D versions and the newest
+IPR trace (timings and counters). It does not contain your scene, object or material names, file
+paths, or your user or computer name. Nothing is sent without this button. Pass the report ID
+(copied to the clipboard) along with your description.
+
 ## License
 
 Cyclex is free software under GPL-3.0-or-later (`LICENSE`). Third-party components and their

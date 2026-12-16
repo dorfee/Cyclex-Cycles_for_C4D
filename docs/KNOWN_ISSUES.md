@@ -5,6 +5,7 @@ User observations are kept separate from agent runs. Statuses: "open", "cause fo
 
 ## Stability
 
+- **CPU kernel requires the build machine's instruction set (agent finding, 2026-12-16).** `scripts/build.ps1` passes `WITH_CYCLES_NATIVE_ONLY=ON`; Cycles then builds a single CPU kernel with the build machine's flags (`MSVC_NATIVE_ARCH_FLAGS=/arch:AVX2` in the current build tree). CPUs without AVX2 (before ~2013) cannot run CPU rendering; a build on an AVX-512 machine would also exclude Ryzen 5000 and most desktop Intel CPUs. GPU rendering is not affected by the CPU kernel flags. Status: open, TODO B5.
 - **S1, CUDA illegal address (P0).** Error at copy_from_device after integrator_shade_surface / prefix_sum (user trace, 2026-10-31). Status: open, cause not found; proximity to the Area size change does not prove the cause. Do not introduce auto-restart or a hidden backend fallback.
 - **S2, Stop / Session::wait hang (P0).** After User Stop → the cancel thread did not return from session_wait (user observation, 2026-10-31). Link to TDR and the nvlddmkm driver is not proven; the worker stack was not saved. Status: open. A cached partial dump on cancel stall >1 s exists in the source; its completeness and the exit on hang are not accepted.
 - **S3, Asset Browser execute-null crash (P0).** c0000005 in tool_system / c4d_assetbrowser (user dump, 2026-10-31). Cyclex is not in the original fault stack; early state corruption by the integration is not ruled out. Status: open; the exact action and asset are not identified.
