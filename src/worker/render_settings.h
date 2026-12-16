@@ -6,6 +6,7 @@
 #include "shared/render_settings.h"
 #include "shared/scene_delta_model.h"
 #include "scene/integrator.h"
+#include "scene/light.h"
 #include "scene/film.h"
 #include "scene/background.h"
 #include "scene/scene.h"
@@ -74,7 +75,10 @@ inline void IntegratorSettings(const render::Settings& s,ccl::Scene& scene){
  i->set_seed(s.i(Seed));i->set_sampling_pattern(ccl::SamplingPattern(s.i(Pattern)));i->set_scrambling_distance(s.f(Scrambling));
  i->set_aa_samples(s.i(Samples));i->set_use_sample_subset(s.b(Subset));i->set_sample_subset_offset(s.i(SubsetOffset));i->set_sample_subset_length(s.i(SubsetLength));
  i->set_use_adaptive_sampling(s.b(Adaptive));i->set_adaptive_min_samples(s.i(MinSamples));i->set_adaptive_threshold(s.f(Noise));
- i->set_use_light_tree(s.b(LightTree));i->set_light_sampling_threshold(s.f(LightThreshold));
+ // Cycles keeps the light-tree choice in the light manager: a toggle on a reused scene must tag it,
+ // otherwise the kernel keeps the previous sampling (warm final worker, live IPR toggle).
+ if(i->get_use_light_tree()!=s.b(LightTree)){i->set_use_light_tree(s.b(LightTree));scene.light_manager->tag_update(&scene,ccl::LightManager::UPDATE_ALL);}
+ i->set_light_sampling_threshold(s.f(LightThreshold));
  i->set_use_direct_light(s.b(Direct));i->set_use_indirect_light(s.b(Indirect));i->set_use_diffuse(s.b(Diffuse));i->set_use_glossy(s.b(Glossy));i->set_use_transmission(s.b(Transmission));i->set_use_emission(s.b(Emission));
  i->set_ao_bounces(s.i(AoBounces));i->set_ao_factor(s.f(AoFactor));i->set_ao_distance(s.f(AoDistance));i->set_ao_additive_factor(s.f(AoAdditive));
  i->set_use_denoise(s.b(Denoise));i->set_denoiser_type(Denoiser());i->set_denoise_start_sample(s.i(DenoiseStart));
