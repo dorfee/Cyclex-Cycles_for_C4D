@@ -186,6 +186,12 @@ struct Job {
   bool device_failed=false; // Latched for this connection; explicit Reload creates a new worker.
   std::string delta_keys;
   std::atomic<bool> cancel_observed{false};
+  // This Session has passed its kernel loading. Cycles writes constant memory in
+  // update_camera_resolution even after a cancelled first Scene::update, before any CUDA
+  // module exists ("Invalid handle in cuModuleGetGlobal ... kernel_params", TODO DG2): a
+  // cancel is passed on only after "Updating Background" (set after kernels load) or a sample.
+  std::atomic<bool> kernels_loaded{false};
+  std::atomic<bool> cancel_deferred{false};
   void fail(const std::string& text,std::uint16_t code=7) {
     std::lock_guard<std::mutex> lock(error_mutex);
     if(error.empty()){error=text;error_code=code;}
@@ -430,6 +436,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       (delta_model && job.delta_previous && delta_model->epoch != job.delta_previous->epoch) ||
       (delta_model && !job.delta_previous);
     if (created) {
+      job.kernels_loaded=false;
       // Editable ImageTexture nodes now own ImageHandles. Release them while
       // the old scene's ImageManager is still alive, before replacing Session.
       job.delta_scene={};
@@ -575,11 +582,16 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       {std::lock_guard<std::mutex> lock(job.stage_mutex);if(status!=job.previous_stage){const auto now=cinecycles::worker::os::NowMs();if(!job.previous_stage.empty())trace_timing("cycles_stage_completed",revision,unsigned(now-job.stage_tick),job.previous_stage.c_str());job.previous_stage=status;job.stage_tick=now;trace_timing("cycles_stage_begin",revision,0,status.c_str());}}
 
       const unsigned completed=static_cast<unsigned>((std::max)(0,session.progress.get_current_sample()));
+      if(!job.kernels_loaded.load(std::memory_order_relaxed) && (completed>0 || status=="Updating Background"))job.kernels_loaded.store(true,std::memory_order_release);
       unsigned observed=job.samples.load(std::memory_order_relaxed);
       while(observed<completed && !job.samples.compare_exchange_weak(observed,completed,std::memory_order_relaxed)){}
     });
     session.progress.set_cancel_callback([&job,&session,revision] {
       if (job.cancel.load()) {
+        if(!job.kernels_loaded.load(std::memory_order_acquire)) {
+          if(!job.cancel_deferred.exchange(true))trace_timing("cancel_deferred_until_kernels",revision);
+          return;
+        }
         if(!job.cancel_observed.exchange(true))trace_timing("cancel_observed",revision);
         session.progress.set_cancel("Client cancelled");
       }
@@ -590,7 +602,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
       if (interactive_session) {
         // Interactive Cycles waits after its final tile. Wake and park it without
         // cancelling the device/compiler or destroying its cached state.
-        while (!job.cancel && !job.final_written.load(std::memory_order_acquire) &&
+        while (!(job.cancel && job.kernels_loaded.load(std::memory_order_acquire)) && !job.final_written.load(std::memory_order_acquire) &&
                !session.progress.get_error())
         {
           const auto wanted=job.pause_requested.load(std::memory_order_acquire);
@@ -1065,7 +1077,7 @@ int main(int argc, char** argv) {
         cinecycles::worker::RenderJob(delta_model.get(),int(requested_width),int(requested_height)).route==cinecycles::render::Ipr;
       control_epoch=delta_model?delta_model->epoch:0;
       revision=requested_revision;width=requested_width;height=requested_height;
-      job.cancel_observed=false;job.cancel_tick=0;job.partial_dumped=false;
+      job.cancel_observed=false;job.cancel_deferred=false;job.cancel_tick=0;job.partial_dumped=false;
       job.cancel=false; job.done=false; job.final_written=false; job.generation=0; job.samples=0;
       job.error.clear(); job.error_code=7; job.pixels.clear();
       notified=false; sent_generation=0;applied_notified=false;job.applied=false;job.incremental=delta_request;

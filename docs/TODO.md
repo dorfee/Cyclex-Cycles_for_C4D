@@ -113,7 +113,7 @@ Save the scene before starting; plugin and worker install as a pair; Stop after 
 | PJ5–PJ7 | Cloner motion with projection; tag on primitive inside Cloner; Normal Map with Flat, Cubic, Spherical | Texture travels with Cloner (assess smoothness); clones have own texture, mesh shared; relief not inverted |
 | PJ8 | Frontal when camera rotates | IPR and Final identical |
 | DG1 | Figure out `__hair_dummy_ignore__` | In Final read as meshes with Material tag (source not confirmed); exclude from capture |
-| DG2 | IPR error on restart (`cuModuleGetGlobal kernel_params: Invalid handle`) | Observed after IPR stop; repeat |
+| DG2 | IPR error on restart (`cuModuleGetGlobal kernel_params: Invalid handle`) | Cause found 2026-12-16 (agent, fault report of Carousel_v02.c4d, build 1432): a cancel during the first `Scene::update` of a new Session (stage "Updating Shaders") returns before kernels load, then `Session::run_update_for_next_iteration` → `Scene::update_camera_resolution` → `const_copy_to` on an empty CUDA module (Cycles behaviour, not modified). Source 2026-12-16, not built, not built on macOS: the worker passes a cancel on only after the Session reached "Updating Background" or a sample (trace `cancel_deferred_until_kernels`). Accept: quickly restart IPR / edit during the first "Updating Shaders" of a heavy scene, no device fault; Stop of a first render waits at most for kernel loading |
 
 ## P2–P3 — render work
 
