@@ -199,6 +199,7 @@ struct IncrementalScene
 	UInt32 flushFailures = 0;
 	BaseTag *compositingDefaults = nullptr;
 	maxon::BaseArray<BaseLink *> warnedCompositing;
+	maxon::BaseArray<BaseLink *> warnedMoInstance;
 
 	~IncrementalScene()
 	{
@@ -215,6 +216,7 @@ struct IncrementalScene
 		for (auto& material : materials)
 			BaseLink::Free(material.link);
 		for (auto *link : warnedCompositing) BaseLink::Free(link);
+		for (auto *link : warnedMoInstance) BaseLink::Free(link);
 		BaseTag::Free(compositingDefaults);
 	}
     void DiagnosticEntity(UInt64 id,BaseObject *object,const String& suffix=String())
@@ -1902,6 +1904,35 @@ struct IncrementalScene
 		}
 		return maxon::OK;
 	}
+	// MoInstance keeps one copy per remembered frame (History Depth). On an object that does not
+	// move every copy lands in the same place: coincident surfaces shadow each other, so each
+	// rendered frame gets darker until the history is full. The result is rendered as Cinema 4D
+	// evaluates it; the warning names the likely intent (one static copy = Instance object).
+	maxon::Result<void> WarnMoInstance(BaseObject *object, UInt64 entity)
+	{
+		iferr_scope;
+		if (!object->IsInstanceOf(Omginstance) || !object->GetDeformMode()) return maxon::OK;
+		constexpr Int32 kMoInstanceHistoryDepth = 1001; // Object tab "History Depth" (no SDK description header).
+		GeData depth;
+		if (!object->GetParameter(CreateDescID(DescLevel(kMoInstanceHistoryDepth)), depth, DESCFLAGS_GET::NONE) ||
+			depth.GetType() != DA_LONG || depth.GetInt32() <= 1) return maxon::OK;
+		for (auto *link : warnedMoInstance) if (link->GetLink(document) == object) return maxon::OK;
+		BaseLink *link = BaseLink::Alloc();
+		if (!link) return maxon::OutOfMemoryError(MAXON_SOURCE_LOCATION);
+		link->SetLink(object);
+		iferr (warnedMoInstance.Append(link)) { BaseLink::Free(link); return err; }
+		const String message = String("MoInstance '") + object->GetName() + String("' has History Depth ") +
+			String::IntToString(depth.GetInt32()) + String(": it adds one copy per frame up to that depth. ") +
+			String("If its object does not move, the copies overlap and darken each other, so frames differ. ") +
+			String("For one static copy use an Instance object.");
+		FeedbackContext context;
+		context.document = document->GetDocumentName().GetString();
+		context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0);
+		context.entity = entity; context.path = object->GetName();
+		Feedback(FeedbackLevel::Warning, "object.moinstance_history"_s, message, context);
+		GePrint(String("Cyclex: ") + message);
+		return maxon::OK;
+	}
 	maxon::Result<void> WarnCompositing(BaseObject *object)
 	{
 		iferr_scope;
@@ -3182,6 +3213,7 @@ struct IncrementalScene
 		visitedRoot = object;
 		cacheWorld.Reset(); // Pointers are valid for one visit only.
 		WarnCompositing(object) iferr_return;
+		WarnMoInstance(object, root.id) iferr_return;
 		const UInt64 tagStamp = Tags(object);
 		const UInt32 data = object->GetDirty(DIRTYFLAGS::DATA);
 		const UInt32 cacheDirty = object->GetDirty(DIRTYFLAGS::CACHE);
