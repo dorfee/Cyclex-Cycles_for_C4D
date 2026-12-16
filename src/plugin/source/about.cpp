@@ -66,6 +66,24 @@ Int32 ReadVersionLines(String *lines, Int32 capacity)
 	return found;
 }
 
+// Send Diagnostics (About dialog button, Cyclex menu, Cyclex IPR window menu): only on the
+// user's request, after showing what is sent.
+void SendDiagnosticsNow()
+{
+	if (!QuestionDialog(report::Summary()))
+		return;
+	String lines[kMaxVersionLines];
+	const Int32 count = ReadVersionLines(lines, kMaxVersionLines);
+	String reportId, error;
+	if (!report::Send(lines, count, reportId, error))
+	{
+		MessageDialog(error);
+		return;
+	}
+	CopyToClipboard(reportId);
+	MessageDialog(String("Report sent. ID: ") + reportId + String("\nThe ID is copied to the clipboard: send it to the Cyclex developer."));
+}
+
 class AboutDialog final : public GeDialog
 {
 public:
@@ -116,29 +134,11 @@ public:
 			case kGuideRu: (void)GeExecuteFile(UserGuide("ru")); return true;
 			case kProjectPage: (void)GeOpenHTML("https://github.com/dorfee/Cyclex-Cycles_for_C4D"_s); return true;
 			case kDownloads: (void)GeOpenHTML("https://github.com/dorfee/Cyclex-Cycles_for_C4D/releases"_s); return true;
-			case kSendDiagnostics: SendDiagnostics(); return true;
+			case kSendDiagnostics: SendDiagnosticsNow(); return true;
 			case kClose: (void)Close(); return true;
 			default: break;
 		}
 		return GeDialog::Command(id, msg);
-	}
-
-private:
-	// Only on the user's request, after showing what is sent.
-	void SendDiagnostics()
-	{
-		if (!QuestionDialog(report::Summary()))
-			return;
-		String lines[kMaxVersionLines];
-		const Int32 count = ReadVersionLines(lines, kMaxVersionLines);
-		String reportId, error;
-		if (!report::Send(lines, count, reportId, error))
-		{
-			MessageDialog(error);
-			return;
-		}
-		CopyToClipboard(reportId);
-		MessageDialog(String("Report sent. ID: ") + reportId + String("\nThe ID is copied to the clipboard: send it to the Cyclex developer."));
 	}
 };
 
@@ -151,6 +151,16 @@ public:
 		return dialog.Open(DLG_TYPE::MODAL, kCyclexAboutCommandId, -1, -1, 480, 0);
 	}
 };
+
+class SendDiagnosticsCommand final : public CommandData
+{
+public:
+	Bool Execute(BaseDocument*, GeDialog*) override
+	{
+		SendDiagnosticsNow();
+		return true;
+	}
+};
 }
 
 // Entry point called from main.cpp; prototype for -Wmissing-prototypes.
@@ -158,6 +168,9 @@ Bool RegisterAbout();
 Bool RegisterAbout()
 {
 	return RegisterCommandPlugin(kCyclexAboutCommandId, "About Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
-		"Installed Cyclex version, user guide and project page"_s, NewObjClear(AboutCommand));
+					 "Installed Cyclex version, user guide and project page"_s, NewObjClear(AboutCommand)) &&
+		RegisterCommandPlugin(kCyclexSendDiagnosticsCommandId, "Send Diagnostics..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
+					 "Send an anonymous diagnostics report (hardware, versions, IPR timings) to the Cyclex developer"_s,
+					 NewObjClear(SendDiagnosticsCommand));
 }
 }

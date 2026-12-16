@@ -771,22 +771,27 @@ BuildMenus()
 		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s) continue;
 		const String support=String("PLUGIN_CMD_")+String::IntToString(kCyclexSupportCommandId);
 		const String about=String("PLUGIN_CMD_")+String::IntToString(kCyclexAboutCommandId);
-		Bool found=false,aboutFound=false;
+		const String diagnostics=String("PLUGIN_CMD_")+String::IntToString(kCyclexSendDiagnosticsCommandId);
+		Bool found=false,aboutFound=false,diagnosticsFound=false;
 		for (Int32 j=0;menu.GetIndexId(j)!=NOTOK;++j)
 		{
 			const GeData *item=menu.GetIndexData(j);
 			if (item && item->GetType()==DA_STRING && item->GetString()==support) found=true;
 			if (item && item->GetType()==DA_STRING && item->GetString()==about) aboutFound=true;
+			if (item && item->GetType()==DA_STRING && item->GetString()==diagnostics) diagnosticsFound=true;
 		}
 		if (!found)
 		{
 			menu.InsData(MENURESOURCE_SEPARATOR,true);
 			menu.InsData(MENURESOURCE_COMMAND,support);
 		}
-		// About Cyclex... below Support, the last item of the menu.
+		// Send Diagnostics... between Support and About.
+		if (!diagnosticsFound)
+			menu.InsData(MENURESOURCE_COMMAND,diagnostics);
+		// About Cyclex... below them, the last item of the menu.
 		if (!aboutFound)
 			menu.InsData(MENURESOURCE_COMMAND,about);
-		if (!found || !aboutFound)
+		if (!found || !aboutFound || !diagnosticsFound)
 			main->SetIndexData(i,GeData(menu));
 		break;
 	}

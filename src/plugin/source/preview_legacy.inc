@@ -3406,7 +3406,7 @@ public:
   SetInt32(kSamples,s.i(render::Samples),1,1048576);_denoise=s.b(render::Denoise);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
-  SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):_deviceChoice);
+  SetInt32(kDevice,p?cinema::Int32(cinecycles::backend::Local(unsigned(p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault))))):_deviceChoice);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;{const Int32 divisor=scale<=13?8:scale<=25?4:scale<=50?2:1;SetInt32(kScale,divisor);SetInt32(kScaleBar,divisor);}
   SyncFreezeButtons(p);
   if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,2));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
@@ -3580,6 +3580,7 @@ public:
         MenuAddString(kFeedback,"Feedback / Log..."_s);
         MenuAddSeparator();
         MenuAddCommand(kCyclexSupportCommandId);
+        MenuAddCommand(kCyclexSendDiagnosticsCommandId);
         MenuAddCommand(kCyclexAboutCommandId);
         MenuSubEnd();
         MenuSubBegin("Add"_s);

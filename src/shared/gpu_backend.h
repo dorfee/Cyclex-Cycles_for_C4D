@@ -15,6 +15,9 @@ inline constexpr unsigned kGpu = kOptix;
 inline constexpr const char kGpuName[] = "OptiX";
 #endif
 inline constexpr unsigned kDefault = kGpu;
+// A scene saved on the other platform stores that platform's GPU (Metal on macOS, OptiX on
+// Windows): GPU means this platform's GPU, CPU stays CPU, unknown values fall back to the default.
+inline constexpr unsigned Local(unsigned device) {return device == kCpu ? kCpu : (device == kOptix || device == kMetal) ? kGpu : kDefault;}
 inline constexpr const char kMetalToken[] = "BackendMetal=1";
 inline constexpr const char kOidnToken[] = "DenoiseOIDN=1";
 template <unsigned N>

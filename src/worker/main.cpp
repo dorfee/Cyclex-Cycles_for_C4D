@@ -27,6 +27,7 @@
 #include "device/cuda/device_impl.h"
 #endif
 #include "worker/fault_diagnostics.h"
+#include "worker/device_diagnostics.h"
 #include "scene/camera.h"
 #include "scene/pass.h"
 #include "scene/scene.h"
@@ -347,13 +348,14 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     Job& job;std::uint64_t revision;
     ~Completion() {trace_timing("render_done",revision,job.error.empty()?0:job.error_code,job.error.c_str());job.done.store(true,std::memory_order_release);job.wake.Notify();}
   } completion{job,revision};
+  device = cinecycles::backend::Local(device); // a scene saved on the other platform asks for its GPU
   const bool gpu = device != cinecycles::backend::kCpu;
   try {
     cinecycles::worker::FaultLog().Context(delta_model?delta_model->epoch:0,delta_model?delta_model->revision:0,revision);
     trace_timing("render_thread_enter",revision);
     const auto type = device == cinecycles::backend::kMetal ? ccl::DEVICE_METAL : device == cinecycles::backend::kOptix ? ccl::DEVICE_OPTIX : ccl::DEVICE_CPU;
     const auto devices = ccl::Device::available_devices(static_cast<ccl::DeviceTypeMask>(1 << type));
-    if (devices.empty()) { job.error_code = 6; throw std::runtime_error("Requested device unavailable; no fallback"); }
+    if (devices.empty()) { job.error_code = 6; throw std::runtime_error(cinecycles::worker::DeviceUnavailableReason(type)); }
     auto settings=cinecycles::worker::RenderSettings(delta_model.get(),samples);
     auto request=cinecycles::worker::RenderJob(delta_model.get(),width,height);
     // IPR: the AOV set is fixed per persistent session and travels in its own Settings field.
@@ -646,6 +648,7 @@ int main(int argc, char** argv) {
     if ((argc != 5 && argc != 7) || std::string(argv[1]) != "--pipe" || std::string(argv[3]) != "--resources" ||
         (argc == 7 && std::string(argv[5]) != "--scene")) throw std::runtime_error("Usage: --pipe NAME --resources DIR --scene XML");
     ccl::path_init(argv[4]);
+    cinecycles::worker::InstallCyclesLog();
     configure_image_working_space();
     if (argc == 7 && !ccl::path_is_file(argv[6])) throw std::runtime_error("Test scene file does not exist");
     cinecycles::worker::os::Channel pipe;

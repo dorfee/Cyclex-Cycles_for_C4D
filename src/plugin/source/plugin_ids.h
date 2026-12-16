@@ -73,3 +73,5 @@ inline constexpr cinema::Int32 kCyclexToolbarCommandId=1987654432;
 inline constexpr cinema::Int32 kCyclexImportAssetCommandId=1987654433;
 // About Cyclex dialog: installed version, user guide, project page.
 inline constexpr cinema::Int32 kCyclexAboutCommandId=1987654434;
+// Send Diagnostics: user-confirmed anonymous report to cyclex.tech (Cyclex menu, IPR window menu).
+inline constexpr cinema::Int32 kCyclexSendDiagnosticsCommandId=1987654435;
