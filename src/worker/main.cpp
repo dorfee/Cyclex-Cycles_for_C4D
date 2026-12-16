@@ -178,6 +178,9 @@ struct Job {
   std::atomic<unsigned> samples{0};
   bool progressive = false;
   bool persistent = false;
+  // Persistent IPR route: early frames every 50 ms. Persistent final routes (warm final
+  // worker, shader balls) keep the 200 ms cadence of a one-shot final render.
+  bool interactive = false;
   unsigned total_samples = 0;
   std::string error;
   std::uint16_t error_code = 7;
@@ -264,7 +267,7 @@ class FrameOutput final : public ccl::OutputDriver {
   bool copy(const Tile& tile, bool final) {
     // The client already has a frame of this revision and asked for the next one.
     if (job.persistent && job.cancel.load() && job.generation.load()) return false;
-    if (!final && (!job.progressive || Clock::now()-last_update < std::chrono::milliseconds(job.persistent ? 50 : 200))) return false;
+    if (!final && (!job.progressive || Clock::now()-last_update < std::chrono::milliseconds(job.interactive ? 50 : 200))) return false;
     // Relative to the rendered buffer: Cycles keeps full_x/full_y out of the output tile offset.
     const int x=tile.offset.x,bottom=tile.offset.y;
     const int w=tile.size.x,h=tile.size.y,y=height-bottom-h;
@@ -423,6 +426,7 @@ void render(Job& job, int width, int height, int samples, unsigned device, const
     // scheduler output updates; no DisplayDriver/OpenGL window is created.
     // Reuse Cycles' viewport scheduler (early updates ~0.1s vs offline 1-2s).
     const bool interactive_session=job.persistent&&request.route==cinecycles::render::Ipr;
+    job.interactive=interactive_session;
     params.background = !interactive_session; params.headless = !job.progressive;
     params.use_resolution_divider = false;
     params.samples = samples; params.use_auto_tile = false;

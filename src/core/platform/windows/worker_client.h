@@ -170,7 +170,7 @@ Run(const Options& initial)
 											nullptr,
 											FALSE,
 											CREATE_NO_WINDOW | CREATE_SUSPENDED |
-												(o.progressive ? BELOW_NORMAL_PRIORITY_CLASS : 0),
+												(o.progressive && !o.foreground ? BELOW_NORMAL_PRIORITY_CLASS : 0),
 											nullptr,
 											o.resources,
 											&startup,

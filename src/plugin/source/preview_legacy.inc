@@ -83,6 +83,7 @@ constexpr Int32 kChipColor=2094,kChipAov=2095,kChipReferences=2096,kChipRender=2
 constexpr Int32 kRegion=2100; // toolbar: IPR region toggle (before the Final frame button)
 constexpr Int32 kFinalFrame=2098,kScaleBar=2099; // toolbar: Final frame button (icon 12099), preview scale (linked to kScale)
 constexpr Int32 kFreezeGeometry=2083,kFreezeInstances=2084,kFreezeMaterials=2085; // toolbar: Live Update freeze toggles
+constexpr Int32 kLightTree=2086; // IPR-only Light Tree checkbox (Render Settings IPR id)
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -1555,6 +1556,7 @@ class PreviewDialog final : public GeDialog
 	Bool _pending = false;
 	Bool _clay = false;
 	Bool _iprUseFinal = false; // Mirrors kIprUseFinalId of the active Cyclex settings.
+	Bool _iprAdaptive = true; // IPR Adaptive Sampling: Noise threshold is editable only while it is on.
 	Bool _live = false;
 	BaseDocument *_sourceDocument = nullptr; // Identity comparison only; never retained for worker access.
 	UInt32 _sourceStamp = 0;
@@ -2342,7 +2344,8 @@ class PreviewDialog final : public GeDialog
 		Enable(kLive, !stopping);
 		Enable(kDevice, !stopping);
 		Enable(kSamples, !stopping && !_iprUseFinal);
-		Enable(kNoise, !stopping && !_iprUseFinal);
+		Enable(kNoise, !stopping && !_iprUseFinal && _iprAdaptive);
+		Enable(kLightTree, !stopping && !_iprUseFinal);
 		ToolState(_denoiseButton,!_iprUseFinal,_denoise);ToolState(_finalButton,true,_iprUseFinal);
 		Enable(kInteractiveEdge, !stopping);
 		Enable(kInteractiveSamples, !stopping);
@@ -3404,8 +3407,10 @@ public:
   if(p){if(!ReadRenderSettings(p->GetDataInstanceRef(),true,0,s,false))return;}
   else{BaseContainer defaults;InitRenderSettings(defaults);if(!ReadRenderSettings(defaults,true,0,s,false))return;}
   SetInt32(kSamples,s.i(render::Samples),1,1048576);_denoise=s.b(render::Denoise);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
-  SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);
+  SetFloat(kNoise,s.values[render::Noise],0,1,.001,FORMAT_FLOAT);_iprAdaptive=s.b(render::Adaptive);
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
+  Enable(kNoise,!(_stopRequested||_reloadRequested) && !_iprUseFinal && _iprAdaptive); // follow the Adaptive Sampling checkbox at once
+  SetBool(kLightTree,s.b(render::LightTree));Enable(kLightTree,!(_stopRequested||_reloadRequested) && !_iprUseFinal);
   SetInt32(kDevice,p?cinema::Int32(cinecycles::backend::Local(unsigned(p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault))))):_deviceChoice);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;{const Int32 divisor=scale<=13?8:scale<=25?4:scale<=50?2:1;SetInt32(kScale,divisor);SetInt32(kScaleBar,divisor);}
   SyncFreezeButtons(p);
@@ -3744,6 +3749,7 @@ public:
         rows(165);
         label(102,"Samples"_s);AddEditNumberArrows(kSamples,BFH_SCALEFIT,80,0);
         label(170,"Noise threshold"_s);AddEditNumberArrows(kNoise,BFH_SCALEFIT,80,0);
+        label(183,"Light Tree"_s);AddCheckbox(kLightTree,BFH_SCALEFIT,0,0,"Many-light sampling"_s);
         label(106,"Preview scale"_s);AddComboBox(kScale,BFH_SCALEFIT,80,0);
         AddChild(kScale,1,"Full"_s);AddChild(kScale,2,"1/2"_s);AddChild(kScale,4,"1/4"_s);AddChild(kScale,8,"1/8"_s);
         label(167,"Resolution"_s);AddComboBox(kInputResolution,BFH_SCALEFIT,160,0);AddChild(kInputResolution,2,"Automatic"_s);AddChild(kInputResolution,0,"Progressive"_s);AddChild(kInputResolution,1,"Full preview"_s);
@@ -3991,10 +3997,11 @@ public:
           return true;
         }
         if(id==kDevice)GetInt32(kDevice,_deviceChoice);
-        if((id==kScale||id==kSamples||id==kNoise||id==kIprUseFinal||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
+        if((id==kScale||id==kSamples||id==kNoise||id==kLightTree||id==kIprUseFinal||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
           if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
             if(id==kSamples){GetInt32(kSamples,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SAMPLES,value);}
             if(id==kNoise){Float noise=.01;GetFloat(kNoise,noise);p->GetDataInstanceRef().SetFloat(SettingId(render::Noise,true),ClampValue(noise,Float(0),Float(1)));}
+            if(id==kLightTree){Bool on=false;GetBool(kLightTree,on);p->GetDataInstanceRef().SetBool(SettingId(render::LightTree,true),on);}
             if(id==kIprUseFinal){_iprUseFinal=!_iprUseFinal;p->GetDataInstanceRef().SetBool(kIprUseFinalId,_iprUseFinal);Controls(_pending);}
             if(id==kDevice){GetInt32(kDevice,value);p->GetDataInstanceRef().SetInt32(CC_DEVICE,value);}
             if(id==kScale){GetInt32(kScale,value);p->GetDataInstanceRef().SetInt32(CC_PREVIEW_SCALE,100/Max(1,value));}
@@ -4005,7 +4012,7 @@ public:
             p->GetDataInstanceRef().SetInt32(kSettingsSchemaId,1);p->SetDirty(DIRTYFLAGS::DATA);
           }
         }
-		if (id == kScale || id == kSamples || id == kNoise || id == kIprUseFinal || id == kDevice || id == kInteractiveEdge ||
+		if (id == kScale || id == kSamples || id == kNoise || id == kLightTree || id == kIprUseFinal || id == kDevice || id == kInteractiveEdge ||
 				id == kInteractiveSamples || id == kInputResolution || id == kCameraMode)
 			_lastScenePoll = 0; // Next allowed observer captures settings/camera, never calls Begin.
 

@@ -16,6 +16,8 @@
 #include "team_render.h"
 #include "maxon/thread.h"
 #include "maxon/job.h"
+#include "maxon/parallelfor.h"
+#include "maxon/hashmap.h"
 #include "../../core/platform/win32_compat.h" // POSIX only; empty on Windows.
 namespace cinecycles {
 using namespace cinema;
@@ -36,9 +38,40 @@ struct Output {
  Int32 zMode=save_here::DepthAuto;Float zNear=0,zFar=10000;Bool zInvert=false;
  ULONGLONG started=GetTickCount64(),firstFrame=0;unsigned samples=0,total=0;
  FeedbackContext context;Bool failed=false;String error;void* capture=nullptr;
+ // OCIO linear -> document rendering space as a 3x3 matrix (row-major), when OcioConverter
+ // reproduces it exactly (ToRenderingMatrix). Frame conversion then runs on all cores; the SDK
+ // does not document OcioConverter::TransformColor as thread-safe, so without the matrix it stays serial.
+ Bool ocioMatrix=false;Float64 toRenderingMatrix[9]{};
+ maxon::BaseArray<Float32> frameRgb,frameAlpha; // converted frame, written to the Picture Viewer row by row
+ // Warm final worker: the render thread's cancel flag (WriteFrame runs on the session thread then).
+ const maxon::AtomicBool* remoteCancel=nullptr;
 };
+// Linear -> rendering space colour of the Picture Viewer buffer and of colour AOVs.
+Vector ToRendering(const Output& o,const Vector& c){
+ if(o.ocioMatrix){const Float64* m=o.toRenderingMatrix;return Vector(m[0]*c.x+m[1]*c.y+m[2]*c.z,m[3]*c.x+m[4]*c.y+m[5]*c.z,m[6]*c.x+m[7]*c.y+m[8]*c.z);}
+ return o.ocio->TransformColor(c,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+}
+// OCIO_LINEAR_TO_RENDERING maps one linear space to another: a 3x3 matrix in every config
+// Cinema ships. The matrix comes from the basis colours and is used only when it reproduces
+// OCIO on probe colours (bright, dark, saturated, out of gamut) to 1e-5 relative; any
+// non-linear step in a custom config keeps the exact per-pixel OCIO path.
+Bool ToRenderingMatrix(const OcioConverter& ocio,Float64 (&m)[9]){
+ const auto map=[&](Float64 r,Float64 g,Float64 b){return ocio.TransformColor(Vector(r,g,b),COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);};
+ const Vector zero=map(0,0,0);
+ if(Abs(zero.x)>1e-7||Abs(zero.y)>1e-7||Abs(zero.z)>1e-7)return false;
+ const Vector columns[3]={map(1,0,0),map(0,1,0),map(0,0,1)};
+ for(Int c=0;c<3;++c){m[c]=columns[c].x;m[3+c]=columns[c].y;m[6+c]=columns[c].z;}
+ static const Float64 probes[][3]={{0.18,0.18,0.18},{1,0.5,0.25},{0.02,0.7,3.5},{12,2,0.5},{0.001,0.0005,0.002},{0.9,0.05,0.6},{40,35,30}};
+ for(const auto& p:probes){
+  const Vector exact=map(p[0],p[1],p[2]);
+  const Vector linear(m[0]*p[0]+m[1]*p[1]+m[2]*p[2],m[3]*p[0]+m[4]*p[1]+m[5]*p[2],m[6]*p[0]+m[7]*p[1]+m[8]*p[2]);
+  const Float64 scale=Max(Float64(1e-3),Max(Abs(exact.x),Max(Abs(exact.y),Abs(exact.z))));
+  if(Abs(exact.x-linear.x)>1e-5*scale||Abs(exact.y-linear.y)>1e-5*scale||Abs(exact.z-linear.z)>1e-5*scale)return false;
+ }
+ return true;
+}
 String Utf8Text(const char* text,unsigned size){char buffer[4096]{};const unsigned count=size<sizeof(buffer)-1?size:sizeof(buffer)-1;if(text&&count)memcpy(buffer,text,count);return String(buffer,STRINGENCODING::UTF8);}
-bool Cancelled(void* p){const auto& o=*static_cast<Output*>(p);return o.vps->thread&&o.vps->thread->TestBreak();}
+bool Cancelled(void* p){const auto& o=*static_cast<Output*>(p);if(o.remoteCancel)return o.remoteCancel->Load();return o.vps->thread&&o.vps->thread->TestBreak();}
 void Progress(void* p,unsigned samples,unsigned total){auto& o=*static_cast<Output*>(p);o.samples=samples;o.total=total;
  auto* bitmap=reinterpret_cast<MultipassBitmap*>(o.buffer);
  bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData(String("Cycles ")+String::IntToString(Int32(samples))+String(" / ")+String::IntToString(Int32(total))+String(" samples")));
@@ -103,7 +136,7 @@ bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
      // Colour passes follow the Combined buffer's space; data passes (Z, Position, Normal, UV, ...) never.
      if(o.toRendering&&!aov::Data(unsigned(i))&&channels>=3&&cpp>=3){
       Float32* rgb=o.aovLine.GetFirst()+Int(x)*cpp;
-      const Vector converted=o.ocio->TransformColor(Vector(rgb[0],rgb[1],rgb[2]),COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+      const Vector converted=ToRendering(o,Vector(rgb[0],rgb[1],rgb[2]));
       rgb[0]=Float32(converted.x);rgb[1]=Float32(converted.y);rgb[2]=Float32(converted.z);
      }
     }
@@ -126,7 +159,7 @@ bool WritePasses(void* p,const float* planes,unsigned width,unsigned height){
     for(Int32 c=0;c<cpp;++c)o.aovLine[Int(x)*cpp+c]=c<3?source[c]:1.0f;
     if(colour){
      Float32* rgb=o.aovLine.GetFirst()+Int(x)*cpp;
-     const Vector converted=o.ocio->TransformColor(Vector(rgb[0],rgb[1],rgb[2]),COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+     const Vector converted=ToRendering(o,Vector(rgb[0],rgb[1],rgb[2]));
      rgb[0]=Float32(converted.x);rgb[1]=Float32(converted.y);rgb[2]=Float32(converted.z);
     }
    }
@@ -141,10 +174,12 @@ bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
  if(!pixels||width!=o.request.width||height!=o.request.height)return false;
  if(o.saver.enabled){o.saver.raw.Resize(Int(width)*height*4) iferr_return;CopyMem(pixels,o.saver.raw.GetFirst(),Int(width)*height*4*sizeof(Float32));}
  const Int32 channels=o.buffer->GetCpp();
- o.line.Resize(Int(width)*channels) iferr_return;o.alphaLine.Resize(width) iferr_return;
+ o.frameRgb.Resize(Int(width)*height*channels) iferr_return;o.frameAlpha.Resize(Int(width)*height) iferr_return;
  if(!o.firstFrame)o.firstFrame=GetTickCount64()-o.started;
- for(unsigned y=0;y<height;++y){if(Cancelled(p))return false;
-  for(unsigned x=0;x<width;++x){const float* px=pixels+(UInt64(y)*width+x)*4;const Float a=px[3];Vector color(px[0],px[1],px[2]);
+ Float32* const rgbFrame=o.frameRgb.GetFirst();Float32* const alphaFrame=o.frameAlpha.GetFirst();
+ const auto convertRow=[&o,pixels,width,channels,rgbFrame,alphaFrame](Int row){
+  Float32* const rgbRow=rgbFrame+row*Int(width)*channels;Float32* const alphaRow=alphaFrame+row*Int(width);
+  for(unsigned x=0;x<width;++x){const float* px=pixels+(UInt64(row)*width+x)*4;const Float a=px[3];Vector color(px[0],px[1],px[2]);
    // Convert associated RGB via straight RGB, then restore association. Save's
    // Straight Alpha remains Cinema's responsibility, not a second conversion.
    // Order: Cycles linear Rec.709 -> IPR corrections (Cinema Save > Corrections) ->
@@ -153,18 +188,29 @@ bool WriteFrame(void* p,const float* pixels,unsigned width,unsigned height){
     const Vector32 straight=o.nativeCorrections?presentation::PrepareStraight(*o.viewSnapshot,px):
      Vector32(px[0],px[1],px[2])*Float32(cinecycles::rgba::InverseAlpha(px[3]));
     color=Vector(straight);
-    if(o.toRendering)color=o.ocio->TransformColor(color,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+    if(o.toRendering)color=ToRendering(o,color);
     color*=a;
    } else if(o.ocio||o.basicNonlinear){if(a>0)color/=a;else color=Vector(0);
-    if(o.ocio)color=o.ocio->TransformColor(color,COLORSPACETRANSFORMATION::OCIO_LINEAR_TO_RENDERING);
+    if(o.ocio)color=ToRendering(o,color);
     else color=Vector(BasicTransformColor(color,COLORSPACETRANSFORMATION::LINEAR_TO_SRGB));color*=a;}
-   const Int offset=Int(x)*channels;o.line[offset]=Float32(color.x);o.line[offset+1]=Float32(color.y);o.line[offset+2]=Float32(color.z);
-   if(channels==4)o.line[offset+3]=Float32(a);o.alphaLine[x]=Float32(a);
+   const Int offset=Int(x)*channels;rgbRow[offset]=Float32(color.x);rgbRow[offset+1]=Float32(color.y);rgbRow[offset+2]=Float32(color.z);
+   if(channels==4)rgbRow[offset+3]=Float32(a);alphaRow[x]=Float32(a);
   }
-  if(!o.buffer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.line.GetFirst(),32,false))
-   return Fail(o,"render.rgba_write"_s,"Cannot write Combined RGB/RGBA to Picture Viewer."_s);
+ };
+ // Per-pixel OCIO without the matrix stays on this thread (see Output::ocioMatrix).
+ const Bool serial=o.ocio&&!o.ocioMatrix&&(o.toRendering||!o.viewSnapshot);
+ if(serial){for(Int row=0;row<Int(height);++row){if(Cancelled(p))return false;convertRow(row);}}
+ else{
+  constexpr Int kRows=8;
+  maxon::ParallelFor::Dynamic(Int(0),(Int(height)+kRows-1)/kRows,[&convertRow,height](Int block){
+   for(Int row=block*kRows;row<Min(Int(height),(block+1)*kRows);++row)convertRow(row);
+  });
   if(Cancelled(p))return false;
-  if(!o.alpha->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),o.alphaLine.GetFirst(),32,false))
+ }
+ for(unsigned y=0;y<height;++y){if(Cancelled(p))return false;
+  if(!o.buffer->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),rgbFrame+Int(y)*width*channels,32,false))
+   return Fail(o,"render.rgba_write"_s,"Cannot write Combined RGB/RGBA to Picture Viewer."_s);
+  if(!o.alpha->SetLine(Int32(o.request.x),Int32(o.request.y+y),Int32(width),alphaFrame+Int(y)*width,32,false))
    return Fail(o,"render.alpha_write"_s,"Cannot write Combined alpha to Picture Viewer; the render is incomplete."_s);
  }
  return true;
@@ -247,6 +293,7 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
   }
   if(!output.ocio&&lux::Integer(*vps->doc,DOCUMENT_COLOR_MANAGEMENT)==DOCUMENT_COLOR_MANAGEMENT_OCIO){output.ocio=OcioConverter::Init(vps->doc) iferr_return;}
   else {const InitRenderStruct init(vps->doc);output.basicNonlinear=!init.linear_workflow;}
+  output.ocioMatrix=output.ocio&&ToRenderingMatrix(*output.ocio,output.toRenderingMatrix);
   {
    const auto& native=node->GetDataInstanceRef();
    output.nativeCorrections=native.GetInt32(save_here::NativeCorrections,save_here::FromIpr)!=save_here::StageOff;
@@ -258,7 +305,8 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
     (output.viewSnapshot?String("Cycles Rec.709 -> ")+String(output.nativeCorrections?"IPR corrections":"no corrections")+
       String(output.toRendering?" -> document rendering space":" -> stays linear Rec.709")+String("; view/display supplied as PV profiles"):
      String(output.ocio?"OCIO linear -> rendering space":output.basicNonlinear?"Basic linear -> sRGB (linear workflow off)":"scene linear, no transform"))+
-    String(" | PV profiles: rendering=")+String(output.toRendering?"document rendering space":"linear default")+String(", view/display=Cyclex Look"),output.context);}
+    String(" | PV profiles: rendering=")+String(output.toRendering?"document rendering space":"linear default")+String(", view/display=Cyclex Look")+
+    String(" | frame conversion: ")+String(!output.ocio?"all cores":output.ocioMatrix?"OCIO as 3x3 matrix, all cores":"per-pixel OCIO, one thread (config is not a 3x3 matrix)"),output.context);}
   return CaptureFinalScene(vps->doc,settings,output.request,payload,output.error,const_cast<OcioConverter*>(output.ocio),output.capture,pending,&output.extraLayout.spec,!IsTeamSingleFrame(vps));
  },maxon::WAITMODE::RETURN_ON_CANCEL,maxon::Seconds(120));
  // Preparation errors (Save Here / AOV settings, colour setup) carry their own text: show it, not a generic timeout.
@@ -274,6 +322,26 @@ Bool Prepare(Output& output,BaseVideoPost* node,Bytes& payload){
  return true;
 }
 #include "team_render_client.inc"
+// ---- Warm final worker (RunFinalSession, below the shader ball session) ----------------
+// A local Picture Viewer render hands its complete capture to one long-lived worker. The
+// worker keeps its process, device, kernels and scene; the next render (an animation frame,
+// a re-render) sends only the fields that changed. One request at a time (g_finalRenderActive).
+struct FinalRequest
+{
+ Output* output=nullptr;
+ Bytes* payload=nullptr;   // complete capture of this render; its header is rewritten for the worker
+ UInt64 passes=0;unsigned extraChannels=0;extra::Spec extra; // fixed per worker process
+ maxon::AtomicBool cancel; // render thread: user break -> the revision is cancelled, the worker stays
+ maxon::AtomicBool kill;   // render thread: no answer to that cancel within 10 s -> the worker is ended
+ client::Handle done;      // manual-reset event; set once, after which the session no longer touches this
+ Bool served=false;        // the warm worker rendered it to the last frame
+ Bool reused=false;        // ... as a delta in a worker that had rendered before
+ client::Result result=client::Result::Ok;
+ String error;             // first worker error (code 9, cancellation, excluded)
+};
+Bool SubmitFinal(FinalRequest& request);   // false: no warm worker (shutdown); render in a one-shot worker
+Bool WithdrawFinal(FinalRequest& request); // true: it was still waiting and nobody will touch it
+void RetireFinalSession();                 // the warm worker ends at its next idle point
 }
 static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps,TeamFrame* team,const Int32* aovLayers=nullptr){
  iferr_scope_handler{return RENDERRESULT::OUTOFMEMORY;};
@@ -342,13 +410,48 @@ static RENDERRESULT RenderFinalInternal(BaseVideoPost* node,VideoPostStruct* vps
  if(!workerFound){Fail(output,"render.worker"_s,"Cyclex worker not found: the plugin folder must contain worker/. Reinstall the complete Cyclex folder."_s);return RENDERRESULT::FAILED;}
  Bytes payload;
  if(!Prepare(output,node,payload))return (Cancelled(&output)||maxon::JobInterface::IsCurrentJobCancelled())?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;
- if(IsTeamSingleFrame(vps))return RunDistributed(output,payload,executable,directory,team);
+ if(IsTeamSingleFrame(vps)){RetireFinalSession();return RunDistributed(output,payload,executable,directory,team);}
+ client::Result result=client::Result::Ok;
+ String route="one-shot worker"_s;Bool rendered=false;
+ // Local Picture Viewer render: the warm worker (see FinalRequest). A staged capture (scene
+ // above one transport buffer) and Team Render keep the one-shot worker; the warm worker is
+ // ended first so its device memory is free.
+ const Bool staged=payload.GetCount()>=Int(delta::kHeader)&&(delta::R32(payload.GetFirst()+28)&delta::kPartial)!=0;
+ if(!team&&!vps->net&&!staged){
+  FinalRequest request;request.output=&output;request.payload=&payload;
+  request.passes=output.request.passes;request.extra=output.extraLayout.spec;request.extraChannels=extra::Channels(output.extraLayout.spec);
+  request.done.h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+  output.remoteCancel=&request.cancel;
+  if(request.done.h&&SubmitFinal(request)){
+   ULONGLONG cancelledAt=0;
+   for(;;){
+    if(WaitForSingleObject(request.done.h,20)==WAIT_OBJECT_0)break;
+    const Bool stop=(vps->thread&&vps->thread->TestBreak())||maxon::JobInterface::IsCurrentJobCancelled();
+    if(stop&&!request.cancel.Load()){request.cancel.Set(true);cancelledAt=GetTickCount64();if(WithdrawFinal(request))break;}
+    if(request.cancel.Load()&&!request.kill.Load()&&GetTickCount64()-cancelledAt>10000)request.kill.Set(true);
+   }
+   output.remoteCancel=nullptr;
+   if(request.cancel.Load()){result=client::Result::Cancelled;rendered=true;route="warm worker (cancelled)"_s;}
+   else if(request.served&&!output.failed){rendered=true;route=request.reused?"warm worker (scene delta)"_s:"warm worker (new process)"_s;}
+   else{
+    // Any failure of the warm path: this frame is rendered again by a one-shot worker, which
+    // reports a real scene or device error itself.
+    FeedbackDeferred(FeedbackLevel::Info,"render.warm_worker"_s,String("Warm final worker did not finish this frame (result=")+String::IntToString(Int32(request.result))+
+     (request.error.IsPopulated()?String(", worker: ")+request.error:String())+(output.error.IsPopulated()?String(", output: ")+output.error:String())+String("); rendering it in a one-shot worker."),output.context);
+    output.failed=false;output.error=String();output.firstFrame=0;output.aovReceived=false;
+   }
+  }
+  output.remoteCancel=nullptr;
+ }
+ else RetireFinalSession();
+ if(!rendered){
  client::Options options{};options.executable=executable;options.resources=directory;options.payload=payload.GetFirst();options.payload_size=unsigned(payload.GetCount());
- options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
+ options.width=output.request.width;options.height=output.request.height;options.revision=1;options.progressive=true;options.foreground=true;options.incremental=true;options.final_scene=true;options.message_type=delta::kLoad;
  options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature;if(output.request.passes||!extra::Empty(output.extraLayout.spec)){options.required_features|=render::kDepthFeature;options.depth=WritePasses;options.passes=output.request.passes;options.extra_channels=extra::Channels(output.extraLayout.spec);}options.timeout_ms=120000;
  options.cancelled=Cancelled;options.frame=WriteFrame;options.progress=Progress;options.applied=Applied;options.error=WorkerError;options.identity=Identity;options.diagnostic=Diagnostic;options.context=&output;options.chunk=FinalChunk;
- const client::Result result=client::Run(options);
- FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String("; worker cleanup completed; see worker lifecycle for VRAM observations"),output.context);
+ result=client::Run(options);
+ }
+ FeedbackDeferred(FeedbackLevel::Info,"render.frame_timing"_s,String("frame=")+String::UIntToString(output.request.frame)+String(" elapsed_ms=")+String::UIntToString(GetTickCount64()-output.started)+String(" first_frame_ms=")+String::UIntToString(output.firstFrame)+String(" result=")+String::IntToString(Int32(result))+String(" worker=")+route,output.context);
  if(result==client::Result::Ok&&!output.failed&&(output.layerMask||!extra::Empty(output.extraLayout.spec))&&!output.aovReceived){Fail(output,"render.aov_missing"_s,"Worker completed without the requested AOV planes."_s);return RENDERRESULT::FAILED;}
  if(result==client::Result::Ok&&!output.failed){iferr(save_here::Write(output.saver,Int32(output.request.width),Int32(output.request.height),vps->thread)){Fail(output,"save_here.error"_s,String(err.ToString()));return Cancelled(&output)?RENDERRESULT::USERBREAK:RENDERRESULT::FAILED;}auto* bitmap=reinterpret_cast<MultipassBitmap*>(output.buffer);bitmap->SetData(BASEBITMAP_DATA_PROGRESS_FRAME,GeData(Float(1)));bitmap->SetData(BASEBITMAP_DATA_PROGRESS_ACTION,GeData("Cycles complete"_s));return RENDERRESULT::OK;}
  if(output.failed)return RENDERRESULT::FAILED;
@@ -854,6 +957,271 @@ void RunBallSession()
   if(s.left) ++g_balls.running; // work arrived meanwhile: this session rejoins
  }
 }
+// ---- Warm final worker ------------------------------------------------------------------
+// One worker serves local Picture Viewer renders one after another and stays warm for
+// kFinalIdleMs after the last one. The first render of a worker is the complete capture; each
+// later one is a delta against the previous complete capture (FinalDelta). What a delta cannot
+// express, and a change of the AOV / Light Group set (Cycles creates passes with the Session),
+// ends this worker; the request then goes to a new worker as a complete load.
+constexpr Float64 kFinalIdleMs=20000;
+struct FinalWarm
+{
+ maxon::Spinlock lock;
+ FinalRequest* pending=nullptr; // submitted by the render thread, not taken yet
+ Bool running=false;            // a RunFinalSession job is alive
+ maxon::JobQueueRef queue;UInt owner=0;
+ maxon::AtomicBool shutdown,retire;
+};
+FinalWarm g_final;
+struct FinalSession
+{
+ FinalRequest* current=nullptr;
+ Bytes payload;          // delta sent for the current revision
+ Bytes full;             // previous complete capture: base of the next delta
+ UInt64 serial=0,scene=0;Bool loaded=false;
+ UInt64 passes=0;extra::Spec extra;
+ Float64 idleSince=0;Bool retire=false;
+ Int rendered=0,deltas=0;
+ String ended;           // why this worker stopped taking renders (log)
+};
+void CompleteFinal(FinalSession& s,Bool served,client::Result result)
+{
+ FinalRequest* r=s.current;
+ if(!r) return;
+ s.current=nullptr;
+ r->served=served;r->result=result;
+ SetEvent(r->done.h); // the render thread owns r again from here on
+}
+// Changed and new fields of `next` against the previous complete capture, plus presence
+// tombstones (field 0 = 0) for entities that disappeared, as BallDelta does; keyed lookups, so
+// large scenes stay linear. False with the reason when a delta cannot express the change: the
+// worker model only replaces fields, so a field missing from an entity that remains would keep
+// its old value.
+Bool FinalDelta(FinalSession& s,const Bytes& next,Bytes& out,String& why)
+{
+ iferr_scope_handler{why=String(err.ToString());return false;};
+ maxon::BaseArray<BallField> before,after;
+ if(!BallFields(s.full,before)||!BallFields(next,after)){why="unreadable capture"_s;return false;}
+ const auto pack=[](const BallField& f,UInt64& key)->Bool{
+  const UInt32 kind=f.kindField&0xFFFFu,field=f.kindField>>16;
+  if((f.id>>40)!=0||kind>255)return false;
+  key=(f.id<<24)|(UInt64(kind)<<16)|field;return true;
+ };
+ maxon::HashMap<UInt64,Int> previous;
+ for(Int i=0;i<before.GetCount();++i){
+  UInt64 key=0;if(!pack(before[i],key)){why="entity id out of the delta key range"_s;return false;}
+  previous.Insert(key,i) iferr_return;
+ }
+ maxon::BaseArray<UChar> kept;kept.Resize(before.GetCount()) iferr_return;
+ for(Int i=0;i<kept.GetCount();++i)kept[i]=0;
+ out.Reset();out.Resize(Int(delta::kHeader)) iferr_return;
+ CopyMem(next.GetFirst(),out.GetFirst(),Int(delta::kHeader));
+ UInt32 count=0;
+ const auto append=[&out,&count](UInt32 kindField,UInt64 id,const UChar* value,UInt32 size)->maxon::Result<void>
+ {
+  iferr_scope;
+  const Int at=out.GetCount();
+  out.Resize(at+Int(delta::kOperation)+size) iferr_return;
+  BallW32(out.GetFirst()+at,kindField);BallW32(out.GetFirst()+at+4,size);BallW64(out.GetFirst()+at+8,id);
+  if(size) CopyMem(value,out.GetFirst()+at+Int(delta::kOperation),size);
+  ++count;return maxon::OK;
+ };
+ for(const auto& a:after){
+  UInt64 key=0;if(!pack(a,key)){why="entity id out of the delta key range"_s;return false;}
+  if(const Int* at=previous.FindValue(key)){
+   kept[*at]=1;const BallField& b=before[*at];
+   if(b.size==a.size&&(a.size==0||memcmp(s.full.GetFirst()+b.offset,next.GetFirst()+a.offset,a.size)==0)) continue;
+  }
+  append(a.kindField,a.id,next.GetFirst()+a.offset,a.size) iferr_return;
+ }
+ // Entities gone from the new capture: a present one (field 0 == 1) gets its tombstone. Kinds
+ // whose field 0 is the presence word; the model drops an object's mesh with its tombstone.
+ const auto tombstoned=[](UInt32 kind){return kind==delta::Object||kind==delta::Camera||kind==delta::Material||kind==delta::Light||
+  kind==delta::Particle||kind==delta::Curves||kind==delta::Volumes;};
+ maxon::HashMap<UInt64,Bool> gone; // (id<<8)|kind
+ for(Int i=0;i<before.GetCount();++i){
+  const BallField& b=before[i];const UInt32 kind=b.kindField&0xFFFFu,field=b.kindField>>16;
+  if(kept[i]||field!=0) continue;
+  if(!tombstoned(kind)||b.size!=4){why=String("presence field of kind ")+String::UIntToString(kind)+String(" vanished");return false;}
+  gone.Insert((b.id<<8)|kind,true) iferr_return;
+  if(BallR32(s.full.GetFirst()+b.offset)==1){const UChar zero[4]={0,0,0,0};append(b.kindField,b.id,zero,4) iferr_return;}
+ }
+ for(Int i=0;i<before.GetCount();++i){
+  const BallField& b=before[i];const UInt32 kind=b.kindField&0xFFFFu,field=b.kindField>>16;
+  if(kept[i]||field==0) continue;
+  if(gone.FindValue((b.id<<8)|kind)!=nullptr||(kind==delta::Mesh&&gone.FindValue((b.id<<8)|UInt64(delta::Object))!=nullptr)) continue;
+  why=String("field ")+String::UIntToString(field)+String(" of kind ")+String::UIntToString(kind)+String(" id ")+String::UIntToString(b.id)+String(" vanished from a kept entity");
+  return false;
+ }
+ UChar* h=out.GetFirst();
+ BallW32(h+28,0);              // flags: incremental update
+ BallW64(h+32,1);              // epoch of this worker process
+ BallW64(h+40,s.scene);        // base = current worker model
+ BallW64(h+48,count?s.scene+1:s.scene);
+ BallW32(h+56,count);BallW32(h+60,0);
+ return true;
+}
+bool FinalSessionNext(void* p,client::Options& o)
+{
+ auto& s=*static_cast<FinalSession*>(p);
+ CompleteFinal(s,false,client::Result::Cancelled); // a revision left without its last frame was superseded/cancelled
+ if(g_final.shutdown.Load()||s.retire) return false;
+ FinalRequest* r=nullptr;
+ {
+  maxon::ScopedLock lock(g_final.lock);
+  r=g_final.pending;
+  if(!r) return false;
+  if(!r->cancel.Load()&&s.loaded&&(r->passes!=s.passes||!extra::Same(r->extra,s.extra)))
+  {s.retire=true;s.ended="AOV / Light Group set changed"_s;return false;} // stays pending for a new worker
+  g_final.pending=nullptr;
+ }
+ s.current=r;
+ if(r->cancel.Load()){CompleteFinal(s,false,client::Result::Cancelled);return false;}
+ Bytes& capture=*r->payload;
+ if(capture.GetCount()<Int(delta::kHeader)){CompleteFinal(s,false,client::Result::ProtocolFailed);return false;}
+ if(s.loaded){
+  String why;
+  if(!FinalDelta(s,capture,s.payload,why)){
+   // Back to the queue: a new worker loads this capture in full.
+   {maxon::ScopedLock lock(g_final.lock);g_final.pending=r;}
+   s.current=nullptr;s.retire=true;s.ended=String("no delta: ")+why;return false;
+  }
+  ++s.serial;
+  BallW64(s.payload.GetFirst(),s.serial);s.scene=BallR64(s.payload.GetFirst()+48);++s.deltas;
+  r->reused=true;
+  o.payload=s.payload.GetFirst();o.payload_size=unsigned(s.payload.GetCount());o.message_type=delta::kUpdate;
+ }
+ else{
+  // First revision of this worker: the capture as it is (render revision 1, epoch 1, scene 1).
+  s.serial=BallR64(capture.GetFirst());s.scene=BallR64(capture.GetFirst()+48);
+  // Not the single complete transaction CaptureFinalScene builds: the one-shot worker takes it.
+  if(s.serial!=1||s.scene!=1||BallR64(capture.GetFirst()+32)!=1){s.ended="unexpected capture header"_s;CompleteFinal(s,false,client::Result::ProtocolFailed);return false;}
+  s.passes=r->passes;s.extra=r->extra;s.loaded=true;
+  o.payload=capture.GetFirst();o.payload_size=unsigned(capture.GetCount());o.message_type=delta::kLoad;
+ }
+ // Base of the next delta. Without memory for it this worker renders this frame and then ends.
+ iferr(s.full.CopyFrom(capture)){s.retire=true;s.ended="no memory for the delta base"_s;}
+ o.width=r->output->request.width;o.height=r->output->request.height;o.revision=s.serial;
+ o.passes=r->passes;o.extra_channels=r->extraChannels;
+ return true;
+}
+bool FinalSessionCancelled(void* p){auto& s=*static_cast<FinalSession*>(p);return g_final.shutdown.Load()||(s.current&&s.current->kill.Load());}
+bool FinalSessionChanged(void* p){auto& s=*static_cast<FinalSession*>(p);return g_final.shutdown.Load()||(s.current&&s.current->cancel.Load());}
+bool FinalSessionFrame(void* p,const float* pixels,unsigned width,unsigned height,unsigned long long revision)
+{
+ auto& s=*static_cast<FinalSession*>(p);FinalRequest* r=s.current;
+ if(!r||revision!=s.serial||r->cancel.Load()) return true;
+ return WriteFrame(r->output,pixels,width,height)||r->cancel.Load(); // a write stopped by the user's break ends nothing
+}
+bool FinalSessionPasses(void* p,const float* planes,unsigned width,unsigned height)
+{
+ auto& s=*static_cast<FinalSession*>(p);FinalRequest* r=s.current;
+ if(!r||r->cancel.Load()) return true;
+ return WritePasses(r->output,planes,width,height);
+}
+void FinalSessionProgress(void* p,unsigned samples,unsigned total){auto& s=*static_cast<FinalSession*>(p);if(s.current)Progress(s.current->output,samples,total);}
+bool FinalSessionEnd(void* p)
+{
+ auto& s=*static_cast<FinalSession*>(p);
+ if(s.current){++s.rendered;CompleteFinal(s,true,client::Result::Ok);}
+ s.idleSince=GeGetMilliSeconds();
+ return true;
+}
+bool FinalSessionFinished(void* p)
+{
+ auto& s=*static_cast<FinalSession*>(p);
+ if(g_final.shutdown.Load()||s.retire||g_final.retire.Load()) return true;
+ if(s.current) return false;
+ {maxon::ScopedLock lock(g_final.lock);if(g_final.pending) return false;}
+ return GeGetMilliSeconds()-s.idleSince>kFinalIdleMs;
+}
+bool FinalSessionApplied(void* p,unsigned long long epoch,unsigned long long scene,unsigned long long revision)
+{auto& s=*static_cast<FinalSession*>(p);return epoch==1&&scene==s.scene&&revision==s.serial;}
+void FinalSessionError(void* p,unsigned code,const char* text,unsigned size)
+{
+ auto& s=*static_cast<FinalSession*>(p);
+ if(code==9||!s.current||s.current->error.IsPopulated()) return;
+ s.current->error=Utf8Text(text,size);
+}
+void FinalSessionIdentity(void* p,const client::PathChar* executable,const char* text,unsigned size,unsigned caps)
+{auto& s=*static_cast<FinalSession*>(p);if(s.current)Identity(s.current->output,executable,text,size,caps);}
+void FinalSessionDiagnostic(void* p,const unsigned char* bytes,unsigned size)
+{auto& s=*static_cast<FinalSession*>(p);if(s.current)Diagnostic(s.current->output,bytes,size);}
+void RunFinalSession()
+{
+ for(;;)
+ {
+  FinalSession s;s.idleSince=GeGetMilliSeconds();g_final.retire.Set(false);
+  client::PathChar directory[16000]{},executable[16384]{};
+  Bool workerFound=runtime::ResolveWorkerFolder(directory,16000);
+#if defined(_WIN32)
+  workerFound=workerFound&&swprintf_s(executable,L"%s\\cyclex_worker.exe",directory)>=0;
+#else
+  workerFound=workerFound&&runtime::WorkerExecutablePath(directory,executable,sizeof(executable));
+#endif
+  client::Result result=client::Result::LaunchFailed;
+  client::Options options{};
+  options.executable=executable;options.resources=directory;options.context=&s;
+  if(workerFound&&FinalSessionNext(&s,options))
+  {
+   const Float64 started=GeGetMilliSeconds();
+   options.progressive=true;options.foreground=true;options.final_scene=true;options.incremental=true;options.timeout_ms=120000;
+   // The pass set is fixed per worker; kDepthFeature is negotiated once for any later AOV frame.
+   options.required_features=render::kSettingsFeature|render::kFinalFeature|render::kWindowFeature|render::kDepthFeature;
+   options.cancelled=FinalSessionCancelled;options.changed=FinalSessionChanged;options.next=FinalSessionNext;
+   options.revision_frame=FinalSessionFrame;options.depth=FinalSessionPasses;options.progress=FinalSessionProgress;
+   options.end_revision=FinalSessionEnd;options.finished=FinalSessionFinished;options.applied=FinalSessionApplied;
+   options.error=FinalSessionError;options.identity=FinalSessionIdentity;options.diagnostic=FinalSessionDiagnostic;
+   result=client::Run(options);
+   FeedbackDeferred(FeedbackLevel::Info,"render.warm_worker"_s,String("Warm final worker ended: renders=")+String::IntToString(s.rendered)+
+    String(" deltas=")+String::IntToString(s.deltas)+String(" seconds=")+String::FloatToString((GeGetMilliSeconds()-started)/1000.0)+
+    String(" result=")+String::IntToString(Int32(result))+(s.ended.IsPopulated()?String(" reason=")+s.ended:String()));
+  }
+  // A revision still in flight did not reach its last frame: that render uses a one-shot worker.
+  CompleteFinal(s,false,result==client::Result::Ok?client::Result::WorkerFailed:result);
+  maxon::ScopedLock lock(g_final.lock);
+  if(!workerFound&&g_final.pending){FinalRequest* r=g_final.pending;g_final.pending=nullptr;r->served=false;r->result=client::Result::LaunchFailed;SetEvent(r->done.h);}
+  if(g_final.shutdown.Load()||!g_final.pending){g_final.running=false;return;}
+  // A request is waiting (it arrived as this worker ended, or this worker could not take it):
+  // a new worker loads it in full.
+ }
+}
+Bool SubmitFinal(FinalRequest& request)
+{
+ iferr_scope_handler{return false;};
+ maxon::ScopedLock lock(g_final.lock);
+ if(g_final.shutdown.Load()||g_final.pending) return false;
+ if(!g_final.running)
+ {
+  if(!g_final.queue)
+  {
+   UInt owner=0;
+   const auto queue=maxon::JobQueueRef::Create(maxon::JOBQUEUETYPE::LOWPRIORITY,1,maxon::JOBQUEUEMODE::DEFAULT,"Cyclex final worker",&owner) iferr_return;
+   g_final.queue=queue;g_final.owner=owner;
+  }
+  auto job=maxon::JobRef::Create([]()->maxon::Result<void>{RunFinalSession();return maxon::OK;}) iferr_return;
+  g_final.pending=&request;g_final.running=true;
+  job.Enqueue(g_final.queue.GetPointer());
+  return true;
+ }
+ g_final.pending=&request;
+ return true;
+}
+Bool WithdrawFinal(FinalRequest& request)
+{
+ maxon::ScopedLock lock(g_final.lock);
+ if(g_final.pending!=&request) return false;
+ g_final.pending=nullptr;
+ return true;
+}
+void RetireFinalSession(){g_final.retire.Set(true);}
+void ShutdownFinalSession()
+{
+ g_final.shutdown.Set(true);
+ maxon::JobQueueRef queue;UInt owner=0;
+ {maxon::ScopedLock lock(g_final.lock);queue=g_final.queue;owner=g_final.owner;g_final.queue=nullptr;}
+ if(queue) queue.CancelAndWait(owner);
+}
 }
 maxon::Result<void> SubmitMaterialBall(const maxon::StrongRef<MaterialBallTask>& task)
 {
@@ -877,8 +1245,10 @@ maxon::Result<void> SubmitMaterialBall(const maxon::StrongRef<MaterialBallTask>&
  job.Enqueue(g_balls.queue.GetPointer());
  return maxon::OK;
 }
+// Plugin shutdown: the shader ball workers and the warm final worker.
 void ShutdownMaterialBallSession()
 {
+ ShutdownFinalSession();
  g_balls.shutdown.Set(true);
  maxon::JobQueueRef queue;UInt owner=0;
  {maxon::ScopedLock lock(g_balls.lock);queue=g_balls.queue;owner=g_balls.owner;g_balls.queue=nullptr;}

@@ -49,6 +49,9 @@ struct Options
 	Cancelled cancelled = nullptr;
 	Frame frame = nullptr;
 	bool progressive = false;
+	// Final render the user is waiting for: the worker keeps the normal process priority.
+	// Without it a progressive worker (IPR, shader balls) runs below normal (Windows).
+	bool foreground = false;
 	Progress progress = nullptr;
 	RevisionProgress revision_progress = nullptr;
 	TransportTrace transport_trace = nullptr; // Optional diagnostic; transport thread only.

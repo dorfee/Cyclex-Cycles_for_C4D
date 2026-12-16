@@ -44,7 +44,7 @@ inline constexpr Definition definitions[Count]={
 {F,1.0f,0.0f,1000.0f,"Filter Glossy","Light Paths"},
 {B,1.0f,0.0f,1.0f,"Reflective Caustics","Light Paths"},
 {B,1.0f,0.0f,1.0f,"Refractive Caustics","Light Paths"},
-{B,1.0f,0.0f,1.0f,"Light Tree","Light Paths"},
+{B,0.0f,0.0f,1.0f,"Light Tree","Light Paths"}, // off: ~30% faster with few lights (measured bmw27); on for many lights
 {F,0.0f,0.0f,1.0f,"Light Threshold (Light Tree off)","Light Paths"},
 {B,1.0f,0.0f,1.0f,"Direct Light","Lobes and Fast GI"},
 {B,1.0f,0.0f,1.0f,"Indirect Light","Lobes and Fast GI"},
