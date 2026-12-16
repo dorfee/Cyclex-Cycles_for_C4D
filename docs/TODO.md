@@ -18,7 +18,31 @@ Each build, install and any specific automatic, host or render run requires a se
 | RP1 P0 | Run unit tests from `tests/` | ctest green. Not run. |
 | RP2 P0 | Install package in Cinema 2026.3 and 2027; smoke check IPR and Final on a simple test scene | Plugin and worker install as a pair; IPR updates the frame, Final writes the result, no errors in Feedback. Not done. |
 | B4 P0 (was P3) | Move new versions to Cyclex License 1.0 (draft in `licenses/`) | Rewrite adaptations from LuxC4D (GPL-3.0) and replace Blender icons (GPL-2.0) per `licenses/PROVENANCE.md`; lawyer reviewed the text; LICENSE replaced. Released versions remain GPL |
-| RP3 P1 | First mac build (branch `macos`): `scripts/macos/preflight.sh` → `BUILD_ALL_macOS.command` → `scripts/macos/install.sh` | Package `dist/Cyclex-macos-<date>`: `Cyclex.xlib`, `res`, `worker` (`cyclex_worker` + `lib`); Cinema 2026/2027 on Apple Silicon loads the plugin, IPR on CPU and Metal. Scripts ported from original `tools/*_macos.sh` to the new layout, not run |
+| RP3 P1 | First mac build (branch `macos`): `scripts/macos/preflight.sh` → `BUILD_ALL_macOS.command` → `scripts/macos/install.sh` | Package `dist/Cyclex-macos-<date>/Cyclex` (`Cyclex.xlib`, `res`, `worker` with `cyclex_worker` + `lib` + `source`) + `Install.command` + `.zip`; plugin deployment target macOS 14.0; worker found only beside the plugin (no fixed paths, as on Windows); installs on another Apple Silicon Mac after removing the quarantine; Cinema 2026/2027 on Apple Silicon loads the plugin, IPR on CPU and Metal. Scripts ported from original `tools/*_macos.sh` to the new layout. 2026-12-03: built on the Mac (clang fixes), package installed and checked by the user in Cinema 4D 2026 (user observation) |
+| RP4 P1 | Bring to the Mac everything implemented on the main line after the last macOS work (2026-11-10) | See "macOS: lag behind the main line". Each group compiles with clang on a Mac and is checked in Cinema 4D on CPU and Metal. Merge new `main` commits regularly: `git merge main` into `macos` |
+
+## macOS: lag behind the main line
+
+Last macOS work: 2026-11-10 (Ramp, Metal shader balls). Last known Mac build: 2026-11-06/07; the 2026-11-09/10 changes were never built on a Mac.
+Since then the main line got about 60 commits, built and checked by the agent in Cinema 4D on Windows only. Their code is already in this branch, but **it was never compiled with clang or run in Cinema 4D on a Mac**. Expect build errors and Windows-only code outside `src/core/platform`.
+
+| Group (dates on the main line) | What was done | What the Mac needs |
+|---|---|---|
+| Material nodes (11-10…11-28) | Displacement method; Math/Vector Math; Fresnel/Layer Weight/Light Path/Geometry/Object Info; procedural Checker/Wave/Magic/Brick/White Noise/Gabor, full Noise/Voronoi; Wireframe; Triplanar; per-BSDF shader balls; Vertex Color; face winding fix | Build, shader balls and IPR on Metal |
+| Volumes V1/V2 (11-10…11-13) | Principled Volume / Scatter / Absorption, Volume Builder/Fog → NanoVDB → Cycles VDB, Pyro Output, Volume Attribute, tag Volume group | The Mac worker is built **without OpenVDB/NanoVDB**: enable them in `scripts/macos/build.sh` (if present in `lib/macos_arm64`) or verify the explicit "Worker lacks VolumeDesc=1" refusal |
+| Hair / Fur / Curves (11-12, 12-02) | Hair Material, Principled Hair, Cloner splines, Fur, Hair and Fur with Cinema styling | Build, IPR and Final on Metal |
+| Subdivision / displacement (G3) | Catmull-Clark via OpenSubdiv, true displacement | The Mac worker is built **without OpenSubdiv**: enable it or verify the refusal |
+| Motion blur (11-17) | Shutter sampling, camera/object/deformation motion, Motion Vector AOV | Build, Final on Metal |
+| AOV, Light Groups, Puzzle Matte (11-10…11-17) | Z-Depth in Save Here, AOVs in IPR, Light Groups (+Remainder), Puzzle Matte | Build, IPR/Final |
+| Cameras and instances (11-17, 12-01) | Camera projections/clipping, G1 shared-geometry instances, Multi-Instance, shared clones, parallel mesh export | Build; memory and speed on unified memory |
+| Final render (11-16…11-17) | Main-thread wait, staged transport >1 GiB, skipping invisible meshes, releasing blobs | Check on Darwin shm/IPC (`src/core/platform/darwin`) |
+| Cyclex IPR / RenderView (11-11…12-01) | Inspector, IPR Test with all tabs, Final frame, Copy with alpha, Region, low-latency navigation, load progress with Esc | Build, DPI/Retina, clipboard copy on macOS |
+| VP1 viewport IPR (12-01) | IPR directly in the Cinema 4D viewport | Registration enabled on macOS 2026-12-15 (source, not built); check on the Mac: view panel menu, image placement on Retina, navigation |
+| SP1 scene events (11-12) | Event-driven updates, idle audit | Build |
+| Save Here (11-19) | Relative folders, EXR chromaticities | POSIX paths, saving on the Mac |
+| Render Settings (11-17) | Use Default Light | Build |
+
+Order: first a clean worker + plugin build (RP3), then one group at a time; record Mac results in this section and in KNOWN_ISSUES.
 
 ## P1 — fix and accept current implementation
 

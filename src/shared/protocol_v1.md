@@ -35,6 +35,7 @@ Light Groups / Puzzle Matte: Settings field 5 (`extra_passes.h`), Object field 8
 Camera field 3 = projection 0..6 (`camera_lens::Projection`), field 8 = lens 40 B (ortho scale,
 fisheye FOV/lens, latitude/longitude, near/far clip), field 9 = FOV pre/post shutter (Final); all under kFeatureCamera.
 G1: Object field 10 = U64 id of the owner of the Mesh fields (own id = owns); an instance without chains, owner present.
+Light linking: Object field 12 = receiver light set + blocker shadow set (U32 each, 0..63), Light field 17 = light/shadow set membership (U64 each, all ones = no linking); `scene_delta_wire.h`.
 Mapped scene has a separate limit of 256MiB; it must not be confused with the control payload.
 New formats/outputs require agreement on both sides; the previous envelope is preserved.
 

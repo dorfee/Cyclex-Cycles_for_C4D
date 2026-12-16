@@ -217,7 +217,7 @@ struct Portable
 maxon::Result<Bool> ReadForeignMaterialGraph(BaseMaterial *source,BaseDocument *doc,MaterialGraphData& result,String& error,maxon::BaseArray<MaterialImagePath>*paths,UInt64 materialId,UInt64 epoch,Bool silent)
 {
  iferr_scope_handler {error=String(err.ToString());return err;};
- if(!GeIsMainThreadAndNoDrawThread()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,String("Material reader is forbidden during Draw."));
+ if(!::cinecycles::CaptureContext()) return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,String("Material reader is forbidden during Draw."));
  if(!source) return false;
  convert::Plan p;p.source=source;
  maxon::BaseArray<AssetEntry> inventory;convert::CollectSourceImages(p,inventory) iferr_return;

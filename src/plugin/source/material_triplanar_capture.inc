@@ -212,7 +212,7 @@ maxon::Result<Spec> VisitTriplanar(const maxon::GraphNode& node,const maxon::Id&
   const UInt32 mode=ImageOption(node,"reference_mode",modes,2,&result.inputRejected) iferr_return;
   if(mode==0)
   {
-   if(!GeIsMainThreadAndNoDrawThread() || !document)return RejectMaterialInput(&result.inputRejected,"Triplanar Reference Object requires the document's non-draw main-thread capture."_s);
+   if(!::cinecycles::CaptureContext() || !document)return RejectMaterialInput(&result.inputRejected,"Triplanar Reference Object requires the document's non-draw main-thread capture."_s);
    const auto link=OptionalValue<maxon::Uuid>(node,"reference_link",maxon::Uuid(),false,&result.inputRejected) iferr_return;
    if(link.IsEmpty())return RejectMaterialInput(&result.inputRejected,"Triplanar: drop or pick a Reference Object (or use Cyclex > Materials > Create Triplanar Reference Null)."_s);
    BaseObject* found=FindObjectByUuid(document,link) iferr_return;

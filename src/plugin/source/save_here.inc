@@ -126,7 +126,7 @@ void SetNameChoice(BaseContainer& b,BaseDocument* doc,Int32 id,Int32 value) {
     presentation::IndexOf(ListNames(b,doc).views,b.GetString(FileViewName))==NOTOK)b.SetInt32(FileView,FromIpr);
 }
 // Native AOV selection. Cinema Save owns all file/encoder settings.
-Bool BuildAov(Description* desc) {
+static Bool BuildAov(Description* desc) {
  const Int32 tab=CC_TAB_AOV;
  if(!AddGroup(desc,tab,"AOV",0,true))return false;
  if(!AddGroup(desc,GroupAovMain,"Output",tab,true))return false;
@@ -565,14 +565,14 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
   // ("ren/shot/shot" must stay ren/shot/ + shot_0000.png, relative to the project).
   const auto splitPath=[](const String& text,String& folderText,String& nameText) {
    Int32 cut=-1;
-   for(Int32 i=text.GetLength()-1;i>=0;--i){const UInt32 c=UInt32(text[i]);if(c=='/'||c=='\\'){cut=i;break;}}
+   for(Int32 i=Int32(text.GetLength())-1;i>=0;--i){const UInt32 c=UInt32(text[i]);if(c=='/'||c=='\\'){cut=i;break;}}
    folderText=cut>=0?text.SubStr(0,cut+1):String(); // keeps the trailing separator
    nameText=cut>=0?text.SubStr(cut+1,text.GetLength()-cut-1):text;
   };
   String convertedFolder,convertedName;
   splitPath(converted.GetString(),convertedFolder,convertedName);
   { // A typed extension ("shot.png") is not part of the frame name.
-   Int32 dot=-1;for(Int32 i=convertedName.GetLength()-1;i>0;--i)if(convertedName[i]=='.'){dot=i;break;}
+   Int32 dot=-1;for(Int32 i=Int32(convertedName.GetLength())-1;i>0;--i)if(convertedName[i]=='.'){dot=i;break;}
    if(dot>0&&convertedName.GetLength()-dot<=5)convertedName=convertedName.SubStr(0,dot);
   }
   const String prefix=convertedName.IsPopulated()?convertedName+String("_"):String();
@@ -598,7 +598,7 @@ maxon::Result<void> Prepare(Job& out,BaseVideoPost* renderer,VideoPostStruct* vp
    const auto nativePath=Canonical(FilenameConvertTokens(native,&data),vps->doc->GetDocumentPath()) iferr_return;
    if(nativePath.GetDirectory().GetString().ToLower()!=out.file.GetDirectory().GetString().ToLower())continue;
    String nativeName=nativePath.GetFileString();
-   {Int32 dot=-1;for(Int32 i=nativeName.GetLength()-1;i>0;--i)if(nativeName[i]=='.'){dot=i;break;}
+   {Int32 dot=-1;for(Int32 i=Int32(nativeName.GetLength())-1;i>0;--i)if(nativeName[i]=='.'){dot=i;break;}
     if(dot>0&&nativeName.GetLength()-dot<=5)nativeName=nativeName.SubStr(0,dot);}
    const String a=nativeName.ToLower(),c=convertedName.ToLower();
    Int32 at=-1;

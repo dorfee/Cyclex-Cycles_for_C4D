@@ -235,9 +235,10 @@ static UInt64 DataStamp(BaseObject *object)
 }
 maxon::Result<void> SceneReadBarrier()
 {
-	if (!GeIsMainThreadAndNoDrawThread() || motionOnly)
+	if (!::cinecycles::CaptureContext() || motionOnly)
 		return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Mesh/UVW capture requires a non-draw main-thread context."_s);
-	if (!viewsStopped)
+	// During a move evaluation the views draw after it: there is no draw thread to stop.
+	if (!viewsStopped && !::cinecycles::MoveEvaluationFlag())
 	{
 		// Public SDK barrier, once per data poll and only when native cache data
 		// must actually be inspected. Never called for camera/matrix-only Draw.

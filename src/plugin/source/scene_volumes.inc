@@ -165,7 +165,7 @@ maxon::Result<void> VolumeFields(Root& root,BaseObject* object,const Inherited& 
 {
  iferr_scope;
  namespace f=delta::volumes;
- if(!GeIsMainThreadAndNoDrawThread())return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Volume grid capture requires main/noDraw."_s);
+ if(!::cinecycles::CaptureContext())return maxon::IllegalStateError(MAXON_SOURCE_LOCATION,"Volume grid capture requires main/noDraw."_s);
  UChar matrix[48];PutMatrix(matrix,object->GetMg());
  if(!delta::ValidScalar({root.id,delta::Object,1},matrix,48))
   return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,"Volume: invalid object transform."_s);

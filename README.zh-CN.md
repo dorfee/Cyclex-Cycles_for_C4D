@@ -45,7 +45,7 @@ Cyclex/
 │  └─ shared/             插件与 worker 共用的传输协议和数据契约
 ├─ tests/                 独立的 C++ 单元测试（不依赖 Cinema 4D 和 Cycles）
 ├─ scripts/               build.ps1、fetch_deps.ps1、prepare_cuda.py
-│  └─ macos/              build.sh、install.sh、preflight.sh、common.sh
+│  └─ macos/              build.sh、install.sh、Install.command（供用户使用）、preflight.sh、common.sh
 ├─ licenses/              我们的许可证 + 第三方声明 + PROVENANCE.md
 ├─ docs/                  TODO.md（状态 + 工作队列）、ROADMAP.md、KNOWN_ISSUES.md、user/（英文和俄文用户指南）
 ├─ assets/branding/       Cyclex 标志（源文件）
@@ -112,9 +112,27 @@ Git + Git LFS、rsync、Maxon Cinema 4D C++ SDK 2026.3。请将仓库放在 iClo
 2. 将 `.env.example` 复制为 `.env`，并将 `C4D_SDK_DIR` 设置为 SDK 的绝对路径。
 3. 双击 `BUILD_ALL_macOS.command`（或运行 `bash scripts/macos/build.sh all`）。
    将下载固定版本的 Cycles 和 Blender `lib/macos_arm64`（`5a140a8ccc8c070221b1b06e2c6f89f136c5758d`），
-   构建 worker（CPU + Metal，OpenImageDenoise）和插件，并创建 `dist/Cyclex-macos-<date>/`。
+   构建 worker（CPU + Metal，OpenImageDenoise）和插件（最低 macOS 14），并创建
+   `dist/Cyclex-macos-<date>/` 和 `dist/Cyclex-macos-<date>.zip`（插件文件夹 `Cyclex/` + `Install.command`）；`dist/` 中旧的解压包会被删除，所有 `.zip` 都会保留。
 4. 关闭 Cinema 4D，然后运行 `bash scripts/macos/install.sh 2026`（或 `2027`）。已有的
    `plugins/Cyclex` 会被移动到 `build/backups/`。
+
+### 在任意 Mac 上安装（Apple Silicon，macOS 14+）
+
+插件是自包含的：worker 位于插件内部（`Cyclex/worker/`），与 Windows 相同，按 `Cyclex.xlib` 的相对位置查找，
+不依赖特定机器的路径。不支持 Intel Mac。二进制文件尚未签名和公证，因此需要移除下载隔离标记。
+
+1. 关闭 Cinema 4D（如果这台 Mac 上从未运行过，请先运行一次）。
+2. 解压 `Cyclex-macos-<date>.zip`。
+3. 在终端中运行：`xattr -dr com.apple.quarantine <路径>/Cyclex-macos-<date>`，否则 macOS 会阻止
+   `Install.command` 和未签名的 worker。
+4. 双击 `Install.command`：将 `Cyclex/` 复制到
+   `~/Library/Preferences/Maxon/Maxon Cinema 4D <版本>_<id>/plugins/Cyclex`；如有多个 Cinema 4D 会询问安装到哪一个；
+   旧的 `plugins/Cyclex` 会移到 `plugins` 旁边，命名为 `Cyclex-backup-<日期>`，并再次移除已安装副本的隔离标记。
+5. 启动 Cinema 4D，在渲染设置中选择 **Cyclex**。
+
+手动安装：将 `Cyclex` 文件夹复制到 Cinema 4D 的 `plugins` 文件夹（偏好设置 → *打开偏好设置文件夹…*），
+然后运行 `xattr -dr com.apple.quarantine <偏好设置文件夹>/plugins/Cyclex`。
 
 macOS 暂不支持：OpenVDB 体积、OpenSubdiv、CUDA/OptiX。
 

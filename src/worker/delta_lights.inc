@@ -118,6 +118,7 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
  auto& h=lights[id];bool changed=!h.light || h.portal!=portal || (h.glow && h.glowWorld!=worldHash);
  for(unsigned f=1;f<=d::lighting::kIes;++f)changed=changed||Changed(previous,model,d::Light,id,f);
  changed=changed||Changed(previous,model,d::Light,id,cinecycles::extra::kLightField);
+ changed=changed||Changed(previous,model,d::Light,id,d::kLinkLightField);
  if(!changed)return;
  if(!h.light || h.type!=type)
  {
@@ -132,6 +133,12 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
  {
   const auto *group=model.Get(d::Light,id,cinecycles::extra::kLightField);
   h.object->set_lightgroup(ccl::ustring(cinecycles::worker::extra_passes::LightGroupName(group?d::R32(group->data()):0)));
+ }
+ {
+  // Light linking (Project tab): which receiver/blocker sets this light reaches; all ones = every object.
+  const auto *link=model.Get(d::Light,id,d::kLinkLightField);
+  h.object->set_light_set_membership(link?d::R64(link->data()):~uint64_t(0));
+  h.object->set_shadow_set_membership(link?d::R64(link->data()+8):~uint64_t(0));
  }
  if(!h.shader || Changed(previous,model,d::Light,id,d::lighting::kField) ||
      Changed(previous,model,d::Light,id,d::lighting::kImage) || Changed(previous,model,d::Light,id,d::lighting::kIes))
@@ -189,6 +196,7 @@ void PortalGlow(ccl::Scene& scene,const d::Model& model,d::U64 id,LampHandle& h,
  h.glow->set_max_bounces(area->get_max_bounces());
  h.glow->set_sizeu(area->get_sizeu());h.glow->set_sizev(area->get_sizev());h.glow->set_spread(area->get_spread());h.glow->set_ellipse(area->get_ellipse());
  h.glowObject->set_tfm(h.object->get_tfm());h.glowObject->set_lightgroup(h.object->get_lightgroup());
+ h.glowObject->set_light_set_membership(h.object->get_light_set_membership());h.glowObject->set_shadow_set_membership(h.object->get_shadow_set_membership());
  h.glowObject->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
  h.glow->tag_update(&scene);h.glowObject->tag_update(&scene);++lightUpdates;
 }

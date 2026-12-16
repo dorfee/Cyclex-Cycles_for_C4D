@@ -8,6 +8,18 @@
 namespace cinecycles
 {
 using Bytes = maxon::BaseArray<cinema::UChar>;
+// Live geometry during mouse drags. While the user drags a handle, a polygon or a copy, Cinema
+// evaluates the document on the main thread (EXECUTIONFLAGS::INMOVE) and draws the views only after
+// that evaluation; GeIsMainThreadAndNoDrawThread() is false there although the caches are complete.
+// The editor probe sets this flag for one scene poll at that point (after the generators), so the
+// capture may read geometry without the StopDrawViewsThread barrier. Measured on macOS 2026-12-15.
+inline cinema::Bool& MoveEvaluationFlag() { static cinema::Bool active = false; return active; }
+// Context in which scene/geometry capture may run: the usual main thread outside Draw, or the
+// move evaluation above.
+inline cinema::Bool CaptureContext()
+{
+	return cinema::GeIsMainThreadAndNoDrawThread() || (cinema::GeIsMainThread() && MoveEvaluationFlag());
+}
 struct PreviewSceneCache;
 // Main-thread observation only. Reuses the exporter's explicit camera-mode
 // selection and wire conversion. No scene evaluation, geometry or graph capture.

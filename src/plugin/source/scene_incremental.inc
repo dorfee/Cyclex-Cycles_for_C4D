@@ -37,6 +37,7 @@ struct IncrementalScene
 		UInt64 contentKey = 0; // Pointer-free identity of the mesh, tags and material; 0 = not shareable.
 		Bool objectPublished = false; // objectState holds the Object fields last queued for this surface.
 		UChar objectState[44]{};
+		UInt64 linkSent = 0; // Object field kLinkObjectField last queued (receiver | blocker << 32); worker default 0.
 		maxon::BaseArray<UInt64> bindings;
 		maxon::BaseArray<TriangleSource> triangleSources;
 		UInt64 topology = 0, uvStamp = 0;
@@ -118,6 +119,10 @@ struct IncrementalScene
 		UInt32 dirty = 0, cacheDirty = 0;
 		UInt32 layoutKind = 0; // none, native polygon, generated cache, deform cache
 		UChar category = 0; // Live-update category set by CheckRoot: 0 always live (camera/light/unknown), 1 geometry, 2 particles/instances
+		// Light linking (LinkingPass): receiver set of this geometry root; for a light root the membership
+		// mask last queued (all ones = reaches every object).
+		UInt32 receiverSet = 0;
+		UInt64 lightMembership = ~UInt64(0);
 		Bool initialized = false, seen = false, active = true, dynamic = false, light = false, waitingCache = false;
 	};
 	struct MaterialSource
@@ -166,6 +171,9 @@ struct IncrementalScene
 	}
 	Bool MaterialsDeferred() const
 	{
+		// A drag edits geometry; the material pass waits for the next regular poll.
+		if (::cinecycles::MoveEvaluationFlag() && initialized)
+			return true;
 		if (forceDataCapture || !initialized || stats.pendingImages)
 			return false;
 		return policyMaterials == 2 || (policyMaterials == 1 && interacting);
@@ -211,7 +219,7 @@ struct IncrementalScene
 	}
     void DiagnosticEntity(UInt64 id,BaseObject *object,const String& suffix=String())
     {
-        if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread() || !object)return;
+        if(referenceOnly || motionOnly || !::cinecycles::CaptureContext() || !object)return;
         String path=object->GetName();
         BaseObject *parent=AssignmentParent(object);
         for(Int depth=0;parent && depth<64;++depth,parent=AssignmentParent(parent))
@@ -303,7 +311,7 @@ struct IncrementalScene
 	}
 	void BeginLoad()
 	{
-		loading = !offline && !referenceOnly && GeIsMainThreadAndNoDrawThread();
+		loading = !offline && !referenceOnly && ::cinecycles::CaptureContext();
 		loadShown = false;
 		loadStarted = loadTick = GetTickCount64();
 		loadBytes = loadMeshes = 0;
@@ -431,7 +439,7 @@ struct IncrementalScene
 			rejected = authored.inputRejected || controls.error.IsPopulated();
 			return err;
 		};
-		if (!GeIsMainThreadAndNoDrawThread())
+		if (!::cinecycles::CaptureContext())
 			return maxon::IllegalStateError(MAXON_SOURCE_LOCATION, "Material graph capture requires a non-draw main-thread context."_s);
 		controls.document = document;
 		controls.ocio = ocio;
@@ -600,7 +608,7 @@ struct IncrementalScene
 	maxon::Result<void> MaterialFields(BaseMaterial *source, UInt64 id,
 		MaterialSource *item = nullptr, Bool evaluateInClay = false)
 	{
-        if(!referenceOnly && source && GeIsMainThreadAndNoDrawThread())
+        if(!referenceOnly && source && ::cinecycles::CaptureContext())
             FeedbackEntity(mailbox?mailbox->Epoch():(offline?1:0),id,source->GetName());
 		String reason;
 		iferr_scope_handler
@@ -1608,7 +1616,7 @@ struct IncrementalScene
 	void ObserveBindingUv(Surface& surface, BindingIdentity& binding, PolygonObject *mesh,
 		TextureTag *tag, BaseObject *owner, BaseTag *chosen, UInt32 uv, UInt32 projection, UInt32 flags)
 	{
-		if (referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread()) return;
+		if (referenceOnly || motionOnly || !::cinecycles::CaptureContext()) return;
 		const Bool missing = (flags & (delta::binding::MissingUv | delta::binding::UnresolvedUv)) != 0;
 		if (!missing && binding.uvDiagnostic.IsEmpty()) return; // No diagnostic work on the healthy path.
 		FeedbackContext context;
@@ -2267,7 +2275,7 @@ struct IncrementalScene
             surface.subdivisionInitialized=false;surface.subdivisionPublished=false;
             surface.transformUnavailable=true;
         }
-        if((!valid || surface.transformUnavailable) && !referenceOnly && GeIsMainThreadAndNoDrawThread())
+        if((!valid || surface.transformUnavailable) && !referenceOnly && ::cinecycles::CaptureContext())
         {
             FeedbackContext context;context.document=document->GetDocumentName().GetString();
             context.epoch=mailbox?mailbox->Epoch():(offline?1:0);context.entity=surface.id;
@@ -2486,6 +2494,12 @@ struct IncrementalScene
 			Add({ surface->id, delta::Object, delta::kInstanceField }, state + 32, 8) iferr_return;
 			CopyMem(state, surface->objectState, sizeof(state));
 			surface->objectPublished = true;
+		}
+		{
+			// Light linking: a new, republished or re-linked surface takes its root's receiver set.
+			const UInt64 link = UInt64(root.receiverSet);
+			if (surface->linkSent != link || (publish && link))
+				{ LinkField(*surface, link) iferr_return; }
 		}
 		if (offline) { motionFlags.Insert(surface->id, (props.motionTransform ? 1u : 0u) | (props.motionDeform ? 2u : 0u)) iferr_return; }
 		surface->identity = mesh;
@@ -2740,7 +2754,7 @@ struct IncrementalScene
 	}
     void AuditLightReader(BaseObject *light,UInt64 id,LightState& state)
     {
-        if(referenceOnly || motionOnly || !GeIsMainThreadAndNoDrawThread())return;
+        if(referenceOnly || motionOnly || !::cinecycles::CaptureContext())return;
         if(light->IsInstanceOf(Orssky))return; // no native/RS light parameters; light.translation reports it
         const Bool rs=light->IsInstanceOf(Orslight);
         const Int32 nativeIds[]={LIGHT_TYPE,LIGHT_COLOR,LIGHT_BRIGHTNESS,LIGHT_AREADETAILS_SHAPE,LIGHT_AREADETAILS_SIZEX,LIGHT_AREADETAILS_SIZEY};
@@ -2786,14 +2800,14 @@ struct IncrementalScene
 	void ResolveLightWarning(LightState& state)
 	{
 		if (!state.skipped) return;
-		if (!referenceOnly && GeIsMainThreadAndNoDrawThread())
+		if (!referenceOnly && ::cinecycles::CaptureContext())
 			FeedbackResolved("light.unsupported"_s, state.context);
         state.skipped=false;state.reason=String();
 	}
  void RetireLightResources(LightState& state)
  {
   if(state.pending){state.pending=false;--stats.pendingImages;}
-  if(!referenceOnly && state.resources.entity && GeIsMainThreadAndNoDrawThread())
+  if(!referenceOnly && state.resources.entity && ::cinecycles::CaptureContext())
   {
    FeedbackResolved("light.loading"_s,state.resources);FeedbackResolved("light.approximation"_s,state.resources);FeedbackResolved("light.resource"_s,state.resources);
   }
@@ -2890,7 +2904,7 @@ struct IncrementalScene
         const Bool enabled = inheritance.visible && !inheritance.excluded && emitting;
 		if (on) *on = enabled;
 		if (!enabled) value.strength = Vector(0);
-        if(!referenceOnly && !motionOnly && GeIsMainThreadAndNoDrawThread())
+        if(!referenceOnly && !motionOnly && ::cinecycles::CaptureContext())
         {
             const String actual=String("translated type=")+String::IntToString(Int32(value.type))+
                 String(" strength=(")+String::FloatToString(value.strength.x)+String(",")+String::FloatToString(value.strength.y)+String(",")+String::FloatToString(value.strength.z)+
@@ -2930,6 +2944,168 @@ struct IncrementalScene
 			}
 		}
 		ResolveLightWarning(lightState);
+		return maxon::OK;
+	}
+	// ---- Light linking: the light's Project tab (Mode Include/Exclude + Objects), Cinema and Redshift lights.
+	// Every light with a non-empty list gets one bit (at most 64). A geometry root's signature is the set of
+	// linked lights that do not illuminate it; each distinct signature is one Cycles receiver set (0 = lit by
+	// all, at most 63 more). A light's membership mask clears the sets whose signature contains it.
+	// Translated: the Illumination column and the hierarchy switch. Not translated: Specularity and Shadow
+	// columns, particles/curves/volumes as receivers, Dome/World lights (they reach everything).
+	UInt64 linkStamp = 0;
+	String linkWarning;
+	maxon::Result<void> LinkField(Surface& surface, UInt64 link)
+	{
+		iferr_scope;
+		UChar bytes[8]{};
+		Put32(bytes, UInt32(link & 0xffffffffu));
+		Put32(bytes + 4, UInt32(link >> 32));
+		Add({ surface.id, delta::Object, delta::kLinkObjectField }, bytes, 8) iferr_return;
+		surface.linkSent = link;
+		return maxon::OK;
+	}
+	maxon::Result<void> MarkLinked(BaseObject *object, Bool hierarchy, UInt64 bit, maxon::BaseArray<UInt64>& listed, Int depth)
+	{
+		iferr_scope;
+		if (!object || depth > 256)
+			return maxon::OK;
+		if (const Int *index = rootLookup.FindValue(object))
+			if (*index >= 0 && *index < listed.GetCount())
+				listed[*index] |= bit;
+		if (hierarchy)
+			for (BaseObject *child = object->GetDown(); child; child = child->GetNext())
+				{ MarkLinked(child, true, bit, listed, depth + 1) iferr_return; }
+		return maxon::OK;
+	}
+	maxon::Result<void> LinkingPass()
+	{
+		iferr_scope;
+		if (!document)
+			return maxon::OK;
+		const Int count = roots.GetCount();
+		// Inputs: every light's data and the object hierarchy; unchanged inputs keep the queued sets.
+		UInt64 stamp = (UInt64(document->GetHDirty(HDIRTYFLAGS::OBJECT_HIERARCHY)) ^ (UInt64(count) << 32)) * 1099511628211ull;
+		for (Int index : lightRoots)
+			if (index < count && roots[index].active && roots[index].link)
+				if (const BaseList2D *light = roots[index].link->GetLink(document))
+					stamp = (stamp ^ UInt64(light->GetDirty(DIRTYFLAGS::DATA)) ^ (UInt64(index) << 40)) * 1099511628211ull;
+		if (stamp == linkStamp)
+			return maxon::OK;
+		linkStamp = stamp;
+		maxon::BaseArray<UInt64> listed;
+		listed.Resize(count) iferr_return;
+		for (Int i = 0; i < count; ++i)
+			listed[i] = 0;
+		Int lightOf[64]{};
+		Int bits = 0;
+		UInt64 linked = 0, include = 0;
+		Bool tooManyLights = false;
+		for (Int index : lightRoots)
+		{
+			if (index >= count || !roots[index].active || !roots[index].link)
+				continue;
+			BaseObject *light = static_cast<BaseObject *>(roots[index].link->GetLink(document));
+			if (!light)
+				continue;
+			const Bool redshift = light->IsInstanceOf(Orslight);
+			if (!redshift && !light->IsInstanceOf(Olight))
+				continue;
+			GeData mode, data;
+			const Int32 modeId = redshift ? Int32(REDSHIFT_LIGHT_EXCLUSION_MODE) : Int32(LIGHT_EXCLUSION_MODE);
+			const Int32 listId = redshift ? Int32(REDSHIFT_LIGHT_EXCLUSION_LIST) : Int32(LIGHT_EXCLUSION_LIST);
+			if (!light->GetParameter(CreateDescID(DescLevel(modeId)), mode, DESCFLAGS_GET::NONE) ||
+					!light->GetParameter(CreateDescID(DescLevel(listId)), data, DESCFLAGS_GET::NONE) ||
+					data.GetType() != CUSTOMDATATYPE_INEXCLUDE_LIST)
+				continue;
+			const InExcludeData *list = data.GetCustomDataType<InExcludeData>();
+			if (!list || list->GetObjectCount() <= 0)
+				continue; // An empty list: the light reaches every object.
+			if (bits >= 64)
+			{
+				tooManyLights = true;
+				continue;
+			}
+			const UInt64 bit = UInt64(1) << bits;
+			lightOf[bits++] = index;
+			linked |= bit;
+			if (mode.GetInt32() == (redshift ? Int32(REDSHIFT_LIGHT_EXCLUSION_MODE_INCLUDE) : Int32(LIGHT_EXCLUSION_MODE_INCLUDE)))
+				include |= bit;
+			// Columns: Cinema light = Illumination, Specularity, Shadows, Hierarchy; Redshift light = Light,
+			// Shadow, Hierarchy. Flag bit i = column i switched on.
+			const Int32 hierarchyFlag = redshift ? 4 : 8;
+			for (Int32 i = 0; i < list->GetObjectCount(); ++i)
+			{
+				const Int32 flags = list->GetFlags(i);
+				if (!(flags & 1))
+					continue; // Illumination column off: the entry does not change what the light illuminates.
+				BaseList2D *entry = list->ObjectFromIndex(document, i);
+				if (entry && entry->IsInstanceOf(Obase))
+					{ MarkLinked(static_cast<BaseObject *>(entry), (flags & hierarchyFlag) != 0, bit, listed, 0) iferr_return; }
+			}
+		}
+		UInt64 signatures[64]{};
+		Int sets = 1;
+		Bool tooManySets = false;
+		for (Int r = 0; r < count; ++r)
+		{
+			Root& root = roots[r];
+			UInt32 set = 0;
+			if (linked && root.active && !root.light)
+			{
+				// Exclude mode: a listed root is not lit. Include mode: only listed roots are lit.
+				const UInt64 notLit = ((listed[r] & ~include) | (~listed[r] & include)) & linked;
+				if (notLit)
+				{
+					Int s = 1;
+					while (s < sets && signatures[s] != notLit)
+						++s;
+					if (s == sets)
+					{
+						if (sets < 64) signatures[sets++] = notLit;
+						else { tooManySets = true; s = 0; }
+					}
+					set = UInt32(s);
+				}
+			}
+			if (set != root.receiverSet)
+			{
+				root.receiverSet = set;
+				for (Surface& surface : root.surfaces)
+					if (surface.initialized && surface.objectPublished && surface.linkSent != UInt64(set))
+						{ LinkField(surface, UInt64(set)) iferr_return; }
+			}
+		}
+		for (Int index : lightRoots)
+		{
+			if (index >= count)
+				continue;
+			Root& root = roots[index];
+			UInt64 mask = ~UInt64(0);
+			for (Int l = 0; l < bits; ++l)
+				if (lightOf[l] == index)
+					for (Int s = 1; s < sets; ++s)
+						if (signatures[s] & (UInt64(1) << l))
+							mask &= ~(UInt64(1) << s);
+			if (mask != root.lightMembership)
+			{
+				UChar bytes[16]{};
+				delta::W64(bytes, mask);
+				delta::W64(bytes + 8, ~UInt64(0)); // Shadow linking is not translated: every set blocks.
+				Add({ root.id, delta::Light, delta::kLinkLightField }, bytes, 16) iferr_return;
+				root.lightMembership = mask;
+			}
+		}
+		const String warning = tooManyLights ? "More than 64 lights use Include/Exclude; the others light every object."_s :
+			(tooManySets ? "Include/Exclude needs more than 63 different object groups; the rest are lit by every light."_s : String());
+		if (!referenceOnly && warning != linkWarning)
+		{
+			FeedbackContext context;
+			context.document = document->GetDocumentName().GetString();
+			context.epoch = mailbox ? mailbox->Epoch() : (offline ? 1 : 0);
+			if (warning.IsPopulated()) Feedback(FeedbackLevel::Warning, "light.linking"_s, warning, context);
+			else FeedbackResolved("light.linking"_s, context);
+			linkWarning = warning;
+		}
 		return maxon::OK;
 	}
 	maxon::Result<void> QueueRecent(Root& root, UInt64 now)
@@ -3173,7 +3349,7 @@ struct IncrementalScene
 		// mesh. Prioritize that owner too; do not wait for the background sweep.
 		for (auto *parent = object ? object->GetUp() : nullptr; parent; parent = parent->GetUp())
 			{ if (Int *index = rootLookup.FindValue(parent))
-				{ if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+				{ if (roots[*index].active && now - roots[*index].lastCheck >= 80 && !Deferred(roots[*index]))
 					{ CheckRoot(roots[*index]) iferr_return; } } }
 		return maxon::OK;
 	}
@@ -3268,7 +3444,7 @@ struct IncrementalScene
 		{
 			return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION);
 		}
-  if(!referenceOnly && GeIsMainThreadAndNoDrawThread())
+  if(!referenceOnly && ::cinecycles::CaptureContext())
   {
    FeedbackContext cameraContext;cameraContext.document=document->GetDocumentName().GetString();cameraContext.epoch=mailbox?mailbox->Epoch():(offline?1:0);cameraContext.entity=1;
    if(cameraWarning.IsPopulated())Feedback(FeedbackLevel::Warning,String("camera.approximation"),cameraLabel+String(" | ")+cameraWarning,cameraContext);
@@ -3341,7 +3517,7 @@ struct IncrementalScene
 				CaptureFailure(full ? "initial scene capture"_s : "incremental scene capture"_s, String(err.ToString()));
 			return false;
 		};
-		if (!GeIsMainThreadAndNoDrawThread() || !document)
+		if (!::cinecycles::CaptureContext() || !document)
 			return false;
 		BeginLoad();
 		finally { EndLoad(); };
@@ -3404,8 +3580,10 @@ struct IncrementalScene
 				BaseObject *object = first;
 				while (object)
 				{
+					// The edited (selected) objects follow the Live Update policy too: frozen (Manual) or
+					// On Release while the mouse is held keeps their last result.
 					if (Int *index = rootLookup.FindValue(object))
-						{ if (roots[*index].active && now - roots[*index].lastCheck >= 80)
+						{ if (roots[*index].active && now - roots[*index].lastCheck >= 80 && !Deferred(roots[*index]))
 							{ CheckRoot(roots[*index]) iferr_return; } }
 					if (object->GetDown())
 						object = object->GetDown();
@@ -3473,6 +3651,7 @@ struct IncrementalScene
 		}
 		if (!MaterialsDeferred())
 			{ PollMaterials(now, full) iferr_return; }
+		LinkingPass() iferr_return;
 		CameraFields() iferr_return;
 		initialized = true;
 		return Flush();
@@ -3729,7 +3908,7 @@ PollIncrementalScene(IncrementalScene *state,
 	state->width = width;
 	state->height = height;
 	state->finalCamera = finalCamera;
-	if (!(motionOnly || !GeIsMainThreadAndNoDrawThread() ? state->PollMotion() : state->Poll(false)))
+	if (!(motionOnly || !::cinecycles::CaptureContext() ? state->PollMotion() : state->Poll(false)))
 	{
 		error = state->error;
 		return false;
@@ -3740,7 +3919,7 @@ Bool
 PollIncrementalRenderSettings(IncrementalScene *state, String& error)
 {
  iferr_scope_handler { error=String(err.ToString());return false; };
- if (!state || !GeIsMainThreadAndNoDrawThread())
+ if (!state || !::cinecycles::CaptureContext())
  {
   error="Render settings updates require an active IPR registry on the main thread outside Draw."_s;
   return false;
@@ -3754,14 +3933,14 @@ PollIncrementalRenderSettings(IncrementalScene *state, String& error)
 Bool
 PollIncrementalImageResources(IncrementalScene *state, String& error)
 {
-	if (!state || !GeIsMainThreadAndNoDrawThread()) return false;
+	if (!state || !::cinecycles::CaptureContext()) return false;
 	if (!state->PollImageResources()) { error = state->error; return false; }
 	return true;
 }
 Bool
 SetIncrementalClay(IncrementalScene *state, Bool clay, String& error)
 {
-	if (!GeIsMainThreadAndNoDrawThread() || !state)
+	if (!::cinecycles::CaptureContext() || !state)
 	{
 		error = "Clay update requires an active scene registry on the main thread outside Draw."_s;
 		return false;

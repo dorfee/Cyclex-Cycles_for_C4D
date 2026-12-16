@@ -21,7 +21,7 @@ struct ProjectionGraph
  static Value Out(ccl::ShaderNode* node,const char* name) { return Value{node->output(name),0}; }
  void Input(ccl::ShaderNode* node,const char* name,const Value& v,float* constant)
  { if(v.out)graph.connect(v.out,node->input(name));else *constant=v.constant; }
- Value Math(ccl::NodeMathType op,const Value& a,const Value& b=Value{})
+ Value Math(ccl::NodeMathType op,const Value& a,const Value& b=Value{nullptr,0})
  {
   auto* node=graph.create_node<ccl::MathNode>();node->set_math_type(op);
   float va=0,vb=0;

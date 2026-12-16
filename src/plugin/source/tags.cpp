@@ -666,7 +666,6 @@ RegisterTags()
 				 RegisterCommandPlugin(kCyclexSupportCommandId, "Support Cyclex..."_s, PLUGINFLAG_HIDEPLUGINMENU, nullptr,
 					"Support Cyclex development: opens boosty.to/dorfee/donate in your browser"_s, NewObjClear(SupportCommand));
 }
-#if defined(_WIN32)
 // Cyclex IPR menu of the view panel (View, Cameras, Display, ...). The resource name comes from
 // Cinema's own c4d_m_viewwindow.res, identical in 2026 and 2027; without it only this menu is missing.
 static void BuildViewportMenu()
@@ -713,13 +712,10 @@ static void BuildViewportMenu()
 	command(menu, kCinecyclesFeedbackCommandId);
 	view->InsData(MENURESOURCE_SUBMENU, menu);
 }
-#endif
 Bool
 BuildMenus()
 {
-#if defined(_WIN32)
 	BuildViewportMenu();
-#endif
 	// Official Maxon C4DPL_BUILDMENU/GetMenuResource/InsData pattern.
 	BaseContainer *main = GetMenuResource("M_EDITOR"_s);
 	if (!main)
@@ -730,10 +726,8 @@ BuildMenus()
 		menu.InsData(MENURESOURCE_SUBTITLE, "Cyclex"_s);
 		menu.InsData(MENURESOURCE_COMMAND,
 								 String("PLUGIN_CMD_") + String::IntToString(kCinecyclesStatusCommandId));
-#if defined(_WIN32)
         menu.InsData(MENURESOURCE_COMMAND,
             String("PLUGIN_CMD_")+String::IntToString(kCyclexViewportIprCommandId));
-#endif
 		menu.InsData(MENURESOURCE_COMMAND, String("PLUGIN_CMD_") + String::IntToString(kCinecyclesFeedbackCommandId));
 		menu.InsData(MENURESOURCE_SUBMENU, AddMenu());
 		BaseContainer materials;
@@ -761,16 +755,14 @@ BuildMenus()
         break;
     }
     EnsureConverterCommand(*main,kCinecyclesStatusCommandId);
-#if defined(_WIN32)
     EnsureConverterCommand(*main,kCyclexViewportIprCommandId);
-#endif
 	EnsureConverterCommand(*main,kCinecyclesRenderCommandId);
 	EnsureConverterCommand(*main,kCinecyclesAdvancedCommandId);
 	EnsureConverterCommand(*main,kCyclexToolbarCommandId);
 	EnsureConverterCommand(*main);
 	EnsureConverterCommand(*main,kCyclexImportAssetCommandId);
 	RemoveViewportTools(*main);
-	// Last item of the Cyclex menu, below a separator: Support Cyclex...
+	// Last items of the Cyclex menu, below a separator: Support Cyclex... and About Cyclex...
 	for (Int32 i=0;main->GetIndexId(i)!=NOTOK;++i)
 	{
 		const GeData *entry=main->GetIndexData(i);
@@ -778,18 +770,24 @@ BuildMenus()
 		BaseContainer menu=*entry->GetContainer();
 		if (menu.GetString(MENURESOURCE_SUBTITLE)!="Cyclex"_s) continue;
 		const String support=String("PLUGIN_CMD_")+String::IntToString(kCyclexSupportCommandId);
-		Bool found=false;
+		const String about=String("PLUGIN_CMD_")+String::IntToString(kCyclexAboutCommandId);
+		Bool found=false,aboutFound=false;
 		for (Int32 j=0;menu.GetIndexId(j)!=NOTOK;++j)
 		{
 			const GeData *item=menu.GetIndexData(j);
 			if (item && item->GetType()==DA_STRING && item->GetString()==support) found=true;
+			if (item && item->GetType()==DA_STRING && item->GetString()==about) aboutFound=true;
 		}
 		if (!found)
 		{
 			menu.InsData(MENURESOURCE_SEPARATOR,true);
 			menu.InsData(MENURESOURCE_COMMAND,support);
-			main->SetIndexData(i,GeData(menu));
 		}
+		// About Cyclex... below Support, the last item of the menu.
+		if (!aboutFound)
+			menu.InsData(MENURESOURCE_COMMAND,about);
+		if (!found || !aboutFound)
+			main->SetIndexData(i,GeData(menu));
 		break;
 	}
 	// Reuse creation/conversion commands in Material Manager > Create.

@@ -82,6 +82,7 @@ constexpr Int32 kAttrColor=2090,kAttrAov=2091,kFileResult=2093; // native attrib
 constexpr Int32 kChipColor=2094,kChipAov=2095,kChipReferences=2096,kChipRender=2097; // inspector switch buttons
 constexpr Int32 kRegion=2100; // toolbar: IPR region toggle (before the Final frame button)
 constexpr Int32 kFinalFrame=2098,kScaleBar=2099; // toolbar: Final frame button (icon 12099), preview scale (linked to kScale)
+constexpr Int32 kFreezeGeometry=2083,kFreezeInstances=2084,kFreezeMaterials=2085; // toolbar: Live Update freeze toggles
 constexpr Int32 kReadout=2082; // footer readouts (state, spp, progress, time); 2081 is kAddSunSky
 constexpr Int32 kAddSpot=2070,kAddSun=2071,kAddObjectTag=2072,kAddLightTag=2073,kAddCameraTag=2074,kCopyImage=2075,kImageSplit=2076,kSnapshot=2077,kConfigSource=2078,kSaveHereInfo=2079,kAddSaveHere=2080,kAddSunSky=2081;
 constexpr Int32 kDisplayEnabled=2030,kToneEnabled=2031,kDisplayName=2032,kViewName=2033;
@@ -125,6 +126,13 @@ constexpr Int32 kTraceEditorStopBegin = 59, kTraceEditorStopEnd = 60;
 constexpr Int32 kTraceEvaluationBegin = 61, kTraceEvaluationEnd = 62;
 constexpr Int32 kTraceSceneReadBarrier = 63, kTraceMotionPoll = 64;
 constexpr Int32 kTraceViewportDrawUs = 65, kTraceViewportPrepareUs = 66;
+// Diagnostic for live geometry during mouse drags (2026-12-15): the editor probe records each
+// document evaluation (Execute after generators) and each view draw with the thread context, the held
+// mouse and the active object's dirty counters. selected = priority (-1 = Draw); detail bit 0 main
+// thread, bit 1 main thread without draw thread, bit 2 mouse held, bits 8+ = EXECUTIONFLAGS or
+// SCENEHOOKDRAW; revision = object DATA dirty, camera_generation = object CACHE dirty,
+// camera_fingerprint = cache DATA|CACHE dirty, frame_sequence = document HDirty(OBJECT).
+constexpr Int32 kTraceProbeExecute = 71, kTraceProbeDraw = 72;
 enum class StopReason { None, User, Reload, DocumentChanged, Close, Failure };
 constexpr Int32 kTraceObserve = 32, kTraceDesync = 33, kTraceEpoch = 34;
 constexpr Int32 kTraceBudgetOverrun = 35, kTraceCoreChange = 36, kTraceBudgetSlice = 37;
@@ -179,6 +187,8 @@ TraceName(Int32 kind)
 		case kTraceMotionPoll: return "motion_poll";
 		case kTraceViewportDrawUs: return "viewport_ipr_draw_us";
 		case kTraceViewportPrepareUs: return "viewport_ipr_prepare_us";
+		case kTraceProbeExecute: return "probe_execute";
+		case kTraceProbeDraw: return "probe_draw";
 		case kTraceCaptureError:
 			return "capture_error";
 		case kTraceCaptureBegin:
@@ -457,6 +467,7 @@ private:
     AutoAlloc<BaseBitmap> _off,_on;
     Bool _selected=false,_hasIcon=false,_enabled=true,_primary=false,_tab=false;
     Int32 _action=0; // command sent on click; 0 = this area's own id
+    String _tooltip;
     Bool _shiftClick=false;
     // Prototype SVG icons pre-rendered at 2x per tone (res/icons/transport/<glyph>_<tone>.png).
     // Two slots: Play/Pause share one button. Loaded on the main thread in SetGlyph.
@@ -574,11 +585,17 @@ public:
         if(_hasIcon) {
             BaseBitmap* bitmap=_selected?_on:_off;
             const Int32 size=Min(20,Min(GetWidth()-4,GetHeight()-4));
-            DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED);
+            // Alpha keeps the face (panel background or the pressed dark grey) around the icon.
+            DrawBitmap(bitmap,(GetWidth()-size)/2,(GetHeight()-size)/2,size,size,0,0,bitmap->GetBw(),bitmap->GetBh(),BMP_NORMALSCALED|BMP_ALLOWALPHA);
         } else {
             if(lit)DrawSetTextCol(ink,accentSoft);else DrawSetTextCol(ink,COLOR_TRANS);
             DrawText(_label,GetWidth()/2,GetHeight()/2,DRAWTEXT_HALIGN_CENTER|DRAWTEXT_VALIGN_CENTER);
         }
+    }
+    void Tooltip(const String& text){_tooltip=text;}
+    Int32 Message(const BaseContainer& msg,BaseContainer& result) override {
+        if(msg.GetId()==BFM_GETCURSORINFO && _tooltip.IsPopulated()){result.SetId(BFM_GETCURSORINFO);result.SetString(RESULT_BUBBLEHELP,_tooltip);return true;}
+        return GeUserArea::Message(msg,result);
     }
     Bool InputEvent(const BaseContainer& message) override {
         if(message.GetInt32(BFM_INPUT_DEVICE)!=BFM_INPUT_MOUSE || message.GetInt32(BFM_INPUT_CHANNEL)!=BFM_INPUT_MOUSELEFT)return false;
@@ -796,6 +813,7 @@ inline Bool SameRegion(const IprRegion& a, const IprRegion& b)
 	return a.active == b.active && (!a.active || (a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1));
 }
 
+Bool ViewportIprEnabled(); // viewport_ipr.inc
 class PreviewArea final : public GeUserArea
 {
 public:
@@ -926,6 +944,15 @@ public:
 		SetClippingRegion(0, 0, GetWidth(), GetHeight());
 		DrawSetPen(Vector(0.025));
 		DrawRectangle(0, 0, GetWidth(), GetHeight());
+		// IPR (Viewport) owns the session: the window shows no image, so it does not scale and redraw
+		// every frame a second time. Render in the window takes the IPR back.
+		if (ViewportIprEnabled())
+		{
+			DrawSetTextCol(Vector(0.55), COLOR_TRANS);
+			DrawText("Cyclex IPR is shown in the viewport. Press Render here to show it in this window."_s,
+				GetWidth() / 2, GetHeight() / 2, DRAWTEXT_HALIGN_CENTER | DRAWTEXT_VALIGN_CENTER);
+			return;
+		}
 		if (!bitmap || bitmap->GetBw() <= 0 || bitmap->GetBh() <= 0)
 			return;
         const Float scale=ImageScale();
@@ -1384,12 +1411,14 @@ struct ViewportFrameKey
 // Defined in viewport_ipr.inc. Size of the rendered frame in the editor view while IPR (Viewport) is on.
 Bool ViewportIprSize(BaseDocument *document, Int32& width, Int32& height);
 Bool ViewportIprEnabled();
+void SetViewportIpr(const BaseDocument *owner); // viewport_ipr.inc; null switches the mode off
 
 class PreviewDialog final : public GeDialog
 {
 	// IPR (Viewport) can run this backend while the window is closed. Then gadgets are not touched and
 	// the session controls keep the values written by SyncRenderControls.
 	Bool _headless = false;
+	Bool _startingForViewport = false; // Command(kRender) issued by IPR (Viewport), not by the window.
 	Int32 _controls[7] = { 0, 1, 1, 1024, 192, 4, 0 };
 	Int32 *ControlValue(Int32 id)
 	{
@@ -1428,6 +1457,9 @@ class PreviewDialog final : public GeDialog
  UInt64 _histogramPresentation=0;
  Bool _histogramPending=false; // a throttled frame still needs its histogram
  SquareViewButton _settingsButton,_playButton,_stopButton,_reloadButton,_copyButton,_regionButton,_finalButton,_denoiseButton,_feedbackButton;
+	// Live Update freeze toggles (geometry, particles/cloner/instances, materials/textures): pressed = Manual.
+	SquareViewButton _freezeButtons[3];
+	Int32 _thawPolicy[3] = { 0, 0, 0 }; // Policy restored when a category is unfrozen (Live or On Release).
  // Native Attribute Manager panels (owned by the dialog; slot 0 Color / Output, slot 1 AOV), the tab each
  // shows, and the node/document they currently show.
  DescriptionCustomGui* _attr[2]={nullptr,nullptr};Int32 _attrTab[2]={0,0};BaseDocument* _attrDocument=nullptr;BaseList2D* _attrNode=nullptr;
@@ -2937,7 +2969,7 @@ class PreviewDialog final : public GeDialog
 		if (cxplat::CompareExchange(&_workerFault, 0, 0) || !_live || !_sourceDocument || _capturing || _reloadRequested || _stopRequested)
 			return;
 		const UInt64 now = cxplat::NowMilliseconds();
-		const Bool motionOnly = source == 1 || !GeIsMainThreadAndNoDrawThread();
+		const Bool motionOnly = source == 1 || !CaptureContext();
 		auto& lastPoll = motionOnly ? _lastMotionPoll : _lastScenePoll;
 		// Camera and matrices follow every clock tick; the data/graph pass stays at 80 ms.
 		if (now - lastPoll < (motionOnly ? 10u : 80u))
@@ -3251,8 +3283,32 @@ public:
  {
   SyncHeadless();
   SyncRenderControls(GetActiveDocument());
+  _startingForViewport=true;
   Command(kRender,BaseContainer());
+  _startingForViewport=false;
  }
+ // IPR (Viewport) was switched on. A session running in the window restarts at the view size and the
+ // window stops showing it, so the same frames are not converted and drawn twice.
+ void HandOverToViewport()
+ {
+  if(!GeIsMainThreadAndNoDrawThread())return;
+  if(IsOpen())_area.Redraw();
+  if(_headless || !SessionLive())return;
+  RequestStop(StopReason::Reload);
+  SetStatus("Cyclex IPR moved to the viewport."_s);
+ }
+ // Live geometry during a drag: called by the editor probe while Cinema evaluates the document with
+ // EXECUTIONFLAGS::INMOVE on the main thread. One scene poll (80 ms throttle in Observe) reads the
+ // edited geometry before the views draw.
+ void ServiceDuringMove()
+ {
+  if(!SessionLive() || _inTick || _capturing)return;
+  MoveEvaluationFlag()=true;
+  finally {MoveEvaluationFlag()=false;};
+  Service(2);
+ }
+ // IPR (Viewport) was switched off: the window shows its image again.
+ void RedrawImage() { if(IsOpen() && GeIsMainThreadAndNoDrawThread())_area.Redraw(); }
  // The window owns its session; without a window the viewport stops what it started.
  void StopForViewport() { if(_headless && _pending)Command(kStop,BaseContainer()); }
  // Cyclex IPR menu of the view panel. Same handlers as the toolbar; no gadget is read.
@@ -3332,6 +3388,17 @@ public:
  Bool StopForFinal(){if(_pending){Command(kStop,BaseContainer());DrainCompletion();}return !_pending&&!_capturing&&!_thread;}
  // Controls edit the stored IPR-only values (raw profile), never the effective
  // Final-preview copy; otherwise a later edit would write Final values into IPR.
+ // Pressed = the category is frozen (Live Update = Manual); tooltips name the current policy.
+ void SyncFreezeButtons(BaseVideoPost* p){
+  static const char* const names[3]={"Geometry / Deformers","Particles / Cloner / Instances","Materials / Textures"};
+  static const char* const policies[3]={"Live","On Release","Manual (frozen)"};
+  for(Int32 i=0;i<3;++i){
+   const Int32 policy=p?ClampValue(p->GetDataInstanceRef().GetInt32(kLiveGeometryId+i,0),Int32(0),Int32(2)):0;
+   _freezeButtons[i].Tooltip(String("Live Update: ")+String(names[i])+String(" - ")+String(policies[policy])+
+     String(policy==2?"<br>Click: update live again":"<br>Click: freeze (keep the IPR as it is until unfrozen or Reload)"));
+   ToolState(_freezeButtons[i],p!=nullptr,policy==2);
+  }
+ }
  void SyncRenderControls(BaseDocument* doc){
   auto* p=FindRenderSettings(doc);render::Settings s;
   if(p){if(!ReadRenderSettings(p->GetDataInstanceRef(),true,0,s,false))return;}
@@ -3341,6 +3408,7 @@ public:
   _iprUseFinal=p && p->GetDataInstanceRef().GetBool(kIprUseFinalId,false);ToolState(_finalButton,true,_iprUseFinal);ToolState(_denoiseButton,!_iprUseFinal,_denoise);
   SetInt32(kDevice,p?p->GetDataInstanceRef().GetInt32(CC_DEVICE,cinema::Int32(cinecycles::backend::kDefault)):_deviceChoice);
   const Int32 scale=p?p->GetDataInstanceRef().GetInt32(CC_PREVIEW_SCALE,50):50;{const Int32 divisor=scale<=13?8:scale<=25?4:scale<=50?2:1;SetInt32(kScale,divisor);SetInt32(kScaleBar,divisor);}
+  SyncFreezeButtons(p);
   if(p){const auto& bc=p->GetDataInstanceRef();SetInt32(kInteractiveEdge,bc.GetInt32(kInteractiveEdgeId,192));SetInt32(kInteractiveSamples,bc.GetInt32(kInteractiveSamplesId,4));SetInt32(kInputResolution,bc.GetInt32(kInputResolutionId,2));SetInt32(kCameraMode,bc.GetInt32(kIprCameraId,0));_cameraModeValue=bc.GetInt32(kIprCameraId,0);_finalCamera=_cameraModeValue==1;}
   Controls(_pending);
   UpdateSaveHere();
@@ -3512,6 +3580,7 @@ public:
         MenuAddString(kFeedback,"Feedback / Log..."_s);
         MenuAddSeparator();
         MenuAddCommand(kCyclexSupportCommandId);
+        MenuAddCommand(kCyclexAboutCommandId);
         MenuSubEnd();
         MenuSubBegin("Add"_s);
         MenuAddString(kAddCamera,"Camera"_s);
@@ -3561,6 +3630,18 @@ public:
         AddChild(kChannelMode,0,"RGBA"_s);AddChild(kChannelMode,1,"RGB"_s);AddChild(kChannelMode,2,"Alpha"_s);
         AddSeparatorV(20,BFV_CENTER);
         AddComboBox(kCameraMode,BFH_LEFT|BFV_CENTER,150,0);AddChild(kCameraMode,0,"Render View"_s);AddChild(kCameraMode,1,"Final Camera (Stage)"_s);
+        {
+            // Live Update freeze toggles, the same settings as Render Settings > Live Update.
+            static const char* const kinds[3]={"geometry","particles","materials"};
+            GroupBegin(144,BFH_LEFT|BFV_CENTER,3,1,String(),0);GroupSpace(2,0);
+            const Filename icons=GeGetPluginPath()+"res"_s+"icons"_s;
+            for(Int32 i=0;i<3;++i){
+                _freezeButtons[i].LoadIcon(icons+(String("cyclex_freeze_")+String(kinds[i])+String("_off.png")),
+                    icons+(String("cyclex_freeze_")+String(kinds[i])+String("_on.png")));
+                AddUserArea(kFreezeGeometry+i,BFH_LEFT|BFV_CENTER,28,28);AttachUserArea(_freezeButtons[i],kFreezeGeometry+i);
+            }
+            GroupEnd();
+        }
         AddStaticText(134,BFH_SCALEFIT,0,0,String(),0);
         AddComboBox(kZoomMode,BFH_RIGHT|BFV_CENTER,80,0);ZoomChoices();
         AddButton(kOriginal,BFH_RIGHT|BFV_CENTER,0,0,"1:1"_s);
@@ -3825,6 +3906,23 @@ public:
         }
         if(id==kCorrections || id==kSavePreview || id==kChannel || id==kZoomMode || id==kZoom ||
            (id>=kDisplayEnabled && id<=kDocumentConfig) || (id>=kLoadImage && id<=kImageName) || id==kImageSplit || id==kSnapshot || id==kConfigSource)return PresentationCommand(id);
+		if (id == kRender && !_startingForViewport && ViewportIprEnabled())
+		{
+			// Render in the window takes the IPR back from the viewport: viewport mode off, a running
+			// session restarts at the window size.
+			_headless = false;
+			SetViewportIpr(nullptr);
+			_area.Redraw();
+			if (_pending)
+			{
+				if (!_capturing && !_reloadRequested && !_stopRequested)
+				{
+					RequestStop(StopReason::Reload);
+					SetStatus("Cyclex IPR moved from the viewport to this window."_s);
+				}
+				return true;
+			}
+		}
 		if (id == kRender || id == kReload)
 		{
 			if (_capturing || _reloadRequested || _stopRequested || (id == kRender && _pending))
@@ -3877,6 +3975,20 @@ public:
 			_finalCamera = _cameraModeValue == 1;
 			ShowState();
 		}
+        if(id>=kFreezeGeometry && id<=kFreezeMaterials && GeIsMainThreadAndNoDrawThread()){
+          BaseDocument* doc=GetActiveDocument();
+          BaseVideoPost* p=FindRenderSettings(doc);
+          if(!doc || !p){SetStatus("Choose Cyclex in Render Settings to use Live Update."_s);return true;}
+          const Int32 i=id-kFreezeGeometry,key=kLiveGeometryId+i;
+          BaseContainer& bc=p->GetDataInstanceRef();
+          const Int32 policy=bc.GetInt32(key,0);
+          doc->StartUndo();doc->AddUndo(UNDOTYPE::CHANGE,p);
+          if(policy==2)bc.SetInt32(key,_thawPolicy[i]);
+          else{_thawPolicy[i]=policy;bc.SetInt32(key,2);}
+          bc.SetInt32(kSettingsSchemaId,1);p->SetDirty(DIRTYFLAGS::DATA);doc->EndUndo();
+          SyncFreezeButtons(p);_lastScenePoll=0;EventAdd();
+          return true;
+        }
         if(id==kDevice)GetInt32(kDevice,_deviceChoice);
         if((id==kScale||id==kSamples||id==kNoise||id==kIprUseFinal||id==kDevice||id==kInteractiveEdge||id==kInteractiveSamples||id==kInputResolution||id==kCameraMode)&&GeIsMainThreadAndNoDrawThread()){
           if(auto* p=FindRenderSettings(GetActiveDocument())){Int32 value=0;
@@ -4191,10 +4303,50 @@ ShutdownPreview()
 namespace cinecycles_legacy {
 // The editor probe services the IPR and draws its image from Draw of the editor views.
 #include "viewport_ipr.inc"
+namespace
+{
+void TraceEvaluation(Int32 kind, BaseDocument *document, Int32 priority, Int32 flags)
+{
+	if (cxplat::CompareExchange(&g_trace.enabled, 0, 0) == 0 || !document)
+		return;
+	const Bool main = GeIsMainThread();
+	const Bool safe = GeIsMainThreadAndNoDrawThread();
+	const Int32 buttons = main ? SdkButtons() : -1;
+	UInt64 data = 0, cacheDirty = 0, cache = 0;
+	if (main)
+		if (BaseObject *object = document->GetActiveObject())
+		{
+			data = UInt64(object->GetDirty(DIRTYFLAGS::DATA));
+			cacheDirty = UInt64(object->GetDirty(DIRTYFLAGS::CACHE));
+			if (const BaseObject *built = object->GetCache())
+				cache = UInt64(built->GetDirty(DIRTYFLAGS::DATA | DIRTYFLAGS::CACHE));
+		}
+	const Int32 detail = (main ? 1 : 0) | (safe ? 2 : 0) | (buttons > 0 ? 4 : 0) | (flags << 8);
+	Trace(kind, nullptr, priority, data, detail, cacheDirty, cache, UInt64(document->GetHDirty(HDIRTYFLAGS::OBJECT)));
+}
+}
 class PreviewEditorProbe final : public SceneHookData
 {
 public:
 	static NodeData *Alloc() { return NewObjClear(PreviewEditorProbe); }
+	// Diagnostic: one execution point right after the generators of the pipeline.
+	Bool AddToExecution(BaseSceneHook *node, PriorityList *list) override
+	{
+		if (!list)
+			return false;
+		list->Add(node, EXECUTIONPRIORITY_GENERATOR + 1, EXECUTIONFLAGS::NONE);
+		return true;
+	}
+	EXECUTIONRESULT Execute(BaseSceneHook *, BaseDocument *document, BaseThread *, Int32 priority, EXECUTIONFLAGS flags) override
+	{
+		TraceEvaluation(kTraceProbeExecute, document, priority, Int32(flags));
+		// Live geometry while the mouse drags in the editor: the generators have run, the views
+		// draw after this evaluation. Never for renders or other documents.
+		if ((flags & EXECUTIONFLAGS::INMOVE) && !(flags & EXECUTIONFLAGS::RENDER) && GeIsMainThread() &&
+				g_dialog && document && document == GetActiveDocument())
+			g_dialog->ServiceDuringMove();
+		return EXECUTIONRESULT::OK;
+	}
 	Bool Draw(BaseSceneHook *node,BaseDocument *document,BaseDraw *view,BaseDrawHelp *helper,BaseThread *thread,SCENEHOOKDRAW flags) override
 	{
 		const Bool main = GeIsMainThread();
@@ -4204,6 +4356,8 @@ public:
 		else
 			Trace(kTraceViewDraw, view, selected);
 		const Bool result = SceneHookData::Draw(node, document, view, helper, thread, flags);
+		if (flags & SCENEHOOKDRAW::DRAW_PASS)
+			TraceEvaluation(kTraceProbeDraw, document, -1, Int32(flags));
 		DrawViewportIpr(document, view, flags);
 		return result;
 	}
