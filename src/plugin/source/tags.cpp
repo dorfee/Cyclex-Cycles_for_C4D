@@ -761,6 +761,7 @@ BuildMenus()
 	EnsureConverterCommand(*main,kCyclexToolbarCommandId);
 	EnsureConverterCommand(*main);
 	EnsureConverterCommand(*main,kCyclexImportAssetCommandId);
+	EnsureConverterCommand(*main,kCyclexImportBlendCommandId); // registered by python/blend_import/cyclex_blend_import.pyp
 	RemoveViewportTools(*main);
 	// Last items of the Cyclex menu, below a separator: Support Cyclex... and About Cyclex...
 	for (Int32 i=0;main->GetIndexId(i)!=NOTOK;++i)

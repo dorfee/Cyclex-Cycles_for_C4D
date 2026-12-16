@@ -160,6 +160,8 @@ try {
         New-Item -ItemType Directory -Force -Path $package | Out-Null
         Copy-Item -LiteralPath $plugin -Destination (Join-Path $package 'Cyclex.xdl64')
         Copy-Tree (Join-Path $Root 'src\plugin\res') (Join-Path $package 'res') $null
+        # Python commands (prototypes), e.g. Import *.blend (early); Cinema loads the .pyp files.
+        Copy-Tree (Join-Path $Root 'src\plugin\python') (Join-Path $package 'python') $null
         $workerDir = Join-Path $package 'worker'
         Copy-Tree (Join-Path $Build 'cycles-install') $workerDir {
             param($f) $f.Name -like 'cyclex_worker*.exe' -or $f.Name -like 'cinecycles_worker*.exe' -or $f.Extension -in @('.pdb', '.ilk') -or

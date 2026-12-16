@@ -142,6 +142,8 @@ stage_package() {
   mkdir -p "$plugin/worker"
   cp "$PLUGIN_BINARY" "$plugin/Cyclex.xlib"
   rsync -a --exclude '.DS_Store' "$ROOT/src/plugin/res/" "$plugin/res/"
+  # Python commands (prototypes), e.g. Import *.blend (early); Cinema loads the .pyp files.
+  rsync -a --exclude '.DS_Store' "$ROOT/src/plugin/python/" "$plugin/python/"
   # Only what the worker needs at runtime; older binaries left in the install tree stay out.
   cp "$WORKER_INSTALL/cyclex_worker" "$plugin/worker/cyclex_worker"
   for dir in lib source license; do

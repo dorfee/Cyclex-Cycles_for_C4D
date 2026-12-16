@@ -75,3 +75,5 @@ inline constexpr cinema::Int32 kCyclexImportAssetCommandId=1987654433;
 inline constexpr cinema::Int32 kCyclexAboutCommandId=1987654434;
 // Send Diagnostics: user-confirmed anonymous report to cyclex.tech (Cyclex menu, IPR window menu).
 inline constexpr cinema::Int32 kCyclexSendDiagnosticsCommandId=1987654435;
+// Import *.blend (early): Python command shipped in python/blend_import (prototype); 437 = its preferences.
+inline constexpr cinema::Int32 kCyclexImportBlendCommandId=1987654436;
