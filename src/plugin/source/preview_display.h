@@ -164,7 +164,15 @@ inline maxon::Result<void> Configure(BaseDocument* source,const Options& o,BaseD
   const String& name=category==DOCUMENT_OCIO_DISPLAY_COLORSPACE?o.displayName:o.viewName;
   if(name.IsEmpty())continue;
   const Int32 index=scratch->GetColorSpaceIdFromName(category,maxon::CString(name));
-  if(index==NOTOK || !scratch->SetParameter(DescID::Create(DescLevel(category)),GeData(index),DESCFLAGS_SET::NONE))
+  if(index==NOTOK) {
+   // A stored name from another config (settings saved before the config changed, or a
+   // scene from another machine): use this config's default entry and say so, instead of
+   // failing every frame.
+   FeedbackDeferred(FeedbackLevel::Warning,"color.missing_name"_s,String("OCIO ")+String(category==DOCUMENT_OCIO_DISPLAY_COLORSPACE?"display":"view")+
+    String(" \"")+name+String("\" is not in the selected config; its default is used. Choose a display/view again to store a valid one."));
+   continue;
+  }
+  if(!scratch->SetParameter(DescID::Create(DescLevel(category)),GeData(index),DESCFLAGS_SET::NONE))
    return maxon::IllegalArgumentError(MAXON_SOURCE_LOCATION,String("Unavailable OCIO display/view: ")+name);
   scratch->UpdateOcioColorSpaces();
  }

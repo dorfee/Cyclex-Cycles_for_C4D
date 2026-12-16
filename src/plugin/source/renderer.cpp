@@ -211,6 +211,15 @@ public:
           // Save Here colour: Preset applies its values; editing a filled field makes it Custom.
           if(changed==cinecycles::save_here::Preset||cinecycles::save_here::IsPresetField(changed))
             cinecycles::save_here::AfterEdit(static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef(),changed);
+          // A display/view name belongs to one config (a view also to one display): a new config
+          // clears both, a new display clears the view, as the Cyclex IPR window does.
+          {
+            auto& data=static_cast<cinema::BaseVideoPost*>(node)->GetDataInstanceRef();
+            if(changed==cinecycles::presentation::ConfigSource||changed==cinecycles::presentation::ConfigFile){
+              data.SetString(cinecycles::presentation::DisplayName,cinema::String());data.SetString(cinecycles::presentation::ViewName,cinema::String());
+            }
+            else if(changed==cinecycles::presentation::DisplayName)data.SetString(cinecycles::presentation::ViewName,cinema::String());
+          }
           // OCIO dropdowns list names of the current config/display: rebuild them after such a change.
           if(changed==cinecycles::save_here::Preset||changed==cinecycles::save_here::FileConfig||changed==cinecycles::save_here::FileConfigPath||
              changed==cinecycles::save_here::FileDisplay||changed==cinecycles::presentation::DisplayName||changed==cinecycles::presentation::ConfigSource||
