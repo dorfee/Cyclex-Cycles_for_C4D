@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Send Diagnostics: an anonymous report that the user sends from About Cyclex after seeing what
 // it contains. Numbers only: hardware and versions from Application::GetMachineInfo() (no computer
-// name, user name or machine identifier), the package lines of VERSION.txt and the newest IPR trace
+// name, user name or machine identifier), graphics adapters with VRAM and driver (DXGI on Windows),
+// the device of the last worker run, the package lines of VERSION.txt and the newest IPR trace
 // CSV with the view-pointer column zeroed. No scene, object names, paths or capture logs.
 // Transport: HTTPS POST through maxon::Url (form field "report" = JSON); the server answers with a
 // report ID ("CX-" + hex) that the user passes on.
@@ -13,6 +14,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dxgi.h>
 #include "maxon/utilities/undef_win_macros.h"
 #endif
 #include <stdio.h>
@@ -63,6 +65,15 @@ public:
 		Add(text, count);
 	}
 	void AddChar(Char c) { Add(&c, 1); }
+	// Closes an object/array whose last field left a trailing comma.
+	void Close(Char c)
+	{
+		const Int count = data.GetCount();
+		if (ok && count > 0 && data[count - 1] == ',')
+			data[count - 1] = c;
+		else
+			AddChar(c);
+	}
 };
 
 void AddJsonString(Bytes& out, const Char* text, Int count)
@@ -231,8 +242,8 @@ void AddMachineInfo(Bytes& out)
 {
 	const maxon::DataDictionary info = maxon::Application::GetMachineInfo();
 	AddField(out, "cpu", info.Get(maxon::MACHINEINFO::PROCESSORNAME, String()));
-	AddField(out, "cpu_architecture", info.Get(maxon::MACHINEINFO::PROCESSORARCHITECTURE, String()));
-	AddNumber(out, "cpu_mhz", Int64(info.Get(maxon::MACHINEINFO::PROCESSORFREQMHZ, maxon::Float64(0))));
+	AddField(out, "cpu_type", info.Get(maxon::MACHINEINFO::PROCESSORTYPE, String()));
+	AddNumber(out, "cpu_base_mhz", Int64(info.Get(maxon::MACHINEINFO::PROCESSORFREQMHZ, maxon::Float64(0))));
 	AddNumber(out, "cpu_threads", info.Get(maxon::MACHINEINFO::NUMBEROFPROCESSORS, Int32(0)));
 	AddNumber(out, "cpu_cores", info.Get(maxon::MACHINEINFO::NUMBEROFPHYSICALCORES, Int32(0)));
 	AddBool(out, "cpu_avx", info.Get(maxon::MACHINEINFO::SUPPORTAVX, false));
@@ -242,6 +253,170 @@ void AddMachineInfo(Bytes& out)
 	AddField(out, "display_device", info.Get(maxon::MACHINEINFO::DISPLAYDEVICE, String()));
 	AddField(out, "os", info.Get(maxon::MACHINEINFO::OSVERSION, String()));
 	AddNumber(out, "os_build", Int64(info.Get(maxon::MACHINEINFO::OSBUILDNUMBER, Int(0))));
+}
+
+String Utf8(const Char* text, int size)
+{
+	String value;
+	if (size > 0)
+		value.SetCString(text, Int(size), STRINGENCODING::UTF8);
+	return value;
+}
+
+// Every hardware graphics adapter (laptops usually have two): name, PCI vendor, dedicated VRAM and
+// driver version. Windows: DXGI (dxgi.dll loaded at run time, no link change). macOS: the GPU the
+// worker used is in "worker" below; no separate list.
+void AddGpus(Bytes& out)
+{
+	out.Add("\"gpus\":[");
+#if defined(_WIN32)
+	using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
+	const HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+	const CreateFactory create = dxgi ? reinterpret_cast<CreateFactory>(reinterpret_cast<void*>(GetProcAddress(dxgi, "CreateDXGIFactory1"))) : nullptr;
+	IDXGIFactory1* factory = nullptr;
+	if (create && SUCCEEDED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) && factory)
+	{
+		IDXGIAdapter1* adapter = nullptr;
+		for (UINT index = 0; factory->EnumAdapters1(index, &adapter) != DXGI_ERROR_NOT_FOUND; ++index)
+		{
+			if (!adapter)
+				continue;
+			DXGI_ADAPTER_DESC1 desc{};
+			if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+			{
+				out.AddChar('{');
+				AddField(out, "name", String(reinterpret_cast<const maxon::Utf16Char*>(desc.Description)));
+				AddNumber(out, "vendor_id", Int64(desc.VendorId));
+				AddNumber(out, "vram_bytes", Int64(desc.DedicatedVideoMemory));
+				LARGE_INTEGER umd{};
+				if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+				{
+					const UInt32 high = UInt32(umd.HighPart), low = UInt32(umd.LowPart);
+					Char version[48]{};
+					const int size = snprintf(version, sizeof(version), "%u.%u.%u.%u", high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF);
+					AddField(out, "driver", Utf8(version, size));
+					// NVIDIA's public number is the last five digits: 32.0.15.9144 -> 591.44.
+					if (desc.VendorId == 0x10DE)
+					{
+						const UInt32 number = ((low >> 16) % 10) * 10000 + (low & 0xFFFF);
+						const int nvSize = snprintf(version, sizeof(version), "%u.%02u", number / 100, number % 100);
+						AddField(out, "nvidia_driver", Utf8(version, nvSize));
+					}
+				}
+				out.Close('}');
+				out.AddChar(',');
+			}
+			adapter->Release();
+			adapter = nullptr;
+		}
+		factory->Release();
+	}
+	if (dxgi)
+		FreeLibrary(dxgi);
+#endif
+	out.Close(']');
+	out.AddChar(',');
+}
+
+// Value of "key": in a flat JSON text written by the worker (string unescaped minimally, or the
+// raw token for numbers/booleans/null). Empty when absent.
+String JsonValue(const maxon::BaseArray<Char>& text, const Char* key)
+{
+	Int keyLength = 0;
+	while (key[keyLength])
+		++keyLength;
+	const Int count = text.GetCount();
+	for (Int i = 0; i + keyLength + 3 < count; ++i)
+	{
+		if (text[i] != '"')
+			continue;
+		Int k = 0;
+		while (k < keyLength && text[i + 1 + k] == key[k])
+			++k;
+		if (k != keyLength || text[i + 1 + k] != '"' || text[i + 2 + k] != ':')
+			continue;
+		Int start = i + 3 + k, end = start;
+		if (start >= count)
+			return String();
+		if (text[start] == '"')
+		{
+			++start;
+			end = start;
+			while (end < count && text[end] != '"')
+				end += text[end] == '\\' ? 2 : 1;
+		}
+		else
+			while (end < count && text[end] != ',' && text[end] != '}')
+				++end;
+		if (end > count)
+			end = count;
+		String value;
+		value.SetCString(text.GetFirst() + start, end - start, STRINGENCODING::UTF8);
+		return value;
+	}
+	return String();
+}
+
+// The device the worker actually rendered on (or failed to open), from the newest
+// Cinecycles-worker-fault-*.json it leaves at every shutdown or error: backend, device name,
+// driver, VRAM, error code. The error text and trace history are not sent (they can hold paths).
+void AddWorkerInfo(Bytes& out)
+{
+	const String directory = diagnostics::TempDirectory();
+	if (directory.IsEmpty())
+		return;
+	maxon::Url newest;
+	maxon::UniversalDateTime newestTime;
+	{
+		iferr_scope_handler
+		{
+			return;
+		};
+		const maxon::Url folder = MaxonConvert(Filename(directory), MAXONCONVERTMODE::NONE);
+		for (const auto& it : folder.GetBrowseIterator(maxon::GETBROWSEITERATORFLAGS::NONE))
+		{
+			const maxon::IoBrowseRef& entry = (it) iferr_return;
+			const String file = entry.GetCurrentPath().GetName();
+			if (!file.StartsWith("Cinecycles-worker-fault-"_s) || !file.EndsWith(".json"_s))
+				continue;
+			const maxon::UniversalDateTime modified = entry.IoGetTime(maxon::IOTIMEMODE::MODIFIED) iferr_return;
+			if (newest.IsEmpty() || newestTime < modified)
+			{
+				newest = entry.GetCurrentPath();
+				newestTime = modified;
+			}
+		}
+	}
+	if (newest.IsEmpty())
+		return;
+	maxon::BaseArray<Char> text;
+	{
+		iferr_scope_handler
+		{
+			return;
+		};
+		const maxon::InputStreamRef stream = newest.OpenInputStream() iferr_return;
+		Char chunk[16384];
+		for (;;)
+		{
+			const Int received = stream.ReadEOS(maxon::ToBlock<maxon::Byte>(reinterpret_cast<maxon::Byte*>(chunk), Int(sizeof(chunk)))) iferr_return;
+			if (received <= 0 || text.GetCount() > 4 * 1024 * 1024)
+				break;
+			text.Append(maxon::Block<const Char>(chunk, received)) iferr_return;
+		}
+		stream.Close() iferr_ignore("read-only stream");
+	}
+	out.Add("\"worker\":{");
+	AddField(out, "utc", JsonValue(text, "utc"));
+	AddField(out, "backend", JsonValue(text, "backend"));
+	AddField(out, "device", JsonValue(text, "device"));
+	AddField(out, "pci_bus_id", JsonValue(text, "pci_bus_id"));
+	AddField(out, "driver", JsonValue(text, "driver"));
+	AddField(out, "vram_total_bytes", JsonValue(text, "total_bytes"));
+	AddField(out, "error_code", JsonValue(text, "code"));
+	AddField(out, "device_failed", JsonValue(text, "device_failed"));
+	out.Close('}');
+	out.AddChar(',');
 }
 
 void AddFormEncoded(Bytes& out, const Bytes& text)
@@ -266,7 +441,8 @@ String Summary()
 	String traceName;
 	const maxon::Url trace = NewestTrace(traceName);
 	String text = "Cyclex will send an anonymous diagnostics report to cyclex.tech:\n\n"
-		"- processor, memory, display device and operating system\n"
+		"- processor, memory, operating system, graphics cards (name, video memory, driver)\n"
+		"- the GPU, driver and error code of the last Cyclex render process\n"
 		"- Cyclex, Cycles and Cinema 4D versions\n"_s;
 	if (trace.IsEmpty())
 		text += "- no IPR trace (render in the Cyclex IPR window first, then press Stop)\n"_s;
@@ -281,7 +457,6 @@ Bool Send(const String* versionLines, Int32 versionCount, String& reportId, Stri
 {
 	Bytes json;
 	json.Add("{\"schema\":\"cyclex-diagnostics/1\",");
-	AddField(json, "plugin_build", String(CINECYCLES_BUILD_ID));
 	AddField(json, "cycles", String(CINECYCLES_CYCLES_SHA));
 	AddField(json, "gpu_backend", String(cinecycles::backend::kGpuName));
 	AddNumber(json, "c4d_version", GetC4DVersion());
@@ -294,6 +469,8 @@ Bool Send(const String* versionLines, Int32 versionCount, String& reportId, Stri
 	}
 	json.Add("],");
 	AddMachineInfo(json);
+	AddGpus(json);
+	AddWorkerInfo(json);
 	String traceName;
 	const maxon::Url trace = NewestTrace(traceName);
 	Bytes csv;

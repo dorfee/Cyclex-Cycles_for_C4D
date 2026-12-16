@@ -83,7 +83,8 @@ output. On macOS worker logs are in `~/Library/Logs/Cyclex`.
 
 For slow or jerky IPR: render in the Cyclex IPR window, repeat the problem, press Stop, then open
 *About Cyclex…* → **Send Diagnostics...**. Cyclex shows what it sends and asks first. The report
-contains processor, memory, display device, OS, Cyclex/Cycles/Cinema 4D versions and the newest
+contains processor, memory, OS, graphics cards (name, video memory, driver), the GPU of the last
+render, Cyclex/Cycles/Cinema 4D versions and the newest
 IPR trace (timings and counters). It does not contain your scene, object or material names, file
 paths, or your user or computer name. Nothing is sent without this button. Pass the report ID
 (copied to the clipboard) along with your description.
