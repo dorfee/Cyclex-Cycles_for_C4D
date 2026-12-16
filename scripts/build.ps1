@@ -5,17 +5,15 @@
 #   dist\   ready plugin folder Cyclex-<version>-win-<gpu>\ to copy into a Cinema 4D plugins folder
 # Settings come from .env in the repository root (see .env.example). Never installs and
 # never starts Cinema 4D.
-# -CudaArch (BUILD_ALL_RTX30/40/50.bat) overrides CUDA_ARCH from .env. All
-# architectures share one build tree (only CUDA kernels differ); the package takes only the
-# kernel of the selected architecture and names the GPU generation.
-# -CudaArch all (BUILD_ALL_RTX.bat) builds one package for every NVIDIA GPU from GeForce
-# GTX 10xx on: cubins for each generation plus a compute_75 PTX the driver compiles for newer
-# GPUs. Its plugin folder is dist\Cyclex-<version>-win-rtx\.
+# Windows builds are always universal (BUILD_ALL_RTX.bat): one package for every NVIDIA GPU
+# from GeForce GTX 10xx on, cubins for each generation plus a compute_75 PTX the driver
+# compiles for newer GPUs. Plugin folder: dist\Cyclex-<version>-win-rtx\. Single-GPU packages
+# were removed on purpose: never reintroduce them.
 [CmdletBinding()]
 param(
     [ValidateSet('All', 'Deps', 'Worker', 'Plugin')][string]$Target = 'All',
     [ValidateRange(1, 64)][int]$Jobs = 0,
-    [ValidatePattern('^(sm_\d+|all)$')][string]$CudaArch = ''
+    [ValidateSet('all')][string]$CudaArch = 'all'
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -28,7 +26,7 @@ $Logs  = Join-Path $Build 'logs'
 $CyclesSha = 'a456b761034dda42c32eef9f4aae0fa5a5c9f604'
 
 function Read-Config {
-    $config = @{ C4D_SDK_DIR = ''; CUDA_ARCH = 'sm_89'; JOBS = '4'; PYTHON = 'python' }
+    $config = @{ C4D_SDK_DIR = ''; CUDA_ARCH = 'all'; JOBS = '4'; PYTHON = 'python' }
     $file = Join-Path $Root '.env'
     if (Test-Path -LiteralPath $file) {
         foreach ($line in Get-Content -LiteralPath $file) {
@@ -69,23 +67,13 @@ function Copy-Tree([string]$Source, [string]$Destination, [scriptblock]$Skip) {
 
 try {
     $config = Read-Config
-    if ($CudaArch) { $config.CUDA_ARCH = $CudaArch }
-    if ($config.CUDA_ARCH -notmatch '^(sm_\d+|all)$') { throw "CUDA_ARCH must be a single sm_NN value or 'all', got '$($config.CUDA_ARCH)'" }
-    $arch = $config.CUDA_ARCH
-    if ($arch -eq 'all') {
-        # Pascal (GTX 10xx), Turing (RTX 20xx, GTX 16xx), Ampere, Ada, Blackwell. CUDA 12.8 still
-        # compiles sm_61. Cycles takes the cubin of the same major version with the closest lower
-        # minor, otherwise the PTX.
-        $kernelArchs = @('sm_61', 'sm_75', 'sm_86', 'sm_89', 'sm_120', 'compute_75')
-        $gpuText = "NVIDIA GeForce GTX 10xx and newer (CUDA $($kernelArchs -join ', '))"
-        $packageName = 'win-rtx'
-    } else {
-        $kernelArchs = @($arch)
-        $gpuNames = @{ 'sm_86' = 'rtx30'; 'sm_89' = 'rtx40'; 'sm_120' = 'rtx50' }
-        $gpu = if ($gpuNames.ContainsKey($arch)) { $gpuNames[$arch] } else { 'nvidia' }
-        $gpuText = if ($gpu -eq 'nvidia') { "NVIDIA CUDA $arch" } else { "NVIDIA RTX $($gpu.Substring(3))xx (CUDA $arch)" }
-        $packageName = "win-$gpu-$arch"
-    }
+    if ($config.CUDA_ARCH -ne 'all') { throw "CUDA_ARCH in .env must be 'all' (universal package only), got '$($config.CUDA_ARCH)'" }
+    # Pascal (GTX 10xx), Turing (RTX 20xx, GTX 16xx), Ampere, Ada, Blackwell. CUDA 12.8 still
+    # compiles sm_61. Cycles takes the cubin of the same major version with the closest lower
+    # minor, otherwise the PTX.
+    $kernelArchs = @('sm_61', 'sm_75', 'sm_86', 'sm_89', 'sm_120', 'compute_75')
+    $gpuText = "NVIDIA GeForce GTX 10xx and newer (CUDA $($kernelArchs -join ', '))"
+    $packageName = 'win-rtx'
     $kernelFiles = @($kernelArchs | ForEach-Object {
         if ($_ -like 'compute_*') { "kernel_$_.ptx.zst" } else { "kernel_$_.cubin.zst" } })
     Write-Host "Cyclex Windows build for $gpuText" -ForegroundColor Cyan

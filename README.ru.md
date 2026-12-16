@@ -32,9 +32,7 @@
 
 ```
 Cyclex/
-├─ BUILD_ALL_RTX40.bat    полная сборка для RTX 40xx (CUDA sm_89): зависимости -> воркер -> плагин -> пакет dist\
-├─ BUILD_ALL_RTX30.bat    полная сборка для RTX 30xx (CUDA sm_86): то же, пакет для sm_86
-├─ BUILD_ALL_RTX50.bat    полная сборка для RTX 50xx (CUDA sm_120): то же, пакет для sm_120
+├─ BUILD_ALL_RTX.bat      полная сборка Windows для всех видеокарт NVIDIA: зависимости -> воркер -> плагин -> пакет dist\
 ├─ BUILD_ALL_macOS.command  то же на macOS (двойной клик в Finder)
 ├─ .env.example           настройки сборки (скопировать в .env)
 ├─ LICENSE                действующая лицензия (GPL-3.0-or-later)
@@ -56,8 +54,8 @@ Cyclex/
 
 ## Требования
 
-- Windows 10/11 x64, видеокарта NVIDIA (ядра CUDA предкомпилируются для каждой архитектуры: `sm_89` для RTX 40xx
-  через `BUILD_ALL_RTX40.bat`, `sm_86` для RTX 30xx через `BUILD_ALL_RTX30.bat`, `sm_120` для RTX 50xx через `BUILD_ALL_RTX50.bat`)
+- Windows 10/11 x64, видеокарта NVIDIA начиная с GeForce GTX 10xx (один универсальный пакет с ядрами CUDA
+  `sm_61`, `sm_75`, `sm_86`, `sm_89`, `sm_120` и PTX `compute_75`)
 - Visual Studio 2022 или Build Tools 2022 с компонентом «Desktop development with C++» (набор инструментов v143)
 - CMake 3.30+, Git с Git LFS, Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3 (скачивается с сайта разработчиков Maxon)
@@ -66,9 +64,8 @@ Cyclex/
 ## Сборка
 
 1. Скопируйте `.env.example` в `.env` и укажите `C4D_SDK_DIR`.
-2. Запустите `BUILD_ALL_RTX40.bat` (RTX 40xx), `BUILD_ALL_RTX30.bat` (RTX 30xx) или `BUILD_ALL_RTX50.bat` (RTX 50xx).
-   Каждый собирает пакет только для своей архитектуры;
-   `CUDA_ARCH` в `.env` используется только при прямом запуске `scripts\build.ps1`.
+2. Запустите `BUILD_ALL_RTX.bat`. Сборка для Windows всегда универсальная (`CUDA_ARCH=all`); пакетов
+   под одну видеокарту нет.
 
 При первом запуске закреплённые зависимости скачиваются в `deps\`:
 
@@ -80,9 +77,9 @@ Cyclex/
 | Распространяемые файлы CUDA 12.8 | developer.download.nvidia.com | SHA-256 в `scripts/prepare_cuda.py` |
 
 Затем собираются Cycles и воркер, после них плагин, и создаётся
-`dist\Cyclex-<date>-win-<gpu>-<arch>\` (например, `dist\Cyclex-2026.12.03-1530-win-rtx40-sm_89\`),
-содержащий `Cyclex.xdl64`, `res\`, `worker\`, `licenses\`. Пакет содержит только CUDA-ядро
-своей архитектуры.
+`dist\Cyclex-<date>-win-rtx\` (например, `dist\Cyclex-2026.12.08-0110-win-rtx\`),
+содержащий `Cyclex.xdl64`, `res\`, `worker\`, `licenses\` и CUDA-ядра всех поддерживаемых
+поколений NVIDIA.
 Первая сборка Cycles компилирует ядра GPU и занимает много времени.
 
 > **Примечание — `WITH_CYCLES_NATIVE_ONLY=ON`.** `scripts/build.ps1` по-прежнему настраивает Cycles с этой опцией,

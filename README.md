@@ -32,9 +32,7 @@ with the unmodified Cycles engine (CUDA / OptiX on Windows, CPU / Metal on macOS
 
 ```
 Cyclex/
-├─ BUILD_ALL_RTX40.bat    full build for RTX 40xx (CUDA sm_89): dependencies -> worker -> plugin -> dist\ package
-├─ BUILD_ALL_RTX30.bat    full build for RTX 30xx (CUDA sm_86): same, package for sm_86
-├─ BUILD_ALL_RTX50.bat    full build for RTX 50xx (CUDA sm_120): same, package for sm_120
+├─ BUILD_ALL_RTX.bat      full Windows build for every NVIDIA GPU: dependencies -> worker -> plugin -> dist\ package
 ├─ BUILD_ALL_macOS.command  same on macOS (Finder double-click)
 ├─ .env.example           build settings (copy to .env)
 ├─ LICENSE                license in effect (GPL-3.0-or-later)
@@ -56,8 +54,8 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 
 ## Requirements
 
-- Windows 10/11 x64, NVIDIA GPU (CUDA kernels are precompiled per architecture: `sm_89` for RTX 40xx
-  via `BUILD_ALL_RTX40.bat`, `sm_86` for RTX 30xx via `BUILD_ALL_RTX30.bat`, `sm_120` for RTX 50xx via `BUILD_ALL_RTX50.bat`)
+- Windows 10/11 x64, NVIDIA GPU from GeForce GTX 10xx on (one universal package with CUDA kernels
+  `sm_61`, `sm_75`, `sm_86`, `sm_89`, `sm_120` and a `compute_75` PTX)
 - Visual Studio 2022 or Build Tools 2022 with "Desktop development with C++" (toolset v143)
 - CMake 3.30+, Git with Git LFS, Python 3.11+
 - Maxon Cinema 4D C++ SDK 2026.3 (download from Maxon developers site)
@@ -66,9 +64,8 @@ Created by the build, ignored by git: `deps/` (third-party downloads), `build/`,
 ## Build
 
 1. Copy `.env.example` to `.env` and set `C4D_SDK_DIR`.
-2. Run `BUILD_ALL_RTX40.bat` (RTX 40xx), `BUILD_ALL_RTX30.bat` (RTX 30xx) or `BUILD_ALL_RTX50.bat` (RTX 50xx). Each one builds
-   the package for its own architecture; `CUDA_ARCH` in `.env` is used only when `scripts\build.ps1`
-   is run directly.
+2. Run `BUILD_ALL_RTX.bat`. Windows builds are always universal (`CUDA_ARCH=all`); there are no
+   single-GPU packages.
 
 The first run downloads pinned dependencies into `deps\`:
 
@@ -80,9 +77,9 @@ The first run downloads pinned dependencies into `deps\`:
 | CUDA 12.8 redistributables | developer.download.nvidia.com | SHA-256 in `scripts/prepare_cuda.py` |
 
 Then it builds Cycles and the worker, then the plugin, and creates
-`dist\Cyclex-<date>-win-<gpu>-<arch>\` (e.g. `dist\Cyclex-2026.12.03-1530-win-rtx40-sm_89\`)
-containing `Cyclex.xdl64`, `res\`, `worker\`, `licenses\`. The package holds only the CUDA kernel
-of its architecture.
+`dist\Cyclex-<date>-win-rtx\` (e.g. `dist\Cyclex-2026.12.08-0110-win-rtx\`)
+containing `Cyclex.xdl64`, `res\`, `worker\`, `licenses\` and the CUDA kernels of every supported
+NVIDIA generation.
 The first Cycles build compiles GPU kernels and takes a long time.
 
 > **Note — `WITH_CYCLES_NATIVE_ONLY=ON`.** `scripts/build.ps1` still configures Cycles with this
