@@ -1161,3 +1161,12 @@ reused in the relocated Windows client. Upstream/SDK unchanged; source only.
 are artwork supplied by the user in `icons/` (Camera tag, IPR, IPR Viewport), PNGs resized from
 256 to 64 px. The camera icon replaces the Blender-derived `outliner_ob_camera` copy (2026-11-02);
 the light icon is still Blender-derived.
+
+## 2026-12-28 — DLSS license text (planned, no code)
+
+`licenses/third-party/nvidia-dlss/NVIDIA-RTX-SDKs-LICENSE.txt` is the unmodified `LICENSE.txt` of
+https://github.com/NVIDIA/DLSS, tag v310.9.1 (commit 374959484e79a640feaba44c93ac8cfb0a03f5b5).
+No SDK file or code is added or used. The structure in TODO DL1 was read from Cycles v5.3.0
+(commit b3f6262640f1a2f2d10b55b6ffccbf310ce0f981, Apache-2.0): `integrator/denoiser_dlss.*`,
+`denoiser*.cpp`, `render_scheduler.cpp`, `path_trace.cpp`, `scene/integrator.cpp`, `scene/film.cpp`.
+Decompiled code of other products is not a source for this work.
