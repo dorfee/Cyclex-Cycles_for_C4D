@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// Catalog of pinned Cycles a456b761... scene/pass.cpp. IDs are our UI IDs, not
+// Catalog of pinned Cycles b3f62626... (v5.3.0) scene/pass.cpp. IDs are our UI IDs, not
 // serialized Cycles enum ordinals. Availability requires export AND transport.
 namespace cinecycles::aov {
 struct Definition { const char* name; unsigned channels; const char* requirement; };

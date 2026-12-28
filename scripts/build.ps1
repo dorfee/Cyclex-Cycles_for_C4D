@@ -23,7 +23,7 @@ $Deps  = Join-Path $Root 'deps'
 $Build = Join-Path $Root 'build'
 $Dist  = Join-Path $Root 'dist'
 $Logs  = Join-Path $Build 'logs'
-$CyclesSha = 'a456b761034dda42c32eef9f4aae0fa5a5c9f604'
+$CyclesSha = 'b3f6262640f1a2f2d10b55b6ffccbf310ce0f981'
 
 function Read-Config {
     $config = @{ C4D_SDK_DIR = ''; CUDA_ARCH = 'all'; JOBS = '4'; PYTHON = 'python' }
@@ -111,6 +111,20 @@ try {
         if ($actual -ne $CyclesSha) { throw "deps\cycles-source is not at the pinned Cycles SHA $CyclesSha" }
         $workerBuild = Join-Path $Build 'cycles'
         $install = Join-Path $Build 'cycles-install'
+        # Build trees of another Cycles revision keep stale cache entries, DLLs and kernels
+        # that would reach the package: start clean when the pin changes.
+        $stamp = Join-Path $workerBuild 'cyclex-cycles-sha.txt'
+        $builtSha = if (Test-Path -LiteralPath $stamp) { ([IO.File]::ReadAllText($stamp)).Trim() } else { '' }
+        if ($builtSha -ne $CyclesSha) {
+            foreach ($tree in @($workerBuild, $install)) {
+                if (Test-Path -LiteralPath $tree) {
+                    Write-Host "Removing build tree of another Cycles revision: $tree"
+                    Remove-Item -LiteralPath $tree -Recurse -Force
+                }
+            }
+            New-Item -ItemType Directory -Force -Path $workerBuild | Out-Null
+            [IO.File]::WriteAllText($stamp, $CyclesSha)
+        }
         $hook = (Join-Path $Root 'src\worker\cmake-hook.cmake').Replace('\', '/')
         $configure = @('-S', $cyclesSource, '-B', $workerBuild, '-G', 'Visual Studio 17 2022', '-A', 'x64', '-T', 'v143',
             "-DCMAKE_PROJECT_Cycles_INCLUDE=$hook",
@@ -154,7 +168,7 @@ try {
         $worker = Join-Path $Build 'cycles\cinecycles-worker\Release\cyclex_worker.exe'
         $openvdb = Join-Path $Deps 'windows_x64\openvdb\bin\openvdb.dll'
         $kernels = @($kernelFiles | ForEach-Object { Join-Path $Build "cycles-install\lib\$_" })
-        foreach ($file in @($plugin, $worker, $openvdb, (Join-Path $Build 'cycles-install\OpenImageIO.dll')) + $kernels) {
+        foreach ($file in @($plugin, $worker, $openvdb, (Join-Path $Build 'cycles-install\OpenImageIO.dll'), (Join-Path $Build 'cycles-install\ktx.dll')) + $kernels) {
             if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Build output missing: $file" }
         }
         New-Item -ItemType Directory -Force -Path $package | Out-Null

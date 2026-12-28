@@ -71,8 +71,8 @@ The first run downloads pinned dependencies into `deps\`:
 
 | Dependency | Source | Pin |
 |---|---|---|
-| Cycles | github.com/blender/cycles | `a456b761034dda42c32eef9f4aae0fa5a5c9f604` |
-| Blender Windows libraries | projects.blender.org/blender/lib-windows_x64 | `60d6e96b917568278d400a4024c98da0fb777338` |
+| Cycles | github.com/blender/cycles | `b3f6262640f1a2f2d10b55b6ffccbf310ce0f981` (v5.3.0) |
+| Blender Windows libraries | projects.blender.org/blender/lib-windows_x64 | `4d0478217fd7f53e785cdbac95de8f726f35cd55` |
 | OptiX headers | github.com/NVIDIA/optix-dev | `fff65c2a7c592f1ea5f1661ad7d2381cf965f9bd` |
 | CUDA 12.8 redistributables | developer.download.nvidia.com | SHA-256 in `scripts/prepare_cuda.py` |
 

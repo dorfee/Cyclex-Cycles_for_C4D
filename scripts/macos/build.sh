@@ -16,8 +16,8 @@ STAMP="$(date -u +%Y%m%d-%H%M%S)"
 mkdir -p "$LOGS"
 require_mac
 
-fetch_pinned() { # dir remote sha
-  local dir="$1" remote="$2" sha="$3"
+fetch_pinned() { # dir remote sha previous-sha
+  local dir="$1" remote="$2" sha="$3" previous="$4"
   if [ ! -d "$dir/.git" ] && [ ! -f "$dir/.git" ]; then
     echo "==> Fetching $(basename "$dir") @ ${sha:0:10}"
     mkdir -p "$dir"
@@ -25,6 +25,15 @@ fetch_pinned() { # dir remote sha
     git -C "$dir" remote add origin "$remote"
     git -C "$dir" fetch --depth 1 origin "$sha"
     git -C "$dir" checkout --quiet --detach FETCH_HEAD
+  fi
+  if [ "$(git -C "$dir" rev-parse HEAD)" = "$previous" ]; then
+    # numstat compares content, so LFS files already pulled do not count as changes.
+    [ -z "$(git -C "$dir" diff --numstat --ignore-submodules=all HEAD)" ] ||
+      { echo "Refusing to update $dir to $sha: it has local changes"; exit 1; }
+    echo "==> Updating $(basename "$dir") ${previous:0:10} -> ${sha:0:10}"
+    git -C "$dir" rev-parse --verify --quiet "$sha^{commit}" >/dev/null ||
+      git -C "$dir" fetch --depth 1 "$remote" "$sha"
+    git -C "$dir" checkout --quiet --force --detach "$sha"
   fi
   expect_rev "$dir" "$sha"
   echo "==> OK $(basename "$dir")"
@@ -34,8 +43,8 @@ stage_deps() {
   git lfs version >/dev/null 2>&1 || { echo "Git LFS not found (brew install git-lfs && git lfs install)."; exit 1; }
   mkdir -p "$DEPS"
   export GIT_LFS_SKIP_SMUDGE=1
-  fetch_pinned "$CYCLES_SOURCE" "$CYCLES_REMOTE" "$CYCLES_SHA"
-  fetch_pinned "$MAC_LIBS" "$MAC_LIBS_REMOTE" "$MAC_LIBS_SHA"
+  fetch_pinned "$CYCLES_SOURCE" "$CYCLES_REMOTE" "$CYCLES_SHA" "$CYCLES_SHA_PREVIOUS"
+  fetch_pinned "$MAC_LIBS" "$MAC_LIBS_REMOTE" "$MAC_LIBS_SHA" "$MAC_LIBS_SHA_PREVIOUS"
   unset GIT_LFS_SKIP_SMUDGE
   echo "==> Pulling lib/macos_arm64 LFS files (large download on first run)"
   git -C "$MAC_LIBS" lfs pull
@@ -46,6 +55,13 @@ stage_worker() {
   local LOG="$LOGS/macos-worker-$STAMP.log"
   expect_rev "$CYCLES_SOURCE" "$CYCLES_SHA"
   expect_rev "$MAC_LIBS" "$MAC_LIBS_SHA"
+  # Build trees of another Cycles revision keep stale cache entries and libraries.
+  local stamp="$WORKER_BUILD/cyclex-cycles-sha.txt"
+  if [ "$(cat "$stamp" 2>/dev/null || true)" != "$CYCLES_SHA" ]; then
+    rm -rf "$WORKER_BUILD" "$WORKER_INSTALL"
+    mkdir -p "$WORKER_BUILD"
+    printf '%s' "$CYCLES_SHA" >"$stamp"
+  fi
   # Metal + OpenImageDenoise are the macOS backends Blender ships; OIDN comes from the same
   # precompiled lib/macos_arm64 and is bundled by the upstream install.
   local FEATURES_ON=(DEVICE_METAL OPENIMAGEDENOISE)

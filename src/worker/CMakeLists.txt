@@ -21,3 +21,10 @@ set_target_properties(cinecycles_worker PROPERTIES
   OUTPUT_NAME cyclex_worker
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cinecycles-worker")
 install(TARGETS cinecycles_worker DESTINATION "${CMAKE_INSTALL_PREFIX}")
+# The precompiled libraries of Cycles 5.3 add a shared KTX library beside OpenImageIO, which the
+# standalone Cycles install does not bundle. Put it where the other runtime libraries go.
+if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/lib/windows_x64/ktx/bin/ktx.dll")
+  install(FILES "${CMAKE_SOURCE_DIR}/lib/windows_x64/ktx/bin/ktx.dll" DESTINATION "${CMAKE_INSTALL_PREFIX}")
+elseif(APPLE AND EXISTS "${CMAKE_SOURCE_DIR}/lib/macos_arm64/ktx/lib/libktx.dylib")
+  install(FILES "${CMAKE_SOURCE_DIR}/lib/macos_arm64/ktx/lib/libktx.dylib" DESTINATION "${CMAKE_INSTALL_PREFIX}/lib")
+endif()

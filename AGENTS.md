@@ -45,7 +45,7 @@ the `src/` layout depends on them.
 - Reuse ready mechanisms from Cycles/Blender, the Maxon SDK and existing project code.
   Find an existing API before writing a new module; justify any custom glue.
 - SDK 2026.3, target Cinema 4D 2026.3/2027; a shared ABI does not prove runtime behaviour.
-  Never modify the SDK or downloaded dependencies. Cycles is pinned (`a456b761…`); do not fork SVM.
+  Never modify the SDK or downloaded dependencies. Cycles is pinned (v5.3.0, `b3f62626…`); do not fork SVM.
 - plugin → worker → IPC/shared memory. Never pass pointers or SDK objects across the process
   boundary. Keep epoch/revision/ACK and capabilities; never reuse retired bits.
 - Read Cinema 4D only in an allowed SDK context. Never read graphs or arrays or run

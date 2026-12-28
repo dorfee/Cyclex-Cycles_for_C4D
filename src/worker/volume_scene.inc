@@ -143,8 +143,7 @@ void Volumes(ccl::Scene& scene,const d::Model& model,const d::Model* previous,d:
    if(!grid){std::cerr<<"Cyclex [X] volume "<<id<<" grid '"<<name<<"': "<<error<<" -> skipped\n";continue;}
    std::string note;VolumeTransform(*grid,r,note);
    if(!note.empty())std::cerr<<"Cyclex [!] volume "<<id<<" grid '"<<name<<"': "<<note<<"\n";
-   ccl::AttributeStandard standard=ccl::Attribute::name_standard(name.c_str());
-   if(standard<ccl::ATTR_STD_VOLUME_DENSITY||standard>ccl::ATTR_STD_VOLUME_VELOCITY_Z)standard=ccl::ATTR_STD_NONE;
+   const ccl::AttributeStandard standard=ccl::Attribute::name_volume_standard(ccl::ustring(name));
    VolumeGrid(scene,h,grid,name,standard,vector,clipping);
    density=density||standard==ccl::ATTR_STD_VOLUME_DENSITY;
    if(scalar&&!firstScalar)firstScalar=grid;

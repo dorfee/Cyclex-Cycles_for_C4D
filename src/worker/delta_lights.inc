@@ -169,7 +169,7 @@ void Light(ccl::Scene& scene,const d::Model& model,const d::Model *previous,d::U
   {auto *spot=static_cast<ccl::SpotLight*>(h.light);spot->set_angle(LightFloat(model,id,20,0.785398163f));spot->set_smooth(LightFloat(model,id,24,0));}
  }
  h.object->set_tfm(LightTransform(model,id,type));
- h.object->set_visibility(d::R32(Data(model,d::Light,id,11))?ccl::PATH_RAY_VISIBILITY_ALL:ccl::PATH_RAY_VISIBILITY_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
+ h.object->set_visibility(d::R32(Data(model,d::Light,id,11))?ccl::PATH_RAY_VISIBILITY_OBJECT_ALL:ccl::PATH_RAY_VISIBILITY_OBJECT_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
  h.light->tag_update(&scene);h.object->tag_update(&scene);++lightUpdates;
  PortalGlow(scene,model,id,h,portal && (flags&d::lighting::PortalEmits));
 }
@@ -197,7 +197,7 @@ void PortalGlow(ccl::Scene& scene,const d::Model& model,d::U64 id,LampHandle& h,
  h.glow->set_sizeu(area->get_sizeu());h.glow->set_sizev(area->get_sizev());h.glow->set_spread(area->get_spread());h.glow->set_ellipse(area->get_ellipse());
  h.glowObject->set_tfm(h.object->get_tfm());h.glowObject->set_lightgroup(h.object->get_lightgroup());
  h.glowObject->set_light_set_membership(h.object->get_light_set_membership());h.glowObject->set_shadow_set_membership(h.object->get_shadow_set_membership());
- h.glowObject->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
+ h.glowObject->set_visibility(ccl::PATH_RAY_VISIBILITY_OBJECT_ALL&~ccl::PATH_RAY_VISIBILITY_CAMERA);
  h.glow->tag_update(&scene);h.glowObject->tag_update(&scene);++lightUpdates;
 }
 // emitter: the same Dome lookup as an Emission closure for a light shader. A light shader has

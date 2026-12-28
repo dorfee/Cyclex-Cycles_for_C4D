@@ -162,8 +162,8 @@ inline void SyncScene(ccl::Scene& scene,const cinecycles::scene::Snapshot& s,
     const auto& u=source.u;const auto& v=source.v;const auto& n=source.normal;const auto& p=source.position;
     lamp->set_tfm(ccl::make_transform(u[0],v[0],-n[0],p[0],u[1],v[1],-n[1],p[1],u[2],v[2],-n[2],p[2]));
   } else lamp->set_tfm(ccl::transform_translate(Vector(source.position)));
-  lamp->set_visibility(source.visible ? ccl::PATH_RAY_VISIBILITY_ALL :
-    ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+  lamp->set_visibility(source.visible ? ccl::PATH_RAY_VISIBILITY_OBJECT_ALL :
+    ccl::PATH_RAY_VISIBILITY_OBJECT_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
   light->tag_update(&scene); lamp->tag_update(&scene);
   }
 }

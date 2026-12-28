@@ -4,7 +4,8 @@
 #   windows_x64    - Blender precompiled Windows libraries (Git LFS, needed subset only)
 #   optix-9.0.0    - NVIDIA OptiX headers
 #   cuda-12.8      - NVIDIA CUDA redistributables (scripts\prepare_cuda.py, SHA-256 verified)
-# Idempotent: an existing checkout at the expected SHA is reused, a different one is refused.
+# Idempotent: an existing checkout at the expected SHA is reused. A checkout at the previous pin
+# is moved to the new one if it has no local changes; any other revision is refused.
 param(
     [Parameter(Mandatory = $true)][string]$Deps,
     [string]$Python = 'python'
@@ -12,11 +13,16 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Pins = [ordered]@{
-    'cycles-source' = @('https://github.com/blender/cycles.git',                 'a456b761034dda42c32eef9f4aae0fa5a5c9f604')
-    'windows_x64'   = @('https://projects.blender.org/blender/lib-windows_x64.git', '60d6e96b917568278d400a4024c98da0fb777338')
+    'cycles-source' = @('https://github.com/blender/cycles.git',                 'b3f6262640f1a2f2d10b55b6ffccbf310ce0f981')
+    'windows_x64'   = @('https://projects.blender.org/blender/lib-windows_x64.git', '4d0478217fd7f53e785cdbac95de8f726f35cd55')
     'optix-9.0.0'   = @('https://github.com/NVIDIA/optix-dev.git',               'fff65c2a7c592f1ea5f1661ad7d2381cf965f9bd')
 }
-$LfsInclude = 'openimageio/**,openexr/**,imath/**,opencolorio/**,openjph/**,tbb/**,pthreads/**,pugixml/**,zlib/**,zstd/**,fmt/**,aom/**,jpeg/**,png/**,tiff/**,openvdb/**,opensubdiv/**'
+# The pins before the current ones: the only revisions that are upgraded in place.
+$Previous = @{
+    'cycles-source' = 'a456b761034dda42c32eef9f4aae0fa5a5c9f604'
+    'windows_x64'   = '60d6e96b917568278d400a4024c98da0fb777338'
+}
+$LfsInclude = 'openimageio/**,openexr/**,imath/**,opencolorio/**,openjph/**,tbb/**,pthreads/**,pugixml/**,zlib/**,zstd/**,fmt/**,aom/**,jpeg/**,png/**,tiff/**,openvdb/**,opensubdiv/**,ktx/**'
 
 function Invoke-Git([string]$Directory, [string[]]$Arguments) {
     $out = & git -c "safe.directory=$($Directory.Replace('\','/'))" -C $Directory @Arguments
@@ -34,6 +40,17 @@ function Get-Pinned([string]$Name, [string]$Remote, [string]$Commit) {
         Invoke-Git $destination @('checkout', '--quiet', '--detach', 'FETCH_HEAD') | Out-Null
     }
     $actual = Invoke-Git $destination @('rev-parse', 'HEAD')
+    if ($actual -ne $Commit -and $actual -eq $Previous[$Name]) {
+        # numstat compares content, so LFS files already pulled do not count as changes.
+        if ((Invoke-Git $destination @('diff', '--numstat', '--ignore-submodules=all', 'HEAD'))) {
+            throw "Refusing to update $destination to $Commit`: it has local changes"
+        }
+        Write-Host "Updating $Name $($actual.Substring(0, 10)) -> $($Commit.Substring(0, 10))"
+        & git -c "safe.directory=$($destination.Replace('\','/'))" -C $destination rev-parse --verify --quiet "$Commit^{commit}" | Out-Null
+        if ($LASTEXITCODE -ne 0) { Invoke-Git $destination @('fetch', '--depth', '1', $Remote, $Commit) | Out-Null }
+        Invoke-Git $destination @('checkout', '--quiet', '--force', '--detach', $Commit) | Out-Null
+        $actual = Invoke-Git $destination @('rev-parse', 'HEAD')
+    }
     if ($actual -ne $Commit) { throw "Refusing to change existing checkout $destination ($actual, expected $Commit)" }
     Write-Host "OK $Name"
 }

@@ -7,7 +7,7 @@ support, a build, or permission to test.
 ## Principles
 
 - Robustness and output correctness matter more than cosmetics and FPS.
-- Reuse existing work: pinned Cycles (`a456b761…`), Blender as reference, Maxon SDK
+- Reuse existing work: pinned Cycles (v5.3.0, `b3f62626…`), Blender as reference, Maxon SDK
   2026.3, existing project code. Do not fork the Cycles core/SVM.
 - Plugin → own worker → IPC/shared memory. No pointers or SDK objects across the boundary.
 - Diagnose unsupported features specifically; do not present a stub as support.

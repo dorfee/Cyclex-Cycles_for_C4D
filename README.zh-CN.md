@@ -70,8 +70,8 @@ Cyclex/
 
 | 依赖 | 来源 | 固定版本 |
 |---|---|---|
-| Cycles | github.com/blender/cycles | `a456b761034dda42c32eef9f4aae0fa5a5c9f604` |
-| Blender Windows 库 | projects.blender.org/blender/lib-windows_x64 | `60d6e96b917568278d400a4024c98da0fb777338` |
+| Cycles | github.com/blender/cycles | `b3f6262640f1a2f2d10b55b6ffccbf310ce0f981` (v5.3.0) |
+| Blender Windows 库 | projects.blender.org/blender/lib-windows_x64 | `4d0478217fd7f53e785cdbac95de8f726f35cd55` |
 | OptiX 头文件 | github.com/NVIDIA/optix-dev | `fff65c2a7c592f1ea5f1661ad7d2381cf965f9bd` |
 | CUDA 12.8 再发行组件 | developer.download.nvidia.com | `scripts/prepare_cuda.py` 中的 SHA-256 |
 

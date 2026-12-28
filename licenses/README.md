@@ -39,7 +39,7 @@ Before a package may contain the DLSS SDK:
 - Notify NVIDIA before a commercial release (supplement 4).
 
 Not stored in this repository, downloaded by `scripts/fetch_deps.ps1` with their own license files:
-Blender Cycles (Apache-2.0), Blender precompiled libraries (OpenImageIO, OpenEXR, OpenColorIO,
+Blender Cycles (Apache-2.0), Blender precompiled libraries (OpenImageIO, KTX-Software, OpenEXR, OpenColorIO,
 OpenVDB MPL-2.0, OpenSubdiv, TBB …), NVIDIA OptiX headers, NVIDIA CUDA redistributables.
 The Cycles runtime license notices are shipped in the package `worker\` folder.
 Maxon Cinema 4D C++ SDK is obtained separately from Maxon under its own terms.

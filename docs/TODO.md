@@ -196,7 +196,7 @@ Reconciliation and dependencies — ROADMAP (Blender/Cycles section). This queue
 | H3 P2 | Accept Cinema Fur (Ofur) and Hair styling | Source 2026-12-01. Fur on Sphere and deformable mesh; all Hair Material channels; error on one object does not stop render |
 | V1 P3 | Homogeneous volume materials | Principled Volume/Scatter/Absorption + Volume output; source+build 2026-11-10; Attribute/VDB grids (V2) not connected; no acceptance |
 | V2 P3 | VDB / volume grids | Installed in original repo; Volume Builder Fog rendered via MCP. IPR and acceptance not verified; ready Cycles/OpenVDB mechanisms, no new solver |
-| CY1 P2 | Update pinned Cycles `a456b761` → v5.3.0 (`b3f62626`) | SHA changed in all four places (`fetch_deps.ps1`, `build.ps1`, `macos/common.sh`, `build_identity.h`) and the libraries matched; worker adapted to API changes; reference scenes compared before/after in IPR and Final (image, time, VRAM); macOS build checked. Not started |
+| CY1 P2 | Update pinned Cycles `a456b761` → v5.3.0 (`b3f62626`) | SHA changed in all four places (`fetch_deps.ps1`, `build.ps1`, `macos/common.sh`, `build_identity.h`) and the libraries matched; worker adapted to API changes; reference scenes compared before/after in IPR and Final (image, time, VRAM); macOS build checked. **Source 2026-12-28, not built on Windows or macOS, not tested.** Changes, expected image differences and open points: "CY1" in Acceptance scenarios |
 | DL1 P3 (after CY1; shipping only after B4) | DLSS Ray Reconstruction as an IPR denoiser, using the implementation in Cycles v5.3.0 | Off by default. IPR on RTX compared with OptiX on the same scenes in motion and at rest: noise, ghosting, frame time, VRAM. Unsupported GPU/driver or missing runtime gives an exact refusal, no silent fallback. Final, Team and macOS unchanged. Structure and open decisions: "DL1" in Acceptance scenarios; license conditions: `licenses/README.md`. Not started |
 
 ## P2–P3 — ideas for extension possibilities
@@ -324,6 +324,16 @@ Common to all routes: deletion, document switch and Stop; compatibility of worke
 - Tag removal, document switch, Undo — retirement, VRAM plateau; malformed, NaN, truncated data — no partial ACK and out-of-bounds.
 - Runtime not accepted; host acceptance not run.
 
+### CY1 (Cycles v5.3.0, source 2026-12-28, not built)
+
+- **Upgrade**: `fetch_deps.ps1` / `build.sh deps` move a checkout from the previous pin to the new one (refused with local changes); the build scripts remove Cycles build trees of another revision, so the first build recompiles Cycles and all kernels.
+- **Worker**: object and light visibility use `PATH_RAY_VISIBILITY_OBJECT_ALL` (`PATH_RAY_VISIBILITY_ALL` no longer contains the Raycast bit); volume grid names go through `Attribute::name_volume_standard`. No other call in `src/worker` was found to need a change by reading the header differences; only a build proves it.
+- **Libraries**: a shared KTX library is new beside OpenImageIO 3.1.16; `src/worker/CMakeLists.txt` installs it beside the worker. Check that the worker starts from the package on a PC without developer tools.
+- **CUDA**: stays on 12.8 because CUDA 13 cannot compile `sm_61` (GTX 10xx). Cycles now asks for driver 580 or newer, but only sets a flag that the worker does not read; check an older driver before promising support for it.
+- **Expected image differences** (Cycles fixes, not regressions): Motion Vector AOV no longer contains camera motion on background pixels; multi-scatter glass energy; Oren-Nayar multi-scatter albedo; thin glass roughness; fractional coat weight; textures seen through rough bounces are filtered less when Filter Glossy is below 1; sRGB matrix constants. Everything else must match within noise.
+- **Compare before/after**: package `2026.12.16-1816` against the new one on the same scenes in IPR and Final: textures (sRGB, Linear, ACEScg, HDRI, grey with alpha), glass, coat, hair, VDB volume, motion blur, lights hidden from camera, objects with ray visibility off, OptiX denoiser with albedo/normal, Team Render (both sides need the same Cycles SHA). Record image difference, time and VRAM.
+- **Not exposed yet**: Principled dispersion, Glass anisotropy, Integer/Boolean Math, Gaussian splats. Their defaults keep the old look.
+
 ### DL1 (DLSS, structure read from Cycles v5.3.0 source, not run)
 
 - **Build**: `WITH_DLSS=ON` calls `find_package(DLSS)`; Cycles has no find module for it, so our build provides one that sets `DLSS_FOUND` and `DLSS_INCLUDE_DIR`. Headers only, no NVIDIA library is linked. The SDK is downloaded pinned by `fetch_deps.ps1`, never committed.
@@ -331,7 +341,7 @@ Common to all routes: deletion, document switch and Stop; compatibility of worke
 - **Device**: CUDA/OptiX only; the support query sets the `DENOISER_DLSS` bit, which the existing `denoise_device.denoisers` check in `src/worker/main.cpp` can use.
 - **Worker** (`src/worker/render_settings.h`): `Denoiser()` is fixed per platform today; it becomes a setting. DLSS needs `set_denoiser_type(DENOISER_DLSS)`, the full pass mask through `set_denoiser_passes` (albedo, specular albedo, normal, roughness, depth, backward motion, specular motion; Cycles creates only the passes in the mask), `set_denoiser_upscale_factor` and a matching `set_denoiser_quality` (High → Quality, Balanced → Balanced, Fast → Performance; upscale 1.0 → no scaling).
 - **Forced by Cycles**: adaptive sampling off, pixel jitter on, no start-resolution divider, upscale 1.0 when the scene has a shadow catcher; output below 32×32 is refused.
-- **No accumulation**: the scheduler resets the sample count on every update, so a still view does not converge to the Final image. Decide: switch to OptiX when navigation stops, or keep DLSS until the user turns it off.
+- **No accumulation**: the scheduler resets the accumulated samples on every update, so a still view does not converge to the Final image; it stops after the Samples setting, counted across the resets. Decide: switch to OptiX when navigation stops, or keep DLSS until the user turns it off.
 - **Application ID**: Cycles hard-codes the NGX application ID issued to Blender. Cyclex must not ship with it and Cycles is not modified here: decide between an upstream option and one recorded build patch that passes our own project ID.
 - **Settings**: new values go to the end of `render_settings.h` as "IPR only" (denoiser, upscale 1.0 / 1.5 / 1.72 / 2.0, the SDK modes); saved scenes keep OptiX. Protocol: new capability, never a reused bit.
 - **Memory**: about 154 MB at 1080p and 579 MB at 4K (SDK guide) on top of the passes; include it in the VRAM report.

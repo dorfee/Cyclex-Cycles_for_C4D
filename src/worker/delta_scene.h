@@ -369,13 +369,13 @@ struct DeltaScene
     }
     static unsigned RayVisibility(unsigned portable)
     {
-        unsigned visibility = ccl::PATH_RAY_VISIBILITY_ALL;
+        unsigned visibility = ccl::PATH_RAY_VISIBILITY_OBJECT_ALL;
 		// Adapt Blender object_ray_visibility; never serialize engine enum bits.
 		const unsigned native[] = { ccl::PATH_RAY_VISIBILITY_CAMERA, ccl::PATH_RAY_VISIBILITY_DIFFUSE,
 			ccl::PATH_RAY_VISIBILITY_GLOSSY, ccl::PATH_RAY_VISIBILITY_TRANSMIT,
 			ccl::PATH_RAY_VISIBILITY_VOLUME_SCATTER, ccl::PATH_RAY_VISIBILITY_SHADOW };
 		for (unsigned i = 0; i < 6; ++i) if (!(portable & (1u << i))) visibility &= ~native[i];
-		return visibility; // Preserve Cycles' separate Raycast flag.
+		return visibility; // OBJECT_ALL keeps Cycles' separate Raycast flag; PATH_RAY_VISIBILITY_ALL lacks it.
 	}
 	static bool Changed(const d::Model *previous,
 											const d::Model& model,
@@ -2119,8 +2119,8 @@ struct DeltaScene
 					u.x, v.x, -n.x, position.x, u.y, v.y, -n.y, position.y, u.z, v.z, -n.z, position.z);
 			}
 			const unsigned visible = d::R32(Data(expected, d::Light, id, 11))
-																 ? ccl::PATH_RAY_VISIBILITY_ALL
-																 : ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA;
+																 ? ccl::PATH_RAY_VISIBILITY_OBJECT_ALL
+																 : ccl::PATH_RAY_VISIBILITY_OBJECT_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA;
 			if (h.object->get_tfm() != wanted || h.object->get_visibility() != visible ||
 					h.object->get_geometry() != h.light)
 				return fail("light transform/visibility", id);

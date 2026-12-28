@@ -1162,6 +1162,16 @@ are artwork supplied by the user in `icons/` (Camera tag, IPR, IPR Viewport), PN
 256 to 64 px. The camera icon replaces the Blender-derived `outliner_ob_camera` copy (2026-11-02);
 the light icon is still Blender-derived.
 
+## 2026-12-28 — Cycles pin moved to v5.3.0
+
+Pinned Cycles is now b3f6262640f1a2f2d10b55b6ffccbf310ce0f981 (tag v5.3.0, Apache-2.0),
+unmodified; earlier entries keep the revision they were written against
+(a456b761034dda42c32eef9f4aae0fa5a5c9f604). Precompiled libraries: lib-windows_x64
+4d0478217fd7f53e785cdbac95de8f726f35cd55, lib-macos_arm64
+15fb54980d88e6e1a19ae050faf5fbbd1db6364c. New shared library in the package:
+KTX-Software (`ktx.dll` / `libktx.dylib`, Apache-2.0 with parts under other licenses listed by
+that project), taken unmodified from those libraries. No upstream code was copied.
+
 ## 2026-12-28 — DLSS license text (planned, no code)
 
 `licenses/third-party/nvidia-dlss/NVIDIA-RTX-SDKs-LICENSE.txt` is the unmodified `LICENSE.txt` of

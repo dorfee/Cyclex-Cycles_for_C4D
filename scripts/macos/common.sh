@@ -10,9 +10,12 @@ LOGS="$BUILD/logs"
 
 # Pins: same Cycles as Windows; macOS arm64 libraries = the gitlink of that Cycles revision.
 CYCLES_REMOTE="https://github.com/blender/cycles.git"
-CYCLES_SHA="a456b761034dda42c32eef9f4aae0fa5a5c9f604"
+CYCLES_SHA="b3f6262640f1a2f2d10b55b6ffccbf310ce0f981"
 MAC_LIBS_REMOTE="https://projects.blender.org/blender/lib-macos_arm64.git"
-MAC_LIBS_SHA="5a140a8ccc8c070221b1b06e2c6f89f136c5758d"
+MAC_LIBS_SHA="15fb54980d88e6e1a19ae050faf5fbbd1db6364c"
+# The pins before the current ones: the only revisions that build.sh deps upgrades in place.
+CYCLES_SHA_PREVIOUS="a456b761034dda42c32eef9f4aae0fa5a5c9f604"
+MAC_LIBS_SHA_PREVIOUS="5a140a8ccc8c070221b1b06e2c6f89f136c5758d"
 
 # Oldest macOS the plugin loads on: Cinema 4D 2026 requires macOS 14 (Sonoma). Without it
 # Xcode targets the build machine's own macOS and the plugin refuses to load on older systems.
