@@ -42,7 +42,7 @@ Cyclex/
 │  ├─ core/               进程/IPC 传输、mailbox、平台层（Windows/macOS）
 │  └─ shared/             插件与 worker 共用的传输协议和数据契约
 ├─ tests/                 独立的 C++ 单元测试（不依赖 Cinema 4D 和 Cycles）
-├─ scripts/               build.ps1、fetch_deps.ps1、prepare_cuda.py
+├─ scripts/               build.ps1、fetch_deps.ps1、prepare_cuda.py、agents.sh
 │  └─ macos/              build.sh、install.sh、Install.command（供用户使用）、preflight.sh、common.sh
 ├─ licenses/              我们的许可证 + 第三方声明 + PROVENANCE.md
 ├─ docs/                  TODO.md（状态 + 工作队列）、ROADMAP.md、KNOWN_ISSUES.md、user/（英文和俄文用户指南）
@@ -50,7 +50,7 @@ Cyclex/
 └─ AGENTS.md, CLAUDE.md   AI 编码代理的规则
 ```
 
-由构建生成，并被 git 忽略：`deps/`（第三方下载内容）、`build/`、`dist/`。
+由构建生成，并被 git 忽略：`deps/`（第三方下载内容）、`build/`、`dist/`、`.worktrees/`。
 
 ## 要求
 

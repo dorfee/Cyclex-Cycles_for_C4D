@@ -14,7 +14,8 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 - Without a command do not start Cinema 4D or the worker, download dependencies, run local
   models, extra agents or services, push or publish anything.
 - Commits are allowed: commit finished, coherent steps with a clear message.
-  Work happens in `main` (commits authored as `dorfee`). Branch `macos` is the macOS port,
+  Finished work goes to `main` (commits authored as `dorfee`) through a task worktree, see
+  "Parallel work". Branch `macos` is the macOS port,
   kept by `stilviktor` and any contributor who wants to work on it; it merges `main` in.
 - A Cinema 4D scene whose name contains "untitled" (any case) is scratch: agents may edit it
   and close it without saving, without asking. Any other scene: never close or save without
@@ -22,6 +23,55 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 - Do not ask again for a permission already given. Before installing, keep the working
   package (plugin + worker + res), make sure Cinema 4D is closed; never change prefs or
   other plugins. Never keep a plugin copy inside a `plugins` folder.
+
+## Parallel work
+
+Several agents may work at the same time. The main checkout (the folder with `.git/`) is shared:
+it is for integration, builds and the user's own edits. Every task that edits files gets its own
+worktree and branch. All commands: `scripts/agents.sh` (Git Bash on Windows, not WSL).
+
+1. `bash scripts/agents.sh status` shows all worktrees, their changed files, files changed in two
+   places and locks. If your task needs a file that is already being changed elsewhere, pick
+   another task or tell the user before you start. Look again before touching a new area.
+2. `bash scripts/agents.sh start <todo-id>-<slug>` creates `.worktrees/<name>` on `agent/<name>`.
+   Edit and commit only there, with paths inside that folder. A worktree made by your own tool is
+   equally good if it branches from the integration branch.
+3. Commit code in small steps. Stage by path; never `git add -A`, `stash`, `reset --hard`,
+   `checkout -- <file>` or `clean` in the main checkout or in someone else's worktree.
+4. When the code is finished, `git rebase main`, and only then edit the shared documents (`docs/TODO.md`,
+   `docs/KNOWN_ISSUES.md`, `docs/ROADMAP.md`, the READMEs, `licenses/PROVENANCE.md`) in one last
+   commit. Change only the rows of your task; do not reflow or reorder the rest.
+5. `bash scripts/agents.sh land` fast-forwards `main`. If `main` has moved, rebase and repeat. If it
+   refuses because of uncommitted changes in the main checkout, leave them alone and report it.
+6. `bash scripts/agents.sh remove <name>` from the main checkout after landing.
+
+In the branch `macos` checkout the integration branch is `macos`: read `macos` for `main` above.
+
+**Areas.** Give parallel tasks different areas. The large files are single translation units
+assembled from `.inc`: two tasks in one of them will conflict.
+
+| Area | Files |
+|---|---|
+| IPR / RenderView | `preview*`, `viewport_ipr.inc`, `toolbar.cpp` |
+| Materials: nodes, capture, viewport | `material_nodes*`, `material_*_capture.inc`, `material_image_*`, `material_viewport*` |
+| Materials: converter and readers | `material_converter*`, `material_reader_*` |
+| Scene export | `scene_*`, `final_*`, `light_source.h` |
+| Render, saving, Team Render | `renderer.cpp`, `render_commands.inc`, `save_here*`, `team_render*`, `worker_bridge.cpp` |
+| Tags and settings | `tags.cpp`, `*_settings.h`, `res/description`, `res/strings_*` |
+| Worker | `src/worker/` |
+
+**One task at a time**, never in parallel: wire formats and capability bits (`src/shared/`,
+`src/core/`), the node database `res/nodes/*.json`, dependency pins (`deps/` is shared by all
+worktrees, so a new pin breaks builds of branches that still have the old one), file moves and
+mass formatting. Land such a change first, then the others rebase on it. New plugin IDs,
+capability bits and TODO IDs are final only after landing: whoever lands second renumbers.
+`land` catches repeated plugin and TODO IDs; check capability bits by hand.
+
+**Machine-wide resources.** Builds lock themselves: a second one stops with a message. Build
+packages from the main checkout after landing; a worktree has its own `build/`, so its first
+worker build compiles all kernels again. Before starting or installing into Cinema 4D or working
+in its scenes, run `agents.sh lock c4d "<why>"`, and `unlock c4d` afterwards. A lock is not a
+permission: the rules above still require the user's command.
 
 ## Layout
 
@@ -32,10 +82,10 @@ Cyclex is a Blender Cycles renderer for Cinema 4D 2026.3 / 2027. Start with `REA
 | `src/core/` | IPC, mailbox, platform layer | SDK-free, no Maxon/std objects on the wire |
 | `src/shared/` | protocol and plugin ↔ worker contracts | shared by both sides |
 | `tests/` | C++ unit tests without Cinema 4D and Cycles | include root is `src/` |
-| `scripts/` | Windows: `build.ps1`, `fetch_deps.ps1`, `prepare_cuda.py`; macOS: `macos/build.sh`, `install.sh`, `preflight.sh` | the Cycles SHA is identical in `fetch_deps.ps1`, `build.ps1`, `macos/common.sh` and `src/shared/build_identity.h` |
+| `scripts/` | `agents.sh` (parallel work); Windows: `build.ps1`, `fetch_deps.ps1`, `prepare_cuda.py`; macOS: `macos/build.sh`, `install.sh`, `preflight.sh` | the Cycles SHA is identical in `fetch_deps.ps1`, `build.ps1`, `macos/common.sh` and `src/shared/build_identity.h` |
 | `licenses/` | our licenses, third-party notices, `PROVENANCE.md` | |
 | `docs/user/` | documentation for people who use the built plugin | English **and** Russian |
-| `deps/`, `build/`, `dist/` | downloads / build trees / packages | generated, never committed |
+| `deps/`, `build/`, `dist/`, `.worktrees/` | downloads / build trees / packages / task worktrees | generated, never committed |
 
 Keep the relative includes between `plugin/worker/core/shared` (`../../shared/…`):
 the `src/` layout depends on them.

@@ -42,7 +42,7 @@ Cyclex/
 │  ├─ core/               транспорт процессов/IPC, mailbox, платформенный слой (Windows/macOS)
 │  └─ shared/             протокол передачи и контракты данных для плагина и воркера
 ├─ tests/                 автономные C++ unit-тесты (без Cinema 4D и Cycles)
-├─ scripts/               build.ps1, fetch_deps.ps1, prepare_cuda.py
+├─ scripts/               build.ps1, fetch_deps.ps1, prepare_cuda.py, agents.sh
 │  └─ macos/              build.sh, install.sh, Install.command (для пользователей), preflight.sh, common.sh
 ├─ licenses/              наши лицензии + уведомления сторонних компонентов + PROVENANCE.md
 ├─ docs/                  TODO.md (состояние + очередь работ), ROADMAP.md, KNOWN_ISSUES.md, user/ (руководство пользователя EN + RU)
@@ -50,7 +50,7 @@ Cyclex/
 └─ AGENTS.md, CLAUDE.md   правила для ИИ-агентов, пишущих код
 ```
 
-Создаётся сборкой и игнорируется git: `deps/` (загрузки сторонних зависимостей), `build/`, `dist/`.
+Создаётся сборкой и игнорируется git: `deps/` (загрузки сторонних зависимостей), `build/`, `dist/`, `.worktrees/`.
 
 ## Требования
 

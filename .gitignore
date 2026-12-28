@@ -3,6 +3,9 @@
 # Build trees and packages
 /build/
 /dist/
+# Worktrees of parallel agents (scripts/agents.sh)
+/.worktrees/
+/.claude/worktrees/
 # Local settings
 .env
 # IDE / OS

@@ -15,6 +15,7 @@ JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 mkdir -p "$LOGS"
 require_mac
+acquire_build_lock
 
 fetch_pinned() { # dir remote sha previous-sha
   local dir="$1" remote="$2" sha="$3" previous="$4"

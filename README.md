@@ -42,7 +42,7 @@ Cyclex/
 │  ├─ core/               process/IPC transport, mailbox, platform layer (Windows/macOS)
 │  └─ shared/             wire protocol and data contracts used by plugin and worker
 ├─ tests/                 standalone C++ unit tests (no Cinema 4D, no Cycles)
-├─ scripts/               build.ps1, fetch_deps.ps1, prepare_cuda.py
+├─ scripts/               build.ps1, fetch_deps.ps1, prepare_cuda.py, agents.sh
 │  └─ macos/              build.sh, install.sh, Install.command (for users), preflight.sh, common.sh
 ├─ licenses/              our licenses + third-party notices + PROVENANCE.md
 ├─ docs/                  TODO.md (state + work queue), ROADMAP.md, KNOWN_ISSUES.md, user/ (EN + RU user guide)
@@ -50,7 +50,7 @@ Cyclex/
 └─ AGENTS.md, CLAUDE.md   rules for AI coding agents
 ```
 
-Created by the build, ignored by git: `deps/` (third-party downloads), `build/`, `dist/`.
+Created by the build, ignored by git: `deps/` (third-party downloads), `build/`, `dist/`, `.worktrees/`.
 
 ## Requirements
 

@@ -5,6 +5,8 @@
 #   dist\   ready plugin folder Cyclex-<version>-win-<gpu>\ to copy into a Cinema 4D plugins folder
 # Settings come from .env in the repository root (see .env.example). Never installs and
 # never starts Cinema 4D.
+# In a git worktree deps\ and a missing .env come from the main checkout, build\ and dist\ stay
+# in the worktree. One build at a time per repository, whatever worktree it starts in.
 # Windows builds are always universal (BUILD_ALL_RTX.bat): one package for every NVIDIA GPU
 # from GeForce GTX 10xx on, cubins for each generation plus a compute_75 PTX the driver
 # compiles for newer GPUs. Plugin folder: dist\Cyclex-<version>-win-rtx\. Single-GPU packages
@@ -19,15 +21,42 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
 $Root  = Split-Path -Parent $PSScriptRoot
-$Deps  = Join-Path $Root 'deps'
 $Build = Join-Path $Root 'build'
 $Dist  = Join-Path $Root 'dist'
 $Logs  = Join-Path $Build 'logs'
+
+# Folder of the main checkout; the repository root itself outside a linked git worktree.
+function Get-MainCheckout {
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $common = & git -C $Root rev-parse --path-format=absolute --git-common-dir 2>$null
+        if ($LASTEXITCODE -ne 0 -or !$common) { return $Root }
+    } catch { return $Root } finally { $ErrorActionPreference = $previous }
+    $common = [IO.Path]::GetFullPath([string]$common)
+    if ((Split-Path -Leaf $common) -ne '.git') { return $Root }
+    return (Split-Path -Parent $common)
+}
+# The open handle is the lock: Windows releases it even if the build is killed.
+function Enter-BuildLock([string]$MainCheckout) {
+    $directory = Join-Path $MainCheckout '.git'
+    if (!(Test-Path -LiteralPath $directory -PathType Container)) { return $null }
+    $path = Join-Path $directory 'cyclex-build.lock'
+    try { $stream = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'Read') }
+    catch [IO.IOException] { throw "Another Cyclex build is running in this repository or its worktrees ($path). Wait for it to finish." }
+    $stream.SetLength(0)
+    $text = [Text.Encoding]::UTF8.GetBytes("pid $PID, $Root, $(Get-Date -Format 'yyyy-MM-dd HH:mm')`r`n")
+    $stream.Write($text, 0, $text.Length)
+    $stream.Flush()
+    return $stream
+}
+
 $CyclesSha = 'b3f6262640f1a2f2d10b55b6ffccbf310ce0f981'
 
 function Read-Config {
-    $config = @{ C4D_SDK_DIR = ''; CUDA_ARCH = 'all'; JOBS = '4'; PYTHON = 'python' }
+    $config = @{ C4D_SDK_DIR = ''; CUDA_ARCH = 'all'; CYCLEX_DEPS_DIR = ''; JOBS = '4'; PYTHON = 'python' }
     $file = Join-Path $Root '.env'
+    if (!(Test-Path -LiteralPath $file)) { $file = Join-Path $script:MainCheckout '.env' }
     if (Test-Path -LiteralPath $file) {
         foreach ($line in Get-Content -LiteralPath $file) {
             if ($line -match '^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$') { $config[$Matches[1]] = $Matches[2].Trim('"') }
@@ -65,8 +94,11 @@ function Copy-Tree([string]$Source, [string]$Destination, [scriptblock]$Skip) {
     }
 }
 
+$MainCheckout = Get-MainCheckout
+$buildLock = $null
 try {
     $config = Read-Config
+    $Deps = if ($config.CYCLEX_DEPS_DIR) { $config.CYCLEX_DEPS_DIR } else { Join-Path $MainCheckout 'deps' }
     if ($config.CUDA_ARCH -ne 'all') { throw "CUDA_ARCH in .env must be 'all' (universal package only), got '$($config.CUDA_ARCH)'" }
     # Pascal (GTX 10xx), Turing (RTX 20xx, GTX 16xx), Ampere, Ada, Blackwell. CUDA 12.8 still
     # compiles sm_61. Cycles takes the cubin of the same major version with the closest lower
@@ -81,6 +113,7 @@ try {
     $doDeps   = $Target -in @('All', 'Deps', 'Worker')
     $doWorker = $Target -in @('All', 'Worker')
     $doPlugin = $Target -in @('All', 'Plugin')
+    $buildLock = Enter-BuildLock $MainCheckout
     New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 
     Require-Tool 'git.exe' 'Install Git for Windows.' | Out-Null
@@ -201,4 +234,6 @@ try {
 } catch {
     Write-Host "`nFAILED: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
+} finally {
+    if ($buildLock) { $buildLock.Dispose() }
 }

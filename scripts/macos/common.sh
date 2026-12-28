@@ -3,7 +3,17 @@
 # Shared settings and helpers for scripts/macos/*.sh. Source it, do not run it.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DEPS="$ROOT/deps"
+# In a linked git worktree deps/ and a missing .env come from the main checkout; build/ and
+# dist/ stay in the worktree. MAIN_CHECKOUT equals ROOT everywhere else.
+GIT_COMMON="$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .)" && pwd)"
+MAIN_CHECKOUT="$ROOT"
+[ "$(basename "$GIT_COMMON")" = ".git" ] && MAIN_CHECKOUT="$(dirname "$GIT_COMMON")"
+ENV_FILE="$ROOT/.env"
+[ -f "$ENV_FILE" ] || ENV_FILE="$MAIN_CHECKOUT/.env"
+if [ -z "${CYCLEX_DEPS_DIR:-}" ] && [ -f "$ENV_FILE" ]; then
+  CYCLEX_DEPS_DIR="$(sed -n 's/^[[:space:]]*CYCLEX_DEPS_DIR[[:space:]]*=//p' "$ENV_FILE" | tail -1 | tr -d '"\r')"
+fi
+DEPS="${CYCLEX_DEPS_DIR:-$MAIN_CHECKOUT/deps}"
 BUILD="$ROOT/build"
 DIST="$ROOT/dist"
 LOGS="$BUILD/logs"
@@ -30,7 +40,7 @@ PLUGIN_BUILD="$BUILD/c4d-macos"
 
 # .env in the repository root (KEY=VALUE); variables already set in the shell win.
 load_env() {
-  local file="$ROOT/.env" key value
+  local file="$ENV_FILE" key value
   [ -f "$file" ] || return 0
   while IFS='=' read -r key value || [ -n "$key" ]; do
     key="$(printf '%s' "$key" | tr -d '[:space:]')"
@@ -39,6 +49,17 @@ load_env() {
     [ -z "${!key:-}" ] && export "$key=$value"
   done <"$file"
   return 0
+}
+
+# One build at a time per repository, whatever worktree it starts in.
+acquire_build_lock() {
+  local lock="$GIT_COMMON/cyclex-build.lock.d"
+  [ "$(basename "$GIT_COMMON")" = ".git" ] || return 0
+  mkdir "$lock" 2>/dev/null || {
+    echo "Another Cyclex build is running: $(cat "$lock/owner" 2>/dev/null || echo unknown)."
+    echo "If that process is gone (killed build), delete $lock and retry."; exit 1; }
+  trap 'rm -rf "$GIT_COMMON/cyclex-build.lock.d"' EXIT
+  echo "pid $$, $ROOT" >"$lock/owner"
 }
 
 require_mac() {
